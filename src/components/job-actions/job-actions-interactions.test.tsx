@@ -233,3 +233,29 @@ test("reconciliation with a newer version uses the fetched version for subsequen
 
   expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ version: 4, state: "queued" });
 });
+
+test("a retry refused for the attempt limit offers Retry anyway, which resends with the override", async () => {
+  const failed = { ...job, state: "failed" as const };
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json(
+      { error: { code: "retry_limit", message: "This job has used 3 of 3 attempts. Retry anyway to run it again." } },
+      { status: 409 },
+    ))
+    .mockResolvedValueOnce(Response.json({ job: { ...failed, state: "queued", version: 4 } }));
+  vi.stubGlobal("fetch", fetch);
+
+  button(render(failed), "Retry job").props.onClick!();
+  button(render(failed), "Confirm retry job").props.onClick!();
+
+  await vi.waitFor(() => {
+    expect(elements(render(failed)).some((item) => item.type === "button" && item.props.children === "Retry anyway"))
+      .toBe(true);
+  });
+  // A clear refusal leaves nothing to reconcile: the other controls stay usable.
+  expect(button(render(failed), "Retry job").props.disabled).toBe(false);
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ version: 3, state: "queued" });
+
+  button(render(failed), "Retry anyway").props.onClick!();
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ version: 3, state: "queued", retryAnyway: true });
+});

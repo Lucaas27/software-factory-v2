@@ -34,6 +34,11 @@ direct access to the control-plane port.
   (`manual` or `open_pr`; merging is not selectable yet). The effective mode is
   fixed per attempt when it is claimed. `GET /api/v1/jobs/{id}/handoff`
   includes the latest attempt's `delivery` result, if any.
+- `PATCH /api/v1/jobs/{id}/state` accepts `{ version, state, retryAnyway? }`.
+  Moving a failed, stopped or interrupted job back to `queued` is a retry. Once
+  the job has used `maxAttempts` attempts (execution settings, default 3) the
+  request returns 409 with code `retry_limit` unless `retryAnyway` is true.
+  Nothing retries automatically.
 - `GET /api/v1/jobs/{id}/events` streams ordered SSE job events. Supply
   `Last-Event-ID` on reconnect or `?after=` for initial replay. A cursor ahead
   of the current job requires a fresh snapshot. Streams revalidate sessions

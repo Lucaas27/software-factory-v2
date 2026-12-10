@@ -28,8 +28,10 @@ export type JobHandoff = z.infer<typeof handoffSchema>;
 export class JobActionsApiError extends Error {
   readonly ambiguous: boolean;
 
-  constructor(public readonly status: number | null) {
-    super(status === 401 || status === 403
+  constructor(public readonly status: number | null, public readonly code: string | null = null, detail?: string) {
+    super(code === "retry_limit" && detail
+      ? detail
+      : status === 401 || status === 403
       ? "This request was not authorized. Sign in again and use the same site origin."
       : status === 404
         ? "This job or its handoff no longer exists. Refresh the job."
@@ -56,17 +58,33 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     throw new JobActionsApiError(null);
   }
   if (!response.ok) {
-    throw new JobActionsApiError(response.status);
+    let code: string | null = null;
+    let detail: string | undefined;
+
+    try {
+      const body = z.object({ error: z.object({ code: z.string(), message: z.string() }) })
+        .parse(await response.json());
+      code = body.error.code;
+      detail = body.error.message;
+    } catch {
+      // Keep the generic message for the status.
+    }
+
+    throw new JobActionsApiError(response.status, code, detail);
   }
   return response;
 }
 
-export async function transitionJob(job: Job, state: Job["state"]): Promise<Job> {
+export async function transitionJob(
+  job: Job,
+  state: Job["state"],
+  options: { retryAnyway?: boolean } = {},
+): Promise<Job> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/state`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: job.version, state }),
+      body: JSON.stringify({ version: job.version, state, ...(options.retryAnyway ? { retryAnyway: true } : {}) }),
     });
     const result = z.object({ job: jobSchema }).parse(await response.json());
     if (result.job.id !== job.id || result.job.state !== state || result.job.version !== job.version + 1) {

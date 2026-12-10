@@ -24,6 +24,7 @@ import {
   ActiveJobAttemptConflictError,
   JobNotFoundError,
   JobVersionConflictError,
+  RetryLimitError,
   type LatestJobAttempt,
 } from "../../storage/jobs.ts";
 import { branchName } from "../../delivery/conventional.ts";
@@ -43,7 +44,12 @@ type AdminJobs = {
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
   createIdempotent(input: JobInput, requestId: string): { job: Job; created: boolean };
-  transitionManually(id: string, expectedVersion: number, next: Job["state"]): Job;
+  transitionManually(
+    id: string,
+    expectedVersion: number,
+    next: Job["state"],
+    options?: { retryAnyway?: boolean },
+  ): Job;
 };
 
 type AdminRepositories = {
@@ -201,8 +207,9 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         const input = z.object({
           version: z.number().int().min(1),
           state: jobState,
+          retryAnyway: z.boolean().optional(),
         }).strict().parse(await readJson(request, 8_192));
-        const job = jobs.transitionManually(id, input.version, input.state);
+        const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
@@ -296,6 +303,15 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (error instanceof JobVersionConflictError) {
         return errorResponse(409, "conflict", "Job changed; refresh it before trying again", requestId);
+      }
+
+      if (error instanceof RetryLimitError) {
+        return errorResponse(
+          409,
+          "retry_limit",
+          `${error.message}. Retry anyway to run it again.`,
+          requestId,
+        );
       }
 
       if (error instanceof ActiveJobAttemptConflictError) {

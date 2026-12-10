@@ -135,3 +135,9 @@
   on GitHub or Bitbucket Cloud. The result is stored per attempt and shown in
   the job handoff. Tested with fake providers and real local git; not run
   against real GitHub or Bitbucket. Merging is not built yet.
+- Bounded retries: execution settings have `maxAttempts` (default 3). After
+  that many attempts, a manual retry returns `retry_limit` and the dashboard
+  offers "Retry anyway", which resends with an explicit override. Nothing
+  retries on its own, so a failing job cannot loop. Spend caps are not built:
+  the agent CLIs do not report a cost that can be enforced with a subscription
+  login, so the per-run timeout and output limit remain the only bounds.
