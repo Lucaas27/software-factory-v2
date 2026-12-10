@@ -22,6 +22,7 @@ const repositoryRow = z.object({
   default_branch: z.string(),
   created_at: z.iso.datetime(),
   delivery_mode: deliveryMode.nullable(),
+  enabled: z.number().int().min(0).max(1),
 });
 
 function toRepository(value: unknown): Repository {
@@ -35,6 +36,7 @@ function toRepository(value: unknown): Repository {
     defaultBranch: row.default_branch,
     createdAt: row.created_at,
     deliveryMode: row.delivery_mode,
+    enabled: row.enabled === 1,
   };
 }
 
@@ -52,6 +54,7 @@ export class RepositoryStore {
       id: randomUUID(),
       createdAt: new Date().toISOString(),
       deliveryMode: null,
+      enabled: true,
     };
     const result = this.db.prepare(`
       INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
@@ -107,6 +110,26 @@ export class RepositoryStore {
     }
 
     return toRepository(row);
+  }
+
+  /** Shows or hides the repository in the dashboard's dropdown. Its jobs and history are kept. */
+  setEnabled(id: string, enabled: boolean): Repository {
+    const row = this.db.prepare("UPDATE repositories SET enabled = ? WHERE id = ? RETURNING *")
+      .get(z.boolean().parse(enabled) ? 1 : 0, repositoryId.parse(id));
+
+    if (!row) {
+      throw new Error("Repository not found");
+    }
+
+    return toRepository(row);
+  }
+
+  find(input: RepositoryInput): Repository | null {
+    const data = repositoryInput.parse(input);
+    const row = this.db.prepare("SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ?")
+      .get(data.provider, data.owner, data.name);
+
+    return row ? toRepository(row) : null;
   }
 
   get(id: string): Repository | null {

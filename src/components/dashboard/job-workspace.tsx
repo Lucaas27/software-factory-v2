@@ -1,13 +1,44 @@
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { JobActions } from "../job-actions/job-actions";
+import { releaseJob } from "./api";
+import { useState } from "react";
 
 export type JobView = "board" | "list";
 
-const states = [
-  "queued", "claimed", "working", "waiting", "verifying",
-  "ready", "done", "failed", "stopped", "interrupted",
+// The board shows six stages. The ten job states are unchanged underneath.
+export const stages = [
+  { id: "plan", label: "Plan", hint: "Held until you release them" },
+  { id: "queued", label: "Queued", hint: "Waiting for a worker" },
+  { id: "run", label: "Run", hint: "An agent is working" },
+  { id: "check", label: "Check", hint: "Checking the result" },
+  { id: "review", label: "Review", hint: "Ready for you" },
+  { id: "done", label: "Done", hint: "Finished" },
 ] as const;
+
+export type StageId = (typeof stages)[number]["id"];
+
+const sideExits = ["failed", "stopped", "interrupted"];
+
+// Failed, stopped and interrupted jobs are not on the board: they have no stage.
+export function stageOf(job: Job): StageId | null {
+  switch (job.state) {
+    case "queued":
+      return job.held ? "plan" : "queued";
+    case "claimed":
+    case "working":
+    case "waiting":
+      return "run";
+    case "verifying":
+      return "check";
+    case "ready":
+      return "review";
+    case "done":
+      return "done";
+    default:
+      return null;
+  }
+}
 
 function repositoryName(job: Job, repositories: Repository[]) {
   const repository = repositories.find((item) => item.id === job.repositoryId);
@@ -26,6 +57,39 @@ function WaitsFor({ job }: { job: Job }) {
   );
 }
 
+function HeldNotice({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  if (!job.held) {
+    return null;
+  }
+
+  async function release() {
+    setPending(true);
+    setMessage(null);
+
+    try {
+      await releaseJob(job.id);
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not release the job.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <p className="job-held">
+      Held: it will not run until you release it.{" "}
+      <button type="button" className="secondary-button" disabled={pending} onClick={() => void release()}>
+        Release
+      </button>
+      {message && <span role="alert"> {message}</span>}
+    </p>
+  );
+}
+
 function JobCard({ job, repositories, onRefresh }: {
   job: Job;
   repositories: Repository[];
@@ -37,6 +101,7 @@ function JobCard({ job, repositories, onRefresh }: {
       {job.description && <p className="job-description">{job.description}</p>}
       <p>{repositoryName(job, repositories)}</p>
       <p>{job.provider} · {job.state}</p>
+      <HeldNotice job={job} onRefresh={onRefresh} />
       <WaitsFor job={job} />
       <p>Created {new Date(job.createdAt).toLocaleDateString()}</p>
       <JobActions job={job} onRefresh={onRefresh} />
@@ -79,33 +144,40 @@ export function JobWorkspace({
       {loaded && (
         <>
           {view === "board" ? (
-            <div className="pipeline-scroll" role="region" aria-label="Job states" tabIndex={0}>
-              <div className="pipeline">
-                {states.map((state) => {
-                  const items = jobs.filter((job) => job.state === state);
-                  return (
-                    <section className="pipeline-column" key={state} aria-label={state}>
-                      <div className="pipeline-heading">
-                        <span className={`stage-dot stage-${state}`} aria-hidden="true" />
-                        <span className="capitalize">{state}</span>
-                        <span className="unknown-count">{items.length}</span>
-                      </div>
-                      <div className="pipeline-items">
-                        {items.map((job) => (
-                          <JobCard
-                            key={job.id}
-                            job={job}
-                            repositories={repositories}
-                            onRefresh={onRefresh}
-                          />
-                        ))}
-                        {items.length === 0 && <p>No loaded jobs</p>}
-                      </div>
-                    </section>
-                  );
-                })}
+            <>
+              <div className="pipeline-scroll" role="region" aria-label="Job stages" tabIndex={0}>
+                <div className="pipeline">
+                  {stages.map((stage) => {
+                    const items = jobs.filter((job) => stageOf(job) === stage.id);
+                    return (
+                      <section className="pipeline-column" key={stage.id} aria-label={stage.label}>
+                        <div className="pipeline-heading" title={stage.hint}>
+                          <span className={`stage-dot stage-${stage.id}`} aria-hidden="true" />
+                          <span>{stage.label}</span>
+                          <span className="unknown-count">{items.length}</span>
+                        </div>
+                        <div className="pipeline-items">
+                          {items.map((job) => (
+                            <JobCard key={job.id} job={job} repositories={repositories} onRefresh={onRefresh} />
+                          ))}
+                          {items.length === 0 && <p>No loaded jobs</p>}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+              {jobs.some((job) => sideExits.includes(job.state)) && (
+                <section className="needs-attention" aria-label="Needs attention">
+                  <h3>Needs attention</h3>
+                  <div className="pipeline-items">
+                    {jobs.filter((job) => sideExits.includes(job.state)).map((job) => (
+                      <JobCard key={job.id} job={job} repositories={repositories} onRefresh={onRefresh} />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
           ) : (
             <div className="job-table-scroll" tabIndex={0} role="region" aria-label="Job list">
               <table className="job-table">
@@ -125,6 +197,7 @@ export function JobWorkspace({
                       <td>
                         <strong>{job.title}</strong>
                         {job.description && <p className="job-description">{job.description}</p>}
+                        <HeldNotice job={job} onRefresh={onRefresh} />
                         <WaitsFor job={job} />
                         <JobActions job={job} onRefresh={onRefresh} />
                       </td>

@@ -12,6 +12,8 @@ import {
   type JobPage,
   type JobWaitsFor,
 } from "../../jobs/model.ts";
+import { changeType } from "../../delivery/conventional.ts";
+import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import {
   repositoryInput,
   RepositoryConflictError,
@@ -65,6 +67,10 @@ type AdminJobs = {
   setEnvironment(id: string, environment: JobEnvironmentInput): string[];
   waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
   setDependencies(id: string, dependsOn: readonly string[]): string[];
+  heldIds(ids: readonly string[]): Set<string>;
+  release(id: string): boolean;
+  jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
+  create(input: JobInput): { job: Job; imported: boolean };
   transitionManually(
     id: string,
     expectedVersion: number,
@@ -75,6 +81,8 @@ type AdminJobs = {
 
 type AdminRepositories = {
   get(id: string): Repository | null;
+  find(input: RepositoryInput): Repository | null;
+  setEnabled(id: string, enabled: boolean): Repository;
   ensure(input: RepositoryInput): Repository;
   setDeliveryMode(id: string, mode: DeliveryMode | null): Repository;
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
@@ -86,6 +94,8 @@ type Dependencies = {
   repositories: AdminRepositories;
   workers: WorkerCredentialStore;
   settings: SettingsStore;
+  // Reads open issues from GitHub. Absent when FACTORY_GITHUB_READ_TOKEN is not set.
+  githubIssues?: { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> } | null;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -101,6 +111,9 @@ type AdminAction =
   | "answerJobQuestion"
   | "setJobEnvironment"
   | "setJobDependencies"
+  | "releaseJob"
+  | "listRepositoryIssues"
+  | "importRepositoryIssues"
   | "listRepositories"
   | "listWorkers"
   | "getSettings"
@@ -153,7 +166,11 @@ function decodeCursor(value: string) {
   }
 }
 
-export function createAdminApi({ auth, jobs, repositories, workers, settings, isIdempotencyConflict }: Dependencies) {
+const jobProviders = z.enum(["claude", "codex", "copilot"]);
+
+export function createAdminApi(
+  { auth, jobs, repositories, workers, settings, githubIssues = null, isIdempotencyConflict }: Dependencies,
+) {
   return async function handle(action: AdminAction, request: Request, params: Params = {}): Promise<Response> {
     const requestId = randomUUID();
 
@@ -168,6 +185,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         || action === "getJobEnvironment"
         || action === "getJobNotes"
         || action === "getJobQuestion"
+        || action === "listRepositoryIssues"
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings";
@@ -191,18 +209,26 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
       }
 
       if (action === "listJobs") {
-        const search = query(request, ["limit", "cursor"]);
+        const search = query(request, ["limit", "cursor", "repositoryId"]);
         const cursor = search.get("cursor");
+        const repositoryFilter = search.get("repositoryId");
         const page = jobs.list({
           limit: limitFrom(search),
+          ...(repositoryFilter !== null ? { repositoryId: z.string().uuid().parse(repositoryFilter) } : {}),
           ...(cursor !== null ? { cursor: decodeCursor(cursor) } : {}),
         });
         const nextCursor = page.nextCursor
           ? Buffer.from(JSON.stringify(page.nextCursor)).toString("base64url")
           : null;
 
-        const waiting = jobs.waitsFor(page.jobs.map((job) => job.id));
-        const listed = page.jobs.map((job) => ({ ...job, waitsFor: waiting.get(job.id) ?? [] }));
+        const ids = page.jobs.map((job) => job.id);
+        const waiting = jobs.waitsFor(ids);
+        const held = jobs.heldIds(ids);
+        const listed = page.jobs.map((job) => ({
+          ...job,
+          waitsFor: waiting.get(job.id) ?? [],
+          held: held.has(job.id),
+        }));
 
         return Response.json({ jobs: listed, nextCursor }, { headers: { "cache-control": "no-store" } });
       }
@@ -216,7 +242,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         }
 
         return Response.json(
-          { job: { ...job, waitsFor: jobs.waitsFor([id]).get(id) ?? [] } },
+          { job: { ...job, waitsFor: jobs.waitsFor([id]).get(id) ?? [], held: jobs.heldIds([id]).has(id) } },
           { headers: { "cache-control": "no-store" } },
         );
       }
@@ -286,6 +312,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
           defaultBranch: z.string(),
           // "inherit" follows the global default. Merging is not selectable yet.
           deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
+          enabled: z.boolean().optional(),
         }).strict().parse(await readJson(request, 8_192));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
         let repository = repositories.ensure(input);
@@ -294,7 +321,89 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
           repository = repositories.setDeliveryMode(repository.id, body.deliveryMode === "inherit" ? null : body.deliveryMode);
         }
 
+        if (body.enabled !== undefined) {
+          repository = repositories.setEnabled(repository.id, body.enabled);
+        }
+
         return Response.json({ repository }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
+      if (action === "releaseJob") {
+        const id = z.string().uuid().parse(params.id);
+
+        return Response.json({ released: jobs.release(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listRepositoryIssues" || action === "importRepositoryIssues") {
+        const repository = repositories.find(repositoryInput.parse({ ...params, defaultBranch: "main" }));
+
+        if (!repository) {
+          throw new RequestError(404, "not_found", "Repository not found");
+        }
+
+        if (repository.provider !== "github") {
+          throw new RequestError(409, "unsupported_provider", "Importing issues works for GitHub repositories only");
+        }
+
+        if (!githubIssues) {
+          throw new RequestError(
+            409,
+            "github_not_configured",
+            "Set FACTORY_GITHUB_READ_TOKEN on the control plane to read GitHub issues",
+          );
+        }
+
+        const page = await githubIssues.listOpenIssues(repository.owner, repository.name);
+        const existing = jobs.jobsForIssues(repository.id, "github", page.issues.map((issue) => String(issue.number)));
+
+        if (action === "listRepositoryIssues") {
+          return Response.json({
+            issues: page.issues.map((issue) => ({
+              number: issue.number,
+              title: issue.title,
+              url: issue.url,
+              jobId: existing.get(String(issue.number)) ?? null,
+            })),
+            truncated: page.truncated,
+          }, { headers: { "cache-control": "no-store" } });
+        }
+
+        const body = z.object({
+          issues: z.array(z.number().int().positive().safe()).min(1).max(20)
+            .refine((numbers) => new Set(numbers).size === numbers.length),
+          provider: jobProviders,
+          changeType: changeType.optional(),
+        }).strict().parse(await readJson(request, 8_192));
+        const open = new Map(page.issues.map((issue) => [issue.number, issue]));
+        const missing = body.issues.filter((number) => !open.has(number));
+
+        if (missing.length) {
+          throw new RequestError(404, "issue_not_found", `Issue ${missing.join(", ")} is not an open issue`);
+        }
+
+        const imported: { issue: number; jobId: string }[] = [];
+        const skipped: { issue: number; jobId: string }[] = [];
+
+        for (const number of body.issues) {
+          const issue = open.get(number)!;
+          const result = jobs.create({
+            repositoryId: repository.id,
+            title: issue.title.trim().slice(0, 300) || `Issue ${number}`,
+            description: `GitHub issue #${number}: ${issue.url}\n\n${issue.body}`.slice(0, 100_000),
+            provider: body.provider,
+            workerId: null,
+            ...(body.changeType ? { changeType: body.changeType } : {}),
+            held: true,
+            externalIssue: { provider: "github", id: String(number), url: issue.url },
+          });
+
+          (result.imported ? imported : skipped).push({ issue: number, jobId: result.job.id });
+        }
+
+        return Response.json({ imported, skipped }, {
+          status: imported.length ? 201 : 200,
           headers: { "cache-control": "no-store" },
         });
       }
@@ -396,6 +505,18 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (error instanceof JobNotFoundError) {
         return errorResponse(404, "not_found", "Job not found", requestId);
+      }
+
+      if (error instanceof ScmReadError) {
+        const unavailable = error.code === "unauthorized"
+          ? [502, "github_unauthorized", "GitHub did not accept the configured read token"]
+          : error.code === "not_found"
+            ? [404, "github_not_found", "GitHub could not find the repository, or the token cannot read it"]
+            : error.code === "rate_limited"
+              ? [429, "github_rate_limited", "GitHub is rate limiting requests; try again later"]
+              : [502, "github_unavailable", "GitHub could not be read right now"];
+
+        return errorResponse(unavailable[0] as number, unavailable[1] as string, unavailable[2] as string, requestId);
       }
 
       if (error instanceof DependencyNotFoundError) {

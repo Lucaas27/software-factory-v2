@@ -4,7 +4,7 @@ export const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ScmProvider = "github" | "bitbucket";
-export type ScmOperation = "getRepository" | "listBranches" | "readFile";
+export type ScmOperation = "getRepository" | "listBranches" | "readFile" | "listIssues";
 export type ScmReadErrorCode =
   | "invalid_input"
   | "network_error"
@@ -48,6 +48,19 @@ export type ScmRepository = {
   name: string;
   defaultBranch: string | null;
   isPrivate: boolean;
+};
+
+export type ScmIssue = {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+};
+
+export type ScmIssuePage = {
+  issues: ScmIssue[];
+  // True when GitHub has more open items than this page returned.
+  truncated: boolean;
 };
 
 export type ScmBranch = {

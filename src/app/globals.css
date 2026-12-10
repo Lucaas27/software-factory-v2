@@ -335,14 +335,13 @@ main:focus { outline: none; }
 .toolbar-note { margin-left: auto; font-size: 0.6875rem; color: var(--muted-foreground); }
 .job-workspace { margin: 0 1.5rem 1.5rem; border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; }
 .pipeline-scroll, .job-table-scroll { max-width: 100%; overflow-x: auto; }
-.pipeline { display: grid; grid-template-columns: repeat(10, minmax(10rem, 1fr)); }
+.pipeline { display: grid; grid-template-columns: repeat(6, minmax(11rem, 1fr)); }
 .pipeline-heading { display: flex; align-items: center; gap: 0.5rem; padding: 0.875rem 1rem; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface); font-size: 0.75rem; }
 .pipeline-heading:last-child { border-right: 0; }
 .stage-dot { height: 0.4375rem; width: 0.4375rem; border-radius: 50%; background: var(--muted-foreground); }
-.stage-working, .stage-claimed, .stage-verifying { background: var(--primary); }
-.stage-waiting { background: #a46500; }
-.stage-ready, .stage-done { background: #26804d; }
-.stage-failed, .stage-interrupted { background: #bb3c32; }
+.stage-run, .stage-check { background: var(--primary); }
+.stage-plan { background: #a46500; }
+.stage-review, .stage-done { background: #26804d; }
 .unknown-count { margin-left: auto; color: var(--muted-foreground); }
 .job-table { width: 100%; min-width: 36rem; border-collapse: collapse; text-align: left; }
 .job-table th { padding: 0.875rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted-foreground); font-size: 0.75rem; font-weight: 500; }
@@ -492,3 +491,13 @@ main:focus { outline: none; }
   .creation-section { grid-template-columns: 1fr; margin-inline: 1rem; }
   .repositories-section { margin-inline: 1rem; }
 }
+
+.job-held { font-style: italic; }
+.job-held .secondary-button { margin-left: 0.25rem; }
+.needs-attention { padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.needs-attention h3 { margin: 0 0 0.5rem; font-size: 0.8125rem; }
+.needs-attention .pipeline-items { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.repo-picker { display: flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; }
+.import-issues { margin: 0 1.5rem 1rem; padding: 1rem; }
+.import-issues ul { margin: 0.5rem 0; padding: 0; list-style: none; }
+.import-issues li { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.25rem 0; }

@@ -61,7 +61,20 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
       const body = await response.json() as { error?: { code?: unknown; message?: unknown } };
 
       // Only messages written for people are shown; others keep the generic text for the status.
-      if (body.error?.code === "secrets_not_configured" && typeof body.error.message === "string") {
+      if (
+        typeof body.error?.code === "string"
+        && [
+          "secrets_not_configured",
+          "github_not_configured",
+          "github_unauthorized",
+          "github_not_found",
+          "github_rate_limited",
+          "github_unavailable",
+          "unsupported_provider",
+          "issue_not_found",
+        ].includes(body.error.code)
+        && typeof body.error.message === "string"
+      ) {
         detail = body.error.message;
       }
     } catch {
@@ -129,8 +142,9 @@ async function list<T>(
   key: string,
   validate: (value: unknown) => value is T,
   cursor?: string,
+  extra: Record<string, string> = {},
 ): Promise<Page<T>> {
-  const query = new URLSearchParams({ limit: "100" });
+  const query = new URLSearchParams({ limit: "100", ...extra });
   if (cursor) {
     query.set("cursor", cursor);
   }
@@ -153,12 +167,77 @@ async function list<T>(
   return { items: body[key], nextCursor: body.nextCursor };
 }
 
-export function listJobs(cursor?: string): Promise<Page<Job>> {
-  return list("/api/v1/jobs", "jobs", isJob, cursor);
+export function listJobs(cursor?: string, repositoryId?: string): Promise<Page<Job>> {
+  return list("/api/v1/jobs", "jobs", isJob, cursor, repositoryId ? { repositoryId } : {});
 }
 
 export function listRepositories(cursor?: string): Promise<Page<Repository>> {
   return list("/api/v1/repositories", "repositories", isRepository, cursor);
+}
+
+function repositoryPath(repository: Pick<Repository, "provider" | "owner" | "name">): string {
+  return `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
+    + `/${encodeURIComponent(repository.name)}`;
+}
+
+export async function setRepositoryEnabled(repository: Repository, enabled: boolean): Promise<void> {
+  await request(repositoryPath(repository), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ defaultBranch: repository.defaultBranch, enabled }),
+  });
+}
+
+export type RepositoryIssue = {
+  number: number;
+  title: string;
+  url: string;
+  // The job made for this issue earlier, if any.
+  jobId: string | null;
+};
+
+export async function listRepositoryIssues(
+  repository: Repository,
+): Promise<{ issues: RepositoryIssue[]; truncated: boolean }> {
+  const response = await request(`${repositoryPath(repository)}/issues`);
+  const body: unknown = await response.json().catch(() => null);
+
+  if (
+    !isRecord(body)
+    || !Array.isArray(body.issues)
+    || typeof body.truncated !== "boolean"
+    || !body.issues.every((issue) => isRecord(issue)
+      && Number.isSafeInteger(issue.number)
+      && typeof issue.title === "string"
+      && typeof issue.url === "string"
+      && (issue.jobId === null || typeof issue.jobId === "string"))
+  ) {
+    throw new DashboardApiError(null);
+  }
+
+  return { issues: body.issues as RepositoryIssue[], truncated: body.truncated };
+}
+
+export async function importRepositoryIssues(
+  repository: Repository,
+  input: { issues: number[]; provider: NewJob["provider"]; changeType: ChangeType },
+): Promise<{ imported: number; skipped: number }> {
+  const response = await request(`${repositoryPath(repository)}/issues/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!isRecord(body) || !Array.isArray(body.imported) || !Array.isArray(body.skipped)) {
+    throw new DashboardApiError(null);
+  }
+
+  return { imported: body.imported.length, skipped: body.skipped.length };
+}
+
+export async function releaseJob(id: string): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(id)}/release`, { method: "POST" });
 }
 
 export async function createJob(job: NewJob, key: string): Promise<void> {

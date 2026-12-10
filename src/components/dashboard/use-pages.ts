@@ -35,7 +35,13 @@ export async function reloadPages<T>(
   return { page: { items, nextCursor }, count: loaded, cursors };
 }
 
-export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>) {
+/**
+ * Pages of a list. `key` names what is being listed: when it changes, the loaded pages are dropped and the
+ * first page is fetched again with the newest `load`.
+ */
+export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key = "") {
+  const loadRef = useRef(load);
+  loadRef.current = load;
   const [state, setState] = useState<PageState<T>>({
     items: [],
     nextCursor: null,
@@ -78,7 +84,7 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>) {
     try {
       let page: Page<T>;
       if (!cursor) {
-        const result = await reloadPages(load, Math.max(pageCount.current, 1));
+        const result = await reloadPages((next) => loadRef.current(next), Math.max(pageCount.current, 1));
         if (requestGeneration !== generation.current) {
           return;
         }
@@ -86,7 +92,7 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>) {
         seenCursors.current = result.cursors;
         pageCount.current = result.count;
       } else {
-        page = await load(cursor);
+        page = await loadRef.current(cursor);
         if (requestGeneration !== generation.current) {
           return;
         }
@@ -124,11 +130,22 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>) {
         void fetchPage();
       }
     }
-  }, [invalidate, load]);
+  }, [invalidate]);
+
+  const firstKey = useRef(key);
 
   useEffect(() => {
+    if (firstKey.current !== key) {
+      // A different list: forget the old pages, and drop whatever an earlier request is still bringing.
+      firstKey.current = key;
+      generation.current += 1;
+      pageCount.current = 0;
+      seenCursors.current.clear();
+      setState({ items: [], nextCursor: null, loaded: false, loading: true, error: null, accessDenied: false });
+    }
+
     void fetchPage();
-  }, [fetchPage]);
+  }, [fetchPage, key]);
 
   return {
     ...state,

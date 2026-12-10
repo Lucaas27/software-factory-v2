@@ -78,6 +78,11 @@
 - Added a non-overwriting SQLite online backup command with an integrity check;
   tests restore a snapshot while the original database remains open and verify
   restrictive backup-file permissions on Linux.
+- Phase 1b: held jobs (`jobs.held`, released by the owner), a repository `enabled` flag, a repository filter on the job
+  list, GitHub open-issue import (needs `FACTORY_GITHUB_READ_TOKEN`, issues read-only), a repository dropdown kept in
+  `?repo=` and local storage, and a six-stage board (Plan, Queued, Run, Check, Review, Done) with failed, stopped and
+  interrupted jobs under "Needs attention". The ten job states are unchanged. Tested with a fake GitHub reader; no real
+  GitHub issue import or browser check was run.
 
 ## Verification
 

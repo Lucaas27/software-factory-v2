@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { Repository } from "../../repositories/model";
-import { setRepositoryDelivery } from "./api";
+import { setRepositoryDelivery, setRepositoryEnabled } from "./api";
 
 const labels = {
   inherit: "Use the default from execution settings",
@@ -33,8 +33,31 @@ export function RepositoryDelivery({ repository, onChanged }: { repository: Repo
     }
   }
 
+  async function toggleEnabled(enabled: boolean) {
+    setPending(true);
+    setMessage(null);
+
+    try {
+      await setRepositoryEnabled(repository, enabled);
+      onChanged();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
     <div>
+      <label>
+        <input
+          type="checkbox"
+          checked={repository.enabled}
+          disabled={pending}
+          onChange={(event) => void toggleEnabled(event.target.checked)}
+        />{" "}
+        Enabled (shown in the repository picker)
+      </label>{" "}
       <label htmlFor={id}>Finished work</label>{" "}
       <select
         id={id}
