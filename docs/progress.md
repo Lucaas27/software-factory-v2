@@ -141,3 +141,9 @@
   retries on its own, so a failing job cannot loop. Spend caps are not built:
   the agent CLIs do not report a cost that can be enforced with a subscription
   login, so the per-run timeout and output limit remain the only bounds.
+- Agent isolation hardening. The environment allowlist already kept ambient
+  variables away from agents; tests now prove it with hostile variables set in
+  the worker process. New fail-closed checks: the worker refuses to start if an
+  agent or verifier HOME is the real home or holds known login files, or if a
+  repository's Git config holds credentials; the config is rechecked before
+  every agent start. Not a sandbox: network and same-user files remain.

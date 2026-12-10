@@ -14,6 +14,7 @@ import {
   type ChangeType,
 } from "../delivery/conventional.ts";
 import type { Job } from "../jobs/model.ts";
+import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
   listWorkspaceCommits,
@@ -67,6 +68,8 @@ export type WorkerExecutionOptions = {
   // Publishing credentials stay in the worker. Agents never receive them.
   publish?: { tokens: Partial<Record<"github" | "bitbucket", string>> };
   deliver?: typeof deliverWork;
+  // Names of repository settings that carry credentials or redirect pushes. Checked before every agent starts.
+  inspectRepositoryConfig?: (repositoryPath: string) => Promise<string[]>;
 };
 
 const uuid = z.string().uuid();
@@ -476,6 +479,14 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       const selectedRunner = runners.get(lease.job.provider) ?? defaultRunner;
       if (!selectedRunner) {
         throw new WorkerExecutionError("No runner configured for job provider");
+      }
+      const configProblems = await guard((options.inspectRepositoryConfig ?? readRepositoryConfigProblems)(
+        repository.repositoryPath,
+      ));
+      if (configProblems.length) {
+        throw new WorkerExecutionError(
+          `The repository's Git config sets ${configProblems.slice(0, 5).join(", ")}; the agent was not started`,
+        );
       }
       const name = `${lease.job.id}-${lease.generation}`;
       workspace = await guard((options.createWorkspace ?? createLocalWorkspace)(

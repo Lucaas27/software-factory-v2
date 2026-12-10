@@ -10,6 +10,7 @@ import {
 } from "../agents/runner.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { installCommitHooks } from "../delivery/commit-hook.ts";
+import { homeProblems, readRepositoryConfigProblems } from "./isolation.ts";
 import { executeOneJob, WorkerExecutionError, type WorkerExecutionOptions } from "./execution.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
@@ -531,6 +532,31 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Refuses to start when an agent could reach the account's own logins or a repository holds credentials. */
+async function assertIsolated(config: WorkerBootstrapConfig): Promise<void> {
+  const problems = [
+    ...(await Promise.all([
+      ...Object.entries(config.runners).map(([provider, runner]) => homeProblems(`The ${provider} agent`, runner.home)),
+      homeProblems("The verifier", config.verification.home),
+    ])).flat(),
+    ...(await Promise.all(config.repositories.map(async (repository) => {
+      try {
+        const keys = await readRepositoryConfigProblems(repository.repositoryPath);
+
+        return keys.length
+          ? [`Repository ${repository.repositoryId} has Git config that carries credentials or redirects pushes: ${keys.slice(0, 5).join(", ")}.`]
+          : [];
+      } catch {
+        return [`Repository ${repository.repositoryId} could not be inspected; check its path.`];
+      }
+    }))).flat(),
+  ];
+
+  if (problems.length) {
+    throw new WorkerBootstrapError(`Agent isolation check failed:\n- ${problems.join("\n- ")}`);
+  }
+}
+
 export async function runWorker(
   config: WorkerBootstrapConfig,
   options: {
@@ -547,6 +573,7 @@ export async function runWorker(
 ): Promise<void> {
   assertPosix();
   const credential = await readCredential(config.credentialFile);
+  await assertIsolated(config);
   const repositories = new Map(await Promise.all(config.repositories.map(
     async ({ repositoryId, ...repository }) => [
       repositoryId,
