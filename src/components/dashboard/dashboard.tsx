@@ -141,6 +141,7 @@ export function Dashboard() {
               repositories={repositories.items}
               repositoriesLoaded={repositories.loaded}
               repositoriesHaveMore={repositories.nextCursor !== null}
+              jobs={jobs.items}
               onCreated={() => void jobs.refresh()}
             />
             <CreateRepositoryForm onCreated={() => void repositories.refresh()} />

@@ -14,6 +14,8 @@ export type NewJob = {
   provider: "claude" | "codex" | "copilot";
   workerId: null;
   changeType: ChangeType;
+  // Jobs that must be done before a worker may claim this one.
+  dependsOn?: string[];
   // Held in memory until the job is created. The server seals them and never returns a value.
   environment?: { name: string; value: string }[];
 };

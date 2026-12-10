@@ -166,3 +166,9 @@
   opening the pull request the worker waits for checks on the head commit and squash-merges only when every check
   passed, at least one reported, the branch is clean and the head is unchanged. Otherwise the pull request stays
   open with a plain reason. Bitbucket stays open-only.
+- Job dependencies (phase 1 of the design plan). A job can wait for up to 10 other jobs, chosen when it is created
+  or changed later while it is queued. Claims skip a queued job until every job it waits for is `done`, so an
+  older blocked job never holds up a free one. Circles and self-references are refused. Stored in
+  `job_dependencies` (schema version 15). The dashboard has a "Waits for" picker on the new-job form and shows what
+  each job is still waiting for. No new job state: a blocked job stays `queued`. A dependency that fails keeps its
+  dependents queued; there is no automatic release.

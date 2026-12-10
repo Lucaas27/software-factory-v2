@@ -33,4 +33,27 @@ describe("job workspace states", () => {
     expect(output).toContain("more available");
     expect(output).toContain("Load more jobs");
   });
+
+  it("shows what a job is still waiting for in both layouts, and nothing when it waits for nothing", () => {
+    const job = {
+      id: "11111111-1111-4111-8111-111111111111",
+      repositoryId: "repo",
+      title: "Second",
+      description: "",
+      provider: "claude" as const,
+      workerId: null,
+      changeType: "chore" as const,
+      state: "queued" as const,
+      version: 1,
+      createdAt: "2026-12-10T10:00:00.000Z",
+      waitsFor: [{ id: "22222222-2222-4222-8222-222222222222", title: "First", state: "working" as const }],
+    };
+    const free = { ...job, id: "33333333-3333-4333-8333-333333333333", title: "Free", waitsFor: [] };
+
+    for (const view of ["list", "board"] as const) {
+      const output = renderToStaticMarkup(<JobWorkspace {...common} view={view} loaded jobs={[job, free]} />);
+      expect(output).toContain("Waits for First (working)");
+      expect(output.match(/Waits for/g)).toHaveLength(1);
+    }
+  });
 });

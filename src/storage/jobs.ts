@@ -9,11 +9,13 @@ import {
   jobState,
   listJobsInput,
   manualJobInput,
+  maxDependencies,
   type Job,
   type JobEvent,
   type JobInput,
   type JobPage,
   type JobState,
+  type JobWaitsFor,
   type ListJobsInput,
   type ManualJobInput,
 } from "../jobs/model.ts";
@@ -84,6 +86,27 @@ export class SecretsNotConfiguredError extends Error {
   constructor() {
     super("FACTORY_SECRET_KEY is not set, so environment variables cannot be stored");
     this.name = "SecretsNotConfiguredError";
+  }
+}
+
+export class DependencyNotFoundError extends Error {
+  constructor() {
+    super("A job this job should wait for does not exist");
+    this.name = "DependencyNotFoundError";
+  }
+}
+
+export class DependencyCycleError extends Error {
+  constructor() {
+    super("Jobs cannot wait for each other in a circle");
+    this.name = "DependencyCycleError";
+  }
+}
+
+export class DependenciesLockedError extends Error {
+  constructor() {
+    super("What a job waits for can only change while the job is queued");
+    this.name = "DependenciesLockedError";
   }
 }
 
@@ -183,6 +206,8 @@ export class JobStore {
       provider: data.provider,
       workerId: data.workerId,
       changeType: data.changeType,
+      // Left out when empty, so a request made before dependencies existed still replays.
+      ...(data.dependsOn.length ? { dependsOn: [...data.dependsOn].sort() } : {}),
       // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
       ...(environment.length && this.secretKey
         ? {
@@ -309,12 +334,122 @@ export class JobStore {
       `).run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
     }
 
+    // A new job has no dependents, so it cannot close a circle.
+    this.insertDependencies(job.id, data.dependsOn);
+
     this.db.prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, 1, 'created', 'null', ?)
     `).run(job.id, job.createdAt);
 
     return { job, imported: Boolean(data.externalIssue) };
+  }
+
+  private insertDependencies(jobId: string, dependsOn: readonly string[]): void {
+    for (const dependencyId of dependsOn) {
+      if (!this.db.prepare("SELECT 1 FROM jobs WHERE id = ?").get(dependencyId)) {
+        throw new DependencyNotFoundError();
+      }
+
+      this.db.prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+        .run(jobId, dependencyId);
+    }
+  }
+
+  /** True when `from` waits, directly or through other jobs, for `target`. */
+  private waitsTransitivelyFor(from: string, target: string): boolean {
+    const seen = new Set<string>();
+    const pending = [from];
+
+    while (pending.length) {
+      const current = pending.pop()!;
+
+      if (current === target) {
+        return true;
+      }
+
+      if (seen.has(current)) {
+        continue;
+      }
+
+      seen.add(current);
+      const rows = this.db.prepare("SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ?").all(current);
+
+      for (const row of rows) {
+        pending.push(z.object({ depends_on_job_id: z.string() }).parse(row).depends_on_job_id);
+      }
+    }
+
+    return false;
+  }
+
+  /** Every job this one waits for, done or not. */
+  dependencyIds(id: string): string[] {
+    return this.db.prepare(`
+      SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY depends_on_job_id
+    `).all(id).map((row) => z.object({ depends_on_job_id: z.string() }).parse(row).depends_on_job_id);
+  }
+
+  /**
+   * Replace what a queued job waits for. Rejects a missing job, a job that is not queued,
+   * and a list that would make jobs wait for each other in a circle.
+   */
+  setDependencies(id: string, dependsOn: readonly string[]): string[] {
+    const ids = z.array(z.string().uuid()).max(maxDependencies)
+      .refine((value) => new Set(value).size === value.length).parse(dependsOn);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.state !== "queued") {
+        throw new DependenciesLockedError();
+      }
+
+      for (const dependencyId of ids) {
+        if (!this.db.prepare("SELECT 1 FROM jobs WHERE id = ?").get(dependencyId)) {
+          throw new DependencyNotFoundError();
+        }
+
+        if (this.waitsTransitivelyFor(dependencyId, id)) {
+          throw new DependencyCycleError();
+        }
+      }
+
+      this.db.prepare("DELETE FROM job_dependencies WHERE job_id = ?").run(id);
+      this.insertDependencies(id, ids);
+
+      return this.dependencyIds(id);
+    });
+  }
+
+  /** For each job, the jobs it is still waiting for. A dependency that is done is not listed. */
+  waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]> {
+    const result = new Map<string, JobWaitsFor[]>();
+
+    if (ids.length === 0) {
+      return result;
+    }
+
+    const placeholders = ids.map(() => "?").join(", ");
+    const rows = this.db.prepare(`
+      SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state
+      FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
+      WHERE d.job_id IN (${placeholders}) AND dep.state <> 'done'
+      ORDER BY dep.created_at, dep.id
+    `).all(...ids);
+
+    for (const row of rows) {
+      const parsed = z.object({ job_id: z.string(), id: z.string(), title: z.string(), state: jobState }).parse(row);
+      const list = result.get(parsed.job_id) ?? [];
+      list.push({ id: parsed.id, title: parsed.title, state: parsed.state });
+      result.set(parsed.job_id, list);
+    }
+
+    return result;
   }
 
   get(id: string): Job | null {

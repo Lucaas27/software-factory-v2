@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { maxDependencies, type Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { jobEnvironmentInput } from "../../secrets/env";
 import { createJob, registerRepository, type NewJob } from "./api";
@@ -10,11 +11,14 @@ export function CreateJobForm({
   repositories,
   repositoriesLoaded,
   repositoriesHaveMore,
+  jobs,
   onCreated,
 }: {
   repositories: Repository[];
   repositoriesLoaded: boolean;
   repositoriesHaveMore: boolean;
+  // Loaded jobs a new job may wait for.
+  jobs: Job[];
   onCreated: () => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -22,6 +26,8 @@ export function CreateJobForm({
   const [message, setMessage] = useState<string | null>(null);
   const [rows, setRows] = useState<EnvironmentRow[]>([]);
   const busy = useRef(false);
+
+  const waitable = jobs.filter((job) => job.state !== "done");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,6 +43,12 @@ export function CreateJobForm({
       setMessage(environment.error.issues[0]?.message ?? "Check the environment variables.");
       return;
     }
+    const dependsOn = data.getAll("dependsOn").map(String);
+
+    if (!attempt && dependsOn.length > maxDependencies) {
+      setMessage(`A job can wait for at most ${maxDependencies} other jobs.`);
+      return;
+    }
     const currentAttempt: JobAttempt = attempt ?? {
       key: crypto.randomUUID(),
       input: {
@@ -46,6 +58,7 @@ export function CreateJobForm({
         provider: String(data.get("provider")) as NewJob["provider"],
         workerId: null,
         changeType: String(data.get("changeType")) as NewJob["changeType"],
+        ...(dependsOn.length ? { dependsOn } : {}),
         ...(environment.success && environment.data.length ? { environment: environment.data } : {}),
       },
     };
@@ -113,6 +126,18 @@ export function CreateJobForm({
               <option value="codex">Codex</option>
               <option value="copilot">Copilot CLI</option>
             </select>
+          </label>
+          <label>
+            Waits for (optional)
+            <select name="dependsOn" multiple size={Math.min(5, Math.max(2, waitable.length))}>
+              {waitable.map((job) => (
+                <option key={job.id} value={job.id}>{job.title} · {job.state}</option>
+              ))}
+            </select>
+            <small>
+              This job is not started until every job you pick is done. Hold Ctrl or Cmd to pick several.
+              {waitable.length === 0 && " No loaded job is waiting to finish."}
+            </small>
           </label>
           <EnvironmentFields rows={rows} onChange={setRows} />
         </fieldset>

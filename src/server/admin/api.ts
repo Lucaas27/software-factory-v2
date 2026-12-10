@@ -6,9 +6,11 @@ import {
   jobState,
   listJobsInput,
   manualJobInput,
+  maxDependencies,
   type Job,
   type JobInput,
   type JobPage,
+  type JobWaitsFor,
 } from "../../jobs/model.ts";
 import {
   repositoryInput,
@@ -23,6 +25,9 @@ import {
 } from "../../storage/settings.ts";
 import {
   ActiveJobAttemptConflictError,
+  DependenciesLockedError,
+  DependencyCycleError,
+  DependencyNotFoundError,
   JobNotFoundError,
   NoOpenQuestionError,
   JobVersionConflictError,
@@ -58,6 +63,8 @@ type AdminJobs = {
   ): { job: Job; created: boolean };
   environmentNames(id: string): string[];
   setEnvironment(id: string, environment: JobEnvironmentInput): string[];
+  waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
+  setDependencies(id: string, dependsOn: readonly string[]): string[];
   transitionManually(
     id: string,
     expectedVersion: number,
@@ -93,6 +100,7 @@ type AdminAction =
   | "getJobQuestion"
   | "answerJobQuestion"
   | "setJobEnvironment"
+  | "setJobDependencies"
   | "listRepositories"
   | "listWorkers"
   | "getSettings"
@@ -166,7 +174,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
-          || action === "answerJobQuestion"
+          || action === "setJobDependencies" || action === "answerJobQuestion"
           ? "PUT"
           : action === "revokeWorker"
             ? "DELETE"
@@ -193,7 +201,10 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
           ? Buffer.from(JSON.stringify(page.nextCursor)).toString("base64url")
           : null;
 
-        return Response.json({ jobs: page.jobs, nextCursor }, { headers: { "cache-control": "no-store" } });
+        const waiting = jobs.waitsFor(page.jobs.map((job) => job.id));
+        const listed = page.jobs.map((job) => ({ ...job, waitsFor: waiting.get(job.id) ?? [] }));
+
+        return Response.json({ jobs: listed, nextCursor }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getJob") {
@@ -204,7 +215,10 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
           throw new RequestError(404, "not_found", "Job not found");
         }
 
-        return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+        return Response.json(
+          { job: { ...job, waitsFor: jobs.waitsFor([id]).get(id) ?? [] } },
+          { headers: { "cache-control": "no-store" } },
+        );
       }
 
       if (action === "getJobHandoff") {
@@ -332,6 +346,16 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         });
       }
 
+      if (action === "setJobDependencies") {
+        const id = z.string().uuid().parse(params.id);
+        const body = z.object({ dependsOn: z.array(z.string().uuid()).max(maxDependencies) }).strict()
+          .parse(await readJson(request, 8_192));
+
+        return Response.json({ dependsOn: jobs.setDependencies(id, body.dependsOn) }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
       if (action === "enrollWorker") {
         const input = enrollmentInput.parse(await readJson(request, 8_192));
         return Response.json(workers.issueEnrollment(input), {
@@ -372,6 +396,18 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (error instanceof JobNotFoundError) {
         return errorResponse(404, "not_found", "Job not found", requestId);
+      }
+
+      if (error instanceof DependencyNotFoundError) {
+        return errorResponse(404, "dependency_not_found", error.message, requestId);
+      }
+
+      if (error instanceof DependencyCycleError) {
+        return errorResponse(409, "dependency_cycle", error.message, requestId);
+      }
+
+      if (error instanceof DependenciesLockedError) {
+        return errorResponse(409, "dependencies_locked", error.message, requestId);
       }
 
       if (error instanceof JobVersionConflictError) {
