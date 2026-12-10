@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 11;
+const CURRENT_VERSION = 12;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -234,6 +234,19 @@ export function openDatabase(path: string): DatabaseSync {
       db.exec(`
         ALTER TABLE execution_settings ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3
           CHECK (max_attempts BETWEEN 1 AND 20);
+      `);
+    }
+
+    if (version < 12) {
+      // Per-job environment variables, sealed with FACTORY_SECRET_KEY. The value never appears in plain text.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_environment (
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          name TEXT NOT NULL,
+          sealed TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (job_id, name)
+        );
       `);
     }
 

@@ -17,6 +17,8 @@ import {
   type ManualJobInput,
 } from "../jobs/model.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
+import { fingerprint, seal } from "../secrets/crypto.ts";
+import type { JobEnvironmentInput } from "../secrets/env.ts";
 import { openDatabase } from "./database.ts";
 import { readSettings } from "./settings.ts";
 
@@ -77,6 +79,13 @@ export class ActiveJobAttemptConflictError extends Error {
   }
 }
 
+export class SecretsNotConfiguredError extends Error {
+  constructor() {
+    super("FACTORY_SECRET_KEY is not set, so environment variables cannot be stored");
+    this.name = "SecretsNotConfiguredError";
+  }
+}
+
 export class RetryLimitError extends Error {
   readonly attempts: number;
   readonly maxAttempts: number;
@@ -121,9 +130,11 @@ export function toJob(value: unknown): Job {
 
 export class JobStore {
   private readonly db: DatabaseSync;
+  private readonly secretKey: Buffer | undefined;
 
-  constructor(path: string) {
+  constructor(path: string, options: { secretKey?: Buffer } = {}) {
     this.db = openDatabase(path);
+    this.secretKey = options.secretKey;
   }
 
   create(input: JobInput): { job: Job; imported: boolean } {
@@ -136,8 +147,17 @@ export class JobStore {
    * Bind a UUID to a normalized manual job for 24 hours, returning the original
    * creation snapshot on replay. A different payload raises IdempotencyConflictError.
    */
-  createIdempotent(input: ManualJobInput, requestId: string): { job: Job; created: boolean } {
+  createIdempotent(
+    input: ManualJobInput,
+    requestId: string,
+    environment: JobEnvironmentInput = [],
+  ): { job: Job; created: boolean } {
     const data = manualJobInput.parse(input);
+
+    if (environment.length && !this.secretKey) {
+      throw new SecretsNotConfiguredError();
+    }
+
     const key = z.string().uuid().parse(requestId).toLowerCase();
     const payload = JSON.stringify({
       repositoryId: data.repositoryId,
@@ -146,6 +166,13 @@ export class JobStore {
       provider: data.provider,
       workerId: data.workerId,
       changeType: data.changeType,
+      // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
+      ...(environment.length && this.secretKey
+        ? {
+            environment: fingerprint(this.secretKey, JSON.stringify([...environment]
+              .sort((a, b) => a.name.localeCompare(b.name)).map((entry) => [entry.name, entry.value]))),
+          }
+        : {}),
     });
 
     return this.transaction(() => {
@@ -165,6 +192,7 @@ export class JobStore {
       }
 
       const { job } = this.createInside(data);
+      this.storeEnvironment(job.id, environment, now);
       this.db.prepare(`
         INSERT INTO manual_job_requests (request_id, payload, job_id, job_snapshot, expires_at)
         VALUES (?, ?, ?, ?, ?)
@@ -172,6 +200,46 @@ export class JobStore {
 
       return { job, created: true };
     });
+  }
+
+  /** Replaces a job's variables. Not allowed while a worker holds the job. */
+  setEnvironment(id: string, environment: JobEnvironmentInput): string[] {
+    if (environment.length && !this.secretKey) {
+      throw new SecretsNotConfiguredError();
+    }
+
+    return this.transaction(() => {
+      if (!this.get(id)) {
+        throw new JobNotFoundError();
+      }
+
+      const active = this.db.prepare(`
+        SELECT id FROM job_attempts
+        WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying') LIMIT 1
+      `).get(id);
+
+      if (active) {
+        throw new ActiveJobAttemptConflictError();
+      }
+
+      this.db.prepare("DELETE FROM job_environment WHERE job_id = ?").run(id);
+      this.storeEnvironment(id, environment, Date.now());
+
+      return this.environmentNames(id);
+    });
+  }
+
+  /** Names only. Values can be read by the claiming worker and by nothing else. */
+  environmentNames(id: string): string[] {
+    return this.db.prepare("SELECT name FROM job_environment WHERE job_id = ? ORDER BY name").all(id)
+      .map((row) => z.object({ name: z.string() }).parse(row).name);
+  }
+
+  private storeEnvironment(jobId: string, environment: JobEnvironmentInput, now: number): void {
+    for (const entry of environment) {
+      this.db.prepare("INSERT INTO job_environment (job_id, name, sealed, created_at) VALUES (?, ?, ?, ?)")
+        .run(jobId, entry.name, seal(this.secretKey!, entry.value, `${jobId}:${entry.name}`), now);
+    }
   }
 
   private createInside(data: z.output<typeof jobInput>): { job: Job; imported: boolean } {

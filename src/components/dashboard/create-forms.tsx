@@ -1,6 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
+import { jobEnvironmentInput } from "../../secrets/env";
 import { createJob, registerRepository, type NewJob } from "./api";
+import { EnvironmentFields, type EnvironmentRow } from "./environment-fields";
 
 type JobAttempt = { key: string; input: NewJob };
 
@@ -18,6 +20,7 @@ export function CreateJobForm({
   const [pending, setPending] = useState(false);
   const [attempt, setAttempt] = useState<JobAttempt | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [rows, setRows] = useState<EnvironmentRow[]>([]);
   const busy = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -27,6 +30,13 @@ export function CreateJobForm({
     }
     const form = event.currentTarget;
     const data = new FormData(form);
+    const filled = rows.filter((row) => row.name.trim() || row.value);
+    const environment = jobEnvironmentInput.safeParse(filled.map((row) => ({ name: row.name.trim(), value: row.value })));
+
+    if (!attempt && !environment.success) {
+      setMessage(environment.error.issues[0]?.message ?? "Check the environment variables.");
+      return;
+    }
     const currentAttempt: JobAttempt = attempt ?? {
       key: crypto.randomUUID(),
       input: {
@@ -36,6 +46,7 @@ export function CreateJobForm({
         provider: String(data.get("provider")) as NewJob["provider"],
         workerId: null,
         changeType: String(data.get("changeType")) as NewJob["changeType"],
+        ...(environment.success && environment.data.length ? { environment: environment.data } : {}),
       },
     };
     busy.current = true;
@@ -45,6 +56,7 @@ export function CreateJobForm({
     try {
       await createJob(currentAttempt.input, currentAttempt.key);
       setAttempt(null);
+      setRows([]);
       form.reset();
       setMessage("Job created. Refreshing the job list.");
       onCreated();
@@ -102,6 +114,7 @@ export function CreateJobForm({
               <option value="copilot">Copilot CLI</option>
             </select>
           </label>
+          <EnvironmentFields rows={rows} onChange={setRows} />
         </fieldset>
         {!repositoriesLoaded && <p>Loading repositories, or the repository list is unavailable.</p>}
         {repositoriesLoaded && repositories.length === 0 && <p>Register a repository before creating a job.</p>}

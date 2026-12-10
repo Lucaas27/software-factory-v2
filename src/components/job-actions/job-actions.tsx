@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Job, JobState } from "../../jobs/model";
 import { getJob, getJobHandoff, JobActionsApiError, transitionJob, type JobHandoff } from "./api";
+import { JobEnvironment } from "./job-environment";
 import "./job-actions.css";
 
 type Props = {
@@ -236,6 +237,11 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
           </button>
         </div>
       )}
+
+      <JobEnvironment
+        jobId={job.id}
+        locked={["claimed", "working", "waiting", "verifying"].includes(job.state)}
+      />
 
       <details
         className="job-actions-handoff"

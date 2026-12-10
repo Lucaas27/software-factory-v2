@@ -14,6 +14,8 @@ export type NewJob = {
   provider: "claude" | "codex" | "copilot";
   workerId: null;
   changeType: ChangeType;
+  // Held in memory until the job is created. The server seals them and never returns a value.
+  environment?: { name: string; value: string }[];
 };
 
 export type NewRepository = {
@@ -24,15 +26,15 @@ export type NewRepository = {
 };
 
 export class DashboardApiError extends Error {
-  constructor(public readonly status: number | null) {
+  constructor(public readonly status: number | null, detail?: string) {
     super(
-      status === 401 || status === 403
+      detail ?? (status === 401 || status === 403
         ? "Your session cannot access this operation. Sign in again or check your access."
         : status === 400 || status === 422
           ? "The request was rejected. Check the entered values."
           : status === 409
             ? "The request conflicts with an existing record or previous request."
-            : "The request could not be completed. Please try again.",
+            : "The request could not be completed. Please try again."),
     );
     this.name = "DashboardApiError";
   }
@@ -51,7 +53,20 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     throw new DashboardApiError(null);
   }
   if (!response.ok) {
-    throw new DashboardApiError(response.status);
+    let detail: string | undefined;
+
+    try {
+      const body = await response.json() as { error?: { code?: unknown; message?: unknown } };
+
+      // Only messages written for people are shown; others keep the generic text for the status.
+      if (body.error?.code === "secrets_not_configured" && typeof body.error.message === "string") {
+        detail = body.error.message;
+      }
+    } catch {
+      // Keep the generic message.
+    }
+
+    throw new DashboardApiError(response.status, detail);
   }
   return response;
 }

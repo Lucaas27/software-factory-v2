@@ -133,3 +133,30 @@ export async function getJobHandoff(jobId: string): Promise<JobHandoff | null> {
     throw new JobActionsApiError(null);
   }
 }
+
+export async function getJobEnvironment(jobId: string): Promise<string[]> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/environment`);
+
+    return z.object({ names: z.array(z.string()) }).parse(await response.json()).names;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
+export async function setJobEnvironment(
+  jobId: string,
+  environment: { name: string; value: string }[],
+): Promise<string[]> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/environment`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ environment }),
+    });
+
+    return z.object({ names: z.array(z.string()) }).parse(await response.json()).names;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}

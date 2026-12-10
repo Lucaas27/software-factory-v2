@@ -73,3 +73,10 @@ Errors use `{ error: { code, message, requestId, retryable } }`. Treat the
 retryable flag as guidance for the same logical operation, including its
 original idempotency key. Retrying enrollment and state reporting is not safe
 without reconciliation. These APIs do not yet constitute a running worker.
+
+## Job environment variables
+
+- `POST /api/v1/jobs` accepts `environment: [{ name, value }]` (up to 20).
+- `GET /api/v1/jobs/{id}/environment` returns `{ names: string[] }`; values are never returned.
+- `PUT /api/v1/jobs/{id}/environment` with `{ environment }` replaces them; 409 while a worker holds the job.
+- Both return 409 `secrets_not_configured` when `FACTORY_SECRET_KEY` is not set.

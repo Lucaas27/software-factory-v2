@@ -147,3 +147,11 @@
   agent or verifier HOME is the real home or holds known login files, or if a
   repository's Git config holds credentials; the config is rechecked before
   every agent start. Not a sandbox: network and same-user files remain.
+- Per-job environment variables. A job can carry up to 20 variables, set when it
+  is created or replaced later from the job page (not while a worker holds it).
+  Values are sealed with AES-256-GCM using `FACTORY_SECRET_KEY` (bound to the job
+  and name), never shown again (the dashboard lists names only), handed only to
+  the worker that claims the job, and passed to that agent's process. Names that
+  the factory or agent tools use (`PATH`, `GIT_*`, `FACTORY_*`, provider keys)
+  are refused. Without the key, variables are refused and such jobs are not
+  claimed. Masking of values in stored output arrives with the progress notes.

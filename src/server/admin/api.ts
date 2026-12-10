@@ -25,8 +25,10 @@ import {
   JobNotFoundError,
   JobVersionConflictError,
   RetryLimitError,
+  SecretsNotConfiguredError,
   type LatestJobAttempt,
 } from "../../storage/jobs.ts";
+import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
 import { branchName } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode, type DeliveryMode } from "../../delivery/policy.ts";
 import type { StoredDelivery } from "../../delivery/report.ts";
@@ -43,7 +45,13 @@ type AdminJobs = {
   list(input?: z.input<typeof listJobsInput>): JobPage;
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
-  createIdempotent(input: JobInput, requestId: string): { job: Job; created: boolean };
+  createIdempotent(
+    input: JobInput,
+    requestId: string,
+    environment?: JobEnvironmentInput,
+  ): { job: Job; created: boolean };
+  environmentNames(id: string): string[];
+  setEnvironment(id: string, environment: JobEnvironmentInput): string[];
   transitionManually(
     id: string,
     expectedVersion: number,
@@ -74,6 +82,8 @@ type AdminAction =
   | "getJobHandoff"
   | "setJobState"
   | "createJob"
+  | "getJobEnvironment"
+  | "setJobEnvironment"
   | "listRepositories"
   | "listWorkers"
   | "getSettings"
@@ -138,12 +148,13 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
       const readAction = action === "listJobs"
         || action === "getJob"
         || action === "getJobHandoff"
+        || action === "getJobEnvironment"
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings";
       const expectedMethod = readAction
         ? "GET"
-        : action === "putRepository" || action === "updateSettings"
+        : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
           ? "PUT"
           : action === "revokeWorker"
             ? "DELETE"
@@ -262,6 +273,26 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         });
       }
 
+      if (action === "getJobEnvironment") {
+        const id = z.string().uuid().parse(params.id);
+
+        if (!jobs.get(id)) {
+          throw new RequestError(404, "not_found", "Job not found");
+        }
+
+        // Names only. A value can never be read back through the dashboard or the API.
+        return Response.json({ names: jobs.environmentNames(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "setJobEnvironment") {
+        const id = z.string().uuid().parse(params.id);
+        const body = z.object({ environment: jobEnvironmentInput }).strict().parse(await readJson(request, 256 * 1_024));
+
+        return Response.json({ names: jobs.setEnvironment(id, body.environment) }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
       if (action === "enrollWorker") {
         const input = enrollmentInput.parse(await readJson(request, 8_192));
         return Response.json(workers.issueEnrollment(input), {
@@ -276,14 +307,17 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
       }
 
       const idempotencyKey = z.string().uuid().parse(request.headers.get("idempotency-key"));
-      const input = manualJobInput.parse(await readJson(request, 512 * 1_024));
+      const { environment: environmentInput, ...jobFields } = z.record(z.string(), z.unknown())
+        .parse(await readJson(request, 512 * 1_024));
+      const input = manualJobInput.parse(jobFields);
+      const environment = jobEnvironmentInput.parse(environmentInput ?? []);
       const repositoryId = z.string().uuid().parse(input.repositoryId);
 
       if (!repositories.get(repositoryId)) {
         throw new RequestError(404, "not_found", "Repository not found");
       }
 
-      const result = jobs.createIdempotent(input, idempotencyKey);
+      const result = jobs.createIdempotent(input, idempotencyKey, environment);
       return Response.json(result, {
         status: result.created ? 201 : 200,
         headers: { "cache-control": "no-store" },
@@ -303,6 +337,15 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (error instanceof JobVersionConflictError) {
         return errorResponse(409, "conflict", "Job changed; refresh it before trying again", requestId);
+      }
+
+      if (error instanceof SecretsNotConfiguredError) {
+        return errorResponse(
+          409,
+          "secrets_not_configured",
+          "Set FACTORY_SECRET_KEY on the control plane to store job environment variables",
+          requestId,
+        );
       }
 
       if (error instanceof RetryLimitError) {
