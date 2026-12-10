@@ -7,6 +7,13 @@ import { deliveryMode, effectiveDeliveryMode, type DeliveryMode } from "../deliv
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
 import { open } from "../secrets/crypto.ts";
+import {
+  checkProof,
+  maxProofsPerAttempt,
+  maxProofsPerJob,
+  proofRetentionMs,
+  type ProofKind,
+} from "../proofs/model.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -46,6 +53,12 @@ const repositoryRow = z.object({
   default_branch: z.string(),
   delivery_mode: deliveryMode.nullable(),
 });
+export class ProofLimitError extends Error {
+  constructor() {
+    super("Too many proof files for this attempt");
+  }
+}
+
 const activeStates = "'claimed', 'working', 'waiting', 'verifying'";
 const expirySweepLimit = 100;
 
@@ -412,6 +425,54 @@ export class ClaimStore {
       }
 
       return job;
+    });
+  }
+
+  /**
+   * Stores a proof file for the attempt. Text has job variable values hidden; an image cannot be masked, so
+   * the playbook tells agents not to show secrets. A second file with the same name replaces the first.
+   */
+  addProofForCredential(
+    credential: string,
+    input: z.input<typeof workerLeaseInput>,
+    proof: { name: string; kind: ProofKind; bytes: Uint8Array },
+  ): string {
+    const lease = workerLeaseInput.parse(input);
+    const type = checkProof(proof.kind, proof.bytes);
+
+    return this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      const now = this.clock();
+      const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, now);
+      const secrets = Object.values(this.environmentFor(attempt.job_id));
+      const content = proof.kind === "text"
+        ? Buffer.from(maskNote(new TextDecoder().decode(proof.bytes), secrets))
+        : Buffer.from(proof.bytes);
+      const id = randomUUID();
+
+      this.db.prepare("DELETE FROM job_proofs WHERE created_at < ?").run(now - proofRetentionMs);
+      this.db.prepare("DELETE FROM job_proofs WHERE job_id = ? AND generation = ? AND name = ?")
+        .run(attempt.job_id, attempt.generation, proof.name);
+
+      const count = z.object({ n: z.number() }).parse(this.db.prepare(
+        "SELECT COUNT(*) AS n FROM job_proofs WHERE job_id = ? AND generation = ?",
+      ).get(attempt.job_id, attempt.generation)).n;
+
+      if (count >= maxProofsPerAttempt) {
+        throw new ProofLimitError();
+      }
+
+      this.db.prepare(`
+        INSERT INTO job_proofs (id, job_id, generation, name, kind, type, size, content, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, attempt.job_id, attempt.generation, proof.name, proof.kind, type, content.byteLength, content, now);
+      this.db.prepare(`
+        DELETE FROM job_proofs WHERE job_id = ? AND id NOT IN (
+          SELECT id FROM job_proofs WHERE job_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ${maxProofsPerJob}
+        )
+      `).run(attempt.job_id, attempt.job_id);
+
+      return id;
     });
   }
 

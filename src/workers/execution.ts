@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { constants } from "node:fs";
-import { open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -18,6 +18,7 @@ import {
 } from "../delivery/conventional.ts";
 import type { Job } from "../jobs/model.ts";
 import { readAgentNotes } from "../progress/notes.ts";
+import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
@@ -134,7 +135,16 @@ const maxPlaybookBytes = 24_576;
 const maxQuestionsPerAttempt = 3;
 const maxQuestionLength = 2_000;
 const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
-const defaultPlaybookPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook", "default.md");
+const playbookDirectory = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook");
+const defaultPlaybookPath = join(playbookDirectory, "default.md");
+// Pinned copies of PStack's playbooks (MIT, see playbook/vendor/pstack). One per kind of change.
+const vendoredPlaybooks: Partial<Record<ChangeType, { file: string; title: string }>> = {
+  feat: { file: "feature.md", title: "PStack feature playbook" },
+  fix: { file: "bug-fix.md", title: "PStack bug-fix playbook" },
+};
+const vendoredNote = "This is a reference from another tool. Follow the steps that make sense in this workspace. "
+  + "Skills, subagents and commands it names may not exist here: skip those parts. The factory's own rules above "
+  + "win wherever they differ.";
 
 async function readLimited(path: string): Promise<string> {
   try {
@@ -149,11 +159,19 @@ async function readLimited(path: string): Promise<string> {
 }
 
 /** The factory's playbook, then the repository's own additions from `.factory/playbook.md`, if it has any. */
-async function loadPlaybook(workspacePath: string): Promise<string> {
+async function loadPlaybook(workspacePath: string, type?: ChangeType): Promise<string> {
   const base = await readLimited(defaultPlaybookPath);
+  const vendored = type ? vendoredPlaybooks[type] : undefined;
+  const reference = vendored
+    ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file))
+    : "";
   const extra = await readLimited(join(workspacePath, ".factory", "playbook.md"));
 
-  return [base, extra && `## This repository's additions\n\n${extra}`].filter(Boolean).join("\n\n");
+  return [
+    base,
+    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
+    extra && `## This repository's additions\n\n${extra}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 function taskPrompt(
@@ -163,6 +181,7 @@ function taskPrompt(
   playbook = "",
   progressFile = "",
   questionFile = "",
+  proofDir = "",
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
@@ -173,6 +192,10 @@ function taskPrompt(
       + "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and "
       + "finish. You will be resumed with the answer. Ask only when you truly need to, never for secrets, and "
       + "never more than three times.",
+    proofDir && "Prove each change works: run it, curl it or open it in a browser, then save the evidence in the "
+      + "directory named in the FACTORY_PROOF_DIR environment variable. Save screenshots as .png or .jpg and "
+      + `command output as .txt (at most ${maxProofsPerAttempt} files, 1 MB per image, 64 KB per text file). `
+      + "The person sees these files. Never put secrets in them.",
     "Work only in this workspace. Do not push or merge changes.",
     `This is a "${type}" change. Commit your work with Conventional Commit messages, for example `
       + `"${type}: short summary" (types: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert). `
@@ -457,6 +480,60 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }, Math.max(1, Math.floor((deadline - clock.now()) / 3)));
   }
 
+  let proofDir: string | undefined;
+
+  /** Uploads the proof files the agent saved. A file that cannot be sent is skipped, never a reason to fail the job. */
+  async function uploadProofs(): Promise<void> {
+    if (!proofDir) {
+      return;
+    }
+
+    let names: string[];
+
+    try {
+      names = (await readdir(proofDir, { withFileTypes: true }))
+        .filter((entry) => entry.isFile() && proofName.safeParse(entry.name).success && kindForFile(entry.name))
+        .map((entry) => entry.name)
+        .sort()
+        .slice(0, maxProofsPerAttempt);
+    } catch {
+      return;
+    }
+
+    for (const name of names) {
+      const kind = kindForFile(name);
+
+      if (!kind) {
+        continue;
+      }
+
+      try {
+        const handle = await open(join(proofDir, name), constants.O_RDONLY | constants.O_NOFOLLOW);
+        let bytes: Buffer;
+
+        try {
+          const info = await handle.stat();
+
+          if (!info.isFile() || info.size === 0 || info.size > (kind === "image" ? maxImageBytes : maxTextBytes)) {
+            say(`Skipped proof file ${name}: it is empty or too large.`);
+            continue;
+          }
+
+          bytes = await handle.readFile();
+        } finally {
+          await handle.close();
+        }
+
+        await post("proof", { ...reference, name, kind, data: bytes.toString("base64") }, deadline - clock.now());
+        say(`Saved proof: ${name}.`);
+      } catch {
+        say(`Could not save proof file ${name}.`);
+      }
+    }
+
+    await rm(proofDir, { recursive: true, force: true }).catch(() => {});
+  }
+
   let questionFile: string | undefined;
   let answerWaiter: { resolve: (answer: string) => void } | undefined;
 
@@ -682,6 +759,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       ));
       progressFile = `${workspace.path}.progress`;
       questionFile = `${workspace.path}.question`;
+      // Proof files are optional: a job still runs when the folder for them cannot be made.
+      const proofPath = `${workspace.path}.proof`;
+      proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
       say(`Started work on branch ${workspace.branch}.`);
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}`.includes(options.credential)) {
@@ -693,6 +773,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
+          ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
@@ -703,7 +784,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       };
       const start = options.start
         ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
-      const playbook = await guard(loadPlaybook(workspace.path));
+      const playbook = await guard(loadPlaybook(workspace.path, lease.job.changeType));
 
       async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
         activeRun = undefined;
@@ -759,7 +840,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       }
 
       let outcome = await runAgent(
-        taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile, questionFile),
+        taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile, questionFile, proofDir ?? ""),
       );
 
       // The agent may stop to ask a person something. Wait for the answer, then resume the same session.
@@ -781,6 +862,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         say("You answered. The agent is continuing.");
         outcome = await runAgent(resumePrompt(answer), outcome.sessionId);
       }
+      await guard(uploadProofs());
       const problems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
       if (problems.length) {
         throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${problems.join(" ")}`);

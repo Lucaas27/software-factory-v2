@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deliveryReport } from "../../delivery/report.ts";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
+import { InvalidProofError, proofName } from "../../proofs/model.ts";
 import {
   ClaimRequestConflictError,
   ClaimStore,
   LeaseLostError,
+  ProofLimitError,
   requestedProvidersSchema,
   WorkerCapabilityMismatchError,
 } from "../../storage/claims.ts";
@@ -17,7 +19,7 @@ import {
 import { progressNotes } from "../../progress/notes.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
-type WorkerAction = "enroll" | "claim" | "heartbeat" | "report";
+type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof";
 type Dependencies = {
   claims: ClaimStore;
   workers: WorkerCredentialStore;
@@ -44,6 +46,12 @@ const reportSchema = leaseSchema.extend({
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
+const proofSchema = leaseSchema.extend({
+  name: proofName,
+  kind: z.enum(["image", "text"]),
+  data: z.string().max(1_450_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+}).strict();
+const MAX_PROOF_BODY_BYTES = 1_500_000;
 const MAX_BODY_BYTES = 8_192;
 const MAX_PROGRESS_BODY_BYTES = 16_384;
 const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
@@ -96,7 +104,9 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       const credential = bearer(request);
       const body = await readJson(
         request,
-        action === "heartbeat" || action === "report" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
+        action === "proof"
+          ? MAX_PROOF_BODY_BYTES
+          : action === "heartbeat" || action === "report" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
       );
 
       if (action === "claim") {
@@ -116,6 +126,12 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
         });
       }
 
+      if (action === "proof") {
+        const { name, kind, data, ...lease } = proofSchema.parse(body);
+        const id = claims.addProofForCredential(credential, lease, { name, kind, bytes: Buffer.from(data, "base64") });
+        return Response.json({ id }, { headers: { "cache-control": "no-store" } });
+      }
+
       const input = reportSchema.parse(body);
       const { state, delivery, notes, question, ...lease } = input;
 
@@ -125,6 +141,14 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
     } catch (error) {
       if (error instanceof RequestError) {
         return errorResponse(error.status, error.code, error.message, requestId);
+      }
+
+      if (error instanceof InvalidProofError) {
+        return errorResponse(400, "invalid_proof", error.message, requestId);
+      }
+
+      if (error instanceof ProofLimitError) {
+        return errorResponse(409, "proof_limit", error.message, requestId);
       }
 
       if (error instanceof z.ZodError) {

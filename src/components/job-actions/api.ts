@@ -154,6 +154,38 @@ export async function getJobNotes(jobId: string): Promise<JobNote[]> {
   }
 }
 
+export type JobProof = {
+  id: string;
+  generation: number;
+  name: string;
+  kind: "image" | "text";
+  size: number;
+  createdAt: number;
+};
+
+export async function getJobProofs(jobId: string): Promise<JobProof[]> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/proofs`);
+
+    return z.object({
+      proofs: z.array(z.object({
+        id: z.string().uuid(),
+        generation: z.number().int(),
+        name: z.string(),
+        kind: z.enum(["image", "text"]),
+        size: z.number().int(),
+        createdAt: z.number().int(),
+      })),
+    }).parse(await response.json()).proofs;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
+export function proofUrl(jobId: string, proofId: string): string {
+  return `/api/v1/jobs/${encodeURIComponent(jobId)}/proofs/${encodeURIComponent(proofId)}`;
+}
+
 export type JobQuestion = {
   generation: number;
   question: string;

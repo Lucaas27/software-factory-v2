@@ -83,6 +83,13 @@
   `?repo=` and local storage, and a six-stage board (Plan, Queued, Run, Check, Review, Done) with failed, stopped and
   interrupted jobs under "Needs attention". The ten job states are unchanged. Tested with a fake GitHub reader; no real
   GitHub issue import or browser check was run.
+- Phase 1c: proof evidence. Agents save screenshots and command output in `FACTORY_PROOF_DIR`; the worker uploads
+  them (migration 17, `job_proofs`, owner-only, 30-day retention) and the job card shows them under "Proof it works".
+  The playbook has a "Prove each change" rule. Image content cannot be masked for secrets. Tested with fake workers
+  and agents only; no real agent run or browser check.
+- PStack playbooks: pinned, unmodified copies of PStack's bug-fix and feature playbooks live in
+  `playbook/vendor/pstack/` with its MIT licence and source commit. `fix` jobs get the bug-fix one and `feat` jobs
+  the feature one, after a note that tools they name may not exist here. No per-worker install.
 
 ## Verification
 
