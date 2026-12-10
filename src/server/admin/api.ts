@@ -26,6 +26,7 @@ import {
   JobVersionConflictError,
   type LatestJobAttempt,
 } from "../../storage/jobs.ts";
+import { branchName } from "../../delivery/conventional.ts";
 import { enrollmentInput, WorkerCredentialStore } from "../../workers/credentials.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
@@ -175,7 +176,8 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (action === "getJobHandoff") {
         const id = z.string().uuid().parse(params.id);
-        if (!jobs.get(id)) {
+        const job = jobs.get(id);
+        if (!job) {
           throw new RequestError(404, "not_found", "Job not found");
         }
 
@@ -183,7 +185,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         const handoff = attempt
           ? {
               ...attempt,
-              branch: `jobs/${id}-${attempt.generation}`,
+              branch: branchName(job, attempt.generation),
             }
           : null;
         return Response.json({ handoff }, { headers: { "cache-control": "no-store" } });

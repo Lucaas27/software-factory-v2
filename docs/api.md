@@ -19,7 +19,11 @@ direct access to the control-plane port.
   returns 409. `GET /api/v1/jobs/{id}/handoff` returns the latest worker and
   expected branch, if any; it does not guarantee that the branch exists.
 - `POST /api/v1/jobs` accepts `{ repositoryId, title, description, provider,
-  workerId }`, where `workerId` may be null. Supply a UUID `Idempotency-Key`;
+  workerId, changeType? }`, where `workerId` may be null and `changeType` is a
+  Conventional Commits type (`feat`, `fix`, `perf`, `refactor`, `docs`, `test`,
+  `build`, `ci`, `chore`, `style`, `revert`; default `chore`, which never
+  causes a release). The type names the job's branch (`<type>/<slug>-<id8>`,
+  with `-<n>` from the second attempt) and its pull request title. Supply a UUID `Idempotency-Key`;
   the same key and normalized payload return the original creation snapshot for
   24 hours. Reusing the key with a different payload returns 409. Retrying
   after expiry may create a second job. Repository ID, title and worker ID are

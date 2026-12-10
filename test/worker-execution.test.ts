@@ -8,7 +8,7 @@ const jobId = randomUUID();
 const attemptId = randomUUID();
 const job = {
   id: jobId, repositoryId: "github:owner/repo", title: "Implement", description: "Changes",
-  provider: "claude" as const, workerId: null, state: "claimed" as const, version: 1,
+  provider: "claude" as const, workerId: null, changeType: "feat" as const, state: "claimed" as const, version: 1,
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 const workspace = { path: "/workspace/job", branch: "jobs/test", commit: "a".repeat(40) };
@@ -46,6 +46,7 @@ function fixture() {
     platform: "linux", fetch: handler as typeof fetch, start, createWorkspace, verify,
     clock: { now: () => performance.now(), setTimeout, clearTimeout },
     safetyMarginMs: 1_000, httpTimeoutMs: 1_000,
+    listCommits: async () => [],
   };
   return { options, calls, handler, start, stop, completion, createWorkspace, verify, setServerNow: (value: number) => { serverNow = value; } };
 }
@@ -62,7 +63,7 @@ test("runs and verifies in a generation-specific workspace while heartbeating", 
   expect(f.calls[0].body.providers).toEqual(["claude"]);
   expect(f.createWorkspace).toHaveBeenCalledWith(
     { repositoryPath: "/repo", workspaceRoot: "/workspace" },
-    { jobId: `${jobId}-3`, branch: `jobs/${jobId}-3`, commit: "a".repeat(40) },
+    { jobId: `${jobId}-3`, branch: `feat/implement-${jobId.replace(/-/g, "").slice(0, 8)}-3`, commit: "a".repeat(40) },
   );
   expect(f.start.mock.calls[0][0]).toMatchObject({ cwd: workspace.path, env: { PATH: "/bin", NODE_ENV: "production" } });
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
@@ -121,6 +122,47 @@ test("a negative verifier reports failed, never ready", async () => {
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await expect(result).resolves.toMatchObject({ status: "failed" });
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "verifying", "failed"]);
+});
+
+test("the agent gets the commit rules, the commit hook and the author identity", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.options.commitIdentity = { name: "Dana", email: "dana@example.com" };
+  f.options.repositories = new Map([[job.repositoryId, {
+    repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40), hooksPath: "/workspace/.factory-hooks",
+  }]]);
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const config = f.start.mock.calls[0][0];
+
+  expect(f.start.mock.calls[0][1]).toContain('"feat" change');
+  expect(f.start.mock.calls[0][1]).toContain("Conventional Commit");
+  expect(config.env).toMatchObject({
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: "/workspace/.factory-hooks",
+    GIT_AUTHOR_EMAIL: "dana@example.com",
+    GIT_COMMITTER_NAME: "Dana",
+  });
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await result;
+});
+
+test("commits that break the rules fail the job before verification", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.options.listCommits = async () => [
+    { sha: "b".repeat(40), message: "Did some work" },
+    { sha: "c".repeat(40), message: "feat: fine\n\nCo-Authored-By: Claude <noreply@anthropic.com>" },
+  ];
+  const result = executeOneJob(f.options);
+  const outcome = expect(result).rejects.toThrow("commit rules");
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await outcome;
+
+  expect(f.verify).not.toHaveBeenCalled();
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "failed"]);
 });
 
 test("selects only the job provider's runner and scoped credentials", async () => {

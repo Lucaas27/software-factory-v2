@@ -118,7 +118,7 @@ test("v6 migration preserves jobs and events and installs durable request bindin
     old.close();
 
     const migrated = openDatabase(path);
-    assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 8);
+    assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 9);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
     store = new JobStore(path);

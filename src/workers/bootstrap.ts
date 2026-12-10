@@ -9,6 +9,7 @@ import {
   type SupervisedCommand,
 } from "../agents/runner.ts";
 import type { AgentProvider } from "../agents/runner.ts";
+import { installCommitHooks } from "../delivery/commit-hook.ts";
 import { executeOneJob, WorkerExecutionError, type WorkerExecutionOptions } from "./execution.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
@@ -57,6 +58,11 @@ const bootstrapConfigSchema = z.object({
     timeoutMs: z.number().int().min(1).max(maxHttpTimeout),
     maxOutputBytes: z.number().int().min(1).max(maxHttpTimeout),
   }).strict(),
+  // Author and committer for commits the agent makes. Use an address that is not tied to an AI tool.
+  commitIdentity: z.object({
+    name: z.string().trim().min(1).max(200).regex(/^[^\0\r\n<>]+$/),
+    email: z.string().trim().min(3).max(200).regex(/^[^\s\0<>]+@[^\s\0<>]+$/),
+  }).strict().optional(),
   httpTimeoutMs: z.number().int().min(100).max(maxHttpTimeout).default(5_000),
   safetyMarginMs: z.number().int().min(1).max(maxHttpTimeout).default(1_000),
 }).strict().superRefine((value, context) => {
@@ -520,9 +526,12 @@ export async function runWorker(
 ): Promise<void> {
   assertPosix();
   const credential = await readCredential(config.credentialFile);
-  const repositories = new Map(
-    config.repositories.map(({ repositoryId, ...repository }) => [repositoryId, repository]),
-  );
+  const repositories = new Map(await Promise.all(config.repositories.map(
+    async ({ repositoryId, ...repository }) => [
+      repositoryId,
+      { ...repository, hooksPath: await installCommitHooks(repository.workspaceRoot) },
+    ] as const,
+  )));
   const runners = Object.fromEntries(Object.entries(config.runners).map(([provider, runner]) => [
     provider,
     {
@@ -575,6 +584,7 @@ export async function runWorker(
         repositories,
         runners,
         providerCredentials: providerAuth,
+        commitIdentity: config.commitIdentity,
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
             config,

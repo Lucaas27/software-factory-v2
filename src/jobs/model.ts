@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { changeType, defaultChangeType, type ChangeType } from "../delivery/conventional.ts";
 
 const githubIssue = z.object({
   provider: z.literal("github"),
@@ -12,6 +13,7 @@ export const jobInput = z.object({
   description: z.string().max(100_000),
   provider: z.enum(["claude", "codex", "copilot"]),
   workerId: z.string().trim().min(1).max(200).nullable(),
+  changeType: changeType.default(defaultChangeType),
   externalIssue: githubIssue.optional(),
 }).strict();
 
@@ -68,6 +70,7 @@ export type Job = {
   description: string;
   provider: "claude" | "codex" | "copilot";
   workerId: string | null;
+  changeType: ChangeType;
   state: JobState;
   version: number;
   createdAt: string;

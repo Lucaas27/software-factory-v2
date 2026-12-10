@@ -309,7 +309,7 @@ test("v5 migration preserves every existing record and does not invent repositor
 
     try {
       original.exec(`
-        INSERT INTO jobs VALUES ('job', 'github:legacy/repo', 'Existing', '', 'claude', 'worker', 'claimed', 1, 'now');
+        INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, state, version, created_at) VALUES ('job', 'github:legacy/repo', 'Existing', '', 'claude', 'worker', 'claimed', 1, 'now');
         INSERT INTO external_issues VALUES ('github:legacy/repo', 'github', 'issue', 'https://example.com', 'job');
         INSERT INTO job_events VALUES ('job', 1, 'created', 'null', 'now');
         INSERT INTO auth_sessions VALUES ('hash', 'github', '123', NULL, 1, 2);
@@ -330,7 +330,7 @@ test("v5 migration preserves every existing record and does not invent repositor
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 8 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 9 });
       expect(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all())).toEqual(before);
       expect(migrated.prepare("SELECT * FROM repositories").all()).toEqual([]);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

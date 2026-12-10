@@ -132,3 +132,21 @@ export async function createLocalWorkspace(
 
   return { path: workspace, branch: request.branch, commit: request.commit };
 }
+
+export type WorkspaceCommit = { sha: string; message: string };
+
+/** Commits on the workspace branch that are not in the base commit, oldest first. */
+export async function listWorkspaceCommits(workspace: LocalWorkspace): Promise<WorkspaceCommit[]> {
+  const output = await git(workspace.path, [
+    "log",
+    "--reverse",
+    "--format=%H%x1f%B%x1e",
+    `${workspace.commit}..HEAD`,
+  ]);
+
+  return output.split("\x1e").map((entry) => entry.replace(/^\n/, "")).filter((entry) => entry.trim()).map((entry) => {
+    const [sha, ...message] = entry.split("\x1f");
+
+    return { sha: sha.trim(), message: message.join("\x1f").trimEnd() };
+  });
+}

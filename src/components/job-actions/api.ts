@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { changeType, isJobBranch } from "../../delivery/conventional";
 import { jobState, type Job } from "../../jobs/model";
 
 const jobSchema = z.object({
@@ -8,6 +9,7 @@ const jobSchema = z.object({
   description: z.string(),
   provider: z.enum(["claude", "codex", "copilot"]),
   workerId: z.string().nullable(),
+  changeType: changeType,
   state: jobState,
   version: z.number().int().positive(),
   createdAt: z.string(),
@@ -100,7 +102,7 @@ export async function getJobHandoff(jobId: string): Promise<JobHandoff | null> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/handoff`);
     const result = z.object({ handoff: handoffSchema.nullable() }).parse(await response.json());
-    if (result.handoff && result.handoff.branch !== `jobs/${jobId}-${result.handoff.generation}`) {
+    if (result.handoff && !isJobBranch(result.handoff.branch, jobId, result.handoff.generation)) {
       throw new Error("Unexpected handoff branch");
     }
     return result.handoff;

@@ -54,3 +54,21 @@ jobs:
       - name: Scan files and the lines this pull request adds
         if: github.event_name == 'pull_request'
         run: node scripts/secret-scan.mjs --history "origin/${{ github.base_ref }}..HEAD"
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --ignore-scripts
+      - name: Check the title is a Conventional Commit
+        run: node scripts/check-pr-title.mjs
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}

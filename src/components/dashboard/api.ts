@@ -1,3 +1,4 @@
+import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 
@@ -12,6 +13,7 @@ export type NewJob = {
   description: string;
   provider: "claude" | "codex" | "copilot";
   workerId: null;
+  changeType: ChangeType;
 };
 
 export type NewRepository = {
