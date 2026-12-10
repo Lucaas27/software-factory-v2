@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { changeType, defaultChangeType, type ChangeType } from "../delivery/conventional.ts";
 
+export const maxDependencies = 10;
+
 const githubIssue = z.object({
   provider: z.literal("github"),
   id: z.string().trim().min(1).max(200),
@@ -14,6 +16,11 @@ export const jobInput = z.object({
   provider: z.enum(["claude", "codex", "copilot"]),
   workerId: z.string().trim().min(1).max(200).nullable(),
   changeType: changeType.default(defaultChangeType),
+  // Jobs that must be done before a worker may claim this one.
+  dependsOn: z.array(z.string().uuid())
+    .max(maxDependencies)
+    .refine((ids) => new Set(ids).size === ids.length, "Each dependency may be listed once")
+    .default([]),
   externalIssue: githubIssue.optional(),
 }).strict();
 
@@ -63,6 +70,13 @@ export function canTransition(from: JobState, to: JobState): boolean {
   return transitions[from].includes(to);
 }
 
+/** A job another job is still waiting for. Shown in the dashboard; never part of the stored job. */
+export type JobWaitsFor = {
+  id: string;
+  title: string;
+  state: JobState;
+};
+
 export type Job = {
   id: string;
   repositoryId: string;
@@ -74,6 +88,8 @@ export type Job = {
   state: JobState;
   version: number;
   createdAt: string;
+  // Added by the API when listing or reading a job. Empty or absent when nothing is unmet.
+  waitsFor?: JobWaitsFor[];
 };
 
 export type JobEvent = {

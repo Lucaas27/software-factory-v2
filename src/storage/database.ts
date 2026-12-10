@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 14;
+const CURRENT_VERSION = 15;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -278,6 +278,19 @@ export function openDatabase(path: string): DatabaseSync {
           answered_at INTEGER
         );
         CREATE INDEX IF NOT EXISTS job_questions_job ON job_questions (job_id, id);
+      `);
+    }
+
+    if (version < 15) {
+      // A job waits for the jobs listed here. No worker claims it until each one is done.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_dependencies (
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          depends_on_job_id TEXT NOT NULL REFERENCES jobs(id),
+          PRIMARY KEY (job_id, depends_on_job_id),
+          CHECK (job_id <> depends_on_job_id)
+        );
+        CREATE INDEX IF NOT EXISTS job_dependencies_target ON job_dependencies (depends_on_job_id);
       `);
     }
 

@@ -14,6 +14,18 @@ function repositoryName(job: Job, repositories: Repository[]) {
   return repository ? `${repository.owner}/${repository.name}` : `Repository ${job.repositoryId}`;
 }
 
+function WaitsFor({ job }: { job: Job }) {
+  if (!job.waitsFor?.length) {
+    return null;
+  }
+
+  return (
+    <p className="job-waits">
+      Waits for {job.waitsFor.map((waiting) => `${waiting.title} (${waiting.state})`).join(", ")}
+    </p>
+  );
+}
+
 function JobCard({ job, repositories, onRefresh }: {
   job: Job;
   repositories: Repository[];
@@ -25,6 +37,7 @@ function JobCard({ job, repositories, onRefresh }: {
       {job.description && <p className="job-description">{job.description}</p>}
       <p>{repositoryName(job, repositories)}</p>
       <p>{job.provider} · {job.state}</p>
+      <WaitsFor job={job} />
       <p>Created {new Date(job.createdAt).toLocaleDateString()}</p>
       <JobActions job={job} onRefresh={onRefresh} />
     </article>
@@ -112,6 +125,7 @@ export function JobWorkspace({
                       <td>
                         <strong>{job.title}</strong>
                         {job.description && <p className="job-description">{job.description}</p>}
+                        <WaitsFor job={job} />
                         <JobActions job={job} onRefresh={onRefresh} />
                       </td>
                       <td>{repositoryName(job, repositories)}</td>

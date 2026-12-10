@@ -207,6 +207,10 @@ export class ClaimStore {
       SELECT * FROM jobs
       WHERE state = 'queued' AND (worker_id IS NULL OR worker_id = ?)
         AND provider IN (${placeholders})
+        AND NOT EXISTS (
+          SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
+          WHERE d.job_id = jobs.id AND dep.state <> 'done'
+        )
         ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
       ORDER BY created_at, id
       LIMIT 1
