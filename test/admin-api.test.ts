@@ -186,7 +186,7 @@ test("admin operations require a session and same-origin writes, with safe job r
     const handoffText = await handoff.text();
     expect(handoff.status).toBe(200);
     expect(JSON.parse(handoffText)).toEqual({
-      handoff: { workerId: "worker-1", generation: 1, branch: `jobs/${first.job.id}-1` },
+      handoff: { workerId: "worker-1", generation: 1, branch: `chore/test-job-${first.job.id.slice(0, 8)}` },
     });
     expect(handoffText).not.toContain("workspace");
     expect((await handle("setJobState", request("PATCH", "/", {

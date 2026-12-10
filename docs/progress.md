@@ -120,3 +120,10 @@
   lines they add. The scan matches well-known credential shapes only; it is a
   tripwire, not a guarantee. No lint step exists because the project has no
   linter configured.
+- Added Conventional Commits naming. Jobs have a `changeType` (default
+  `chore`, selectable in the dashboard) that names the job branch
+  (`<type>/<slug>-<id8>`) and will name its pull request. Agents get a
+  `commit-msg` hook that strips tool attribution and rejects non-conventional
+  messages, the worker re-checks commits after the run, and CI checks pull
+  request titles. Optional `commitIdentity` sets the agent's commit author.
+  Tested with a real `git commit`; not yet run against a real agent CLI.

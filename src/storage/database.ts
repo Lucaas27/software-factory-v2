@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 8;
+const CURRENT_VERSION = 9;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -165,6 +165,17 @@ export function openDatabase(path: string): DatabaseSync {
         );
         INSERT INTO execution_settings (id, version, max_concurrent, enabled_providers, delivery_mode)
         VALUES (1, 1, 2, '["claude","codex","copilot"]', 'manual');
+      `);
+    }
+
+    // Tests and restored backups may present a newer schema under an older version number.
+    const hasChangeType = db.prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'change_type'").get();
+
+    if (version < 9 && !hasChangeType) {
+      db.exec(`
+        ALTER TABLE jobs ADD COLUMN change_type TEXT NOT NULL DEFAULT 'chore' CHECK (
+          change_type IN ('feat', 'fix', 'perf', 'refactor', 'docs', 'test', 'build', 'ci', 'chore', 'style', 'revert')
+        );
       `);
     }
 

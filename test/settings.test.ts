@@ -116,7 +116,7 @@ test("v7 migration adds settings without changing existing records", () => {
   try {
     const old = openDatabase(path);
     old.exec(`
-      INSERT INTO jobs VALUES ('job', 'repo', 'Existing', '', 'claude', NULL, 'queued', 1, 'now');
+      INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, state, version, created_at) VALUES ('job', 'repo', 'Existing', '', 'claude', NULL, 'queued', 1, 'now');
       INSERT INTO job_events VALUES ('job', 1, 'created', 'null', 'now');
       DROP TABLE execution_settings;
       PRAGMA user_version = 7;
@@ -128,7 +128,7 @@ test("v7 migration adds settings without changing existing records", () => {
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 8 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 9 });
       expect(migrated.prepare("SELECT * FROM jobs").all()).toEqual(jobs);
       expect(migrated.prepare("SELECT * FROM job_events").all()).toEqual(events);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

@@ -35,6 +35,7 @@ export function CreateJobForm({
         description: String(data.get("description")),
         provider: String(data.get("provider")) as NewJob["provider"],
         workerId: null,
+        changeType: String(data.get("changeType")) as NewJob["changeType"],
       },
     };
     busy.current = true;
@@ -77,6 +78,22 @@ export function CreateJobForm({
           </label>
           <label>Title <input name="title" required maxLength={300} /></label>
           <label>Description <textarea name="description" rows={4} maxLength={100000} /></label>
+          <label>
+            Type of change
+            <select name="changeType" defaultValue="feat">
+              <option value="feat">New feature (feat)</option>
+              <option value="fix">Bug fix (fix)</option>
+              <option value="perf">Performance (perf)</option>
+              <option value="refactor">Refactor (refactor)</option>
+              <option value="docs">Documentation (docs)</option>
+              <option value="test">Tests (test)</option>
+              <option value="build">Build (build)</option>
+              <option value="ci">CI (ci)</option>
+              <option value="chore">Maintenance (chore)</option>
+              <option value="style">Formatting (style)</option>
+              <option value="revert">Revert (revert)</option>
+            </select>
+          </label>
           <label>
             Agent
             <select name="provider" defaultValue="claude">

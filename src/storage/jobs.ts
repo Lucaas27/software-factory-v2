@@ -25,6 +25,7 @@ const jobRow = z.object({
   description: z.string(),
   provider: jobInput.shape.provider,
   worker_id: z.string().nullable(),
+  change_type: jobInput.shape.changeType,
   state: jobState,
   version: z.number(),
   created_at: z.string(),
@@ -37,6 +38,8 @@ const jobSnapshot = z.object({
   description: z.string(),
   provider: jobInput.shape.provider,
   workerId: z.string().nullable(),
+  // Snapshots written before change types existed omit it.
+  changeType: jobInput.shape.changeType.optional().default("chore"),
   state: jobState,
   version: z.number(),
   createdAt: z.string(),
@@ -95,6 +98,7 @@ export function toJob(value: unknown): Job {
     description: row.description,
     provider: row.provider,
     workerId: row.worker_id,
+    changeType: row.change_type,
     state: row.state,
     version: row.version,
     createdAt: row.created_at,
@@ -127,6 +131,7 @@ export class JobStore {
       description: data.description,
       provider: data.provider,
       workerId: data.workerId,
+      changeType: data.changeType,
     });
 
     return this.transaction(() => {
@@ -174,14 +179,17 @@ export class JobStore {
       description: data.description,
       provider: data.provider,
       workerId: data.workerId,
+      changeType: data.changeType,
       state: "queued",
       version: 1,
       createdAt: new Date().toISOString(),
     };
 
     this.db.prepare(`
-      INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, state, version, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO jobs (
+        id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       job.id,
       job.repositoryId,
@@ -189,6 +197,7 @@ export class JobStore {
       job.description,
       job.provider,
       job.workerId,
+      job.changeType,
       job.state,
       job.version,
       job.createdAt,

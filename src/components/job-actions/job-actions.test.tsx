@@ -11,6 +11,7 @@ const job: Job = {
   description: "",
   provider: "claude",
   workerId: null,
+  changeType: "chore",
   state: "queued",
   version: 3,
   createdAt: "2026-01-01T00:00:00.000Z",
@@ -46,13 +47,13 @@ describe("job actions API", () => {
 
   it("returns only latest-attempt handoff details and validates the expected branch", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({
-      handoff: { workerId: "worker-1", generation: 4, branch: `jobs/${job.id}-4` },
+      handoff: { workerId: "worker-1", generation: 4, branch: `chore/test-job-${job.id.slice(0, 8)}-4` },
     }));
     vi.stubGlobal("fetch", fetch);
     await expect(getJobHandoff(job.id)).resolves.toEqual({
       workerId: "worker-1",
       generation: 4,
-      branch: `jobs/${job.id}-4`,
+      branch: `chore/test-job-${job.id.slice(0, 8)}-4`,
     });
     expect(fetch.mock.calls[0][0]).toBe(`/api/v1/jobs/${job.id}/handoff`);
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: "same-origin", cache: "no-store" });

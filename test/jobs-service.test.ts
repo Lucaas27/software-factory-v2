@@ -61,3 +61,16 @@ test("job pages cover every record without duplicates and validate cursors", () 
   assert.throws(() => jobs.list({ limit: 101 }));
   assert.throws(() => jobs.list({ cursor: { createdAt: "invalid", id: created[0]!.id } }));
 });
+
+test("jobs keep their change type and default to chore, which never causes a release", () => {
+  const store = new JobStore(":memory:");
+  onTestFinished(() => store.close());
+  const jobs = new JobService(store);
+
+  const defaulted = jobs.create(manual);
+  const chosen = jobs.create({ ...manual, title: "Fix it", changeType: "fix" });
+
+  assert.equal(defaulted.changeType, "chore");
+  assert.equal(jobs.get(chosen.id)?.changeType, "fix");
+  assert.throws(() => jobs.create({ ...manual, changeType: "wizardry" as never }));
+});

@@ -67,6 +67,7 @@ describe("dashboard API", () => {
       description: "line one\nline two",
       provider: "claude" as const,
       workerId: null,
+      changeType: "feat" as const,
     };
     await createJob(job, "idempotency-key");
     await createJob(job, "idempotency-key");

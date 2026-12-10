@@ -22,6 +22,7 @@ const job = {
   title: "Test change",
   description: "Run tests",
   provider: "claude" as const,
+  changeType: "chore" as const,
 };
 const workspace = {
   path: "/var/lib/factory-worker/workspaces/job",
@@ -205,6 +206,7 @@ test("polls at a bounded delay, scopes provider auth, and stops before another c
   expect(options.repositories.get(job.repositoryId)).toEqual({
     repositoryPath: settings.repositories[0].repositoryPath,
     workspaceRoot: settings.repositories[0].workspaceRoot,
+    hooksPath: join(settings.repositories[0].workspaceRoot, ".factory-hooks"),
     baseCommit: settings.repositories[0].baseCommit,
   });
   expect(options.providerCredentials).toEqual({
