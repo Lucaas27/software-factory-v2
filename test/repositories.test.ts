@@ -314,7 +314,7 @@ test("v5 migration preserves every existing record and does not invent repositor
         INSERT INTO job_events VALUES ('job', 1, 'created', 'null', 'now');
         INSERT INTO auth_sessions VALUES ('hash', 'github', '123', NULL, 1, 2);
         INSERT INTO auth_configuration VALUES (1, 'fingerprint');
-        INSERT INTO job_attempts VALUES ('attempt', 'job', 1, 'worker', 'request', 'claimed', 2, 1, 1);
+        INSERT INTO job_attempts (id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at, updated_at) VALUES ('attempt', 'job', 1, 'worker', 'request', 'claimed', 2, 1, 1);
         INSERT INTO workers VALUES ('worker', 'Worker', '["claude"]', 'credential-hash', 1, NULL);
         INSERT INTO worker_enrollments VALUES ('enrollment-hash', 'worker', 2, NULL);
         DROP TABLE execution_settings;
@@ -330,7 +330,7 @@ test("v5 migration preserves every existing record and does not invent repositor
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 9 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
       expect(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all())).toEqual(before);
       expect(migrated.prepare("SELECT * FROM repositories").all()).toEqual([]);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

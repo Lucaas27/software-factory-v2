@@ -16,6 +16,7 @@ import {
   type ListJobsInput,
   type ManualJobInput,
 } from "../jobs/model.ts";
+import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import { openDatabase } from "./database.ts";
 
 const jobRow = z.object({
@@ -239,6 +240,38 @@ export class JobStore {
       generation: z.number().int().positive().safe(),
     }).parse(row);
     return { workerId: attempt.worker_id, generation: attempt.generation };
+  }
+
+  /** Delivery records for a job, newest attempt first. */
+  deliveries(jobId: string): StoredDelivery[] {
+    return this.db.prepare(`
+      SELECT generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at
+      FROM job_deliveries WHERE job_id = ? ORDER BY generation DESC LIMIT 20
+    `).all(jobId).map((value) => {
+      const row = z.object({
+        generation: z.number().int(),
+        status: z.string(),
+        branch: z.string(),
+        head_sha: z.string().nullable(),
+        pull_request_url: z.string().nullable(),
+        pull_request_number: z.number().int().nullable(),
+        detail: z.string(),
+        created_at: z.number().int(),
+      }).parse(value);
+
+      return {
+        ...deliveryReport.parse({
+          status: row.status,
+          branch: row.branch,
+          headSha: row.head_sha,
+          pullRequestUrl: row.pull_request_url,
+          pullRequestNumber: row.pull_request_number,
+          detail: row.detail,
+        }),
+        generation: row.generation,
+        createdAt: row.created_at,
+      };
+    });
   }
 
   list(input: ListJobsInput = {}): JobPage {

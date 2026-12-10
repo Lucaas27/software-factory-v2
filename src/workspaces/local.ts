@@ -24,7 +24,7 @@ export type LocalWorkspace = {
   commit: string;
 };
 
-function gitEnvironment(): NodeJS.ProcessEnv {
+function gitEnvironment(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
   for (const name of ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "WINDIR", "ComSpec", "PATHEXT", "TEMP", "TMP"]) {
     if (process.env[name] !== undefined) {
@@ -35,17 +35,25 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   env.GIT_CONFIG_GLOBAL = gitNullPath;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_OPTIONAL_LOCKS = "0";
+  Object.assign(env, extra);
   return env;
 }
 
-async function git(cwd: string, args: string[]): Promise<string> {
+export type GitOptions = {
+  // Extra environment for this one command, such as an author identity or a credential prompt helper.
+  env?: Record<string, string>;
+  timeoutMs?: number;
+};
+
+/** Runs git without hooks, system or global config. Failures never include command output. */
+export async function runGit(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
   try {
     const result = await execFileAsync("git", ["-c", `core.hooksPath=${gitNullPath}`, ...args], {
       cwd,
-      env: gitEnvironment(),
+      env: gitEnvironment(options.env),
       encoding: "utf8",
       shell: false,
-      timeout: 30_000,
+      timeout: options.timeoutMs ?? 30_000,
       maxBuffer: 1024 * 1024,
       windowsHide: true,
     });
@@ -53,6 +61,10 @@ async function git(cwd: string, args: string[]): Promise<string> {
   } catch {
     throw new Error(`Git ${args[0]} failed; any existing workspace or branch was preserved`);
   }
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  return runGit(cwd, args);
 }
 
 async function directory(path: string, label: string): Promise<string> {

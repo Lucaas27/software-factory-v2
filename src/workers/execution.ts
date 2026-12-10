@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { startAgent, type AgentProvider, type AgentRun, type RunnerConfiguration } from "../agents/runner.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
+import { deliverWork } from "../delivery/publish.ts";
+import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
+import type { DeliveryReport } from "../delivery/report.ts";
 import {
   branchName,
   changeType,
@@ -61,6 +64,9 @@ export type WorkerExecutionOptions = {
   // Author and committer for commits the agent makes.
   commitIdentity?: { name: string; email: string };
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
+  // Publishing credentials stay in the worker. Agents never receive them.
+  publish?: { tokens: Partial<Record<"github" | "bitbucket", string>> };
+  deliver?: typeof deliverWork;
 };
 
 const uuid = z.string().uuid();
@@ -82,6 +88,13 @@ const claimSchema = z.object({
     generation: z.number().int().positive().safe(),
     expiresAt: z.number().int().safe(),
     job: jobSchema,
+    deliveryMode: deliveryModeSchema.default("manual"),
+    repository: z.object({
+      provider: z.enum(["github", "bitbucket"]),
+      owner: z.string().min(1),
+      name: z.string().min(1),
+      defaultBranch: z.string().min(1),
+    }).nullable().default(null),
   }).nullable(),
   serverNow: z.number().int().safe(),
 });
@@ -378,13 +391,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }, Math.max(1, Math.floor((deadline - clock.now()) / 3)));
   }
 
-  async function report(state: "working" | "verifying" | "ready" | "failed") {
+  async function report(state: "working" | "verifying" | "ready" | "failed", delivery?: DeliveryReport) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
       throw lostError;
     }
     try {
-      const response = await guard(post("report", { ...reference, state }, deadline - clock.now()));
+      const response = await guard(post("report", { ...reference, state, ...(delivery ? { delivery } : {}) }, deadline - clock.now()));
       z.object({ job: z.object({ id: z.literal(lease.job.id), state: z.literal(state) }) }).parse(response);
       if (lostError || clock.now() >= deadline) {
         throw new WorkerExecutionError("Report arrived after lease deadline");
@@ -395,7 +408,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }
   }
 
-  async function finish(state: "ready" | "failed") {
+  async function finish(state: "ready" | "failed", delivery?: DeliveryReport) {
     terminal = true;
     if (heartbeatTimer) {
       clock.clearTimeout(heartbeatTimer);
@@ -404,7 +417,44 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await guard(heartbeat);
     }
 
-    await report(state);
+    await report(state, delivery);
+  }
+
+  async function deliverResult(
+    current: NonNullable<z.infer<typeof claimSchema>["lease"]>,
+    workspace: LocalWorkspace,
+  ): Promise<DeliveryReport> {
+    const failure = (detail: string): DeliveryReport => ({
+      status: "failed",
+      branch: workspace.branch,
+      headSha: null,
+      pullRequestUrl: null,
+      pullRequestNumber: null,
+      detail,
+    });
+    const target = current.repository;
+    const token = target && options.publish?.tokens[target.provider];
+
+    if (!target || current.deliveryMode === "manual") {
+      return failure("The job's repository is not registered, so nothing was delivered. Push the branch yourself.");
+    }
+
+    const hooksPath = options.repositories.get(current.job.repositoryId)?.hooksPath;
+
+    if (!token || !hooksPath) {
+      return failure(`This worker has no publishing token for ${target.provider}. Push the branch yourself.`);
+    }
+
+    return (options.deliver ?? deliverWork)({
+      job: current.job,
+      generation: current.generation,
+      workspace,
+      target: { provider: target.provider, owner: target.owner, name: target.name, defaultBranch: target.defaultBranch },
+      mode: current.deliveryMode,
+      token,
+      askpass: join(hooksPath, "askpass"),
+      identity: options.commitIdentity,
+    });
   }
 
   try {
@@ -521,7 +571,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (typeof verified !== "boolean") {
         throw new WorkerExecutionError("Verifier returned an invalid result");
       }
-      await finish(verified ? "ready" : "failed");
+      let delivery: DeliveryReport | undefined;
+      if (verified && lease.deliveryMode !== "manual") {
+        delivery = await guard(deliverResult(lease, workspace));
+      }
+      await finish(verified ? "ready" : "failed", delivery);
       return { status: verified ? "ready" : "failed", jobId: lease.job.id, workspace };
     } catch (error) {
       if (!lostError) {

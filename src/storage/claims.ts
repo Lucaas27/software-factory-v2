@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { deliveryReport, type DeliveryReport } from "../delivery/report.ts";
+import { deliveryMode, effectiveDeliveryMode, type DeliveryMode } from "../delivery/policy.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
 import { openDatabase } from "./database.ts";
@@ -33,9 +35,24 @@ const attemptRow = z.object({
 });
 const claimReplayRow = attemptRow.extend({
   state: z.enum(["claimed", "working", "waiting", "verifying", "ready", "failed", "interrupted"]),
+  delivery_mode: deliveryMode,
+});
+const repositoryRow = z.object({
+  provider: z.enum(["github", "bitbucket"]),
+  owner: z.string(),
+  name: z.string(),
+  default_branch: z.string(),
+  delivery_mode: deliveryMode.nullable(),
 });
 const activeStates = "'claimed', 'working', 'waiting', 'verifying'";
 const expirySweepLimit = 100;
+
+export type LeaseRepository = {
+  provider: "github" | "bitbucket";
+  owner: string;
+  name: string;
+  defaultBranch: string;
+};
 
 export type Lease = {
   attemptId: string;
@@ -43,6 +60,9 @@ export type Lease = {
   workerId: string;
   expiresAt: number;
   job: Job;
+  // The policy that applies to this attempt, fixed when it is claimed.
+  deliveryMode: DeliveryMode;
+  repository: LeaseRepository | null;
 };
 
 type ClaimOutcome =
@@ -126,7 +146,7 @@ export class ClaimStore {
     const settings = readSettings(this.db);
 
     const previous = this.db.prepare(`
-      SELECT id, job_id, generation, worker_id, state, lease_expires_at
+      SELECT id, job_id, generation, worker_id, state, lease_expires_at, delivery_mode
       FROM job_attempts WHERE worker_id = ? AND request_id = ?
     `).get(request.workerId, request.requestId);
 
@@ -151,6 +171,8 @@ export class ClaimStore {
           workerId: attempt.worker_id,
           expiresAt: attempt.lease_expires_at,
           job,
+          deliveryMode: attempt.delivery_mode,
+          repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
         },
       };
     }
@@ -187,13 +209,18 @@ export class ClaimStore {
     );
     const attemptId = randomUUID();
     const expiresAt = now + this.leaseMs;
+    const registered = this.repositoryFor(job.repositoryId);
+    const mode = registered
+      ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode, registered.repository.provider)
+      : "manual";
 
     this.db.prepare(`
       INSERT INTO job_attempts (
-        id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at, updated_at
+        id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at, updated_at,
+        delivery_mode
       )
-      VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?)
-    `).run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now);
+      VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?)
+    `).run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now, mode);
 
     return {
       kind: "claimed",
@@ -203,7 +230,31 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.moveJob(job, "claimed"),
+        deliveryMode: mode,
+        repository: registered?.repository ?? null,
       },
+    };
+  }
+
+  private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
+    const row = this.db.prepare(`
+      SELECT provider, owner, name, default_branch, delivery_mode FROM repositories WHERE id = ?
+    `).get(id);
+
+    if (!row) {
+      return null;
+    }
+
+    const parsed = repositoryRow.parse(row);
+
+    return {
+      repository: {
+        provider: parsed.provider,
+        owner: parsed.owner,
+        name: parsed.name,
+        defaultBranch: parsed.default_branch,
+      },
+      deliveryMode: parsed.delivery_mode,
     };
   }
 
@@ -258,12 +309,19 @@ export class ClaimStore {
     credential: string,
     input: z.input<typeof workerLeaseInput>,
     next: "working" | "waiting" | "verifying" | "ready" | "failed",
+    delivery?: z.input<typeof deliveryReport>,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
+    const report = delivery === undefined ? undefined : deliveryReport.parse(delivery);
+
+    if (report && state !== "ready" && state !== "failed") {
+      throw new z.ZodError([{ code: "custom", path: ["delivery"], message: "Delivery needs a final state", input }]);
+    }
+
     return this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
-      return this.reportStateInside({ ...lease, workerId: worker.id }, state, this.clock());
+      return this.reportStateInside({ ...lease, workerId: worker.id }, state, this.clock(), report);
     });
   }
 
@@ -271,6 +329,7 @@ export class ClaimStore {
     lease: z.output<typeof leaseInput>,
     state: "working" | "waiting" | "verifying" | "ready" | "failed",
     now: number,
+    delivery?: DeliveryReport,
   ): Job {
     const attempt = this.activeAttempt(lease, now);
     const job = this.job(attempt.job_id);
@@ -281,6 +340,25 @@ export class ClaimStore {
 
     const moved = this.moveJob(job, state);
     this.db.prepare("UPDATE job_attempts SET state = ?, updated_at = ? WHERE id = ?").run(state, now, attempt.id);
+
+    if (delivery) {
+      this.db.prepare(`
+        INSERT OR REPLACE INTO job_deliveries (
+          job_id, generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        attempt.job_id,
+        attempt.generation,
+        delivery.status,
+        delivery.branch,
+        delivery.headSha,
+        delivery.pullRequestUrl,
+        delivery.pullRequestNumber,
+        delivery.detail,
+        now,
+      );
+    }
 
     return moved;
   }

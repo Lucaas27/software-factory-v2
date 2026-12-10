@@ -1,5 +1,6 @@
 "use client";
 
+import { RepositoryDelivery } from "./repository-delivery";
 import { useEffect, useRef, useState } from "react";
 import { WorkerSettings } from "../worker-settings/worker-settings";
 import { Icon } from "./icon";
@@ -206,6 +207,7 @@ export function Dashboard() {
                       <li key={repository.id}>
                         <strong>{repository.owner}/{repository.name}</strong>
                         <span>{repository.provider} · default branch: {repository.defaultBranch}</span>
+                        <RepositoryDelivery repository={repository} onChanged={() => void repositories.refresh()} />
                       </li>
                     ))}
                   </ul>

@@ -11,6 +11,7 @@ import {
   type RepositoryInput,
   type RepositoryPage,
 } from "../repositories/model.ts";
+import { deliveryMode } from "../delivery/policy.ts";
 import { openDatabase } from "./database.ts";
 
 const repositoryRow = z.object({
@@ -20,6 +21,7 @@ const repositoryRow = z.object({
   name: z.string(),
   default_branch: z.string(),
   created_at: z.iso.datetime(),
+  delivery_mode: deliveryMode.nullable(),
 });
 
 function toRepository(value: unknown): Repository {
@@ -32,6 +34,7 @@ function toRepository(value: unknown): Repository {
     name: row.name,
     defaultBranch: row.default_branch,
     createdAt: row.created_at,
+    deliveryMode: row.delivery_mode,
   };
 }
 
@@ -48,6 +51,7 @@ export class RepositoryStore {
       ...data,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
+      deliveryMode: null,
     };
     const result = this.db.prepare(`
       INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
@@ -90,6 +94,19 @@ export class RepositoryStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /** Sets the repository's delivery mode, or null to follow the global default. */
+  setDeliveryMode(id: string, mode: z.infer<typeof deliveryMode> | null): Repository {
+    const value = deliveryMode.nullable().parse(mode);
+    const row = this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
+      .get(value, repositoryId.parse(id));
+
+    if (!row) {
+      throw new Error("Repository not found");
+    }
+
+    return toRepository(row);
   }
 
   get(id: string): Repository | null {

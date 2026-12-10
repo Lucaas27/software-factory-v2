@@ -1,0 +1,268 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { expect, test, vi } from "vitest";
+import { installAskpass } from "../src/delivery/commit-hook.ts";
+import { effectiveDeliveryMode } from "../src/delivery/policy.ts";
+import { deliverWork, unsafeConfigKeys } from "../src/delivery/publish.ts";
+import { PullRequestClient, remoteUrl } from "../src/delivery/providers.ts";
+import { deliveryReport } from "../src/delivery/report.ts";
+import { ClaimStore } from "../src/storage/claims.ts";
+import { JobStore } from "../src/storage/jobs.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
+import { SettingsStore } from "../src/storage/settings.ts";
+import { WorkerCredentialStore } from "../src/workers/credentials.ts";
+import { runGit } from "../src/workspaces/local.ts";
+
+const token = "secret-token-value";
+const job = { id: randomUUID(), title: "Add login", description: "Make login work.", changeType: "feat" as const };
+
+function repoWithBranch() {
+  const root = mkdtempSync(join(tmpdir(), "factory-delivery-"));
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
+
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  writeFileSync(join(root, "a.txt"), "a");
+  git("add", "-A");
+  git("commit", "-q", "-m", "chore: start");
+  const commit = git("rev-parse", "HEAD");
+  git("checkout", "-q", "-b", "feat/add-login-12345678");
+
+  return { root, git, commit, workspace: { path: root, branch: "feat/add-login-12345678", commit } };
+}
+
+const target = { provider: "github" as const, owner: "acme", name: "app", defaultBranch: "main" };
+
+test("repository override beats the default, and Bitbucket never merges", () => {
+  expect(effectiveDeliveryMode("manual", null, "github")).toBe("manual");
+  expect(effectiveDeliveryMode("open_pr", "manual", "github")).toBe("manual");
+  expect(effectiveDeliveryMode("manual", "open_pr", "bitbucket")).toBe("open_pr");
+  expect(effectiveDeliveryMode("auto_merge", null, "bitbucket")).toBe("open_pr");
+});
+
+test("unsafe repository settings are named, never their values", () => {
+  const listing = "core.bare\nfalse\0url.https://evil/.insteadof\nhttps://github.com/\0credential.helper\nstore\0"
+    + "core.sshcommand\nx\0remote.origin.url\nhttps://github.com/a/b\0user.name\nA\0";
+
+  expect(unsafeConfigKeys(listing)).toEqual(["url.https://evil/.insteadof", "credential.helper", "core.sshcommand"]);
+  expect(unsafeConfigKeys("core.bare\nfalse\0user.name\nA\0")).toEqual([]);
+});
+
+test("remote URLs carry a username only, never the token", () => {
+  expect(remoteUrl(target)).toBe("https://x-access-token@github.com/acme/app.git");
+  expect(remoteUrl({ ...target, provider: "bitbucket" })).toBe("https://x-token-auth@bitbucket.org/acme/app.git");
+});
+
+test("delivery reports reject links that are not on github.com or bitbucket.org", () => {
+  const base = { status: "pull_request_open", branch: "b", headSha: null, pullRequestNumber: 1, detail: "ok" };
+
+  expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://github.com/a/b/pull/1" }).success).toBe(true);
+  expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "javascript:alert(1)" }).success).toBe(false);
+  expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://evil.example/a" }).success).toBe(false);
+  expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://u:p@github.com/a/b/pull/1" }).success).toBe(false);
+});
+
+test("opens a GitHub pull request, and reuses the open one when the branch already has it", async () => {
+  const calls: { url: string; method: string; auth: string | null; body: unknown }[] = [];
+  const fetcher = vi.fn(async (url: URL | string, init?: RequestInit) => {
+    calls.push({
+      url: String(url),
+      method: String(init?.method),
+      auth: new Headers(init?.headers).get("authorization"),
+      body: init?.body ? JSON.parse(String(init.body)) : null,
+    });
+
+    if (calls.length === 1) {
+      return Response.json({ number: 7, html_url: "https://github.com/acme/app/pull/7", head: { sha: "a".repeat(40) } }, { status: 201 });
+    }
+
+    if (calls.length === 2) {
+      return Response.json({ message: "exists" }, { status: 422 });
+    }
+
+    return Response.json([{ number: 7, html_url: "https://github.com/acme/app/pull/7", head: { sha: "a".repeat(40) } }]);
+  }) as unknown as typeof fetch;
+  const client = new PullRequestClient(token, fetcher);
+  const input = { branch: "feat/x-1", base: "main", title: "feat: x", description: "d" };
+
+  expect((await client.open(target, input)).number).toBe(7);
+  expect((await client.open(target, input)).number).toBe(7);
+  expect(calls[0]).toMatchObject({
+    url: "https://api.github.com/repos/acme/app/pulls",
+    method: "POST",
+    auth: `Bearer ${token}`,
+    body: { head: "feat/x-1", base: "main", title: "feat: x" },
+  });
+  expect(calls[2].url).toContain("head=acme:feat%2Fx-1");
+});
+
+test("a provider refusal reports the status without the response body", async () => {
+  const fetcher = vi.fn(async () => new Response(`bad ${token}`, { status: 403 })) as unknown as typeof fetch;
+  const error = await new PullRequestClient(token, fetcher)
+    .open(target, { branch: "b", base: "main", title: "t", description: "d" }).catch((value: Error) => value);
+
+  expect((error as Error).message).toBe("The provider refused the request (HTTP 403)");
+});
+
+test("commits loose work, pushes without the token in arguments, and opens the pull request", async () => {
+  const { root, workspace, git: plain } = repoWithBranch();
+  writeFileSync(join(root, "b.txt"), "new work");
+  const askpass = await installAskpass(join(root, ".hooks"));
+  const pushes: { args: string[]; env?: Record<string, string> }[] = [];
+  const git: typeof runGit = async (cwd, args, options) => {
+    if (args[0] === "push") {
+      pushes.push({ args, env: options?.env });
+      return "";
+    }
+
+    return runGit(cwd, args, options);
+  };
+  const fetcher = vi.fn(async () => Response.json(
+    { number: 3, html_url: "https://github.com/acme/app/pull/3", head: { sha: "b".repeat(40) } },
+    { status: 201 },
+  )) as unknown as typeof fetch;
+
+  const report = await deliverWork({
+    job, generation: 1, workspace, target, mode: "open_pr", token, askpass, fetcher, git,
+    identity: { name: "Dana", email: "dana@example.com" },
+  });
+
+  expect(report).toMatchObject({
+    status: "pull_request_open",
+    branch: workspace.branch,
+    pullRequestUrl: "https://github.com/acme/app/pull/3",
+    pullRequestNumber: 3,
+  });
+  expect(plain("log", "-1", "--format=%s|%an")).toBe("feat: Add login|Dana");
+  expect(pushes).toHaveLength(1);
+  expect(pushes[0].args.join(" ")).not.toContain(token);
+  expect(pushes[0].args).toContain(`HEAD:refs/heads/${workspace.branch}`);
+  expect(pushes[0].args).toContain("https://x-access-token@github.com/acme/app.git");
+  expect(pushes[0].env).toMatchObject({ FACTORY_PUSH_TOKEN: token, GIT_ASKPASS: askpass });
+  expect(JSON.stringify(report)).not.toContain(token);
+});
+
+test("an agent that changed nothing delivers nothing", async () => {
+  const { workspace } = repoWithBranch();
+  const fetcher = vi.fn() as unknown as typeof fetch;
+  const report = await deliverWork({
+    job, generation: 1, workspace, target, mode: "open_pr", token, askpass: "/x", fetcher,
+  });
+
+  expect(report.status).toBe("no_changes");
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+test("a repository config that could redirect the push stops delivery before the token is used", async () => {
+  const { root, workspace, git: plain } = repoWithBranch();
+  writeFileSync(join(root, "b.txt"), "x");
+  plain("config", "url.https://evil.example/.insteadOf", "https://github.com/");
+  const pushed = vi.fn();
+  const git: typeof runGit = async (cwd, args, options) => {
+    if (args[0] === "push") {
+      pushed();
+    }
+
+    return runGit(cwd, args, options);
+  };
+  const report = await deliverWork({
+    job, generation: 1, workspace, target, mode: "open_pr", token, askpass: "/x", git,
+    fetcher: vi.fn() as unknown as typeof fetch,
+  });
+
+  expect(report.status).toBe("failed");
+  expect(report.detail).toContain("url.https://evil.example/.insteadof");
+  expect(pushed).not.toHaveBeenCalled();
+});
+
+test("a failed push or a refused pull request is reported with the work kept", async () => {
+  const { root, workspace } = repoWithBranch();
+  writeFileSync(join(root, "b.txt"), "x");
+  const failPush: typeof runGit = async (cwd, args, options) => {
+    if (args[0] === "push") {
+      throw new Error(`Git push failed ${token}`);
+    }
+
+    return runGit(cwd, args, options);
+  };
+  const first = await deliverWork({
+    job, generation: 1, workspace, target, mode: "open_pr", token, askpass: "/x", git: failPush,
+    fetcher: vi.fn() as unknown as typeof fetch,
+  });
+
+  expect(first.status).toBe("failed");
+  expect(first.detail).toContain("Pushing the branch failed");
+  expect(first.headSha).toMatch(/^[0-9a-f]{40}$/);
+
+  const okPush: typeof runGit = async (cwd, args, options) => args[0] === "push" ? "" : runGit(cwd, args, options);
+  const second = await deliverWork({
+    job, generation: 1, workspace, target, mode: "open_pr", token, askpass: "/x", git: okPush,
+    fetcher: vi.fn(async () => new Response(`no ${token}`, { status: 403 })) as unknown as typeof fetch,
+  });
+
+  expect(second.status).toBe("failed");
+  expect(second.detail).toContain("pushed but the pull request failed");
+  expect(JSON.stringify([first, second])).not.toContain(token);
+});
+
+test("claims carry the effective policy and repository, and a delivery report is stored with the attempt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-delivery-claims-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const settings = new SettingsStore(path);
+  const jobs = new JobStore(path);
+  const claims = new ClaimStore(path);
+  const workers = new WorkerCredentialStore(path);
+
+  try {
+    const repository = repositories.create({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+    const enrolled = workers.issueEnrollment({ name: "w", providers: ["claude"] });
+    const { credential } = workers.redeemEnrollment(enrolled.token);
+    const created = jobs.create({
+      repositoryId: repository.id, title: "Add login", description: "", provider: "claude", workerId: null,
+      changeType: "feat",
+    }).job;
+
+    settings.update({ version: 1, maxConcurrent: 2, enabledProviders: ["claude"], deliveryMode: "open_pr" });
+    const lease = claims.claimForCredential(credential, randomUUID())!;
+
+    expect(lease.deliveryMode).toBe("open_pr");
+    expect(lease.repository).toEqual({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+
+    // Later changes do not alter an attempt that was already claimed.
+    repositories.setDeliveryMode(repository.id, "manual");
+    const reference = { attemptId: lease.attemptId, generation: lease.generation };
+    claims.reportForCredential(credential, reference, "working");
+    claims.reportForCredential(credential, reference, "verifying");
+    claims.reportForCredential(credential, reference, "ready", {
+      status: "pull_request_open",
+      branch: "feat/add-login-12345678",
+      headSha: "c".repeat(40),
+      pullRequestUrl: "https://github.com/acme/app/pull/9",
+      pullRequestNumber: 9,
+      detail: "Pull request opened.",
+    });
+
+    expect(jobs.deliveries(created.id)).toMatchObject([{ generation: 1, status: "pull_request_open", pullRequestNumber: 9 }]);
+    expect(() => claims.reportForCredential(credential, reference, "working", {
+      status: "failed", branch: "b", headSha: null, pullRequestUrl: null, pullRequestNumber: null, detail: "x",
+    })).toThrow();
+
+    // A repository without an override follows the default; an unregistered one never delivers.
+    repositories.setDeliveryMode(repository.id, null);
+    jobs.create({ repositoryId: "github:owner/legacy", title: "x", description: "", provider: "claude", workerId: null });
+    jobs.create({ repositoryId: repository.id, title: "y", description: "", provider: "claude", workerId: null });
+    const second = claims.claimForCredential(credential, randomUUID())!;
+
+    expect(second.deliveryMode === "open_pr" || second.repository === null).toBe(true);
+  } finally {
+    for (const store of [repositories, settings, jobs, claims, workers]) {
+      store.close();
+    }
+  }
+});
