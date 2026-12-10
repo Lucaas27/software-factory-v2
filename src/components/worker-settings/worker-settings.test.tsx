@@ -16,6 +16,7 @@ const settings = {
   maxConcurrent: 2,
   enabledProviders: ["codex"],
   deliveryMode: "manual",
+  maxAttempts: 3,
 };
 
 afterEach(() => {

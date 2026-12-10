@@ -19,6 +19,7 @@ test("settings have persisted defaults and versioned updates across connections"
       maxConcurrent: 2,
       enabledProviders: ["claude", "codex", "copilot"],
       deliveryMode: "manual",
+      maxAttempts: 3,
     };
     expect(first.get()).toEqual(defaults);
     const updated = first.update({ version: 1, maxConcurrent: 32, enabledProviders: [] });
@@ -91,6 +92,8 @@ test("settings updates reject invalid values and cannot change delivery mode", (
     { ...valid, enabledProviders: ["claude", "claude"] },
     { ...valid, enabledProviders: ["other"] },
     { ...valid, deliveryMode: "automatic" },
+    { ...valid, maxAttempts: 0 },
+    { ...valid, maxAttempts: 21 },
   ];
 
   try {
@@ -103,6 +106,7 @@ test("settings updates reject invalid values and cannot change delivery mode", (
       maxConcurrent: 2,
       enabledProviders: ["claude", "codex", "copilot"],
       deliveryMode: "manual",
+      maxAttempts: 3,
     });
   } finally {
     store.close();
@@ -128,7 +132,7 @@ test("v7 migration adds settings without changing existing records", () => {
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 11 });
       expect(migrated.prepare("SELECT * FROM jobs").all()).toEqual(jobs);
       expect(migrated.prepare("SELECT * FROM job_events").all()).toEqual(events);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

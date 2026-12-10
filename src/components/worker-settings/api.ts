@@ -19,6 +19,7 @@ const settings = z.object({
   maxConcurrent: z.number().int().min(1).max(32),
   enabledProviders: providerList,
   deliveryMode: z.enum(["manual", "open_pr", "auto_merge"]),
+  maxAttempts: z.number().int().min(1).max(20),
 });
 export type Worker = z.infer<typeof worker>;
 export type Settings = z.infer<typeof settings>;
@@ -111,7 +112,7 @@ export async function getSettings(): Promise<Settings> {
   return (await parse(await request("/api/v1/settings"), z.object({ settings }))).settings;
 }
 
-export async function saveSettings(value: Pick<Settings, "version" | "maxConcurrent" | "enabledProviders"> & { deliveryMode?: "manual" | "open_pr" }) {
+export async function saveSettings(value: Pick<Settings, "version" | "maxConcurrent" | "enabledProviders"> & { deliveryMode?: "manual" | "open_pr"; maxAttempts?: number }) {
   return (await parse(await request("/api/v1/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

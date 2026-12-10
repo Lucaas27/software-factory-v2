@@ -7,6 +7,7 @@ export function ExecutionSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [maxConcurrent, setMaxConcurrent] = useState("2");
   const [selected, setSelected] = useState<Provider[]>([]);
+  const [maxAttempts, setMaxAttempts] = useState("3");
   const [delivery, setDelivery] = useState<"manual" | "open_pr">("manual");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -28,6 +29,7 @@ export function ExecutionSettings() {
 
       setSettings(current);
       setMaxConcurrent(String(current.maxConcurrent));
+      setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
       setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
       setConflict(false);
@@ -56,6 +58,13 @@ export function ExecutionSettings() {
       return;
     }
 
+    const attempts = Number(maxAttempts);
+
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 20) {
+      setMessage("Attempts per job must be a whole number from 1 to 20.");
+      return;
+    }
+
     busy.current = true;
     setSaving(true);
     setMessage(null);
@@ -66,10 +75,12 @@ export function ExecutionSettings() {
         maxConcurrent: count,
         enabledProviders: selected,
         deliveryMode: delivery,
+        maxAttempts: attempts,
       });
 
       setSettings(current);
       setMaxConcurrent(String(current.maxConcurrent));
+      setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
       setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
       setMessage("Execution settings saved.");
@@ -110,6 +121,19 @@ export function ExecutionSettings() {
               required
               value={maxConcurrent}
               onChange={(event) => setMaxConcurrent(event.target.value)}
+              disabled={loading || saving}
+            />
+          </label>
+          <label>
+            Attempts per job before a retry needs "Retry anyway"
+            <input
+              type="number"
+              min="1"
+              max="20"
+              step="1"
+              required
+              value={maxAttempts}
+              onChange={(event) => setMaxAttempts(event.target.value)}
               disabled={loading || saving}
             />
           </label>

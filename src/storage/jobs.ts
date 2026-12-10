@@ -18,6 +18,7 @@ import {
 } from "../jobs/model.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import { openDatabase } from "./database.ts";
+import { readSettings } from "./settings.ts";
 
 const jobRow = z.object({
   id: z.string(),
@@ -73,6 +74,18 @@ export class ActiveJobAttemptConflictError extends Error {
   constructor() {
     super("Active job attempts require a fenced transition");
     this.name = "ActiveJobAttemptConflictError";
+  }
+}
+
+export class RetryLimitError extends Error {
+  readonly attempts: number;
+  readonly maxAttempts: number;
+
+  constructor(attempts: number, maxAttempts: number) {
+    super(`This job has used ${attempts} of ${maxAttempts} attempts`);
+    this.name = "RetryLimitError";
+    this.attempts = attempts;
+    this.maxAttempts = maxAttempts;
   }
 }
 
@@ -328,7 +341,11 @@ export class JobStore {
     });
   }
 
-  transitionManually(id: string, expectedVersion: number, next: JobState): Job {
+  /**
+   * Owner-driven transition. Moving a failed, stopped or interrupted job back to the queue is a retry; once the
+   * job has used the configured number of attempts it needs `retryAnyway`, so a loop of paid runs is a choice.
+   */
+  transitionManually(id: string, expectedVersion: number, next: JobState, options: { retryAnyway?: boolean } = {}): Job {
     const state = jobState.parse(next);
     z.number().int().min(1).parse(expectedVersion);
 
@@ -355,6 +372,17 @@ export class JobStore {
 
       if (!ownerTransitions[current.state]?.includes(state)) {
         throw new InvalidJobTransitionError(current.state, state);
+      }
+
+      if (state === "queued" && !options.retryAnyway) {
+        const { count } = z.object({ count: z.number().int() }).parse(
+          this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id),
+        );
+        const { maxAttempts } = readSettings(this.db);
+
+        if (count >= maxAttempts) {
+          throw new RetryLimitError(count, maxAttempts);
+        }
       }
 
       return this.updateStateInside(current, state);

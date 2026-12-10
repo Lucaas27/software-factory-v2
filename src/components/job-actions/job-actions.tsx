@@ -48,6 +48,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
   } | null>(null);
   const [reconciledJob, setReconciledJob] = useState<Job | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [retryLimit, setRetryLimit] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<JobHandoff | null>(null);
   const [handoffLoaded, setHandoffLoaded] = useState(false);
   const [handoffError, setHandoffError] = useState<string | null>(null);
@@ -115,8 +116,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     }
   }
 
-  async function confirmAction() {
-    if (!confirming || operationBusy.current || refreshBusy.current || !canSelect(confirming)) {
+  async function confirmAction(target: JobState | null = confirming, retryAnyway = false) {
+    if (!target || operationBusy.current || refreshBusy.current || !canSelect(target)) {
       return;
     }
 
@@ -126,12 +127,23 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     setMessage(null);
 
     try {
-      await transitionJob(expectedJob, confirming);
+      await transitionJob(expectedJob, target, { retryAnyway });
+      setRetryLimit(null);
     } catch (error) {
       const requestError = error instanceof JobActionsApiError ? error : null;
 
+      if (requestError?.code === "retry_limit") {
+        // A clear refusal, not an unknown outcome: nothing changed, and the person can choose to go on.
+        setRetryLimit(requestError.message);
+        setMessage(null);
+        setConfirming(null);
+        operationBusy.current = false;
+        setBusy(false);
+        return;
+      }
+
       if (!requestError || requestError.ambiguous || requestError.status === 409) {
-        setBlockedAttempt({ job: expectedJob, state: confirming, reconciled: false });
+        setBlockedAttempt({ job: expectedJob, state: target, reconciled: false });
       }
 
       setMessage(error instanceof Error ? error.message : "The job action failed.");
@@ -141,7 +153,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       return;
     }
 
-    setBlockedAttempt({ job: expectedJob, state: confirming, reconciled: false });
+    setBlockedAttempt({ job: expectedJob, state: target, reconciled: false });
     setConfirming(null);
     setMessage("Job action succeeded. Waiting for a newer job version before enabling controls.");
 
@@ -209,6 +221,21 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
         </button>
       )}
       {message && <p role={needsRefresh ? "alert" : "status"}>{message}</p>}
+      {retryLimit && (
+        <div className="job-actions-confirmation" role="group" aria-label="Retry limit reached">
+          <p>{retryLimit.replace(/\. Retry anyway to run it again\.$/, ".")} Running it again may cost more.</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void confirmAction("queued", true)}
+          >
+            Retry anyway
+          </button>
+          <button type="button" disabled={busy} onClick={() => setRetryLimit(null)}>
+            Leave it
+          </button>
+        </div>
+      )}
 
       <details
         className="job-actions-handoff"

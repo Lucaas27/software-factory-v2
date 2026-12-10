@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 10;
+const CURRENT_VERSION = 11;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -227,6 +227,13 @@ export function openDatabase(path: string): DatabaseSync {
           created_at INTEGER NOT NULL,
           PRIMARY KEY (job_id, generation)
         );
+      `);
+    }
+
+    if (version < 11 && !db.prepare("SELECT 1 FROM pragma_table_info('execution_settings') WHERE name = 'max_attempts'").get()) {
+      db.exec(`
+        ALTER TABLE execution_settings ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 3
+          CHECK (max_attempts BETWEEN 1 AND 20);
       `);
     }
 
