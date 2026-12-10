@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseSecretKey } from "../../secrets/crypto.ts";
+import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -15,6 +16,22 @@ type Params = Parameters<AdminApi>[2];
 
 declare global {
   var factoryAdminApi: AdminApi | undefined;
+}
+
+function githubReader(): GitHubRepositoryReader | null {
+  const token = process.env.FACTORY_GITHUB_READ_TOKEN;
+
+  if (!token) {
+    return null;
+  }
+
+  try {
+    return new GitHubRepositoryReader({ token });
+  } catch {
+    // A malformed token switches importing off. It must not take the whole dashboard API down.
+    console.error("FACTORY_GITHUB_READ_TOKEN is not a valid token; importing GitHub issues is off");
+    return null;
+  }
 }
 
 function adminApi(): AdminApi {
@@ -39,6 +56,8 @@ function adminApi(): AdminApi {
       repositories,
       workers,
       settings,
+      // Reading issues needs a token that can only read. Without one, importing is switched off.
+      githubIssues: githubReader(),
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
     startClaimMaintenance(databasePath);

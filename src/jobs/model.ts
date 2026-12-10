@@ -21,6 +21,8 @@ export const jobInput = z.object({
     .max(maxDependencies)
     .refine((ids) => new Set(ids).size === ids.length, "Each dependency may be listed once")
     .default([]),
+  // Queued but not claimed until a person releases it. Imported issues start held.
+  held: z.boolean().default(false),
   externalIssue: githubIssue.optional(),
 }).strict();
 
@@ -90,6 +92,8 @@ export type Job = {
   createdAt: string;
   // Added by the API when listing or reading a job. Empty or absent when nothing is unmet.
   waitsFor?: JobWaitsFor[];
+  // Added by the API. True while a person has not released the job; workers do not claim it.
+  held?: boolean;
 };
 
 export type JobEvent = {
@@ -101,6 +105,7 @@ export type JobEvent = {
 
 export const listJobsInput = z.object({
   limit: z.number().int().min(1).max(100).default(50),
+  repositoryId: z.string().min(1).max(200).optional(),
   cursor: z.object({
     createdAt: z.iso.datetime({ precision: 3 }),
     id: z.string().uuid(),

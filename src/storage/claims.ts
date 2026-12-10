@@ -205,7 +205,7 @@ export class ClaimStore {
     const placeholders = enabledProviders.map(() => "?").join(", ");
     const row = this.db.prepare(`
       SELECT * FROM jobs
-      WHERE state = 'queued' AND (worker_id IS NULL OR worker_id = ?)
+      WHERE state = 'queued' AND held = 0 AND (worker_id IS NULL OR worker_id = ?)
         AND provider IN (${placeholders})
         AND NOT EXISTS (
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id

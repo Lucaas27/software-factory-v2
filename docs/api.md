@@ -92,6 +92,20 @@ without reconciliation. These APIs do not yet constitute a running worker.
   `queued` (409 `dependencies_locked` otherwise) and refuses a circle, including a job waiting for itself
   (409 `dependency_cycle`).
 
+## Held jobs, repositories and GitHub issue import
+
+- `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`
+  clears the flag (404 if unknown). `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` return `held`.
+- `GET /api/v1/jobs?repositoryId={uuid}` lists one repository's jobs only.
+- `PUT /api/v1/repositories/{provider}/{owner}/{name}` accepts `enabled` (default true). Disabled repositories are hidden
+  from the dashboard picker and the job form; existing jobs keep working.
+- `GET /api/v1/repositories/github/{owner}/{name}/issues` returns `{ issues: [{ number, title, url, jobId }], truncated }`:
+  the newest 50 open issues (pull requests excluded). `jobId` is set when an issue was imported before.
+- `POST .../issues/import` with `{ issues: [number], provider, changeType? }` (1 to 20) creates one held job per issue and
+  returns `{ imported: [{ issue, jobId }], skipped }`. An issue already imported is skipped. Errors: 409
+  `github_not_configured` (no `FACTORY_GITHUB_READ_TOKEN`), 409 `unsupported_provider` (Bitbucket), 404 `issue_not_found`,
+  and 502, 404 or 429 `github_*` when GitHub refuses.
+
 ## Progress notes
 
 - `GET /api/v1/jobs/{id}/notes` returns `{ notes: [{ id, generation, source: "worker"|"agent", text, createdAt }] }`, oldest first.

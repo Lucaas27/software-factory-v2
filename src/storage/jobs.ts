@@ -208,6 +208,7 @@ export class JobStore {
       changeType: data.changeType,
       // Left out when empty, so a request made before dependencies existed still replays.
       ...(data.dependsOn.length ? { dependsOn: [...data.dependsOn].sort() } : {}),
+      ...(data.held ? { held: true } : {}),
       // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
       ...(environment.length && this.secretKey
         ? {
@@ -311,9 +312,9 @@ export class JobStore {
 
     this.db.prepare(`
       INSERT INTO jobs (
-        id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at
+        id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       job.id,
       job.repositoryId,
@@ -325,6 +326,7 @@ export class JobStore {
       job.state,
       job.version,
       job.createdAt,
+      data.held ? 1 : 0,
     );
 
     if (data.externalIssue) {
@@ -424,6 +426,51 @@ export class JobStore {
 
       return this.dependencyIds(id);
     });
+  }
+
+  /** Which of these jobs a person has not released yet. */
+  heldIds(ids: readonly string[]): Set<string> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+
+    const placeholders = ids.map(() => "?").join(", ");
+
+    return new Set(this.db.prepare(`SELECT id FROM jobs WHERE held = 1 AND id IN (${placeholders})`).all(...ids)
+      .map((row) => z.object({ id: z.string() }).parse(row).id));
+  }
+
+  /** Lets workers claim a held job. Releasing a job that is not held does nothing. */
+  release(id: string): boolean {
+    return this.transaction(() => {
+      if (!this.get(id)) {
+        throw new JobNotFoundError();
+      }
+
+      return this.db.prepare("UPDATE jobs SET held = 0 WHERE id = ? AND held = 1").run(id).changes > 0;
+    });
+  }
+
+  /** The job already made for each of these issues of a repository, keyed by issue ID. */
+  jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string> {
+    const result = new Map<string, string>();
+
+    if (issueIds.length === 0) {
+      return result;
+    }
+
+    const placeholders = issueIds.map(() => "?").join(", ");
+    const rows = this.db.prepare(`
+      SELECT external_id, job_id FROM external_issues
+      WHERE repository_id = ? AND provider = ? AND external_id IN (${placeholders})
+    `).all(repositoryId, provider, ...issueIds);
+
+    for (const row of rows) {
+      const parsed = z.object({ external_id: z.string(), job_id: z.string() }).parse(row);
+      result.set(parsed.external_id, parsed.job_id);
+    }
+
+    return result;
   }
 
   /** For each job, the jobs it is still waiting for. A dependency that is done is not listed. */
@@ -581,17 +628,20 @@ export class JobStore {
   }
 
   list(input: ListJobsInput = {}): JobPage {
-    const { limit, cursor } = listJobsInput.parse(input);
+    const { limit, cursor, repositoryId } = listJobsInput.parse(input);
+    const scope = repositoryId === undefined ? "" : "repository_id = ? AND ";
+    const scoped = repositoryId === undefined ? [] : [repositoryId];
     const rows = cursor
       ? this.db.prepare(`
           SELECT * FROM jobs
-          WHERE created_at < ? OR (created_at = ? AND id < ?)
+          WHERE ${scope}(created_at < ? OR (created_at = ? AND id < ?))
           ORDER BY created_at DESC, id DESC LIMIT ?
-        `).all(cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
+        `).all(...scoped, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
       : this.db.prepare(`
           SELECT * FROM jobs
+          ${repositoryId === undefined ? "" : "WHERE repository_id = ?"}
           ORDER BY created_at DESC, id DESC LIMIT ?
-        `).all(limit + 1);
+        `).all(...scoped, limit + 1);
     const jobs = rows.slice(0, limit).map(toJob);
     const last = jobs.at(-1);
 

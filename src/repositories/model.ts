@@ -42,6 +42,8 @@ export type Repository = z.output<typeof repositoryInput> & {
   createdAt: string;
   // null follows the global default in the execution settings.
   deliveryMode: DeliveryMode | null;
+  // A disabled repository keeps its history but is hidden from the dashboard's repository dropdown.
+  enabled: boolean;
 };
 
 export type RepositoryPage = {

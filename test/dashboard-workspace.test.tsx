@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { JobWorkspace } from "../src/components/dashboard/job-workspace";
+import { JobWorkspace, stageOf } from "../src/components/dashboard/job-workspace";
 
 const common = {
   view: "list" as const,
@@ -55,5 +55,33 @@ describe("job workspace states", () => {
       expect(output).toContain("Waits for First (working)");
       expect(output.match(/Waits for/g)).toHaveLength(1);
     }
+  });
+
+  it("puts jobs in six stages, shows held jobs in Plan, and lists failures apart", () => {
+    const base = {
+      repositoryId: "repo",
+      description: "",
+      provider: "claude" as const,
+      workerId: null,
+      changeType: "chore" as const,
+      version: 1,
+      createdAt: "2026-12-10T10:00:00.000Z",
+    };
+    const jobs = [
+      { ...base, id: "a", title: "Held one", state: "queued" as const, held: true },
+      { ...base, id: "b", title: "Open one", state: "queued" as const, held: false },
+      { ...base, id: "c", title: "Broken one", state: "failed" as const },
+    ];
+    const output = renderToStaticMarkup(<JobWorkspace {...common} view="board" loaded jobs={jobs} />);
+
+    for (const label of ["Plan", "Queued", "Run", "Check", "Review", "Done"]) {
+      expect(output).toContain(`aria-label="${label}"`);
+    }
+    expect(output).toContain("Needs attention");
+    expect(output.match(/Held: it will not run/g)).toHaveLength(1);
+    expect(output).toContain("Release");
+    expect(stageOf(jobs[0])).toBe("plan");
+    expect(stageOf(jobs[1])).toBe("queued");
+    expect(stageOf(jobs[2])).toBeNull();
   });
 });

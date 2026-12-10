@@ -1,7 +1,8 @@
 "use client";
 
 import { RepositoryDelivery } from "./repository-delivery";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ImportIssues } from "./import-issues";
 import { WorkerSettings } from "../worker-settings/worker-settings";
 import { Icon } from "./icon";
 import { listJobs, listRepositories } from "./api";
@@ -18,8 +19,39 @@ export function Dashboard() {
   const [view, setView] = useState<JobView>("board");
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const accessBlocked = useRef(false);
-  const jobs = usePages(listJobs);
+  const [repoId, setRepoId] = useState("");
+  const loadJobs = useCallback((cursor?: string) => listJobs(cursor, repoId || undefined), [repoId]);
+  const jobs = usePages(loadJobs, repoId);
   const repositories = usePages(listRepositories);
+  const enabledRepositories = repositories.items.filter((repository) => repository.enabled);
+  const selected = enabledRepositories.find((repository) => repository.id === repoId) ?? null;
+
+  // The choice lives in the URL (?repo=) and in localStorage.
+  useEffect(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("repo");
+    setRepoId(fromUrl ?? window.localStorage.getItem("factory.repo") ?? "");
+  }, []);
+
+  // An unknown or disabled repository falls back to all repositories.
+  useEffect(() => {
+    if (repoId && repositories.loaded && repositories.nextCursor === null && !selected) {
+      changeRepo("");
+    }
+  }, [repoId, repositories.loaded, repositories.nextCursor, selected]);
+
+  function changeRepo(id: string) {
+    setRepoId(id);
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set("repo", id);
+      window.localStorage.setItem("factory.repo", id);
+    } else {
+      url.searchParams.delete("repo");
+      window.localStorage.removeItem("factory.repo");
+    }
+    window.history.replaceState(null, "", url);
+  }
+
   const live = useLiveJobs(
     jobs.items,
     !jobs.accessDenied && !repositories.accessDenied,
@@ -138,7 +170,7 @@ export function Dashboard() {
 
           <section className="creation-section" aria-label="Create">
             <CreateJobForm
-              repositories={repositories.items}
+              repositories={enabledRepositories}
               repositoriesLoaded={repositories.loaded}
               repositoriesHaveMore={repositories.nextCursor !== null}
               jobs={jobs.items}
@@ -149,6 +181,15 @@ export function Dashboard() {
 
           <div className="workspace-toolbar">
             <h2>Jobs</h2>
+            <label className="repo-picker">
+              Repository
+              <select value={selected ? repoId : ""} onChange={(event) => changeRepo(event.target.value)}>
+                <option value="">All repositories</option>
+                {enabledRepositories.map((repository) => (
+                  <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+                ))}
+              </select>
+            </label>
             <div className="view-switch" role="group" aria-label="Job layout">
               {(["board", "list"] as const).map((option) => (
                 <button
@@ -167,6 +208,9 @@ export function Dashboard() {
             </button>
             <span className="toolbar-note">Counts reflect loaded jobs only</span>
           </div>
+          {selected?.provider === "github" && (
+            <ImportIssues repository={selected} onImported={() => void jobs.refresh()} />
+          )}
           <JobWorkspace
             view={view}
             jobs={jobs.items}

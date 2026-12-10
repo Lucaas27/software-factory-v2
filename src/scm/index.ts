@@ -3,6 +3,8 @@ export {
   ScmReadError,
   type ScmBranch,
   type ScmBranchPage,
+  type ScmIssue,
+  type ScmIssuePage,
   type ScmProvider,
   type ScmReadErrorCode,
   type ScmRepository,
