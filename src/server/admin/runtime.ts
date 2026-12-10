@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { parseSecretKey } from "../../secrets/crypto.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -23,7 +24,7 @@ function adminApi(): AdminApi {
 
   const { databasePath } = readServerAuthConfig(process.env);
   const auth = getAuthHttp();
-  const jobs = new JobStore(databasePath);
+  const jobs = new JobStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
   let repositories: RepositoryStore | undefined;
   let workers: WorkerCredentialStore | undefined;
   let settings: SettingsStore | undefined;

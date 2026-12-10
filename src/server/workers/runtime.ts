@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { parseSecretKey } from "../../secrets/crypto.ts";
 import { ClaimStore } from "../../storage/claims.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
@@ -23,7 +24,7 @@ function workerApi(): WorkerApi {
     throw new Error("FACTORY_DATABASE_PATH must be an absolute path");
   }
 
-  const claims = new ClaimStore(path);
+  const claims = new ClaimStore(path, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
   let workers: WorkerCredentialStore | undefined;
 
   try {

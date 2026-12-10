@@ -5,6 +5,7 @@ import { deliveryReport, type DeliveryReport } from "../delivery/report.ts";
 import { deliveryMode, effectiveDeliveryMode, type DeliveryMode } from "../delivery/policy.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
+import { open } from "../secrets/crypto.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -60,6 +61,8 @@ export type Lease = {
   workerId: string;
   expiresAt: number;
   job: Job;
+  // The job's own environment variables, opened for the claiming worker only.
+  environment: Record<string, string>;
   // The policy that applies to this attempt, fixed when it is claimed.
   deliveryMode: DeliveryMode;
   repository: LeaseRepository | null;
@@ -96,11 +99,13 @@ export class ClaimStore {
   private readonly now: () => number;
   private readonly leaseMs: number;
   private readonly maxConcurrent: number | undefined;
+  private readonly secretKey: Buffer | undefined;
 
   constructor(
     path: string,
-    options: { now?: () => number; leaseMs?: number; maxConcurrent?: number } = {},
+    options: { now?: () => number; leaseMs?: number; maxConcurrent?: number; secretKey?: Buffer } = {},
   ) {
+    this.secretKey = options.secretKey;
     this.leaseMs = z.number().int().min(5_000).max(300_000).parse(options.leaseMs ?? 60_000);
     this.maxConcurrent = options.maxConcurrent === undefined
       ? undefined
@@ -171,6 +176,7 @@ export class ClaimStore {
           workerId: attempt.worker_id,
           expiresAt: attempt.lease_expires_at,
           job,
+          environment: this.environmentFor(job.id),
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
         },
@@ -193,6 +199,7 @@ export class ClaimStore {
       SELECT * FROM jobs
       WHERE state = 'queued' AND (worker_id IS NULL OR worker_id = ?)
         AND provider IN (${placeholders})
+        ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
       ORDER BY created_at, id
       LIMIT 1
     `).get(request.workerId, ...enabledProviders);
@@ -230,10 +237,26 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.moveJob(job, "claimed"),
+        environment: this.environmentFor(job.id),
         deliveryMode: mode,
         repository: registered?.repository ?? null,
       },
     };
+  }
+
+  private environmentFor(jobId: string): Record<string, string> {
+    const rows = this.db.prepare("SELECT name, sealed FROM job_environment WHERE job_id = ? ORDER BY name")
+      .all(jobId).map((row) => z.object({ name: z.string(), sealed: z.string() }).parse(row));
+
+    if (rows.length === 0) {
+      return {};
+    }
+
+    if (!this.secretKey) {
+      throw new Error("This job has environment variables but FACTORY_SECRET_KEY is not set");
+    }
+
+    return Object.fromEntries(rows.map((row) => [row.name, open(this.secretKey!, row.sealed, `${jobId}:${row.name}`)]));
   }
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {

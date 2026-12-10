@@ -14,6 +14,7 @@ import {
   type ChangeType,
 } from "../delivery/conventional.ts";
 import type { Job } from "../jobs/model.ts";
+import { jobEnvironmentMap } from "../secrets/env.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
@@ -91,6 +92,7 @@ const claimSchema = z.object({
     generation: z.number().int().positive().safe(),
     expiresAt: z.number().int().safe(),
     job: jobSchema,
+    environment: jobEnvironmentMap.default({}),
     deliveryMode: deliveryModeSchema.default("manual"),
     repository: z.object({
       provider: z.enum(["github", "bitbucket"]),
@@ -480,6 +482,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (!selectedRunner) {
         throw new WorkerExecutionError("No runner configured for job provider");
       }
+      if (Object.values(lease.environment).some((value) => value.includes(options.credential))) {
+        throw new WorkerExecutionError("Job environment contains the worker credential");
+      }
       const configProblems = await guard((options.inspectRepositoryConfig ?? readRepositoryConfigProblems)(
         repository.repositoryPath,
       ));
@@ -501,6 +506,8 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         ...selectedRunner,
         env: {
           ...selectedRunner.env,
+          // Per-job variables first, so nothing the factory controls can be overridden by them.
+          ...lease.environment,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
           ...options.providerCredentials?.[lease.job.provider],
         },
