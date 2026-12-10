@@ -20,6 +20,18 @@ each configured provider HOME and the verifier HOME. The worker does not
 create them. Keep the configuration readable by the worker but not writable
 by it or agent processes.
 
+**Isolation checks.** Agents start with an explicit environment only: the
+worker's own variables (`SSH_AUTH_SOCK`, `GITHUB_TOKEN`, cloud credentials,
+publishing tokens and other providers' keys) are never passed on. At start the
+worker also refuses to run when an agent or verifier HOME is the account's real
+home or holds logins (`.ssh`, `.aws`, `.config/gh`, `.netrc`, `.npmrc`,
+`.gitconfig`, `.docker/config.json` and similar), or when a configured
+repository's Git config carries credentials (a credential helper, a token in a
+remote URL, URL rewrites, proxies). Agents can write that config, so the
+worker checks it again before every agent starts and fails the job instead of
+running. This keeps ambient logins away; it is not a sandbox. Network access
+and same-user files are still reachable, so keep using a dedicated account.
+
 ## 2. Configure
 
 Create an operator-managed JSON file. Use an HTTPS origin trusted by the

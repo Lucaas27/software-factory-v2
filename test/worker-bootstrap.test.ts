@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
@@ -39,6 +40,9 @@ const originalProviderEnvironment = new Map(
 async function directory() {
   const path = await mkdtemp(join(fixtureRoot, "worker-bootstrap-"));
   directories.push(path);
+  // The worker refuses to start without clean agent HOMEs and an inspectable repository.
+  await Promise.all(["claude-home", "verifier-home", "repository"].map((name) => mkdir(join(path, name))));
+  execFileSync("git", ["init", "-q", join(path, "repository")], { env: { NODE_ENV: "test", PATH: process.env.PATH } });
   return path;
 }
 
@@ -359,4 +363,80 @@ test("uses a nonzero verifier result as a failed verification", async () => {
   }, new AbortController().signal, start as unknown as typeof import("../src/agents/runner.ts").startSupervisedCommand);
 
   expect(result).toBe(false);
+});
+
+test("agents get only an explicit environment: nothing ambient from the worker's own process", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const ambient: Record<string, string> = {
+    SSH_AUTH_SOCK: "/tmp/ssh-agent.sock",
+    GITHUB_TOKEN: "ambient-github-token",
+    GH_TOKEN: "ambient-gh-token",
+    AWS_SECRET_ACCESS_KEY: "ambient-aws-secret",
+    NPM_TOKEN: "ambient-npm-token",
+    GIT_ASKPASS: "/usr/bin/ambient-askpass",
+    FACTORY_GITHUB_PUBLISH_TOKEN: "publish-only-secret",
+    FACTORY_BITBUCKET_PUBLISH_TOKEN: "bitbucket-publish-secret",
+    GOOGLE_APPLICATION_CREDENTIALS: "/tmp/adc.json",
+  };
+  const previous = Object.fromEntries(Object.keys(ambient).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, ambient);
+  const controller = new AbortController();
+  const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
+
+  try {
+    await runWorker(settings, {
+      signal: controller.signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      wait: async () => controller.abort(),
+    });
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+
+  const options = execute.mock.calls[0][0];
+  const environment = options.runners!.claude!.env;
+
+  const allowed = ["HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "TEMP", "TERM", "TMP", "TMPDIR", "TZ"];
+
+  expect(Object.keys(environment).filter((name) => !allowed.includes(name))).toEqual([]);
+  expect(environment.HOME).toBe(settings.runners.claude!.home);
+  expect(JSON.stringify(options.runners)).not.toMatch(/ambient|publish-only|bitbucket-publish/);
+  expect(JSON.stringify(options.providerCredentials)).not.toMatch(/ambient|publish/);
+  // The worker keeps the publishing tokens for itself.
+  expect(options.publish?.tokens).toEqual({
+    github: "publish-only-secret",
+    bitbucket: "bitbucket-publish-secret",
+  });
+});
+
+test("the worker refuses to start when an agent HOME holds logins or a repository holds credentials", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  await mkdir(join(settings.runners.claude!.home, ".ssh"));
+  execFileSync("git", ["config", "credential.helper", "store"], {
+    cwd: settings.repositories[0].repositoryPath,
+    env: { NODE_ENV: "test", PATH: process.env.PATH },
+  });
+  const execute = vi.fn();
+
+  await expect(runWorker(settings, {
+    signal: new AbortController().signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+  })).rejects.toThrow(/The claude agent HOME contains \.ssh[\s\S]*credential\.helper/);
+  expect(execute).not.toHaveBeenCalled();
 });

@@ -47,6 +47,7 @@ function fixture(leaseExtras: Record<string, unknown> = {}) {
     clock: { now: () => performance.now(), setTimeout, clearTimeout },
     safetyMarginMs: 1_000, httpTimeoutMs: 1_000,
     listCommits: async () => [],
+    inspectRepositoryConfig: async () => [],
   };
   return { options, calls, handler, start, stop, completion, createWorkspace, verify, setServerNow: (value: number) => { serverNow = value; } };
 }
@@ -223,6 +224,17 @@ test("manual policy, a failed verifier and a missing token never push; the work 
   expect(noToken.calls.at(-1)!.body).toMatchObject({
     state: "ready", delivery: { status: "failed", detail: expect.stringContaining("no publishing token") },
   });
+});
+
+test("a repository config that carries credentials stops the job before any agent starts", async () => {
+  const f = fixture();
+  f.options.inspectRepositoryConfig = async () => ["credential.helper", "url.https://evil/.insteadof"];
+  const result = executeOneJob(f.options);
+
+  await expect(result).rejects.toThrow("credential.helper, url.https://evil/.insteadof");
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.createWorkspace).not.toHaveBeenCalled();
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["failed"]);
 });
 
 test("selects only the job provider's runner and scoped credentials", async () => {
