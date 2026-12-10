@@ -14,6 +14,7 @@ import {
   WorkerAuthenticationError,
   WorkerCredentialStore,
 } from "../../workers/credentials.ts";
+import { progressNotes } from "../../progress/notes.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
 type WorkerAction = "enroll" | "claim" | "heartbeat" | "report";
@@ -32,11 +33,18 @@ const leaseSchema = z.object({
   attemptId: z.string().uuid(),
   generation: z.number().int().min(1),
 }).strict();
+const notesSchema = z.object({
+  worker: progressNotes.optional(),
+  agent: progressNotes.optional(),
+}).strict();
+const heartbeatSchema = leaseSchema.extend({ notes: notesSchema.optional() }).strict();
 const reportSchema = leaseSchema.extend({
+  notes: notesSchema.optional(),
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
 const MAX_BODY_BYTES = 8_192;
+const MAX_PROGRESS_BODY_BYTES = 16_384;
 const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
 const ENROLLMENT_LIMIT = 10;
 
@@ -85,7 +93,10 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const credential = bearer(request);
-      const body = await readJson(request, MAX_BODY_BYTES);
+      const body = await readJson(
+        request,
+        action === "heartbeat" || action === "report" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
+      );
 
       if (action === "claim") {
         const input = requestIdSchema.parse(body);
@@ -96,17 +107,17 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       if (action === "heartbeat") {
-        const input = leaseSchema.parse(body);
-        const expiresAt = claims.heartbeatForCredential(credential, input);
+        const { notes, ...input } = heartbeatSchema.parse(body);
+        const expiresAt = claims.heartbeatForCredential(credential, input, notes);
         return Response.json({ expiresAt, serverNow: now() }, {
           headers: { "cache-control": "no-store" },
         });
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, ...lease } = input;
+      const { state, delivery, notes, ...lease } = input;
 
-      return Response.json({ job: claims.reportForCredential(credential, lease, state, delivery) }, {
+      return Response.json({ job: claims.reportForCredential(credential, lease, state, delivery, notes) }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {

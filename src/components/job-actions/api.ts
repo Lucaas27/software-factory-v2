@@ -134,6 +134,26 @@ export async function getJobHandoff(jobId: string): Promise<JobHandoff | null> {
   }
 }
 
+export type JobNote = { id: number; generation: number; source: "worker" | "agent"; text: string; createdAt: number };
+
+export async function getJobNotes(jobId: string): Promise<JobNote[]> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/notes`);
+
+    return z.object({
+      notes: z.array(z.object({
+        id: z.number().int(),
+        generation: z.number().int(),
+        source: z.enum(["worker", "agent"]),
+        text: z.string(),
+        createdAt: z.number().int(),
+      })),
+    }).parse(await response.json()).notes;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
 export async function getJobEnvironment(jobId: string): Promise<string[]> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/environment`);

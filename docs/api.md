@@ -80,3 +80,8 @@ without reconciliation. These APIs do not yet constitute a running worker.
 - `GET /api/v1/jobs/{id}/environment` returns `{ names: string[] }`; values are never returned.
 - `PUT /api/v1/jobs/{id}/environment` with `{ environment }` replaces them; 409 while a worker holds the job.
 - Both return 409 `secrets_not_configured` when `FACTORY_SECRET_KEY` is not set.
+
+## Progress notes
+
+- `GET /api/v1/jobs/{id}/notes` returns `{ notes: [{ id, generation, source: "worker"|"agent", text, createdAt }] }`, oldest first.
+- Workers may add `notes: { worker?: string[], agent?: string[] }` (up to 10 each, 400 characters per line) to `heartbeat` and `report` requests.

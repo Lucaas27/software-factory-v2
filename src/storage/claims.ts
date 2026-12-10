@@ -1,3 +1,4 @@
+import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -93,6 +94,13 @@ export class ClaimRequestConflictError extends Error {
     this.name = "ClaimRequestConflictError";
   }
 }
+
+const notesInput = z.object({
+  worker: progressNotes.optional(),
+  agent: progressNotes.optional(),
+}).strict();
+
+export type ProgressNotesInput = z.input<typeof notesInput>;
 
 export class ClaimStore {
   private readonly db: DatabaseSync;
@@ -310,13 +318,49 @@ export class ClaimStore {
     return expiresAt;
   }
 
-  heartbeatForCredential(credential: string, input: z.input<typeof workerLeaseInput>): number {
+  heartbeatForCredential(
+    credential: string,
+    input: z.input<typeof workerLeaseInput>,
+    notes: ProgressNotesInput = {},
+  ): number {
     const lease = workerLeaseInput.parse(input);
+    const parsed = notesInput.parse(notes);
 
     return this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
-      return this.heartbeatInside({ ...lease, workerId: worker.id });
+      const full = { ...lease, workerId: worker.id };
+      const expiresAt = this.heartbeatInside(full);
+      this.addNotesInside(full, parsed);
+      return expiresAt;
     });
+  }
+
+  /** Appends notes for the attempt, hiding any job variable value, and keeps at most maxNotesPerJob per job. */
+  private addNotesInside(lease: z.output<typeof leaseInput>, notes: z.output<typeof notesInput>): void {
+    const lines = [
+      ...(notes.worker ?? []).map((text) => ({ source: "worker", text })),
+      ...(notes.agent ?? []).map((text) => ({ source: "agent", text })),
+    ];
+
+    if (lines.length === 0) {
+      return;
+    }
+
+    const attempt = this.activeAttempt(lease, this.clock());
+    const secrets = Object.values(this.environmentFor(attempt.job_id));
+    const now = this.clock();
+
+    for (const line of lines) {
+      this.db.prepare(
+        "INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).run(attempt.job_id, attempt.generation, line.source, maskNote(line.text, secrets), now);
+    }
+
+    this.db.prepare(`
+      DELETE FROM job_notes WHERE job_id = ? AND id NOT IN (
+        SELECT id FROM job_notes WHERE job_id = ? ORDER BY id DESC LIMIT ${maxNotesPerJob}
+      )
+    `).run(attempt.job_id, attempt.job_id);
   }
 
   reportState(
@@ -333,8 +377,10 @@ export class ClaimStore {
     input: z.input<typeof workerLeaseInput>,
     next: "working" | "waiting" | "verifying" | "ready" | "failed",
     delivery?: z.input<typeof deliveryReport>,
+    notes: ProgressNotesInput = {},
   ): Job {
     const lease = workerLeaseInput.parse(input);
+    const parsedNotes = notesInput.parse(notes);
     const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
     const report = delivery === undefined ? undefined : deliveryReport.parse(delivery);
 
@@ -344,7 +390,9 @@ export class ClaimStore {
 
     return this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
-      return this.reportStateInside({ ...lease, workerId: worker.id }, state, this.clock(), report);
+      const full = { ...lease, workerId: worker.id };
+      this.addNotesInside(full, parsedNotes);
+      return this.reportStateInside(full, state, this.clock(), report);
     });
   }
 

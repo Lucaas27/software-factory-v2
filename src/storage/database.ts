@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 12;
+const CURRENT_VERSION = 13;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -247,6 +247,21 @@ export function openDatabase(path: string): DatabaseSync {
           created_at INTEGER NOT NULL,
           PRIMARY KEY (job_id, name)
         );
+      `);
+    }
+
+    if (version < 13) {
+      // Plain-language progress notes. Kept apart from job_events, whose sequence is the job version.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          generation INTEGER NOT NULL,
+          source TEXT NOT NULL CHECK (source IN ('worker', 'agent')),
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS job_notes_job ON job_notes (job_id, id);
       `);
     }
 
