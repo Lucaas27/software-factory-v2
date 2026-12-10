@@ -66,6 +66,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --ignore-scripts
       - name: Check the title is a Conventional Commit
         run: node scripts/check-pr-title.mjs
         env:
