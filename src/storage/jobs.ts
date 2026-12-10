@@ -87,6 +87,22 @@ export class SecretsNotConfiguredError extends Error {
   }
 }
 
+export class NoOpenQuestionError extends Error {
+  constructor() {
+    super("The job is not waiting for an answer");
+    this.name = "NoOpenQuestionError";
+  }
+}
+
+export type StoredQuestion = {
+  id: number;
+  generation: number;
+  question: string;
+  askedAt: number;
+  answer: string | null;
+  answeredAt: number | null;
+};
+
 export class RetryLimitError extends Error {
   readonly attempts: number;
   readonly maxAttempts: number;
@@ -325,6 +341,60 @@ export class JobStore {
   }
 
   /** Delivery records for a job, newest attempt first. */
+  /** The agent's latest question, answered or not, or null if it never asked one. */
+  question(jobId: string): StoredQuestion | null {
+    const row = this.db.prepare(`
+      SELECT id, generation, question, asked_at, answer, answered_at FROM job_questions
+      WHERE job_id = ? ORDER BY id DESC LIMIT 1
+    `).get(jobId);
+
+    if (!row) {
+      return null;
+    }
+
+    const value = z.object({
+      id: z.number().int(),
+      generation: z.number().int(),
+      question: z.string(),
+      asked_at: z.number().int(),
+      answer: z.string().nullable(),
+      answered_at: z.number().int().nullable(),
+    }).parse(row);
+
+    return {
+      id: value.id,
+      generation: value.generation,
+      question: value.question,
+      askedAt: value.asked_at,
+      answer: value.answer,
+      answeredAt: value.answered_at,
+    };
+  }
+
+  /** Records a person's answer to the open question. Only while the job is waiting and nothing was answered yet. */
+  answer(jobId: string, text: string): StoredQuestion {
+    const answer = z.string().trim().min(1).max(4_000).parse(text);
+
+    return this.transaction(() => {
+      const job = this.get(jobId);
+
+      if (!job) {
+        throw new JobNotFoundError();
+      }
+
+      const open = this.question(jobId);
+
+      if (job.state !== "waiting" || !open || open.answer !== null) {
+        throw new NoOpenQuestionError();
+      }
+
+      this.db.prepare("UPDATE job_questions SET answer = ?, answered_at = ? WHERE id = ?")
+        .run(answer, Date.now(), open.id);
+
+      return this.question(jobId)!;
+    });
+  }
+
   /** Progress notes, oldest first. Only the latest `limit` are returned. */
   notes(jobId: string, limit = 300): StoredNote[] {
     return this.db.prepare(`

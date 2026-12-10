@@ -154,6 +154,46 @@ export async function getJobNotes(jobId: string): Promise<JobNote[]> {
   }
 }
 
+export type JobQuestion = {
+  generation: number;
+  question: string;
+  askedAt: number;
+  answer: string | null;
+  answeredAt: number | null;
+};
+
+const questionSchema = z.object({
+  generation: z.number().int(),
+  question: z.string(),
+  askedAt: z.number().int(),
+  answer: z.string().nullable(),
+  answeredAt: z.number().int().nullable(),
+}).nullable();
+
+export async function getJobQuestion(jobId: string): Promise<JobQuestion | null> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/question`);
+
+    return z.object({ question: questionSchema }).parse(await response.json()).question;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
+export async function answerJobQuestion(jobId: string, answer: string): Promise<JobQuestion | null> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/question`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ answer }),
+    });
+
+    return z.object({ question: questionSchema }).parse(await response.json()).question;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
 export async function getJobEnvironment(jobId: string): Promise<string[]> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/environment`);

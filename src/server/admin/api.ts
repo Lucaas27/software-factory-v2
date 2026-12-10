@@ -24,10 +24,12 @@ import {
 import {
   ActiveJobAttemptConflictError,
   JobNotFoundError,
+  NoOpenQuestionError,
   JobVersionConflictError,
   RetryLimitError,
   SecretsNotConfiguredError,
   type LatestJobAttempt,
+  type StoredQuestion,
 } from "../../storage/jobs.ts";
 import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
 import { branchName } from "../../delivery/conventional.ts";
@@ -47,6 +49,8 @@ type AdminJobs = {
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
   notes(id: string): StoredNote[];
+  question(id: string): StoredQuestion | null;
+  answer(id: string, text: string): StoredQuestion;
   createIdempotent(
     input: JobInput,
     requestId: string,
@@ -86,6 +90,8 @@ type AdminAction =
   | "createJob"
   | "getJobEnvironment"
   | "getJobNotes"
+  | "getJobQuestion"
+  | "answerJobQuestion"
   | "setJobEnvironment"
   | "listRepositories"
   | "listWorkers"
@@ -153,12 +159,14 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         || action === "getJobHandoff"
         || action === "getJobEnvironment"
         || action === "getJobNotes"
+        || action === "getJobQuestion"
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
+          || action === "answerJobQuestion"
           ? "PUT"
           : action === "revokeWorker"
             ? "DELETE"
@@ -277,6 +285,23 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         });
       }
 
+      if (action === "getJobQuestion") {
+        const id = z.string().uuid().parse(params.id);
+
+        if (!jobs.get(id)) {
+          throw new RequestError(404, "not_found", "Job not found");
+        }
+
+        return Response.json({ question: jobs.question(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "answerJobQuestion") {
+        const id = z.string().uuid().parse(params.id);
+        const body = z.object({ answer: z.string() }).strict().parse(await readJson(request, 16_384));
+
+        return Response.json({ question: jobs.answer(id, body.answer) }, { headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "getJobNotes") {
         const id = z.string().uuid().parse(params.id);
 
@@ -351,6 +376,10 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
 
       if (error instanceof JobVersionConflictError) {
         return errorResponse(409, "conflict", "Job changed; refresh it before trying again", requestId);
+      }
+
+      if (error instanceof NoOpenQuestionError) {
+        return errorResponse(409, "no_open_question", "The job is not waiting for an answer", requestId);
       }
 
       if (error instanceof SecretsNotConfiguredError) {

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 13;
+const CURRENT_VERSION = 14;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -262,6 +262,22 @@ export function openDatabase(path: string): DatabaseSync {
           created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS job_notes_job ON job_notes (job_id, id);
+      `);
+    }
+
+    if (version < 14) {
+      // Questions an agent asked and the answers a person gave.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_questions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          generation INTEGER NOT NULL,
+          question TEXT NOT NULL,
+          asked_at INTEGER NOT NULL,
+          answer TEXT,
+          answered_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS job_questions_job ON job_questions (job_id, id);
       `);
     }
 

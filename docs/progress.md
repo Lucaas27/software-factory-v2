@@ -159,3 +159,6 @@
   `.factory/playbook.md` additions from the repository. Agents write plain-language progress lines to a file the
   worker reads; the worker adds its own lines. Notes are stored in `job_notes` (not in job events), masked, capped
   at 300 per job and shown under "What happened" on the job page, refreshing while the job runs.
+- Agent questions. An agent writes a question to a file; the job goes to `waiting` and the dashboard shows the
+  question with an answer box. The answer is delivered to the worker with a heartbeat and the same agent session is
+  resumed with it. Up to three questions per attempt, then the job fails. Stored in `job_questions`.

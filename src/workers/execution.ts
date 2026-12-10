@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { constants } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
+import { open, readFile, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -47,6 +47,7 @@ type Runner = (
   config: RunnerConfiguration,
   prompt: string,
   signal: AbortSignal,
+  sessionId?: string,
 ) => Promise<AgentRun>;
 
 export type WorkerExecutionOptions = {
@@ -63,6 +64,8 @@ export type WorkerExecutionOptions = {
   safetyMarginMs?: number;
   fetch?: typeof fetch;
   clock?: Clock;
+  // How long to wait for a person to answer an agent's question. Default 12 hours.
+  answerTimeoutMs?: number;
   // An injected runner must prevent launch after abort and provide verified process-tree stop.
   start?: Runner;
   createWorkspace?: typeof createLocalWorkspace;
@@ -108,6 +111,7 @@ const claimSchema = z.object({
   serverNow: z.number().int().safe(),
 });
 const heartbeatSchema = z.object({
+  answer: z.string().nullable().default(null),
   expiresAt: z.number().int().safe(),
   serverNow: z.number().int().safe(),
 });
@@ -127,6 +131,9 @@ const defaultClock: Clock = {
 };
 
 const maxPlaybookBytes = 24_576;
+const maxQuestionsPerAttempt = 3;
+const maxQuestionLength = 2_000;
+const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
 const defaultPlaybookPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook", "default.md");
 
 async function readLimited(path: string): Promise<string> {
@@ -155,12 +162,17 @@ function taskPrompt(
   description: string,
   playbook = "",
   progressFile = "",
+  questionFile = "",
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
     progressFile && "Report progress as you go: append one short plain sentence per line to the file named in "
       + "the FACTORY_PROGRESS_FILE environment variable after each meaningful step (what you are doing, what you "
       + "found, what you finished). Anyone can read these lines later, so never write secrets.",
+    questionFile && "If you cannot go on without a decision only the person can make, write ONE clear question in "
+      + "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and "
+      + "finish. You will be resumed with the answer. Ask only when you truly need to, never for secrets, and "
+      + "never more than three times.",
     "Work only in this workspace. Do not push or merge changes.",
     `This is a "${type}" change. Commit your work with Conventional Commit messages, for example `
       + `"${type}: short summary" (types: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert). `
@@ -168,6 +180,10 @@ function taskPrompt(
     title,
     description,
   ].filter(Boolean).join("\n\n");
+}
+
+function resumePrompt(answer: string): string {
+  return `The person answered your question:\n\n${answer}\n\nContinue the task with this answer.`;
 }
 
 async function commitProblems(
@@ -428,6 +444,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             throw new WorkerExecutionError("Heartbeat arrived after lease deadline");
           }
           updateDeadline(requestStart, response.expiresAt, response.serverNow);
+          if (response.answer !== null && answerWaiter) {
+            answerWaiter.resolve(response.answer);
+          }
         } catch (error) {
           lose(new WorkerExecutionError("Lease heartbeat failed or was ambiguous", { cause: error }));
         }
@@ -436,6 +455,66 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         scheduleHeartbeat();
       });
     }, Math.max(1, Math.floor((deadline - clock.now()) / 3)));
+  }
+
+  let questionFile: string | undefined;
+  let answerWaiter: { resolve: (answer: string) => void } | undefined;
+
+  /** Reads and clears the question the agent left, if any. Never follows a link the agent may have created. */
+  async function readQuestion(): Promise<string | undefined> {
+    if (!questionFile) {
+      return undefined;
+    }
+
+    let text = "";
+
+    try {
+      const handle = await open(questionFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+
+      try {
+        const info = await handle.stat();
+
+        if (info.isFile() && info.size <= 16_384) {
+          text = (await handle.readFile("utf8")).trim();
+        }
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return undefined;
+    }
+
+    await rm(questionFile, { force: true }).catch(() => {});
+
+    return text ? text.slice(0, maxQuestionLength) : undefined;
+  }
+
+  /** Tells the factory the job is waiting, then waits for the answer to arrive with a heartbeat. */
+  async function waitForAnswer(question: string): Promise<string> {
+    const limit = options.answerTimeoutMs ?? defaultAnswerTimeoutMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answered = new Promise<string>((resolve) => {
+      answerWaiter = { resolve };
+    });
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = clock.setTimeout(
+        () => reject(new WorkerExecutionError("Nobody answered the agent's question in time")),
+        limit,
+      );
+    });
+
+    try {
+      await report("waiting", undefined, question);
+      const answer = await guard(Promise.race([answered, timedOut]));
+      await report("working");
+
+      return answer;
+    } finally {
+      answerWaiter = undefined;
+      if (timer) {
+        clock.clearTimeout(timer);
+      }
+    }
   }
 
   const pendingNotes = { worker: [] as string[], agent: [] as string[] };
@@ -483,7 +562,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       : undefined;
   }
 
-  async function report(state: "working" | "verifying" | "ready" | "failed", delivery?: DeliveryReport) {
+  async function report(
+    state: "working" | "waiting" | "verifying" | "ready" | "failed",
+    delivery?: DeliveryReport,
+    question?: string,
+  ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
       throw lostError;
@@ -493,7 +576,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       const notes = takeNotes();
       const response = await guard(post(
         "report",
-        { ...reference, state, ...(delivery ? { delivery } : {}), ...(notes ? { notes } : {}) },
+        {
+          ...reference,
+          state,
+          ...(delivery ? { delivery } : {}),
+          ...(question ? { question } : {}),
+          ...(notes ? { notes } : {}),
+        },
         deadline - clock.now(),
       ));
       z.object({ job: z.object({ id: z.literal(lease.job.id), state: z.literal(state) }) }).parse(response);
@@ -592,6 +681,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         { jobId: name, branch: branchName(lease.job, lease.generation), commit: repository.baseCommit },
       ));
       progressFile = `${workspace.path}.progress`;
+      questionFile = `${workspace.path}.question`;
       say(`Started work on branch ${workspace.branch}.`);
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}`.includes(options.credential)) {
@@ -602,6 +692,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         env: {
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
+          FACTORY_QUESTION_FILE: questionFile,
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
@@ -610,56 +701,86 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         cwd: workspace.path,
         provider: lease.job.provider,
       };
-      const start = options.start ?? ((config, prompt, signal) => startAgent(config, prompt, undefined, signal));
+      const start = options.start
+        ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
       const playbook = await guard(loadPlaybook(workspace.path));
-      starting = Promise.resolve().then(() => {
-        if (lostError || clock.now() >= deadline) {
-          lose(new WorkerExecutionError("Lease safety deadline reached before agent startup"));
-          throw lostError;
+
+      async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
+        activeRun = undefined;
+        stopPromise = undefined;
+        runFinished = false;
+        starting = Promise.resolve().then(() => {
+          if (lostError || clock.now() >= deadline) {
+            lose(new WorkerExecutionError("Lease safety deadline reached before agent startup"));
+            throw lostError;
+          }
+
+          return start(config, prompt, controller.signal, sessionId);
+        });
+        // If startup races with loss, the runner must honor the signal before launching.
+        void starting.then((run) => {
+          activeRun = run;
+          if (lostError) {
+            stop();
+          }
+        }, () => {});
+        let run: AgentRun;
+        try {
+          run = await guard(starting);
+        } catch (error) {
+          if (!lostError) {
+            lose(new WorkerExecutionError("Agent startup failed; process cleanup must be confirmed", { cause: error }));
+          }
+          throw lostError ?? error;
+        }
+        activeRun = run;
+        let result: { sessionId: string };
+        try {
+          result = await guard(run.completion);
+        } catch (error) {
+          if (!lostError) {
+            try {
+              stop();
+              await guard(stopPromise!);
+              runFinished = true;
+              activeRun = undefined;
+            } catch (stopError) {
+              lose(new WorkerExecutionError("Agent process-tree termination could not be verified", {
+                cause: stopError,
+              }));
+            }
+          }
+          throw error;
+        }
+        runFinished = true;
+        activeRun = undefined;
+
+        return result;
+      }
+
+      let outcome = await runAgent(
+        taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile, questionFile),
+      );
+
+      // The agent may stop to ask a person something. Wait for the answer, then resume the same session.
+      for (let asked = 0; ; asked++) {
+        const question = await guard(readQuestion());
+
+        if (!question) {
+          break;
         }
 
-        return start(
-          config,
-          taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile),
-          controller.signal,
-        );
-      });
-      // If startup races with loss, the runner must honor the signal before launching.
-      void starting.then((run) => {
-        activeRun = run;
-        if (lostError) {
-          stop();
+        if (asked >= maxQuestionsPerAttempt) {
+          throw new WorkerExecutionError(
+            `The agent asked more than ${maxQuestionsPerAttempt} questions, so the job was stopped`,
+          );
         }
-      }, () => {});
-      let run: AgentRun;
-      try {
-        run = await guard(starting);
-      } catch (error) {
-        if (!lostError) {
-          lose(new WorkerExecutionError("Agent startup failed; process cleanup must be confirmed", { cause: error }));
-        }
-        throw lostError ?? error;
+
+        say(`The agent asked a question and is waiting for an answer: ${question}`);
+        const answer = await waitForAnswer(question);
+        say("You answered. The agent is continuing.");
+        outcome = await runAgent(resumePrompt(answer), outcome.sessionId);
       }
-      activeRun = run;
-      try {
-        await guard(run.completion);
-      } catch (error) {
-        if (!lostError) {
-          try {
-            stop();
-            await guard(stopPromise!);
-            runFinished = true;
-            activeRun = undefined;
-          } catch (stopError) {
-            lose(new WorkerExecutionError("Agent process-tree termination could not be verified", {
-              cause: stopError,
-            }));
-          }
-        }
-        throw error;
-      }
-      runFinished = true;
-      activeRun = undefined;
       const problems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
       if (problems.length) {
         throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${problems.join(" ")}`);
