@@ -742,8 +742,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       ));
       progressFile = `${workspace.path}.progress`;
       questionFile = `${workspace.path}.question`;
-      proofDir = `${workspace.path}.proof`;
-      await guard(mkdir(proofDir, { recursive: true }));
+      // Proof files are optional: a job still runs when the folder for them cannot be made.
+      const proofPath = `${workspace.path}.proof`;
+      proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
       say(`Started work on branch ${workspace.branch}.`);
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}`.includes(options.credential)) {
@@ -755,7 +756,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
-          FACTORY_PROOF_DIR: proofDir,
+          ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
@@ -822,7 +823,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       }
 
       let outcome = await runAgent(
-        taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile, questionFile, proofDir),
+        taskPrompt(lease.job.changeType, lease.job.title, lease.job.description, playbook, progressFile, questionFile, proofDir ?? ""),
       );
 
       // The agent may stop to ask a person something. Wait for the answer, then resume the same session.
