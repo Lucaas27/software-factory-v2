@@ -92,10 +92,14 @@ test("proof files older than 30 days are not listed or served", () => {
   }
 });
 
-function workerFixture(root: string, script: (config: RunnerConfiguration) => void) {
+function workerFixture(
+  root: string,
+  script: (config: RunnerConfiguration) => void,
+  changeType: "feat" | "fix" | "chore" = "feat",
+) {
   const jobId = randomUUID();
   const attemptId = randomUUID();
-  const job = { ...jobInput, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z" };
+  const job = { ...jobInput, changeType, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z" };
   const calls: { action: string; body: Record<string, any> }[] = [];
   const prompts: string[] = [];
   const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -155,5 +159,32 @@ test("the worker uploads proof files the agent saved, skips links and other file
     expect(f.prompts[0]).toContain("Prove each change");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("feat and fix jobs get the matching pinned PStack playbook, other jobs do not", async () => {
+  const roots: string[] = [];
+
+  try {
+    const prompts: Record<string, string> = {};
+
+    for (const type of ["feat", "fix", "chore"] as const) {
+      const root = mkdtempSync(join(tmpdir(), "factory-pstack-"));
+      roots.push(root);
+      const f = workerFixture(root, () => {}, type);
+      await executeOneJob(f.options);
+      prompts[type] = f.prompts[0];
+    }
+
+    expect(prompts.feat).toContain("## PStack feature playbook");
+    expect(prompts.feat).toContain("### Feature");
+    expect(prompts.feat).not.toContain("### Bug fix");
+    expect(prompts.fix).toContain("## PStack bug-fix playbook");
+    expect(prompts.fix).toContain("### Bug fix");
+    expect(prompts.fix).toContain("The factory's own rules above win");
+    expect(prompts.chore).not.toContain("PStack");
+    expect(prompts.chore).toContain("Prove each change");
+  } finally {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
   }
 });

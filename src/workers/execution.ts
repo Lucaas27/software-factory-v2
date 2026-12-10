@@ -135,7 +135,16 @@ const maxPlaybookBytes = 24_576;
 const maxQuestionsPerAttempt = 3;
 const maxQuestionLength = 2_000;
 const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
-const defaultPlaybookPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook", "default.md");
+const playbookDirectory = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook");
+const defaultPlaybookPath = join(playbookDirectory, "default.md");
+// Pinned copies of PStack's playbooks (MIT, see playbook/vendor/pstack). One per kind of change.
+const vendoredPlaybooks: Partial<Record<ChangeType, { file: string; title: string }>> = {
+  feat: { file: "feature.md", title: "PStack feature playbook" },
+  fix: { file: "bug-fix.md", title: "PStack bug-fix playbook" },
+};
+const vendoredNote = "This is a reference from another tool. Follow the steps that make sense in this workspace. "
+  + "Skills, subagents and commands it names may not exist here: skip those parts. The factory's own rules above "
+  + "win wherever they differ.";
 
 async function readLimited(path: string): Promise<string> {
   try {
@@ -150,11 +159,19 @@ async function readLimited(path: string): Promise<string> {
 }
 
 /** The factory's playbook, then the repository's own additions from `.factory/playbook.md`, if it has any. */
-async function loadPlaybook(workspacePath: string): Promise<string> {
+async function loadPlaybook(workspacePath: string, type?: ChangeType): Promise<string> {
   const base = await readLimited(defaultPlaybookPath);
+  const vendored = type ? vendoredPlaybooks[type] : undefined;
+  const reference = vendored
+    ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file))
+    : "";
   const extra = await readLimited(join(workspacePath, ".factory", "playbook.md"));
 
-  return [base, extra && `## This repository's additions\n\n${extra}`].filter(Boolean).join("\n\n");
+  return [
+    base,
+    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
+    extra && `## This repository's additions\n\n${extra}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 function taskPrompt(
@@ -767,7 +784,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       };
       const start = options.start
         ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
-      const playbook = await guard(loadPlaybook(workspace.path));
+      const playbook = await guard(loadPlaybook(workspace.path, lease.job.changeType));
 
       async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
         activeRun = undefined;
