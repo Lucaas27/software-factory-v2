@@ -162,3 +162,7 @@
 - Agent questions. An agent writes a question to a file; the job goes to `waiting` and the dashboard shows the
   question with an answer box. The answer is delivered to the worker with a heartbeat and the same agent session is
   resumed with it. Up to three questions per attempt, then the job fails. Stored in `job_questions`.
+- Auto-merge (GitHub only). Delivery mode `auto_merge` is now selectable globally and per repository. After
+  opening the pull request the worker waits for checks on the head commit and squash-merges only when every check
+  passed, at least one reported, the branch is clean and the head is unchanged. Otherwise the pull request stays
+  open with a plain reason. Bitbucket stays open-only.

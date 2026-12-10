@@ -216,3 +216,13 @@ question there and finishes. The worker reports the job as `waiting` with the qu
 waits (12 hours by default, `answerTimeoutMs`). When someone answers on the job page, the answer arrives with the
 next heartbeat and the worker resumes the same agent session with it, then continues to the checks. An agent may ask
 at most three times per attempt; after that the job fails. Do not put secrets in answers; use job variables.
+
+## Auto-merge
+
+With `auto_merge` the worker opens the pull request as above, then waits (up to 15 minutes) for the checks on the
+exact head commit and squash-merges it using the PR title (so semantic-release sees a Conventional Commit). It
+merges only when at least one check reported, every check passed, GitHub says the branch is cleanly mergeable and
+the head is still the commit the worker pushed; the merge request names that commit, so GitHub refuses if the branch
+moved. Required reviews or other branch rules keep it from merging, and the dashboard says why. Anything else leaves
+the pull request open with the reason (`not_merged`). The token needs contents and pull requests write access and
+read access to checks and commit statuses. Bitbucket pull requests are never merged: that mode behaves as `open_pr`.

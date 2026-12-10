@@ -30,8 +30,8 @@ direct access to the control-plane port.
   trimmed; description and provider are compared exactly.
 - `PUT /api/v1/repositories/{provider}/{owner}/{name}` also accepts
   `deliveryMode`: `inherit` (follow the global default), `manual` or
-  `open_pr`. The global default is `deliveryMode` in `PUT /api/v1/settings`
-  (`manual` or `open_pr`; merging is not selectable yet). The effective mode is
+  `open_pr` or `auto_merge`. The global default is `deliveryMode` in
+  `PUT /api/v1/settings` (`manual`, `open_pr` or `auto_merge`). The effective mode is
   fixed per attempt when it is claimed. `GET /api/v1/jobs/{id}/handoff`
   includes the latest attempt's `delivery` result, if any.
 - `PATCH /api/v1/jobs/{id}/state` accepts `{ version, state, retryAnyway? }`.

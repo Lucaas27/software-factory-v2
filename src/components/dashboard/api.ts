@@ -109,7 +109,7 @@ function isRepository(value: unknown): value is Repository {
 
 export async function setRepositoryDelivery(
   repository: Repository,
-  mode: "inherit" | "manual" | "open_pr",
+  mode: "inherit" | "manual" | "open_pr" | "auto_merge",
 ): Promise<void> {
   await request(
     `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`

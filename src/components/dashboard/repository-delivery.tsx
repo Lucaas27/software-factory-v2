@@ -6,6 +6,7 @@ const labels = {
   inherit: "Use the default from execution settings",
   manual: "Off: I review and push myself",
   open_pr: "Open a pull request only",
+  auto_merge: "Open a pull request and merge it when checks pass (GitHub only)",
 } as const;
 
 export function RepositoryDelivery({ repository, onChanged }: { repository: Repository; onChanged: () => void }) {
@@ -13,6 +14,7 @@ export function RepositoryDelivery({ repository, onChanged }: { repository: Repo
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const current = repository.deliveryMode === "manual" || repository.deliveryMode === "open_pr"
+    || repository.deliveryMode === "auto_merge"
     ? repository.deliveryMode
     : "inherit";
 

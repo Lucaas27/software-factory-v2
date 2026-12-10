@@ -112,7 +112,7 @@ export async function getSettings(): Promise<Settings> {
   return (await parse(await request("/api/v1/settings"), z.object({ settings }))).settings;
 }
 
-export async function saveSettings(value: Pick<Settings, "version" | "maxConcurrent" | "enabledProviders"> & { deliveryMode?: "manual" | "open_pr"; maxAttempts?: number }) {
+export async function saveSettings(value: Pick<Settings, "version" | "maxConcurrent" | "enabledProviders"> & { deliveryMode?: "manual" | "open_pr" | "auto_merge"; maxAttempts?: number }) {
   return (await parse(await request("/api/v1/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

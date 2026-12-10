@@ -175,7 +175,7 @@ test("a failed v8 migration rolls back without changing existing data", () => {
   }
 });
 
-test("the delivery mode is kept when omitted, can be changed, and cannot be set to merging yet", () => {
+test("the delivery mode is kept when omitted, can be changed, and can be set to merging, but not to unknown modes", () => {
   const directory = mkdtempSync(join(process.cwd(), ".settings-test-"));
   const store = new SettingsStore(join(directory, "factory.sqlite"));
 
@@ -185,8 +185,9 @@ test("the delivery mode is kept when omitted, can be changed, and cannot be set 
 
     expect(opened.deliveryMode).toBe("open_pr");
     expect(store.update({ ...base, version: 2 }).deliveryMode).toBe("open_pr");
-    expect(() => store.update({ ...base, version: 3, deliveryMode: "auto_merge" as never })).toThrow();
+    expect(() => store.update({ ...base, version: 3, deliveryMode: "merge_everything" as never })).toThrow();
     expect(store.get().deliveryMode).toBe("open_pr");
+    expect(store.update({ ...base, version: 3, deliveryMode: "auto_merge" }).deliveryMode).toBe("auto_merge");
   } finally {
     store.close();
     rmSync(directory, { recursive: true, force: true });
