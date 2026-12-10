@@ -15,9 +15,12 @@ export type PullRequest = {
 };
 
 export class ProviderError extends Error {
-  constructor(message: string, readonly status?: number) {
+  readonly status: number | undefined;
+
+  constructor(message: string, status?: number) {
     super(message);
     this.name = "ProviderError";
+    this.status = status;
   }
 }
 
@@ -52,13 +55,16 @@ export function remoteUrl(target: PublishTarget): string {
  * and error messages carry the status only, never a response body or the token.
  */
 export class PullRequestClient {
-  constructor(
-    private readonly token: string,
-    private readonly fetcher: typeof fetch = fetch,
-  ) {
+  private readonly token: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(token: string, fetcher: typeof fetch = fetch) {
     if (!token || /[\s\0]/.test(token)) {
       throw new ProviderError("The publishing token is empty or malformed");
     }
+
+    this.token = token;
+    this.fetcher = fetcher;
   }
 
   private async call(
