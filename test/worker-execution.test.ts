@@ -20,7 +20,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fixture() {
+function fixture(leaseExtras: Record<string, unknown> = {}) {
   let serverNow = 10_000_000;
   const calls: { action: string; body: Record<string, unknown> }[] = [];
   const handler = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -28,7 +28,7 @@ function fixture() {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     calls.push({ action, body });
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${credential}`);
-    if (action === "claim") return Response.json({ lease: { attemptId, generation: 3, expiresAt: serverNow + 9_000, job }, serverNow });
+    if (action === "claim") return Response.json({ lease: { attemptId, generation: 3, expiresAt: serverNow + 9_000, job, ...leaseExtras }, serverNow });
     if (action === "heartbeat") return Response.json({ expiresAt: serverNow + 9_000, serverNow });
     return Response.json({ job: { id: jobId, state: body.state } });
   });
@@ -163,6 +163,66 @@ test("commits that break the rules fail the job before verification", async () =
 
   expect(f.verify).not.toHaveBeenCalled();
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "failed"]);
+});
+
+const registered = { provider: "github", owner: "acme", name: "app", defaultBranch: "main" };
+const delivered = {
+  status: "pull_request_open" as const, branch: "feat/implement-x", headSha: null,
+  pullRequestUrl: "https://github.com/acme/app/pull/1", pullRequestNumber: 1, detail: "Pull request opened.",
+};
+
+test("a verified job is delivered under the policy it was claimed with, and the report carries the result", async () => {
+  const f = fixture({ deliveryMode: "open_pr", repository: registered });
+  const deliver = vi.fn(async () => delivered);
+  f.options.deliver = deliver;
+  f.options.publish = { tokens: { github: "gh-token" } };
+  f.options.repositories = new Map([[job.repositoryId, {
+    repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40), hooksPath: "/workspace/.factory-hooks",
+  }]]);
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await expect(result).resolves.toMatchObject({ status: "ready" });
+
+  expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
+    mode: "open_pr", token: "gh-token", askpass: "/workspace/.factory-hooks/askpass", generation: 3,
+    target: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+  }));
+  const reports = f.calls.filter((call) => call.action === "report");
+  expect(reports.map((call) => call.body.state)).toEqual(["working", "verifying", "ready"]);
+  expect(reports[2].body.delivery).toEqual(delivered);
+});
+
+test("manual policy, a failed verifier and a missing token never push; the work is still reported ready", async () => {
+  const manual = fixture();
+  manual.options.deliver = vi.fn(async () => delivered);
+  const first = executeOneJob(manual.options);
+  await vi.waitFor(() => expect(manual.start).toHaveBeenCalled());
+  manual.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await first;
+  expect(manual.options.deliver).not.toHaveBeenCalled();
+  expect(manual.calls.at(-1)!.body.delivery).toBeUndefined();
+
+  const failing = fixture({ deliveryMode: "open_pr", repository: registered });
+  failing.options.deliver = vi.fn(async () => delivered);
+  failing.options.publish = { tokens: { github: "gh-token" } };
+  failing.options.verify = async () => false;
+  const second = executeOneJob(failing.options);
+  await vi.waitFor(() => expect(failing.start).toHaveBeenCalled());
+  failing.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await second;
+  expect(failing.options.deliver).not.toHaveBeenCalled();
+
+  const noToken = fixture({ deliveryMode: "open_pr", repository: registered });
+  noToken.options.deliver = vi.fn(async () => delivered);
+  const third = executeOneJob(noToken.options);
+  await vi.waitFor(() => expect(noToken.start).toHaveBeenCalled());
+  noToken.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await expect(third).resolves.toMatchObject({ status: "ready" });
+  expect(noToken.options.deliver).not.toHaveBeenCalled();
+  expect(noToken.calls.at(-1)!.body).toMatchObject({
+    state: "ready", delivery: { status: "failed", detail: expect.stringContaining("no publishing token") },
+  });
 });
 
 test("selects only the job provider's runner and scoped credentials", async () => {

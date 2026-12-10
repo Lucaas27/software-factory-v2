@@ -127,3 +127,11 @@
   messages, the worker re-checks commits after the run, and CI checks pull
   request titles. Optional `commitIdentity` sets the agent's commit author.
   Tested with a real `git commit`; not yet run against a real agent CLI.
+- Added a configurable delivery policy: off (`manual`, the default) or open a
+  pull request (`open_pr`), as a global default in execution settings with a
+  per-repository override on the dashboard. The effective policy is stored per
+  attempt at claim time. After verification the worker commits loose work,
+  pushes the job branch with a token only it holds, and opens a pull request
+  on GitHub or Bitbucket Cloud. The result is stored per attempt and shown in
+  the job handoff. Tested with fake providers and real local git; not run
+  against real GitHub or Bitbucket. Merging is not built yet.

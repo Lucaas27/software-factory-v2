@@ -99,7 +99,7 @@ it("renders labelled enrollment controls and explains manual execution", () => {
   expect(html).toContain('id="execution-settings"');
   expect(html).toContain('id="workers"');
   expect(html).toContain("Execution settings");
-  expect(html).toContain("Delivery is manual only");
+  expect(html).toContain("They apply to attempts claimed from now on");
   expect(html).toContain("Choose no providers to pause new claims");
   expect(html).toContain("Worker name");
   expect(html).toContain("Worker providers (select at least one)");

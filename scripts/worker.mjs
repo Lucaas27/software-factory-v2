@@ -12,6 +12,8 @@ function safeMessage(message) {
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
     "COPILOT_GITHUB_TOKEN",
+    "FACTORY_GITHUB_PUBLISH_TOKEN",
+    "FACTORY_BITBUCKET_PUBLISH_TOKEN",
   ]) {
     const secret = process.env[name];
     if (secret) {

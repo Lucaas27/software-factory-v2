@@ -7,6 +7,7 @@ export function ExecutionSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [maxConcurrent, setMaxConcurrent] = useState("2");
   const [selected, setSelected] = useState<Provider[]>([]);
+  const [delivery, setDelivery] = useState<"manual" | "open_pr">("manual");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -28,6 +29,7 @@ export function ExecutionSettings() {
       setSettings(current);
       setMaxConcurrent(String(current.maxConcurrent));
       setSelected(current.enabledProviders);
+      setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
       setConflict(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load settings.");
@@ -63,11 +65,13 @@ export function ExecutionSettings() {
         version: settings.version,
         maxConcurrent: count,
         enabledProviders: selected,
+        deliveryMode: delivery,
       });
 
       setSettings(current);
       setMaxConcurrent(String(current.maxConcurrent));
       setSelected(current.enabledProviders);
+      setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
       setMessage("Execution settings saved.");
     } catch (error) {
       if (error instanceof SettingsApiError && error.status === 409) {
@@ -91,7 +95,7 @@ export function ExecutionSettings() {
   return (
     <section id="execution-settings" aria-labelledby={headingId}>
       <h2 id={headingId}>Execution settings</h2>
-      <p>Changes do not stop active attempts. Delivery is manual only.</p>
+      <p>Changes do not stop active attempts. They apply to attempts claimed from now on.</p>
       <p>Choose no providers to pause new claims.</p>
       {loading && <p role="status">Loading execution settings…</p>}
       {settings && (
@@ -108,6 +112,17 @@ export function ExecutionSettings() {
               onChange={(event) => setMaxConcurrent(event.target.value)}
               disabled={loading || saving}
             />
+          </label>
+          <label>
+            Finished work (default for all repositories)
+            <select
+              value={delivery}
+              onChange={(event) => setDelivery(event.target.value as "manual" | "open_pr")}
+              disabled={loading || saving}
+            >
+              <option value="manual">Off: I review and push myself</option>
+              <option value="open_pr">Open a pull request only</option>
+            </select>
           </label>
           <ProviderFields
             legend="Enabled providers"

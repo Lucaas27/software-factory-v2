@@ -28,6 +28,12 @@ direct access to the control-plane port.
   24 hours. Reusing the key with a different payload returns 409. Retrying
   after expiry may create a second job. Repository ID, title and worker ID are
   trimmed; description and provider are compared exactly.
+- `PUT /api/v1/repositories/{provider}/{owner}/{name}` also accepts
+  `deliveryMode`: `inherit` (follow the global default), `manual` or
+  `open_pr`. The global default is `deliveryMode` in `PUT /api/v1/settings`
+  (`manual` or `open_pr`; merging is not selectable yet). The effective mode is
+  fixed per attempt when it is claimed. `GET /api/v1/jobs/{id}/handoff`
+  includes the latest attempt's `delivery` result, if any.
 - `GET /api/v1/jobs/{id}/events` streams ordered SSE job events. Supply
   `Last-Event-ID` on reconnect or `?after=` for initial replay. A cursor ahead
   of the current job requires a fresh snapshot. Streams revalidate sessions

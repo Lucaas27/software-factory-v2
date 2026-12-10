@@ -18,6 +18,11 @@ const providerCredentials: Record<AgentProvider, readonly string[]> = {
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
   copilot: ["COPILOT_GITHUB_TOKEN"],
 };
+// Credentials the worker itself uses to push branches and open pull requests. Agents never receive them.
+const publishTokenVariables = {
+  github: "FACTORY_GITHUB_PUBLISH_TOKEN",
+  bitbucket: "FACTORY_BITBUCKET_PUBLISH_TOKEN",
+} as const;
 const safeEnvironmentNames = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ"] as const;
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const workerCredential = /^worker_[A-Za-z0-9_-]{43}$/;
@@ -349,6 +354,20 @@ function safeEnvironment(config: WorkerBootstrapConfig, home: string): Record<st
   return environment;
 }
 
+function publishTokens(): Partial<Record<"github" | "bitbucket", string>> {
+  const result: Partial<Record<"github" | "bitbucket", string>> = {};
+
+  for (const [provider, name] of Object.entries(publishTokenVariables)) {
+    const value = process.env[name];
+
+    if (value && !/[\s\0]/.test(value)) {
+      result[provider as "github" | "bitbucket"] = value;
+    }
+  }
+
+  return result;
+}
+
 function providerEnvironment(provider: AgentProvider): Record<string, string> {
   const result: Record<string, string> = {};
   for (const name of credentialVariables(provider)) {
@@ -365,6 +384,7 @@ function assertNoSecretArguments(
 ): void {
   const secrets = [
     credential,
+    ...Object.values(publishTokens()),
     ...providers.flatMap((provider) => credentialVariables(provider)
       .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
   ];
@@ -418,6 +438,7 @@ export async function runVerifier(
   }));
   const secrets = [
     ...(credential ? [credential] : []),
+    ...Object.values(publishTokens()),
     ...providers.flatMap((provider) => credentialVariables(provider)
       .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
   ];
@@ -585,6 +606,7 @@ export async function runWorker(
         runners,
         providerCredentials: providerAuth,
         commitIdentity: config.commitIdentity,
+        publish: { tokens: publishTokens() },
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
             config,

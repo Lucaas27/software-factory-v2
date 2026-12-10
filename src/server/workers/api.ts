@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { deliveryReport } from "../../delivery/report.ts";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
 import {
   ClaimRequestConflictError,
@@ -33,6 +34,7 @@ const leaseSchema = z.object({
 }).strict();
 const reportSchema = leaseSchema.extend({
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
+  delivery: deliveryReport.optional(),
 }).strict();
 const MAX_BODY_BYTES = 8_192;
 const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
@@ -102,9 +104,9 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const input = reportSchema.parse(body);
-      const { state, ...lease } = input;
+      const { state, delivery, ...lease } = input;
 
-      return Response.json({ job: claims.reportForCredential(credential, lease, state) }, {
+      return Response.json({ job: claims.reportForCredential(credential, lease, state, delivery) }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {

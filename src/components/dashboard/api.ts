@@ -87,7 +87,24 @@ function isRepository(value: unknown): value is Repository {
     && typeof value.name === "string"
     && typeof value.defaultBranch === "string"
     && typeof value.createdAt === "string"
-    && !Number.isNaN(Date.parse(value.createdAt));
+    && !Number.isNaN(Date.parse(value.createdAt))
+    && (value.deliveryMode === undefined || value.deliveryMode === null
+      || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
+}
+
+export async function setRepositoryDelivery(
+  repository: Repository,
+  mode: "inherit" | "manual" | "open_pr",
+): Promise<void> {
+  await request(
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
+      + `/${encodeURIComponent(repository.name)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultBranch: repository.defaultBranch, deliveryMode: mode }),
+    },
+  );
 }
 
 async function list<T>(

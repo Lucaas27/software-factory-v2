@@ -10,6 +10,14 @@ type Props = {
   onRefresh: () => void | Promise<void>;
 };
 
+const deliveryLabels = {
+  no_changes: "Nothing to deliver: the agent made no changes.",
+  pull_request_open: "Pull request opened.",
+  merged: "Pull request merged.",
+  not_merged: "Pull request opened but not merged.",
+  failed: "Delivery failed.",
+} as const;
+
 function actionsFor(state: JobState): { label: string; state: JobState }[] {
   switch (state) {
     case "queued":
@@ -230,6 +238,24 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
             <dd>{handoff.generation}</dd>
             <dt>Expected branch</dt>
             <dd><code>{handoff.branch}</code></dd>
+            {handoff.delivery && (
+              <>
+                <dt>Delivery</dt>
+                <dd>
+                  {deliveryLabels[handoff.delivery.status]}
+                  {handoff.delivery.pullRequestUrl && (
+                    <>
+                      {" "}
+                      <a href={handoff.delivery.pullRequestUrl} rel="noreferrer noopener" target="_blank">
+                        Open pull request{handoff.delivery.pullRequestNumber ? ` #${handoff.delivery.pullRequestNumber}` : ""}
+                      </a>
+                    </>
+                  )}
+                  <br />
+                  {handoff.delivery.detail}
+                </dd>
+              </>
+            )}
           </dl>
         )}
         <button type="button" disabled={busy} onClick={() => void loadHandoff()}>

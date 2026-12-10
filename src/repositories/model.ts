@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DeliveryMode } from "../delivery/policy.ts";
 
 const owner = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 const name = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._-]+$/)
@@ -39,6 +40,8 @@ export type ListRepositoriesInput = z.input<typeof listRepositoriesInput>;
 export type Repository = z.output<typeof repositoryInput> & {
   id: string;
   createdAt: string;
+  // null follows the global default in the execution settings.
+  deliveryMode: DeliveryMode | null;
 };
 
 export type RepositoryPage = {

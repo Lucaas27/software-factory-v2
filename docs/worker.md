@@ -84,6 +84,22 @@ lines, and rejects messages that are not Conventional Commits, so the agent can
 fix them at once. After the run the worker checks every new commit again
 (`--no-verify` skips hooks) and fails the job if one breaks the rules.
 
+**Opening pull requests.** When the policy for a repository is `open_pr`,
+the worker, not the agent, commits any loose work with the pull request title,
+pushes the job branch with `git push` and opens a pull request through the
+provider API. Give the worker process the credential for each provider it
+should publish to, as environment variables:
+`FACTORY_GITHUB_PUBLISH_TOKEN` (a token that can push and open pull requests)
+and `FACTORY_BITBUCKET_PUBLISH_TOKEN` (a repository access token). Agents never
+receive them: they get only their own provider variables. The token reaches
+only the one `git push`, through a Git askpass helper written next to the
+hooks, never in arguments. Before pushing, the worker refuses a repository
+whose own Git config sets URL rewrites, credential helpers, proxies, SSH or
+askpass commands, or includes, because the agent can write that file. A failed
+push or pull request never loses work: the job is still `ready` and the
+dashboard handoff says what happened. Without a token the worker says so and
+leaves the branch for you to push.
+
 ## 3. Enroll and run locally
 
 After the control plane is available, enroll with a single-use token on stdin:

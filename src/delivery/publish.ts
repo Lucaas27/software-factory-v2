@@ -1,0 +1,152 @@
+import { runGit, listWorkspaceCommits, type LocalWorkspace, type WorkspaceCommit } from "../workspaces/local.ts";
+import { pullRequestTitle, type ChangeType } from "./conventional.ts";
+import type { DeliveryMode } from "./policy.ts";
+import { ProviderError, PullRequestClient, remoteUrl, type PublishTarget } from "./providers.ts";
+import type { DeliveryReport } from "./report.ts";
+
+export type DeliveryJob = { id: string; title: string; description: string; changeType: ChangeType };
+
+export type DeliveryRequest = {
+  job: DeliveryJob;
+  generation: number;
+  workspace: LocalWorkspace;
+  target: PublishTarget & { defaultBranch: string };
+  mode: Exclude<DeliveryMode, "manual">;
+  // Held by the worker only. Agents never receive it.
+  token: string;
+  askpass: string;
+  identity?: { name: string; email: string };
+  fetcher?: typeof fetch;
+  git?: typeof runGit;
+  listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
+};
+
+// Settings in the shared repository config that could redirect a push or run code while it happens.
+const unsafeConfigKey = new RegExp([
+  "^url\\.",
+  "^credential\\.",
+  "^https?\\.",
+  "^protocol\\.",
+  "^include",
+  "^alias\\.",
+  "^filter\\.",
+  "^gpg\\.",
+  "^ssh\\.",
+  "^core\\.(sshcommand|gitproxy|askpass|fsmonitor|hookspath|editor|pager)$",
+  "^remote\\..*\\.(pushurl|proxy|proxyauthmethod|uploadpack|receivepack|vcs|promisor)$",
+].join("|"), "i");
+
+/** Names of configuration keys that make pushing with a credential unsafe. Values are never returned. */
+export function unsafeConfigKeys(listing: string): string[] {
+  return listing.split("\0").filter(Boolean).map((entry) => entry.split("\n", 1)[0])
+    .filter((key) => unsafeConfigKey.test(key));
+}
+
+function redact(message: string, token: string): string {
+  return message.split(token).join("[redacted]").slice(0, 300);
+}
+
+function body(job: DeliveryJob, generation: number): string {
+  const description = job.description.trim().slice(0, 4000);
+
+  return [
+    description || job.title,
+    "",
+    `Opened by the software factory for job \`${job.id}\`, attempt ${generation}.`,
+  ].join("\n");
+}
+
+/**
+ * Commits any loose work, pushes the job branch and opens a pull request. It returns what happened instead of
+ * throwing, so a failed delivery never loses the work: the branch stays on the worker for a person to push.
+ */
+export async function deliverWork(request: DeliveryRequest): Promise<DeliveryReport> {
+  const git = request.git ?? runGit;
+  const list = request.listCommits ?? listWorkspaceCommits;
+  const { workspace, job } = request;
+  const base = { branch: workspace.branch, headSha: null, pullRequestUrl: null, pullRequestNumber: null };
+  const identity: Record<string, string> = request.identity
+    ? {
+        GIT_AUTHOR_NAME: request.identity.name,
+        GIT_COMMITTER_NAME: request.identity.name,
+        GIT_AUTHOR_EMAIL: request.identity.email,
+        GIT_COMMITTER_EMAIL: request.identity.email,
+      }
+    : {};
+
+  try {
+    if ((await git(workspace.path, ["status", "--porcelain"])).trim()) {
+      await git(workspace.path, ["add", "-A"]);
+      await git(workspace.path, ["commit", "-q", "-m", pullRequestTitle(job)], { env: identity });
+    }
+
+    if ((await list(workspace)).length === 0) {
+      return { ...base, status: "no_changes", detail: "The agent made no changes, so nothing was pushed." };
+    }
+
+    // Only the repository's own files matter here; our own command-line settings are not listed by these scopes.
+    const unsafe = unsafeConfigKeys([
+      await git(workspace.path, ["config", "--local", "--list", "-z"]),
+      await git(workspace.path, ["config", "--worktree", "--list", "-z"]),
+    ].join("\0"));
+
+    if (unsafe.length) {
+      return {
+        ...base,
+        status: "failed",
+        detail: `Not pushed: the repository config sets ${unsafe.slice(0, 5).join(", ")}. `
+          + "Review the branch on the worker and push it yourself.",
+      };
+    }
+
+    const headSha = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) {
+      throw new Error("Could not read the head commit");
+    }
+
+    try {
+      await git(workspace.path, [
+        "push",
+        "--no-verify",
+        remoteUrl(request.target),
+        `HEAD:refs/heads/${workspace.branch}`,
+      ], {
+        timeoutMs: 120_000,
+        env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
+      });
+    } catch {
+      return {
+        ...base,
+        headSha,
+        status: "failed",
+        detail: "Pushing the branch failed. The work is kept on the worker; push it yourself.",
+      };
+    }
+
+    const pull = await new PullRequestClient(request.token, request.fetcher).open(request.target, {
+      branch: workspace.branch,
+      base: request.target.defaultBranch,
+      title: pullRequestTitle(job),
+      description: body(job, request.generation),
+    });
+
+    return {
+      ...base,
+      headSha,
+      status: "pull_request_open",
+      pullRequestUrl: pull.url,
+      pullRequestNumber: pull.number,
+      detail: request.mode === "open_pr"
+        ? "Pull request opened. It is waiting for review."
+        : "Pull request opened.",
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "unknown error";
+    const detail = error instanceof ProviderError
+      ? `The branch was pushed but the pull request failed: ${reason}.`
+      : `Delivery failed: ${reason}`;
+
+    return { ...base, status: "failed", detail: redact(detail, request.token) };
+  }
+}

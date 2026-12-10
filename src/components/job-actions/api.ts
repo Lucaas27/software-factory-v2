@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { deliveryReport } from "../../delivery/report";
 import { changeType, isJobBranch } from "../../delivery/conventional";
 import { jobState, type Job } from "../../jobs/model";
 
@@ -19,6 +20,7 @@ const handoffSchema = z.object({
   workerId: z.string(),
   generation: z.number().int().positive(),
   branch: z.string(),
+  delivery: deliveryReport.extend({ generation: z.number().int(), createdAt: z.number() }).nullable().optional(),
 });
 
 export type JobHandoff = z.infer<typeof handoffSchema>;

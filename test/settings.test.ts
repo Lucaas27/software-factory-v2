@@ -128,7 +128,7 @@ test("v7 migration adds settings without changing existing records", () => {
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 9 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 10 });
       expect(migrated.prepare("SELECT * FROM jobs").all()).toEqual(jobs);
       expect(migrated.prepare("SELECT * FROM job_events").all()).toEqual(events);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -167,6 +167,24 @@ test("a failed v8 migration rolls back without changing existing data", () => {
       check.close();
     }
   } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("the delivery mode is kept when omitted, can be changed, and cannot be set to merging yet", () => {
+  const directory = mkdtempSync(join(process.cwd(), ".settings-test-"));
+  const store = new SettingsStore(join(directory, "factory.sqlite"));
+
+  try {
+    const base = { maxConcurrent: 2, enabledProviders: ["claude" as const] };
+    const opened = store.update({ ...base, version: 1, deliveryMode: "open_pr" });
+
+    expect(opened.deliveryMode).toBe("open_pr");
+    expect(store.update({ ...base, version: 2 }).deliveryMode).toBe("open_pr");
+    expect(() => store.update({ ...base, version: 3, deliveryMode: "auto_merge" as never })).toThrow();
+    expect(store.get().deliveryMode).toBe("open_pr");
+  } finally {
+    store.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

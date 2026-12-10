@@ -23,6 +23,7 @@ export async function installCommitHooks(parent: string): Promise<string> {
   await mkdir(directory, { recursive: true, mode: 0o755 });
   await writeFile(file, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(hookScript)} "$1"\n`, { mode: 0o755 });
   await chmod(file, 0o755);
+  await installAskpass(directory);
 
   return directory;
 }
@@ -57,4 +58,18 @@ export function agentGitEnvironment(
   }
 
   return env;
+}
+
+/**
+ * Writes a Git askpass helper next to the hooks. It prints the token from the environment of the one
+ * `git push` that needs it, so the token never appears in arguments or in any file.
+ */
+export async function installAskpass(directory: string): Promise<string> {
+  const file = join(directory, "askpass");
+
+  await mkdir(directory, { recursive: true, mode: 0o755 });
+  await writeFile(file, "#!/bin/sh\nprintf '%s\\n' \"$FACTORY_PUSH_TOKEN\"\n", { mode: 0o755 });
+  await chmod(file, 0o755);
+
+  return file;
 }

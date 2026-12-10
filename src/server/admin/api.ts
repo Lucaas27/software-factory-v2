@@ -27,6 +27,8 @@ import {
   type LatestJobAttempt,
 } from "../../storage/jobs.ts";
 import { branchName } from "../../delivery/conventional.ts";
+import { selectableDeliveryMode, type DeliveryMode } from "../../delivery/policy.ts";
+import type { StoredDelivery } from "../../delivery/report.ts";
 import { enrollmentInput, WorkerCredentialStore } from "../../workers/credentials.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
@@ -39,6 +41,7 @@ type AdminJobs = {
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;
   latestAttempt(id: string): LatestJobAttempt | null;
+  deliveries(id: string): StoredDelivery[];
   createIdempotent(input: JobInput, requestId: string): { job: Job; created: boolean };
   transitionManually(id: string, expectedVersion: number, next: Job["state"]): Job;
 };
@@ -46,6 +49,7 @@ type AdminJobs = {
 type AdminRepositories = {
   get(id: string): Repository | null;
   ensure(input: RepositoryInput): Repository;
+  setDeliveryMode(id: string, mode: DeliveryMode | null): Repository;
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
 };
 
@@ -186,6 +190,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
           ? {
               ...attempt,
               branch: branchName(job, attempt.generation),
+              delivery: jobs.deliveries(id).find((entry) => entry.generation === attempt.generation) ?? null,
             }
           : null;
         return Response.json({ handoff }, { headers: { "cache-control": "no-store" } });
@@ -233,9 +238,19 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
       }
 
       if (action === "putRepository") {
-        const body = z.object({ defaultBranch: z.string() }).strict().parse(await readJson(request, 8_192));
+        const body = z.object({
+          defaultBranch: z.string(),
+          // "inherit" follows the global default. Merging is not selectable yet.
+          deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
+        }).strict().parse(await readJson(request, 8_192));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
-        return Response.json({ repository: repositories.ensure(input) }, {
+        let repository = repositories.ensure(input);
+
+        if (body.deliveryMode !== undefined) {
+          repository = repositories.setDeliveryMode(repository.id, body.deliveryMode === "inherit" ? null : body.deliveryMode);
+        }
+
+        return Response.json({ repository }, {
           headers: { "cache-control": "no-store" },
         });
       }
