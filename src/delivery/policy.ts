@@ -11,7 +11,7 @@ export const deliveryMode = z.enum(deliveryModes);
 export type DeliveryMode = z.infer<typeof deliveryMode>;
 
 /** Modes the control plane accepts today. */
-export const selectableDeliveryModes = ["manual", "open_pr"] as const;
+export const selectableDeliveryModes = ["manual", "open_pr", "auto_merge"] as const;
 export const selectableDeliveryMode = z.enum(selectableDeliveryModes);
 
 export const defaultDeliveryMode: DeliveryMode = "manual";

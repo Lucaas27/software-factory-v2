@@ -8,7 +8,7 @@ export function ExecutionSettings() {
   const [maxConcurrent, setMaxConcurrent] = useState("2");
   const [selected, setSelected] = useState<Provider[]>([]);
   const [maxAttempts, setMaxAttempts] = useState("3");
-  const [delivery, setDelivery] = useState<"manual" | "open_pr">("manual");
+  const [delivery, setDelivery] = useState<"manual" | "open_pr" | "auto_merge">("manual");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -31,7 +31,7 @@ export function ExecutionSettings() {
       setMaxConcurrent(String(current.maxConcurrent));
       setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
-      setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
+      setDelivery(current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual");
       setConflict(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load settings.");
@@ -82,7 +82,7 @@ export function ExecutionSettings() {
       setMaxConcurrent(String(current.maxConcurrent));
       setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
-      setDelivery(current.deliveryMode === "open_pr" ? "open_pr" : "manual");
+      setDelivery(current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual");
       setMessage("Execution settings saved.");
     } catch (error) {
       if (error instanceof SettingsApiError && error.status === 409) {
@@ -141,11 +141,12 @@ export function ExecutionSettings() {
             Finished work (default for all repositories)
             <select
               value={delivery}
-              onChange={(event) => setDelivery(event.target.value as "manual" | "open_pr")}
+              onChange={(event) => setDelivery(event.target.value as "manual" | "open_pr" | "auto_merge")}
               disabled={loading || saving}
             >
               <option value="manual">Off: I review and push myself</option>
               <option value="open_pr">Open a pull request only</option>
+              <option value="auto_merge">Open a pull request and merge it when checks pass (GitHub only)</option>
             </select>
           </label>
           <ProviderFields

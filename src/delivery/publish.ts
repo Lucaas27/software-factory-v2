@@ -1,7 +1,7 @@
 import { runGit, listWorkspaceCommits, type LocalWorkspace, type WorkspaceCommit } from "../workspaces/local.ts";
 import { pullRequestTitle, type ChangeType } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
-import { ProviderError, PullRequestClient, remoteUrl, type PublishTarget } from "./providers.ts";
+import { ProviderError, PullRequestClient, remoteUrl, type MergeOptions, type PublishTarget } from "./providers.ts";
 import type { DeliveryReport } from "./report.ts";
 
 export type DeliveryJob = { id: string; title: string; description: string; changeType: ChangeType };
@@ -17,6 +17,7 @@ export type DeliveryRequest = {
   askpass: string;
   identity?: { name: string; email: string };
   fetcher?: typeof fetch;
+  merge?: MergeOptions;
   git?: typeof runGit;
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
 };
@@ -124,12 +125,46 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       };
     }
 
-    const pull = await new PullRequestClient(request.token, request.fetcher).open(request.target, {
+    const client = new PullRequestClient(request.token, request.fetcher);
+    const title = pullRequestTitle(job);
+    const pull = await client.open(request.target, {
       branch: workspace.branch,
       base: request.target.defaultBranch,
-      title: pullRequestTitle(job),
+      title,
       description: body(job, request.generation),
     });
+
+    if (request.mode === "auto_merge") {
+      const opened = { ...base, headSha, pullRequestUrl: pull.url, pullRequestNumber: pull.number };
+
+      if (request.target.provider !== "github" || pull.headSha !== headSha) {
+        return {
+          ...opened,
+          status: "not_merged",
+          detail: "Pull request opened. It was not merged automatically; merge it yourself.",
+        };
+      }
+
+      try {
+        const outcome = await client.mergeWhenChecksPass(
+          request.target,
+          { number: pull.number, headSha, title },
+          request.merge,
+        );
+
+        return outcome.merged
+          ? { ...opened, status: "merged", detail: "Checks passed and the pull request was merged." }
+          : { ...opened, status: "not_merged", detail: `Pull request opened, not merged: ${outcome.reason}` };
+      } catch (error) {
+        const reason = error instanceof ProviderError ? error.message : "an unexpected error";
+
+        return {
+          ...opened,
+          status: "not_merged",
+          detail: redact(`Pull request opened, not merged: ${reason}.`, request.token),
+        };
+      }
+    }
 
     return {
       ...base,
