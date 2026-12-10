@@ -85,3 +85,9 @@ without reconciliation. These APIs do not yet constitute a running worker.
 
 - `GET /api/v1/jobs/{id}/notes` returns `{ notes: [{ id, generation, source: "worker"|"agent", text, createdAt }] }`, oldest first.
 - Workers may add `notes: { worker?: string[], agent?: string[] }` (up to 10 each, 400 characters per line) to `heartbeat` and `report` requests.
+
+## Agent questions
+
+- `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.
+- `PUT /api/v1/jobs/{id}/question` with `{ answer }` answers it. 409 `no_open_question` unless the job is waiting and unanswered.
+- Workers send `question` with a `waiting` report; the heartbeat response carries `answer` (null until given).

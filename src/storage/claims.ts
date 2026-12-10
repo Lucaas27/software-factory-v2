@@ -378,11 +378,16 @@ export class ClaimStore {
     next: "working" | "waiting" | "verifying" | "ready" | "failed",
     delivery?: z.input<typeof deliveryReport>,
     notes: ProgressNotesInput = {},
+    question?: string,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
     const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
     const report = delivery === undefined ? undefined : deliveryReport.parse(delivery);
+
+    if (question !== undefined && state !== "waiting") {
+      throw new z.ZodError([{ code: "custom", path: ["question"], message: "A question needs the waiting state", input }]);
+    }
 
     if (report && state !== "ready" && state !== "failed") {
       throw new z.ZodError([{ code: "custom", path: ["delivery"], message: "Delivery needs a final state", input }]);
@@ -392,7 +397,37 @@ export class ClaimStore {
       const worker = this.authenticatedWorker(credential);
       const full = { ...lease, workerId: worker.id };
       this.addNotesInside(full, parsedNotes);
-      return this.reportStateInside(full, state, this.clock(), report);
+      const job = this.reportStateInside(full, state, this.clock(), report);
+
+      if (question !== undefined) {
+        const attempt = this.activeAttempt(full, this.clock());
+        const secrets = Object.values(this.environmentFor(attempt.job_id));
+        this.db.prepare(
+          "INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)",
+        ).run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
+      }
+
+      return job;
+    });
+  }
+
+  /** The answer a person gave to this attempt's open question, once there is one. */
+  answerForCredential(credential: string, input: z.input<typeof workerLeaseInput>): string | null {
+    const lease = workerLeaseInput.parse(input);
+
+    return this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, this.clock());
+
+      if (attempt.state !== "waiting") {
+        return null;
+      }
+
+      const row = this.db.prepare(`
+        SELECT answer FROM job_questions WHERE job_id = ? AND generation = ? ORDER BY id DESC LIMIT 1
+      `).get(attempt.job_id, attempt.generation);
+
+      return row ? z.object({ answer: z.string().nullable() }).parse(row).answer : null;
     });
   }
 

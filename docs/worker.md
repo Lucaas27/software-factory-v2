@@ -208,3 +208,11 @@ The worker sets `FACTORY_PROGRESS_FILE` (next to the job's worktree, outside it)
 plain sentence per line. The worker adds its own lines (started, checks, delivery). Both kinds are sent with
 heartbeats and reports, stored per job (latest 300), have job variable values replaced by `••••`, and show in the
 job's "What happened" section. The worker opens the progress file without following links.
+
+## Agent questions
+
+The worker sets `FACTORY_QUESTION_FILE`. If an agent cannot go on without a person's decision, it writes one
+question there and finishes. The worker reports the job as `waiting` with the question, keeps the lease alive, and
+waits (12 hours by default, `answerTimeoutMs`). When someone answers on the job page, the answer arrives with the
+next heartbeat and the worker resumes the same agent session with it, then continues to the checks. An agent may ask
+at most three times per attempt; after that the job fails. Do not put secrets in answers; use job variables.

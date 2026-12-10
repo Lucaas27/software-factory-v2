@@ -132,7 +132,7 @@ test("v7 migration adds settings without changing existing records", () => {
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 13 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 14 });
       expect(migrated.prepare("SELECT * FROM jobs").all()).toEqual(jobs);
       expect(migrated.prepare("SELECT * FROM job_events").all()).toEqual(events);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
