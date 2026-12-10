@@ -114,3 +114,9 @@
 - Complete dashboard integration and verify it in a deployment.
 - Confirm production suitability of Node's experimental SQLite API and verify
   the public lockfile and deployment with online image builds.
+- Added GitHub Actions CI (`.github/workflows/ci.yml`): typecheck, tests and a
+  production build on Node from `.nvmrc`, plus a secret scan
+  (`scripts/secret-scan.mjs`) of tracked files and, on pull requests, of the
+  lines they add. The scan matches well-known credential shapes only; it is a
+  tripwire, not a guarantee. No lint step exists because the project has no
+  linter configured.
