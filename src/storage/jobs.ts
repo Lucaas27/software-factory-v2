@@ -1,3 +1,4 @@
+import type { StoredNote } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -324,6 +325,25 @@ export class JobStore {
   }
 
   /** Delivery records for a job, newest attempt first. */
+  /** Progress notes, oldest first. Only the latest `limit` are returned. */
+  notes(jobId: string, limit = 300): StoredNote[] {
+    return this.db.prepare(`
+      SELECT id, generation, source, text, created_at FROM (
+        SELECT id, generation, source, text, created_at FROM job_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
+      ) ORDER BY id
+    `).all(jobId, limit).map((value) => {
+      const row = z.object({
+        id: z.number().int(),
+        generation: z.number().int(),
+        source: z.enum(["worker", "agent"]),
+        text: z.string(),
+        created_at: z.number().int(),
+      }).parse(value);
+
+      return { id: row.id, generation: row.generation, source: row.source, text: row.text, createdAt: row.created_at };
+    });
+  }
+
   deliveries(jobId: string): StoredDelivery[] {
     return this.db.prepare(`
       SELECT generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at

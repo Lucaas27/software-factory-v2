@@ -1,3 +1,4 @@
+import type { StoredNote } from "../../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -45,6 +46,7 @@ type AdminJobs = {
   list(input?: z.input<typeof listJobsInput>): JobPage;
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
+  notes(id: string): StoredNote[];
   createIdempotent(
     input: JobInput,
     requestId: string,
@@ -83,6 +85,7 @@ type AdminAction =
   | "setJobState"
   | "createJob"
   | "getJobEnvironment"
+  | "getJobNotes"
   | "setJobEnvironment"
   | "listRepositories"
   | "listWorkers"
@@ -149,6 +152,7 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         || action === "getJob"
         || action === "getJobHandoff"
         || action === "getJobEnvironment"
+        || action === "getJobNotes"
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings";
@@ -271,6 +275,16 @@ export function createAdminApi({ auth, jobs, repositories, workers, settings, is
         return Response.json({ repository }, {
           headers: { "cache-control": "no-store" },
         });
+      }
+
+      if (action === "getJobNotes") {
+        const id = z.string().uuid().parse(params.id);
+
+        if (!jobs.get(id)) {
+          throw new RequestError(404, "not_found", "Job not found");
+        }
+
+        return Response.json({ notes: jobs.notes(id) }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getJobEnvironment") {

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { Job, JobState } from "../../jobs/model";
 import { getJob, getJobHandoff, JobActionsApiError, transitionJob, type JobHandoff } from "./api";
 import { JobEnvironment } from "./job-environment";
+import { JobProgress } from "./job-progress";
 import "./job-actions.css";
 
 type Props = {
@@ -237,6 +238,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
           </button>
         </div>
       )}
+
+      <JobProgress jobId={job.id} live={["claimed", "working", "waiting", "verifying"].includes(job.state)} />
 
       <JobEnvironment
         jobId={job.id}

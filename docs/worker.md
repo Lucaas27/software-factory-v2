@@ -197,3 +197,14 @@ Preserve the workspace and shared Git metadata.
 An expired attempt becomes interrupted, not automatically retried. Confirm
 that the old worker has stopped before retrying. Process supervision cannot
 prevent escaped processes or access to same-UID files.
+
+## Playbook and progress notes
+
+Every agent prompt starts with the factory playbook (`playbook/default.md`, edit it in this repository). A
+repository can add its own rules in `.factory/playbook.md`; they are appended and cannot remove the defaults. Each
+file is read only if it is under 24 KB.
+
+The worker sets `FACTORY_PROGRESS_FILE` (next to the job's worktree, outside it) and asks the agent to append one
+plain sentence per line. The worker adds its own lines (started, checks, delivery). Both kinds are sent with
+heartbeats and reports, stored per job (latest 300), have job variable values replaced by `••••`, and show in the
+job's "What happened" section. The worker opens the progress file without following links.

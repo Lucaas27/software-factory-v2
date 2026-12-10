@@ -14,6 +14,7 @@ RUN --mount=type=secret,id=factory_npm_token \
 FROM dependencies AS worker-base
 ENV NODE_ENV=production
 COPY --chown=node:node src ./src
+COPY --chown=node:node playbook ./playbook
 COPY --chown=node:node scripts/worker.mjs ./scripts/worker.mjs
 USER node
 CMD ["node", "scripts/worker.mjs", "run", "--config", "/worker/config/config.json"]

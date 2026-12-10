@@ -155,3 +155,7 @@
   the factory or agent tools use (`PATH`, `GIT_*`, `FACTORY_*`, provider keys)
   are refused. Without the key, variables are refused and such jobs are not
   claimed. Masking of values in stored output arrives with the progress notes.
+- Playbook and progress history. `playbook/default.md` is prepended to every agent prompt, with optional
+  `.factory/playbook.md` additions from the repository. Agents write plain-language progress lines to a file the
+  worker reads; the worker adds its own lines. Notes are stored in `job_notes` (not in job events), masked, capped
+  at 300 per job and shown under "What happened" on the job page, refreshing while the job runs.
