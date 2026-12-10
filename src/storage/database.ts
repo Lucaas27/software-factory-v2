@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 16;
+const CURRENT_VERSION = 17;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -310,6 +310,25 @@ export function openDatabase(path: string): DatabaseSync {
       }
 
       db.exec("CREATE INDEX IF NOT EXISTS jobs_repository_created ON jobs (repository_id, created_at, id)");
+    }
+
+    if (version < 17) {
+      // Proof that a change works: screenshots and text the agent saved, uploaded by the worker.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_proofs (
+          id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          generation INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('image', 'text')),
+          type TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          content BLOB NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (job_id, generation, name)
+        );
+        CREATE INDEX IF NOT EXISTS job_proofs_job ON job_proofs (job_id, created_at);
+      `);
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

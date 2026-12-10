@@ -1,3 +1,4 @@
+import { proofRetentionMs, type ProofSummary } from "../proofs/model.ts";
 import type { StoredNote } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -575,6 +576,51 @@ export class JobStore {
 
       return this.question(jobId)!;
     });
+  }
+
+  /** Proof files for a job, newest first. Files older than the retention period are removed first. */
+  proofs(jobId: string): ProofSummary[] {
+    this.db.prepare("DELETE FROM job_proofs WHERE created_at < ?").run(Date.now() - proofRetentionMs);
+
+    return this.db.prepare(`
+      SELECT id, generation, name, kind, type, size, created_at FROM job_proofs
+      WHERE job_id = ? ORDER BY created_at DESC, rowid DESC
+    `).all(jobId).map((value) => {
+      const row = z.object({
+        id: z.string(),
+        generation: z.number().int(),
+        name: z.string(),
+        kind: z.enum(["image", "text"]),
+        type: z.string(),
+        size: z.number().int(),
+        created_at: z.number().int(),
+      }).parse(value);
+
+      return {
+        id: row.id,
+        generation: row.generation,
+        name: row.name,
+        kind: row.kind,
+        type: row.type,
+        size: row.size,
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  /** One proof file's bytes and content type, or null. */
+  proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null {
+    const row = this.db.prepare(
+      "SELECT type, content, created_at FROM job_proofs WHERE job_id = ? AND id = ?",
+    ).get(jobId, id);
+
+    if (!row) {
+      return null;
+    }
+
+    const parsed = z.object({ type: z.string(), content: z.instanceof(Uint8Array), created_at: z.number() }).parse(row);
+
+    return parsed.created_at < Date.now() - proofRetentionMs ? null : { type: parsed.type, bytes: parsed.content };
   }
 
   /** Progress notes, oldest first. Only the latest `limit` are returned. */

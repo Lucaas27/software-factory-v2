@@ -111,6 +111,18 @@ without reconciliation. These APIs do not yet constitute a running worker.
 - `GET /api/v1/jobs/{id}/notes` returns `{ notes: [{ id, generation, source: "worker"|"agent", text, createdAt }] }`, oldest first.
 - Workers may add `notes: { worker?: string[], agent?: string[] }` (up to 10 each, 400 characters per line) to `heartbeat` and `report` requests.
 
+## Proof evidence
+
+- The worker gives the agent a directory in `FACTORY_PROOF_DIR`. After the agent finishes, the worker uploads up to 10
+  files from it (`.png`, `.jpg`, `.txt`, `.log`, `.md`; links and other files are skipped) with
+  `POST /api/v1/workers/proof` `{ attemptId, generation, name, kind: "image"|"text", data: base64 }`. Images must be
+  PNG or JPEG up to 1 MB; text must be UTF-8 up to 64 KB, and job variable values in it are hidden. A file with the
+  same name in the same attempt replaces the earlier one. Errors: 400 `invalid_proof`, 409 `proof_limit` (10 per
+  attempt), 409 `lease_conflict`. At most 30 files are kept per job.
+- `GET /api/v1/jobs/{id}/proofs` returns `{ proofs: [{ id, generation, name, kind, type, size, createdAt }] }`, newest
+  first. `GET /api/v1/jobs/{id}/proofs/{proofId}` returns the file with `nosniff` and a sandbox policy. Both need a
+  signed-in owner. Files are removed after 30 days.
+
 ## Agent questions
 
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.

@@ -61,3 +61,7 @@
 .job-actions-handoff dd {
   margin: 0;
 }
+
+.job-proofs { margin: 0.5rem 0; padding: 0; list-style: none; }
+.job-proofs li { margin-bottom: 0.5rem; }
+.job-proofs img { display: block; max-width: 100%; margin-top: 0.25rem; border: 1px solid var(--border); }

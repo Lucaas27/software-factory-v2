@@ -1,4 +1,5 @@
 import type { StoredNote } from "../../progress/notes.ts";
+import type { ProofSummary } from "../../proofs/model.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -56,6 +57,8 @@ type AdminJobs = {
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
   notes(id: string): StoredNote[];
+  proofs(id: string): ProofSummary[];
+  proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null;
   question(id: string): StoredQuestion | null;
   answer(id: string, text: string): StoredQuestion;
   createIdempotent(
@@ -107,6 +110,8 @@ type AdminAction =
   | "createJob"
   | "getJobEnvironment"
   | "getJobNotes"
+  | "listJobProofs"
+  | "getJobProof"
   | "getJobQuestion"
   | "answerJobQuestion"
   | "setJobEnvironment"
@@ -121,7 +126,7 @@ type AdminAction =
   | "putRepository"
   | "enrollWorker"
   | "revokeWorker";
-type Params = { id?: string; provider?: string; owner?: string; name?: string };
+type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
 
 function query(request: Request, allowed: string[]): URLSearchParams {
   const search = new URL(request.url).searchParams;
@@ -184,6 +189,8 @@ export function createAdminApi(
         || action === "getJobHandoff"
         || action === "getJobEnvironment"
         || action === "getJobNotes"
+        || action === "listJobProofs"
+        || action === "getJobProof"
         || action === "getJobQuestion"
         || action === "listRepositoryIssues"
         || action === "listRepositories"
@@ -433,6 +440,36 @@ export function createAdminApi(
         }
 
         return Response.json({ notes: jobs.notes(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listJobProofs") {
+        const id = z.string().uuid().parse(params.id);
+
+        if (!jobs.get(id)) {
+          throw new RequestError(404, "not_found", "Job not found");
+        }
+
+        return Response.json({ proofs: jobs.proofs(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getJobProof") {
+        const id = z.string().uuid().parse(params.id);
+        const proofId = z.string().uuid().parse(params.proofId);
+        const proof = jobs.proof(id, proofId);
+
+        if (!proof) {
+          throw new RequestError(404, "not_found", "Proof not found");
+        }
+
+        // Served as an inert file: never rendered as a page, whatever the agent wrote.
+        return new Response(new Uint8Array(proof.bytes), {
+          headers: {
+            "content-type": proof.type,
+            "content-security-policy": "default-src 'none'; sandbox",
+            "x-content-type-options": "nosniff",
+            "cache-control": "private, no-store",
+          },
+        });
       }
 
       if (action === "getJobEnvironment") {
