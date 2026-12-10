@@ -1,0 +1,187 @@
+import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+
+const CURRENT_VERSION = 8;
+
+export function openDatabase(path: string): DatabaseSync {
+  const db = new DatabaseSync(path);
+  let inTransaction = false;
+
+  try {
+    db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    db.exec("BEGIN IMMEDIATE");
+    inTransaction = true;
+
+    const { user_version: version } = z
+      .object({ user_version: z.number().int().min(0) })
+      .parse(db.prepare("PRAGMA user_version").get());
+
+    if (version > CURRENT_VERSION) {
+      throw new Error(`Unsupported database version: ${version}`);
+    }
+
+    if (version < 1) {
+      db.exec(`
+        CREATE TABLE jobs (
+          id TEXT PRIMARY KEY,
+          repository_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          provider TEXT NOT NULL CHECK (provider IN ('claude', 'codex', 'copilot')),
+          worker_id TEXT,
+          state TEXT NOT NULL CHECK (
+            state IN ('queued', 'claimed', 'working', 'waiting', 'verifying',
+                      'ready', 'done', 'failed', 'stopped', 'interrupted')
+          ),
+          version INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX jobs_created ON jobs(created_at, id);
+        CREATE TABLE external_issues (
+          repository_id TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          external_id TEXT NOT NULL,
+          url TEXT NOT NULL,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          PRIMARY KEY (repository_id, provider, external_id)
+        );
+        CREATE TABLE job_events (
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          sequence INTEGER NOT NULL,
+          type TEXT NOT NULL,
+          data TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (job_id, sequence)
+        );
+      `);
+    }
+
+    if (version < 2) {
+      db.exec(`
+        CREATE TABLE auth_sessions (
+          token_hash TEXT PRIMARY KEY,
+          provider TEXT NOT NULL CHECK (provider IN ('github', 'oidc')),
+          subject TEXT NOT NULL,
+          issuer TEXT,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          CHECK (
+            (provider = 'github' AND issuer IS NULL) OR
+            (provider = 'oidc' AND issuer IS NOT NULL)
+          )
+        );
+        CREATE INDEX auth_sessions_expiry ON auth_sessions(expires_at);
+      `);
+    }
+
+    if (version < 3) {
+      db.exec(`
+        CREATE TABLE job_attempts (
+          id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          generation INTEGER NOT NULL CHECK (generation > 0),
+          worker_id TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (
+            state IN ('claimed', 'working', 'waiting', 'verifying', 'ready', 'failed', 'interrupted')
+          ),
+          lease_expires_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE (job_id, generation),
+          UNIQUE (worker_id, request_id)
+        );
+        CREATE UNIQUE INDEX job_attempts_one_active ON job_attempts(job_id)
+          WHERE state IN ('claimed', 'working', 'waiting', 'verifying');
+        CREATE INDEX job_attempts_expiry ON job_attempts(lease_expires_at)
+          WHERE state IN ('claimed', 'working', 'waiting', 'verifying');
+      `);
+    }
+
+    if (version < 4) {
+      db.exec(`
+        CREATE TABLE workers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          providers TEXT NOT NULL,
+          credential_hash TEXT UNIQUE,
+          created_at INTEGER NOT NULL,
+          revoked_at INTEGER
+        );
+        CREATE TABLE worker_enrollments (
+          token_hash TEXT PRIMARY KEY,
+          worker_id TEXT NOT NULL UNIQUE REFERENCES workers(id),
+          expires_at INTEGER NOT NULL,
+          consumed_at INTEGER
+        );
+        CREATE INDEX worker_enrollments_expiry ON worker_enrollments(expires_at);
+      `);
+    }
+
+    if (version < 5) {
+      db.exec(`
+        CREATE TABLE auth_configuration (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          fingerprint TEXT NOT NULL
+        );
+      `);
+    }
+
+    if (version < 6) {
+      db.exec(`
+        CREATE TABLE repositories (
+          id TEXT PRIMARY KEY NOT NULL,
+          provider TEXT NOT NULL CHECK (provider IN ('github', 'bitbucket')),
+          owner TEXT NOT NULL COLLATE NOCASE,
+          name TEXT NOT NULL COLLATE NOCASE,
+          default_branch TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          UNIQUE (provider, owner, name)
+        );
+      `);
+    }
+
+    if (version < 7) {
+      db.exec(`
+        CREATE TABLE manual_job_requests (
+          request_id TEXT PRIMARY KEY NOT NULL,
+          payload TEXT NOT NULL,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          job_snapshot TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX manual_job_requests_expiry ON manual_job_requests(expires_at);
+      `);
+    }
+
+    if (version < 8) {
+      db.exec(`
+        CREATE TABLE execution_settings (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          version INTEGER NOT NULL CHECK (version >= 1),
+          max_concurrent INTEGER NOT NULL CHECK (max_concurrent BETWEEN 1 AND 32),
+          enabled_providers TEXT NOT NULL CHECK (json_valid(enabled_providers)),
+          delivery_mode TEXT NOT NULL CHECK (delivery_mode = 'manual')
+        );
+        INSERT INTO execution_settings (id, version, max_concurrent, enabled_providers, delivery_mode)
+        VALUES (1, 1, 2, '["claude","codex","copilot"]', 'manual');
+      `);
+    }
+
+    db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);
+    db.exec("COMMIT");
+    inTransaction = false;
+
+    return db;
+  } catch (error) {
+    try {
+      if (inTransaction) {
+        db.exec("ROLLBACK");
+      }
+    } finally {
+      db.close();
+    }
+
+    throw error;
+  }
+}

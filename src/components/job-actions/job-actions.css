@@ -1,0 +1,63 @@
+.job-actions {
+  display: grid;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+
+.job-actions-controls,
+.job-actions-handoff {
+  padding: 1rem;
+  border: 1px solid #d5dce5;
+  border-radius: 0.5rem;
+}
+
+.job-actions-controls {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+.job-actions-handoff summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.job-actions-handoff > :not(summary) {
+  margin-block-start: 0.5rem;
+}
+
+.job-actions-controls h3,
+.job-actions-handoff h3,
+.job-actions-controls p,
+.job-actions-handoff p {
+  margin: 0;
+}
+
+.job-actions-controls button,
+.job-actions-handoff button {
+  min-height: 2.5rem;
+  padding-inline: 0.75rem;
+}
+
+.job-actions-confirmation {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-inline-start: 3px solid #b45309;
+  background: #fff7ed;
+}
+
+.job-actions-handoff dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.job-actions-handoff dt {
+  font-weight: 600;
+}
+
+.job-actions-handoff dd {
+  margin: 0;
+}

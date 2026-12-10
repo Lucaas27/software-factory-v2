@@ -1,0 +1,60 @@
+# Control-plane API
+
+These endpoints are for the single-owner deployment. Browser operations
+require an authenticated session; every browser write also requires the exact
+configured `Origin`. Responses containing data or credentials use
+`Cache-Control: no-store`. The reverse proxy must terminate HTTPS and prevent
+direct access to the control-plane port.
+
+- `GET /api/v1/repositories?limit=50&cursor=...` returns
+  `{ repositories, nextCursor }`; limits range from 1 to 100.
+- `PUT /api/v1/repositories/{provider}/{owner}/{name}` accepts
+  `{ "defaultBranch": "main" }` and returns `{ repository }`. Repeating the
+  same registration is safe; a different branch for the same identity is a
+  conflict. This records metadata only and does not check the remote.
+- `GET /api/v1/jobs?limit=50&cursor=...` returns `{ jobs, nextCursor }`.
+  `GET /api/v1/jobs/{id}` returns `{ job }`.
+- `PATCH /api/v1/jobs/{id}/state` accepts `{ version, state }` for permitted
+  manual transitions. A stale version, active attempt or disallowed transition
+  returns 409. `GET /api/v1/jobs/{id}/handoff` returns the latest worker and
+  expected branch, if any; it does not guarantee that the branch exists.
+- `POST /api/v1/jobs` accepts `{ repositoryId, title, description, provider,
+  workerId }`, where `workerId` may be null. Supply a UUID `Idempotency-Key`;
+  the same key and normalized payload return the original creation snapshot for
+  24 hours. Reusing the key with a different payload returns 409. Retrying
+  after expiry may create a second job. Repository ID, title and worker ID are
+  trimmed; description and provider are compared exactly.
+- `GET /api/v1/jobs/{id}/events` streams ordered SSE job events. Supply
+  `Last-Event-ID` on reconnect or `?after=` for initial replay. A cursor ahead
+  of the current job requires a fresh snapshot. Streams revalidate sessions
+  periodically; revocation can take up to five seconds to close a stream.
+- `GET /api/v1/workers?limit=50&cursor=...` returns worker status without
+  credentials.
+- `GET /api/v1/settings` returns `{ settings }`. `PUT /api/v1/settings` accepts
+  `{ version, maxConcurrent, enabledProviders }`; a stale version returns 409.
+  An empty provider list pauses new claims, not already-running attempts.
+  Delivery remains manual.
+- `POST /api/v1/workers/enrollments` accepts `{ name, providers }` and returns a
+  single-use enrollment token valid for ten minutes. The token is shown only in
+  that response; if it is lost, issue a new enrollment rather than retrying.
+  `DELETE /api/v1/workers/{id}` revokes the worker credential.
+
+Workers authenticate separately with an `Authorization: Bearer` credential.
+`POST /api/v1/workers/enroll` exchanges `{ token }` for a credential once.
+`POST /api/v1/workers/claim` accepts `{ requestId, providers? }`; when supplied,
+the nonempty provider list must be a subset of the worker's enrolled
+capabilities. Repeating the UUID for the same worker returns the same active
+lease if its provider remains in the requested list, otherwise it returns
+409. `heartbeat` accepts
+`{ attemptId, generation }`, and `report` adds `state`. Claims and heartbeats
+return `serverNow` so a worker can calculate a conservative lease deadline
+without assuming synchronized clocks. A lost enrollment or report response
+must not be blindly repeated; reconcile it instead. Expired attempts become
+interrupted, never automatically restarted.
+After either API runtime initializes, a single-process sweep checks for expired
+attempts every 30 seconds; it does not automatically retry them.
+
+Errors use `{ error: { code, message, requestId, retryable } }`. Treat the
+retryable flag as guidance for the same logical operation, including its
+original idempotency key. Retrying enrollment and state reporting is not safe
+without reconciliation. These APIs do not yet constitute a running worker.

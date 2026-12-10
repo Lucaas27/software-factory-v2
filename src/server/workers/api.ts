@@ -1,0 +1,145 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { InvalidJobTransitionError } from "../../jobs/model.ts";
+import {
+  ClaimRequestConflictError,
+  ClaimStore,
+  LeaseLostError,
+  requestedProvidersSchema,
+  WorkerCapabilityMismatchError,
+} from "../../storage/claims.ts";
+import {
+  EnrollmentRejectedError,
+  WorkerAuthenticationError,
+  WorkerCredentialStore,
+} from "../../workers/credentials.ts";
+import { errorResponse, readJson, RequestError } from "../http.ts";
+
+type WorkerAction = "enroll" | "claim" | "heartbeat" | "report";
+type Dependencies = {
+  claims: ClaimStore;
+  workers: WorkerCredentialStore;
+  now?: () => number;
+};
+
+const requestIdSchema = z.object({
+  requestId: z.string().uuid(),
+  providers: requestedProvidersSchema.optional(),
+}).strict();
+const enrollmentSchema = z.object({ token: z.string().max(128) }).strict();
+const leaseSchema = z.object({
+  attemptId: z.string().uuid(),
+  generation: z.number().int().min(1),
+}).strict();
+const reportSchema = leaseSchema.extend({
+  state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
+}).strict();
+const MAX_BODY_BYTES = 8_192;
+const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
+const ENROLLMENT_LIMIT = 10;
+
+function bearer(request: Request): string {
+  const authorization = request.headers.get("authorization");
+  const match = authorization?.match(/^Bearer (worker_[A-Za-z0-9_-]{43})$/);
+
+  if (!match) {
+    throw new WorkerAuthenticationError();
+  }
+
+  return match[1];
+}
+
+export function createWorkerApi({ claims, workers, now = Date.now }: Dependencies) {
+  let enrollmentWindowEnd = 0;
+  let enrollmentAttempts = 0;
+
+  return async function handle(action: WorkerAction, request: Request): Promise<Response> {
+    const requestId = randomUUID();
+
+    try {
+      if (request.method !== "POST") {
+        throw new RequestError(405, "method_not_allowed", "POST is required");
+      }
+
+      if (action === "enroll") {
+        const time = now();
+
+        if (time >= enrollmentWindowEnd) {
+          enrollmentWindowEnd = time + ENROLLMENT_WINDOW_MS;
+          enrollmentAttempts = 0;
+        }
+
+        if (enrollmentAttempts >= ENROLLMENT_LIMIT) {
+          const response = errorResponse(429, "rate_limited", "Too many enrollment attempts", requestId, true);
+          response.headers.set("retry-after", String(Math.ceil((enrollmentWindowEnd - time) / 1_000)));
+          return response;
+        }
+
+        enrollmentAttempts++;
+        const input = enrollmentSchema.parse(await readJson(request, MAX_BODY_BYTES));
+        return Response.json(workers.redeemEnrollment(input.token), {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
+      const credential = bearer(request);
+      const body = await readJson(request, MAX_BODY_BYTES);
+
+      if (action === "claim") {
+        const input = requestIdSchema.parse(body);
+        const lease = claims.claimForCredential(credential, input.requestId, input.providers);
+        return Response.json({ lease, serverNow: now() }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
+      if (action === "heartbeat") {
+        const input = leaseSchema.parse(body);
+        const expiresAt = claims.heartbeatForCredential(credential, input);
+        return Response.json({ expiresAt, serverNow: now() }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
+      const input = reportSchema.parse(body);
+      const { state, ...lease } = input;
+
+      return Response.json({ job: claims.reportForCredential(credential, lease, state) }, {
+        headers: { "cache-control": "no-store" },
+      });
+    } catch (error) {
+      if (error instanceof RequestError) {
+        return errorResponse(error.status, error.code, error.message, requestId);
+      }
+
+      if (error instanceof z.ZodError) {
+        return errorResponse(400, "invalid_input", "Invalid request", requestId);
+      }
+
+      if (error instanceof WorkerAuthenticationError || error instanceof EnrollmentRejectedError) {
+        return errorResponse(401, "unauthorized", "Worker authentication failed", requestId);
+      }
+
+      if (error instanceof WorkerCapabilityMismatchError) {
+        return errorResponse(403, "forbidden", "Requested provider is not enrolled for this worker", requestId);
+      }
+
+      if (error instanceof ClaimRequestConflictError) {
+        return errorResponse(409, "claim_conflict", "Claim request conflicts with an earlier request", requestId);
+      }
+
+      if (error instanceof LeaseLostError || error instanceof InvalidJobTransitionError) {
+        return errorResponse(409, "lease_conflict", "Lease or state is no longer valid", requestId);
+      }
+
+      console.error("Worker API request failed", { requestId });
+      return errorResponse(
+        500,
+        "internal_error",
+        "Request failed",
+        requestId,
+        action === "claim" || action === "heartbeat",
+      );
+    }
+  };
+}

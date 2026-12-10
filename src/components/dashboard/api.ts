@@ -1,0 +1,154 @@
+import type { Job } from "../../jobs/model";
+import type { Repository } from "../../repositories/model";
+
+export type Page<T> = {
+  items: T[];
+  nextCursor: string | null;
+};
+
+export type NewJob = {
+  repositoryId: string;
+  title: string;
+  description: string;
+  provider: "claude" | "codex" | "copilot";
+  workerId: null;
+};
+
+export type NewRepository = {
+  provider: "github" | "bitbucket";
+  owner: string;
+  name: string;
+  defaultBranch: string;
+};
+
+export class DashboardApiError extends Error {
+  constructor(public readonly status: number | null) {
+    super(
+      status === 401 || status === 403
+        ? "Your session cannot access this operation. Sign in again or check your access."
+        : status === 400 || status === 422
+          ? "The request was rejected. Check the entered values."
+          : status === 409
+            ? "The request conflicts with an existing record or previous request."
+            : "The request could not be completed. Please try again.",
+    );
+    this.name = "DashboardApiError";
+  }
+}
+
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  } catch {
+    throw new DashboardApiError(null);
+  }
+  if (!response.ok) {
+    throw new DashboardApiError(response.status);
+  }
+  return response;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isJob(value: unknown): value is Job {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.repositoryId === "string"
+    && typeof value.title === "string"
+    && typeof value.description === "string"
+    && typeof value.provider === "string"
+    && ["claude", "codex", "copilot"].includes(value.provider)
+    && (value.workerId === null || typeof value.workerId === "string")
+    && Number.isSafeInteger(value.version)
+    && (value.version as number) >= 0
+    && typeof value.state === "string"
+    && ["queued", "claimed", "working", "waiting", "verifying", "ready", "done", "failed", "stopped", "interrupted"]
+      .includes(value.state)
+    && typeof value.createdAt === "string"
+    && !Number.isNaN(Date.parse(value.createdAt));
+}
+
+function isRepository(value: unknown): value is Repository {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.provider === "string"
+    && ["github", "bitbucket"].includes(value.provider)
+    && typeof value.owner === "string"
+    && typeof value.name === "string"
+    && typeof value.defaultBranch === "string"
+    && typeof value.createdAt === "string"
+    && !Number.isNaN(Date.parse(value.createdAt));
+}
+
+async function list<T>(
+  path: string,
+  key: string,
+  validate: (value: unknown) => value is T,
+  cursor?: string,
+): Promise<Page<T>> {
+  const query = new URLSearchParams({ limit: "100" });
+  if (cursor) {
+    query.set("cursor", cursor);
+  }
+  const response = await request(`${path}?${query}`);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new DashboardApiError(null);
+  }
+  if (
+    !isRecord(body)
+    || !Array.isArray(body[key])
+    || !body[key].every(validate)
+    || !(body.nextCursor === null || typeof body.nextCursor === "string" && body.nextCursor.length > 0)
+    || body.nextCursor === cursor
+  ) {
+    throw new DashboardApiError(null);
+  }
+  return { items: body[key], nextCursor: body.nextCursor };
+}
+
+export function listJobs(cursor?: string): Promise<Page<Job>> {
+  return list("/api/v1/jobs", "jobs", isJob, cursor);
+}
+
+export function listRepositories(cursor?: string): Promise<Page<Repository>> {
+  return list("/api/v1/repositories", "repositories", isRepository, cursor);
+}
+
+export async function createJob(job: NewJob, key: string): Promise<void> {
+  await request("/api/v1/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify(job),
+  });
+}
+
+export async function registerRepository(repository: NewRepository): Promise<void> {
+  const { provider, owner, name, defaultBranch } = repository;
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(owner)
+    || !/^[A-Za-z0-9._-]{1,100}$/.test(name)
+    || name === "."
+    || name === ".."
+  ) {
+    throw new DashboardApiError(400);
+  }
+  await request(
+    `/api/v1/repositories/${encodeURIComponent(provider)}/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultBranch }),
+    },
+  );
+}

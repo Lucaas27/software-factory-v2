@@ -1,0 +1,239 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { WorkerSettings } from "../worker-settings/worker-settings";
+import { Icon } from "./icon";
+import { listJobs, listRepositories } from "./api";
+import { CreateJobForm, CreateRepositoryForm } from "./create-forms";
+import { JobWorkspace, type JobView } from "./job-workspace";
+import { Sidebar } from "./sidebar";
+import { usePages } from "./use-pages";
+import { useLiveJobs } from "./use-live-jobs";
+
+export function Dashboard() {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [view, setView] = useState<JobView>("board");
+  const navigationToggle = useRef<HTMLButtonElement>(null);
+  const accessBlocked = useRef(false);
+  const jobs = usePages(listJobs);
+  const repositories = usePages(listRepositories);
+  const live = useLiveJobs(
+    jobs.items,
+    !jobs.accessDenied && !repositories.accessDenied,
+    () => void jobs.refresh(),
+    () => {
+      jobs.invalidate();
+      repositories.invalidate();
+    },
+  );
+  const liveLabel = live.state === "live"
+    ? `${live.count} job streams live · all loaded jobs refresh every minute`
+    : live.state === "access-denied"
+      ? "Access lost · sign in again"
+      : live.state === "polling"
+        ? jobs.items.length === 0
+          ? "No jobs streaming · refreshing every minute"
+          : "Live streams unavailable · refreshing every minute"
+        : live.state === "reconnecting"
+          ? "Live streams reconnecting · refreshing every minute"
+          : "Connecting live streams · refreshing every minute";
+
+  useEffect(() => {
+    if (!jobs.accessDenied && !repositories.accessDenied) {
+      accessBlocked.current = false;
+    } else if (!accessBlocked.current) {
+      accessBlocked.current = true;
+      if (!jobs.accessDenied) {
+        jobs.invalidate();
+      }
+      if (!repositories.accessDenied) {
+        repositories.invalidate();
+      }
+    }
+  }, [jobs.accessDenied, jobs.invalidate, repositories.accessDenied, repositories.invalidate]);
+
+  useEffect(() => {
+    if (mobileOpen) {
+      document.querySelector<HTMLAnchorElement>("#dashboard-navigation a[aria-current]")?.focus();
+    }
+  }, [mobileOpen]);
+
+  return (
+    <div
+      className="dashboard"
+      data-theme={dark ? "dark" : "light"}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && mobileOpen) {
+          setMobileOpen(false);
+          navigationToggle.current?.focus();
+        }
+      }}
+    >
+      <a className="skip-link" href="#main-content">Skip to content</a>
+      <Sidebar
+        collapsed={collapsed}
+        dark={dark}
+        mobileOpen={mobileOpen}
+        onCollapse={() => setCollapsed(!collapsed)}
+        onThemeChange={() => setDark(!dark)}
+        onNavigate={() => setMobileOpen(false)}
+      />
+      <div className="main-column">
+        <header className="page-header">
+          <button
+            ref={navigationToggle}
+            className="icon-button mobile-nav-toggle"
+            type="button"
+            aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={mobileOpen}
+            aria-controls="dashboard-navigation"
+            onClick={() => setMobileOpen(!mobileOpen)}
+          >
+            <Icon name="menu" />
+          </button>
+          <h1>Jobs</h1>
+          <span className="header-divider" aria-hidden="true" />
+          <span className="page-context">Factory overview</span>
+          <span className="header-status"><span className="status-dot" />{live.state === "live" ? "Live" : "Updates"}</span>
+          <form action="/auth/logout" method="post">
+            <button type="submit" className="sign-out-button">Sign out</button>
+          </form>
+        </header>
+
+        <main id="main-content" tabIndex={-1}>
+          <div className="page-intro">
+            <div>
+              <p className="eyebrow">CONTROL PLANE</p>
+              <h2>Your factory jobs</h2>
+              <p>Track execution, review outcomes, and manage delivery.</p>
+            </div>
+            <a
+              className="primary-button"
+              href="#create-job"
+              onClick={() => {
+                const panel = document.getElementById("create-job");
+                if (panel instanceof HTMLDetailsElement) {
+                  panel.open = true;
+                }
+              }}
+            >
+              <Icon name="plus" /> New job
+            </a>
+          </div>
+
+          {(jobs.accessDenied || repositories.accessDenied) && (
+            <div className="connection-notice" role="alert">
+              <p>Access to factory data was lost. Sign in again or retry after your access is restored.</p>
+              <button type="button" className="secondary-button" onClick={() => {
+                void jobs.refresh();
+                void repositories.refresh();
+              }}>
+                Retry access
+              </button>
+            </div>
+          )}
+
+          <section className="creation-section" aria-label="Create">
+            <CreateJobForm
+              repositories={repositories.items}
+              repositoriesLoaded={repositories.loaded}
+              repositoriesHaveMore={repositories.nextCursor !== null}
+              onCreated={() => void jobs.refresh()}
+            />
+            <CreateRepositoryForm onCreated={() => void repositories.refresh()} />
+          </section>
+
+          <div className="workspace-toolbar">
+            <h2>Jobs</h2>
+            <div className="view-switch" role="group" aria-label="Job layout">
+              {(["board", "list"] as const).map((option) => (
+                <button
+                  type="button"
+                  key={option}
+                  className="view-button"
+                  aria-pressed={view === option}
+                  onClick={() => setView(option)}
+                >
+                  <Icon name={option} />{option === "board" ? "Board" : "List"}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="secondary-button" disabled={jobs.loading} onClick={() => void jobs.refresh()}>
+              Refresh jobs
+            </button>
+            <span className="toolbar-note">Counts reflect loaded jobs only</span>
+          </div>
+          <JobWorkspace
+            view={view}
+            jobs={jobs.items}
+            repositories={repositories.items}
+            loaded={jobs.loaded}
+            loading={jobs.loading}
+            error={jobs.error}
+            hasMore={jobs.nextCursor !== null}
+            onLoadMore={() => void jobs.loadMore()}
+            onRetry={() => void jobs.refresh()}
+            onRefresh={() => jobs.refresh()}
+          />
+          <section className="repositories-section" aria-labelledby="repositories-heading">
+            <div className="section-header">
+              <h2 id="repositories-heading">Repositories</h2>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={repositories.loading}
+                onClick={() => void repositories.refresh()}
+              >
+                Refresh repositories
+              </button>
+            </div>
+            {!repositories.loaded && repositories.loading && <p role="status">Loading repositories…</p>}
+            {repositories.error && (
+              <div role="alert" className="form-message">
+                <p>Could not load repositories. {repositories.error}</p>
+                <button type="button" className="secondary-button" onClick={() => void repositories.refresh()}>
+                  Retry
+                </button>
+              </div>
+            )}
+            {repositories.loaded && (
+              <>
+                {repositories.items.length === 0 ? <p>No repositories registered.</p> : (
+                  <ul className="repository-list">
+                    {repositories.items.map((repository) => (
+                      <li key={repository.id}>
+                        <strong>{repository.owner}/{repository.name}</strong>
+                        <span>{repository.provider} · default branch: {repository.defaultBranch}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="pagination">
+                  <span>{repositories.items.length} loaded repositories{repositories.nextCursor ? " · more available" : ""}</span>
+                  {repositories.nextCursor && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={repositories.loading}
+                      onClick={() => void repositories.loadMore()}
+                    >
+                      {repositories.loading ? "Loading…" : "Load more repositories"}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+          <WorkerSettings />
+        </main>
+
+        <footer className="page-footer">
+          <span>Software Factory <span className="footer-separator">/</span> Control plane</span>
+          <span role="status"><span className="status-dot" />{liveLabel}</span>
+        </footer>
+      </div>
+    </div>
+  );
+}

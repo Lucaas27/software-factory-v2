@@ -1,0 +1,360 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  enrollWorker,
+  parseWorkerBootstrapConfig,
+  readWorkerBootstrapConfig,
+  runWorker,
+  runVerifier,
+  type WorkerBootstrapConfig,
+} from "../src/workers/bootstrap.ts";
+import type { WorkerExecutionOptions } from "../src/workers/execution.ts";
+import { WorkerExecutionError } from "../src/workers/execution.ts";
+import type { SupervisedCommandConfiguration } from "../src/agents/runner.ts";
+
+const credential = `worker_${"w".repeat(43)}`;
+const token = `enroll_${"e".repeat(43)}`;
+const job = {
+  id: "00000000-0000-4000-8000-000000000001",
+  repositoryId: "github:example/project",
+  title: "Test change",
+  description: "Run tests",
+  provider: "claude" as const,
+};
+const workspace = {
+  path: "/var/lib/factory-worker/workspaces/job",
+  branch: `jobs/${job.id}-1`,
+  commit: "a".repeat(40),
+};
+const fixtureRoot = join(process.cwd(), "test", "fixtures");
+const directories: string[] = [];
+const providerEnvironmentNames = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] as const;
+const originalProviderEnvironment = new Map(
+  providerEnvironmentNames.map((name) => [name, process.env[name]]),
+);
+
+async function directory() {
+  const path = await mkdtemp(join(fixtureRoot, "worker-bootstrap-"));
+  directories.push(path);
+  return path;
+}
+
+function config(root: string): WorkerBootstrapConfig {
+  return parseWorkerBootstrapConfig({
+    apiUrl: "https://factory.example",
+    credentialFile: join(root, "credential"),
+    poll: { minimumDelayMs: 100, maximumDelayMs: 800 },
+    environment: { path: "/usr/bin:/bin", tempDirectory: root, lang: "C.UTF-8", timezone: "UTC" },
+    repositories: [{
+      repositoryId: job.repositoryId,
+      repositoryPath: join(root, "repository"),
+      workspaceRoot: join(root, "workspaces"),
+      baseCommit: "a".repeat(40),
+    }],
+    runners: {
+      claude: {
+        executable: "/usr/bin/claude",
+        args: [],
+        home: join(root, "claude-home"),
+        timeoutMs: 60_000,
+        maxOutputBytes: 2_000_000,
+      },
+    },
+    verification: {
+      executable: "/usr/bin/factory-verify",
+      args: ["--workspace", "{workspace}", "--base", "{baseCommit}", "--job", "{jobId}"],
+      home: join(root, "verifier-home"),
+      timeoutMs: 30_000,
+      maxOutputBytes: 100_000,
+    },
+  });
+}
+
+afterEach(async () => {
+  for (const path of directories.splice(0)) {
+    await rm(path, { recursive: true, force: true });
+  }
+  for (const [name, value] of originalProviderEnvironment) {
+    if (value === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = value;
+    }
+  }
+});
+
+test("enrolls once from stdin and creates a new mode-0600 credential file", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("authorization")).toBeNull();
+    expect(JSON.parse(String(init?.body))).toEqual({ token });
+    return Response.json({ worker: { id: "00000000-0000-4000-8000-000000000002" }, credential });
+  });
+
+  await enrollWorker(settings, {
+    stdin: Readable.from([`${token}\n`]),
+    fetch: fetcher as typeof fetch,
+  });
+
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(await readFile(settings.credentialFile, "utf8")).toBe(`${credential}\n`);
+  expect((await stat(settings.credentialFile)).mode & 0o777).toBe(0o600);
+});
+
+test("reports malformed API URLs as config validation errors", async () => {
+  const root = await directory();
+  const settings = config(root);
+  const configPath = join(root, "invalid-config.json");
+  await writeFile(configPath, JSON.stringify({ ...settings, apiUrl: "https://[" }));
+
+  expect(() => parseWorkerBootstrapConfig({
+    ...settings,
+    apiUrl: "https://[",
+  })).toThrow(/Must be a valid HTTPS origin/);
+  await expect(readWorkerBootstrapConfig(configPath))
+    .rejects.toThrow("Worker config validation failed at apiUrl: Invalid URL");
+});
+
+test("refuses an existing credential file before consuming an enrollment", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, "original\n", { mode: 0o600 });
+  const fetcher = vi.fn(async () => Response.json({ credential }));
+
+  await expect(enrollWorker(settings, {
+    stdin: Readable.from([`${token}\n`]),
+    fetch: fetcher as typeof fetch,
+  })).rejects.toThrow("Credential file already exists");
+
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await readFile(settings.credentialFile, "utf8")).toBe("original\n");
+});
+
+test("keeps exclusive creation if the credential path appears during enrollment", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const fetcher = vi.fn(async () => {
+    await writeFile(settings.credentialFile, "raced\n", { mode: 0o600 });
+    return Response.json({ credential });
+  });
+
+  await expect(enrollWorker(settings, {
+    stdin: Readable.from([`${token}\n`]),
+    fetch: fetcher as typeof fetch,
+  })).rejects.toThrow("one-time enrollment may already be consumed");
+
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(await readFile(settings.credentialFile, "utf8")).toBe("raced\n");
+});
+
+test("never retries an enrollment with an ambiguous network outcome", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const fetcher = vi.fn(async () => { throw new Error("connection lost"); });
+
+  await expect(enrollWorker(settings, {
+    stdin: Readable.from([`${token}\n`]),
+    fetch: fetcher as typeof fetch,
+  })).rejects.toThrow("do not retry this token");
+
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+test("polls at a bounded delay, scopes provider auth, and stops before another claim", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  process.env.ANTHROPIC_API_KEY = "claude-only-secret";
+  process.env.OPENAI_API_KEY = "codex-secret";
+  const controller = new AbortController();
+  const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
+  const waits: number[] = [];
+
+  await runWorker(settings, {
+    signal: controller.signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    random: () => 1,
+    wait: async (milliseconds, signal) => {
+      waits.push(milliseconds);
+      signal.throwIfAborted();
+      controller.abort();
+    },
+  });
+
+  expect(execute).toHaveBeenCalledOnce();
+  const options = execute.mock.calls[0][0];
+  expect(options.repositories.get(job.repositoryId)).toEqual({
+    repositoryPath: settings.repositories[0].repositoryPath,
+    workspaceRoot: settings.repositories[0].workspaceRoot,
+    baseCommit: settings.repositories[0].baseCommit,
+  });
+  expect(options.providerCredentials).toEqual({
+    claude: { ANTHROPIC_API_KEY: "claude-only-secret" },
+    codex: { OPENAI_API_KEY: "codex-secret" },
+    copilot: {},
+  });
+  expect(options.runners?.claude?.env).toMatchObject({
+    HOME: settings.runners.claude!.home,
+    PATH: settings.environment.path,
+  });
+  expect(options.runners?.claude?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+  expect(waits).toEqual([100]);
+});
+
+test("treats a verified cancellation as a clean shutdown", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const controller = new AbortController();
+  const execute = vi.fn(async () => {
+    controller.abort();
+    throw new WorkerExecutionError("Worker execution was cancelled");
+  });
+
+  await expect(runWorker(settings, {
+    signal: controller.signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+  })).resolves.toBeUndefined();
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+test("waits for supervised verifier cleanup before a graceful shutdown returns", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const controller = new AbortController();
+  let cleaned = false;
+  const stop = vi.fn(async () => { cleaned = true; });
+  const startVerifier = async (_command: SupervisedCommandConfiguration, signal?: AbortSignal) => ({
+    completion: new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("Agent operation aborted")), { once: true });
+    }),
+    stop,
+  });
+  const execute = vi.fn(async (options: WorkerExecutionOptions) => {
+    void options.verify({
+      job: {
+        ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      workspace,
+      signal: controller.signal,
+    });
+    controller.abort();
+    throw new WorkerExecutionError("Worker execution was cancelled");
+  });
+  const onShutdown = vi.fn(() => expect(cleaned).toBe(true));
+
+  await expect(runWorker(settings, {
+    signal: controller.signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    startVerifier: startVerifier as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+    onShutdown,
+  })).resolves.toBeUndefined();
+
+  expect(stop).toHaveBeenCalledOnce();
+  expect(onShutdown).toHaveBeenCalledOnce();
+});
+
+test("reports a nonsecret execution reason with the claimed job ID", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const error = new WorkerExecutionError("Report ready failed or was ambiguous");
+  const onError = vi.fn();
+  const execute = vi.fn(async (options: WorkerExecutionOptions) => {
+    await options.fetch!("https://factory.example/api/v1/workers/claim");
+    throw error;
+  });
+  const fetcher = vi.fn(async () => Response.json({
+    lease: { job: { id: job.id } },
+  }));
+
+  await expect(runWorker(settings, {
+    signal: new AbortController().signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    fetch: fetcher as typeof fetch,
+    onError,
+  })).rejects.toBe(error);
+
+  expect(onError).toHaveBeenCalledWith(error, job.id);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+test("starts the configured verifier with workspace context and no provider credentials", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const controller = new AbortController();
+  let command: SupervisedCommandConfiguration | undefined;
+  const start = vi.fn(async (input: SupervisedCommandConfiguration) => {
+    command = input;
+    return {
+      completion: Promise.resolve({ code: 0, signal: null, stdout: "", stderr: "" }),
+      stop: vi.fn(async () => {}),
+    };
+  });
+  const result = await runVerifier(settings, {
+    job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+    workspace,
+    signal: controller.signal,
+  }, controller.signal, start as typeof import("../src/agents/runner.ts").startSupervisedCommand);
+
+  expect(result).toBe(true);
+  expect(start).toHaveBeenCalledOnce();
+  expect(command).toMatchObject({
+    executable: settings.verification.executable,
+    args: ["--workspace", workspace.path, "--base", "a".repeat(40), "--job", job.id],
+    cwd: workspace.path,
+    env: { HOME: settings.verification.home, PATH: settings.environment.path },
+  });
+  expect(command?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+});
+
+test("uses a nonzero verifier result as a failed verification", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const start = async () => ({
+    completion: Promise.resolve({ code: 1, signal: null, stdout: "", stderr: "" }),
+    stop: vi.fn(async () => {}),
+  });
+  const result = await runVerifier(settings, {
+    job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+    workspace,
+    signal: new AbortController().signal,
+  }, new AbortController().signal, start as unknown as typeof import("../src/agents/runner.ts").startSupervisedCommand);
+
+  expect(result).toBe(false);
+});

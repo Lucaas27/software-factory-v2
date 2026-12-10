@@ -1,0 +1,9 @@
+services:
+  control-plane:
+    build:
+      secrets:
+        - factory_npm_token
+
+secrets:
+  factory_npm_token:
+    environment: FACTORY_NPM_TOKEN

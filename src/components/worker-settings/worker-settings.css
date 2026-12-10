@@ -1,0 +1,72 @@
+.worker-settings {
+  display: grid;
+  gap: 2rem;
+  max-width: 48rem;
+  color: var(--foreground, #191919);
+  line-height: 1.5;
+}
+
+.worker-settings section,
+.worker-settings form,
+.worker-settings-list,
+.worker-settings-token {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.worker-settings form {
+  padding: 1rem;
+  border: 1px solid var(--border, #b8b8b8);
+}
+
+.worker-settings label:not(.worker-settings-option) {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.worker-settings input:not([type="checkbox"]) {
+  max-width: 25rem;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.worker-settings fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border: 1px solid var(--border, #b8b8b8);
+}
+
+.worker-settings-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+}
+
+.worker-settings button {
+  justify-self: start;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.worker-settings :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus, #0057ff);
+  outline-offset: 3px;
+}
+
+.worker-settings ul {
+  display: grid;
+  gap: 1rem;
+  padding-left: 1.5rem;
+}
+
+.worker-settings-token {
+  padding: 1rem;
+  border: 1px solid var(--border, #b8b8b8);
+}
+
+.worker-settings-token code {
+  overflow-wrap: anywhere;
+}

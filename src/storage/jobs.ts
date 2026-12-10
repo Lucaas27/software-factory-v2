@@ -1,0 +1,396 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import {
+  canTransition,
+  InvalidJobTransitionError,
+  jobInput,
+  jobState,
+  listJobsInput,
+  manualJobInput,
+  type Job,
+  type JobEvent,
+  type JobInput,
+  type JobPage,
+  type JobState,
+  type ListJobsInput,
+  type ManualJobInput,
+} from "../jobs/model.ts";
+import { openDatabase } from "./database.ts";
+
+const jobRow = z.object({
+  id: z.string(),
+  repository_id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  provider: jobInput.shape.provider,
+  worker_id: z.string().nullable(),
+  state: jobState,
+  version: z.number(),
+  created_at: z.string(),
+});
+
+const jobSnapshot = z.object({
+  id: z.string(),
+  repositoryId: z.string(),
+  title: z.string(),
+  description: z.string(),
+  provider: jobInput.shape.provider,
+  workerId: z.string().nullable(),
+  state: jobState,
+  version: z.number(),
+  createdAt: z.string(),
+}).strict();
+
+const requestLifetimeMs = 24 * 60 * 60 * 1000;
+
+export class IdempotencyConflictError extends Error {
+  constructor() {
+    super("Idempotency key was already used with a different manual job");
+    this.name = "IdempotencyConflictError";
+  }
+}
+
+export class JobNotFoundError extends Error {
+  constructor() {
+    super("Job not found");
+    this.name = "JobNotFoundError";
+  }
+}
+
+export class JobVersionConflictError extends Error {
+  constructor() {
+    super("Job version conflict");
+    this.name = "JobVersionConflictError";
+  }
+}
+
+export class ActiveJobAttemptConflictError extends Error {
+  constructor() {
+    super("Active job attempts require a fenced transition");
+    this.name = "ActiveJobAttemptConflictError";
+  }
+}
+
+export type LatestJobAttempt = {
+  workerId: string;
+  generation: number;
+};
+
+const ownerTransitions: Partial<Record<JobState, readonly JobState[]>> = {
+  queued: ["stopped"],
+  ready: ["done", "stopped"],
+  failed: ["queued"],
+  stopped: ["queued"],
+  interrupted: ["queued"],
+};
+
+export function toJob(value: unknown): Job {
+  const row = jobRow.parse(value);
+
+  return {
+    id: row.id,
+    repositoryId: row.repository_id,
+    title: row.title,
+    description: row.description,
+    provider: row.provider,
+    workerId: row.worker_id,
+    state: row.state,
+    version: row.version,
+    createdAt: row.created_at,
+  };
+}
+
+export class JobStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = openDatabase(path);
+  }
+
+  create(input: JobInput): { job: Job; imported: boolean } {
+    const data = jobInput.parse(input);
+
+    return this.transaction(() => this.createInside(data));
+  }
+
+  /**
+   * Bind a UUID to a normalized manual job for 24 hours, returning the original
+   * creation snapshot on replay. A different payload raises IdempotencyConflictError.
+   */
+  createIdempotent(input: ManualJobInput, requestId: string): { job: Job; created: boolean } {
+    const data = manualJobInput.parse(input);
+    const key = z.string().uuid().parse(requestId).toLowerCase();
+    const payload = JSON.stringify({
+      repositoryId: data.repositoryId,
+      title: data.title,
+      description: data.description,
+      provider: data.provider,
+      workerId: data.workerId,
+    });
+
+    return this.transaction(() => {
+      const now = Date.now();
+      this.db.prepare("DELETE FROM manual_job_requests WHERE expires_at <= ?").run(now);
+      const existing = this.db.prepare(
+        "SELECT payload, job_snapshot FROM manual_job_requests WHERE request_id = ?",
+      ).get(key);
+
+      if (existing) {
+        const row = z.object({ payload: z.string(), job_snapshot: z.string() }).parse(existing);
+        if (row.payload !== payload) {
+          throw new IdempotencyConflictError();
+        }
+
+        return { job: jobSnapshot.parse(JSON.parse(row.job_snapshot)), created: false };
+      }
+
+      const { job } = this.createInside(data);
+      this.db.prepare(`
+        INSERT INTO manual_job_requests (request_id, payload, job_id, job_snapshot, expires_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(key, payload, job.id, JSON.stringify(job), now + requestLifetimeMs);
+
+      return { job, created: true };
+    });
+  }
+
+  private createInside(data: z.output<typeof jobInput>): { job: Job; imported: boolean } {
+    if (data.externalIssue) {
+      const existing = this.db.prepare(`
+        SELECT jobs.* FROM jobs JOIN external_issues ON external_issues.job_id = jobs.id
+        WHERE external_issues.repository_id = ? AND external_issues.provider = ? AND external_issues.external_id = ?
+      `).get(data.repositoryId, data.externalIssue.provider, data.externalIssue.id);
+
+      if (existing) {
+        return { job: toJob(existing), imported: false };
+      }
+    }
+
+    const job: Job = {
+      id: randomUUID(),
+      repositoryId: data.repositoryId,
+      title: data.title,
+      description: data.description,
+      provider: data.provider,
+      workerId: data.workerId,
+      state: "queued",
+      version: 1,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.db.prepare(`
+      INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, state, version, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      job.id,
+      job.repositoryId,
+      job.title,
+      job.description,
+      job.provider,
+      job.workerId,
+      job.state,
+      job.version,
+      job.createdAt,
+    );
+
+    if (data.externalIssue) {
+      this.db.prepare(`
+        INSERT INTO external_issues (repository_id, provider, external_id, url, job_id)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
+    }
+
+    this.db.prepare(`
+      INSERT INTO job_events (job_id, sequence, type, data, created_at)
+      VALUES (?, 1, 'created', 'null', ?)
+    `).run(job.id, job.createdAt);
+
+    return { job, imported: Boolean(data.externalIssue) };
+  }
+
+  get(id: string): Job | null {
+    const row = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
+
+    return row ? toJob(row) : null;
+  }
+
+  latestAttempt(id: string): LatestJobAttempt | null {
+    const row = this.db.prepare(`
+      SELECT worker_id, generation FROM job_attempts
+      WHERE job_id = ? ORDER BY generation DESC LIMIT 1
+    `).get(id);
+
+    if (!row) {
+      return null;
+    }
+
+    const attempt = z.object({
+      worker_id: z.string(),
+      generation: z.number().int().positive().safe(),
+    }).parse(row);
+    return { workerId: attempt.worker_id, generation: attempt.generation };
+  }
+
+  list(input: ListJobsInput = {}): JobPage {
+    const { limit, cursor } = listJobsInput.parse(input);
+    const rows = cursor
+      ? this.db.prepare(`
+          SELECT * FROM jobs
+          WHERE created_at < ? OR (created_at = ? AND id < ?)
+          ORDER BY created_at DESC, id DESC LIMIT ?
+        `).all(cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
+      : this.db.prepare(`
+          SELECT * FROM jobs
+          ORDER BY created_at DESC, id DESC LIMIT ?
+        `).all(limit + 1);
+    const jobs = rows.slice(0, limit).map(toJob);
+    const last = jobs.at(-1);
+
+    return {
+      jobs,
+      nextCursor: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
+    };
+  }
+
+  transition(id: string, expectedVersion: number, next: JobState): Job {
+    const state = jobState.parse(next);
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new Error("Job not found");
+      }
+
+      const activeAttempt = this.db.prepare(`
+        SELECT id FROM job_attempts
+        WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying')
+        LIMIT 1
+      `).get(id);
+
+      if (activeAttempt) {
+        throw new Error("Active job attempts require a fenced transition");
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new Error("Job version conflict");
+      }
+
+      if (!canTransition(current.state, state)) {
+        throw new InvalidJobTransitionError(current.state, state);
+      }
+
+      return this.updateStateInside(current, state);
+    });
+  }
+
+  transitionManually(id: string, expectedVersion: number, next: JobState): Job {
+    const state = jobState.parse(next);
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      const activeAttempt = this.db.prepare(`
+        SELECT id FROM job_attempts
+        WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying')
+        LIMIT 1
+      `).get(id);
+
+      if (activeAttempt) {
+        throw new ActiveJobAttemptConflictError();
+      }
+
+      if (!ownerTransitions[current.state]?.includes(state)) {
+        throw new InvalidJobTransitionError(current.state, state);
+      }
+
+      return this.updateStateInside(current, state);
+    });
+  }
+
+  private updateStateInside(current: Job, state: JobState): Job {
+    const version = current.version + 1;
+    const update = this.db.prepare(`
+      UPDATE jobs SET state = ?, version = ?
+      WHERE id = ? AND version = ? AND state = ?
+    `).run(state, version, current.id, current.version, current.state);
+
+    if (Number(update.changes) !== 1) {
+      const latest = this.get(current.id);
+
+      if (!latest) {
+        throw new JobNotFoundError();
+      }
+
+      if (latest.version !== current.version) {
+        throw new JobVersionConflictError();
+      }
+
+      throw new InvalidJobTransitionError(latest.state, state);
+    }
+
+    this.db.prepare(`
+      INSERT INTO job_events (job_id, sequence, type, data, created_at)
+      VALUES (?, ?, 'state_changed', ?, ?)
+    `).run(
+      current.id,
+      version,
+      JSON.stringify({ from: current.state, to: state }),
+      new Date().toISOString(),
+    );
+
+    return { ...current, state, version };
+  }
+
+  events(id: string, after = 0): JobEvent[] {
+    const sequence = z.number().int().min(0).parse(after);
+
+    return this.db.prepare(`
+      SELECT sequence, type, data, created_at FROM job_events
+      WHERE job_id = ? AND sequence > ? ORDER BY sequence LIMIT 100
+    `).all(id, sequence).map((value) => {
+      const row = z.object({
+        sequence: z.number(),
+        type: z.enum(["created", "state_changed"]),
+        data: z.string(),
+        created_at: z.string(),
+      }).parse(value);
+
+      return {
+        sequence: row.sequence,
+        type: row.type,
+        data: z.object({ from: jobState, to: jobState }).strict().nullable().parse(JSON.parse(row.data)),
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

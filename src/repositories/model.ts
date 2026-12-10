@@ -1,0 +1,54 @@
+import { z } from "zod";
+
+const owner = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
+const name = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._-]+$/)
+  .refine((value) => value !== "." && value !== "..");
+
+const branch = z.string().min(1).max(255)
+  .refine((value) =>
+    !/[\u0000-\u0020\u007f~^:?*[\]\\]/.test(value)
+    && !value.startsWith("-")
+    && !value.includes("..")
+    && !value.includes("@{")
+    && value !== "@"
+    && value.split("/").every((part) =>
+      part.length > 0
+      && !part.startsWith(".")
+      && !part.endsWith(".")
+      && !part.endsWith(".lock")),
+  "Invalid Git branch name");
+
+export const repositoryInput = z.object({
+  provider: z.enum(["github", "bitbucket"]),
+  owner,
+  name,
+  defaultBranch: branch,
+}).strict();
+
+export const repositoryId = z.string().uuid();
+
+export type RepositoryInput = z.input<typeof repositoryInput>;
+
+export const listRepositoriesInput = z.object({
+  limit: z.number().int().min(1).max(100).default(50),
+  cursor: repositoryId.toLowerCase().optional(),
+}).strict();
+
+export type ListRepositoriesInput = z.input<typeof listRepositoriesInput>;
+
+export type Repository = z.output<typeof repositoryInput> & {
+  id: string;
+  createdAt: string;
+};
+
+export type RepositoryPage = {
+  repositories: Repository[];
+  nextCursor: string | null;
+};
+
+export class RepositoryConflictError extends Error {
+  constructor() {
+    super("Repository is already registered");
+    this.name = "RepositoryConflictError";
+  }
+}

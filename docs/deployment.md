@@ -1,0 +1,113 @@
+# Self-hosted deployment
+
+**Not production-ready. Do not expose this project to the internet.** Fresh
+image builds, real provider CLIs, end-to-end execution, HTTPS and deployment
+restore remain unverified. See [progress](progress.md) for the current status.
+
+## 1. Prepare
+
+Use one Linux host, Docker Compose and trusted repositories. The build uses
+public npm by default and needs registry access and any required CA trust.
+Dependencies install with `--no-audit --ignore-scripts`; dependencies requiring
+install scripts need a reviewed alternative.
+
+## 2. Configure
+
+Copy `.env.example` to `.env`, restrict access (for example `chmod 600 .env`)
+and set:
+
+- `FACTORY_PUBLIC_ORIGIN`: the exact HTTPS origin, without a trailing slash.
+  Point its public DNS name at the host; Caddy requires ports 80 and 443.
+- `FACTORY_SESSION_SECRET`: 32 random bytes encoded as base64url. With Node
+  installed, generate it using:
+
+  ```sh
+  node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+  ```
+
+  Changing the secret revokes sessions.
+- One complete GitHub or OIDC group from `.env.example`. Leave unused variables
+  unset, not empty. GitHub requires the numeric account ID. Register the
+  callback at `/auth/callback/github` or `/auth/callback/oidc` on the origin.
+  Only trust OIDC additional endpoint origins whose operators may receive client
+  secrets; restrict outbound access.
+
+Protect `.env`, the host, Docker access, backups and logs. Shell variables
+override `.env`; `docker compose config` without `--quiet` can print secrets.
+
+## 3. Validate and build
+
+```sh
+docker compose config --quiet
+docker compose build
+```
+
+These commands do not verify login, TLS, backups or worker execution. Do not
+run `docker compose up` on a shared machine: it publishes ports 80 and 443.
+Only after the outstanding readiness and security work is complete, start on
+the intended host with `docker compose up -d` and verify TLS, callbacks,
+authentication and authorization.
+
+### Optional: private registry
+
+The optional overlay routes the public lockfile through the configured private
+registry and verifies the same integrity hashes. Other private registry hosts
+are not configured by this overlay. Supply an authorized token as a BuildKit
+secret, not in `.env`, build arguments, source, shell history or logs. Tokens
+must not contain whitespace or a trailing newline.
+
+In Bash:
+
+```sh
+read -r -s -p "Registry token: " FACTORY_NPM_TOKEN
+printf '\n'
+export FACTORY_NPM_TOKEN
+docker compose -f compose.yaml -f compose.registry.yaml build control-plane
+unset FACTORY_NPM_TOKEN
+```
+
+In PowerShell:
+
+```powershell
+$token = Read-Host "Registry token" -AsSecureString
+$env:FACTORY_NPM_TOKEN = [System.Net.NetworkCredential]::new("", $token).Password
+try {
+  docker compose -f compose.yaml -f compose.registry.yaml build control-plane
+} finally {
+  Remove-Item Env:\FACTORY_NPM_TOKEN
+  $token = $null
+}
+```
+
+Restrict access to the build host and Docker builder. The token is not needed
+to run the built image. An authenticated build remains unverified.
+
+## 4. Set up a worker
+
+The worker is optional. Its base image does **not** contain Git, an agent CLI or
+a verifier. Follow [worker setup](worker.md#docker-compose-worker) to build an
+image, configure mounts and enroll it.
+
+Workers and Git worktrees are not hostile-code sandboxes. Use trusted code and
+restrict credentials and network access.
+
+## 5. Back up
+
+SQLite is stored in the `factory-data` volume; existing volumes must be writable
+by the `node` user. Use one control-plane instance and do not use a network
+filesystem without verifying its safety. Node 24.14.1 marks `node:sqlite`
+experimental. Test upgrades and restores before deployment.
+The host and volumes remain a single point of failure.
+
+Create `/data/backups` with restricted access in the container, then run:
+
+```sh
+docker compose exec -T control-plane node scripts/backup.mjs /data/factory.sqlite /data/backups/factory-unique.sqlite
+```
+
+The command requires a new destination and checks its integrity. Securely copy
+the backup out of the volume and test restoring it elsewhere. Protect backups,
+the session secret, future encryption keys, workspaces, Git metadata and Caddy
+state. Do not copy a live SQLite file alone. A failed backup may leave an
+incomplete file; inspect and remove that specific file before retrying.
+`docker compose down -v` deletes the volumes, including the database.

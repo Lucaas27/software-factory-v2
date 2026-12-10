@@ -1,0 +1,71 @@
+const args = process.argv.slice(2);
+const provider = process.env.FAKE_PROVIDER;
+const sessionId = "11111111-1111-4111-8111-111111111111";
+
+function startTree(mode) {
+  const { spawn } = require("node:child_process");
+  const { writeFileSync } = require("node:fs");
+  const escaped = mode === "tree-escape";
+  const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: escaped ? "inherit" : "ignore",
+    detached: escaped,
+  });
+  descendant.once("spawn", () => {
+    writeFileSync(process.env.FAKE_MARKER, JSON.stringify({
+      cli: process.pid,
+      descendant: descendant.pid,
+      supervisor: process.ppid,
+    }));
+    if (mode === "tree-large") {
+      process.stdout.write("x".repeat(4096));
+    } else if (mode === "tree-exit") {
+      process.exit(0);
+    }
+  });
+}
+
+if (args.includes("--help")) {
+  if (process.env.FAKE_HELP_WAIT) {
+    startTree("tree-wait");
+  } else {
+    let help = "--print --output-format --resume --json --cd --prompt --session-id resume SESSION_ID PROMPT";
+    if (!process.env.FAKE_NO_STDIN) {
+      help += "\nRun the prompt in fleet mode; combine with -i, -p, or piped stdin";
+    }
+    process.stdout.write(process.env.FAKE_NO_CAPABILITY ? "no options" : help);
+    process.exit(0);
+  }
+}
+
+if (!args.includes("--help") && process.env.FAKE_RUN_MARKER) {
+  require("node:fs").writeFileSync(process.env.FAKE_RUN_MARKER, "started");
+}
+
+if (args.includes("--help") && process.env.FAKE_HELP_WAIT) {
+  // The pending descendant keeps this help invocation alive.
+} else if (process.env.FAKE_MODE === "wait") {
+  setInterval(() => {}, 1000);
+} else if (process.env.FAKE_MODE?.startsWith("tree-")) {
+  startTree(process.env.FAKE_MODE);
+} else if (process.env.FAKE_MODE === "large") {
+  process.stdout.write("x".repeat(4096));
+} else if (process.env.FAKE_MODE === "fail") {
+  process.exitCode = 2;
+} else if (process.env.FAKE_MODE === "no-read") {
+  process.exit(0);
+} else {
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { input += chunk; });
+  process.stdin.on("end", () => {
+    const id = process.env.FAKE_MODE === "different" ? "22222222-2222-4222-8222-222222222222" : sessionId;
+    if (provider === "claude") {
+      process.stdout.write(JSON.stringify({ session_id: id, is_error: process.env.FAKE_MODE === "bad", args, input }));
+    } else if (provider === "codex") {
+      process.stdout.write(`${JSON.stringify({ type: "thread.started", thread_id: id, args, input })}\n`);
+      process.stdout.write(`${JSON.stringify({ type: process.env.FAKE_MODE === "bad" ? "turn.failed" : "turn.completed" })}\n`);
+    } else {
+      process.stdout.write(JSON.stringify({ args, input, disableResumeAutoCd: process.env.COPILOT_DISABLE_RESUME_AUTO_CD }));
+    }
+  });
+}

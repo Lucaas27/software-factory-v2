@@ -1,0 +1,385 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
+import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
+import { openDatabase } from "./database.ts";
+import { toJob } from "./jobs.ts";
+import { readSettings } from "./settings.ts";
+
+const provider = z.enum(["claude", "codex", "copilot"]);
+export const requestedProvidersSchema = z.array(provider)
+  .min(1)
+  .max(3)
+  .refine((values) => new Set(values).size === values.length);
+const claimInput = z.object({
+  workerId: z.string().trim().min(1).max(200),
+  requestId: z.string().uuid(),
+  providers: requestedProvidersSchema,
+}).strict();
+const leaseInput = z.object({
+  attemptId: z.string().uuid(),
+  generation: z.number().int().min(1),
+  workerId: z.string().trim().min(1).max(200),
+}).strict();
+const workerLeaseInput = leaseInput.omit({ workerId: true });
+const attemptRow = z.object({
+  id: z.string(),
+  job_id: z.string(),
+  generation: z.number().int().min(1),
+  worker_id: z.string(),
+  state: z.enum(["claimed", "working", "waiting", "verifying"]),
+  lease_expires_at: z.number().int(),
+});
+const claimReplayRow = attemptRow.extend({
+  state: z.enum(["claimed", "working", "waiting", "verifying", "ready", "failed", "interrupted"]),
+});
+const activeStates = "'claimed', 'working', 'waiting', 'verifying'";
+const expirySweepLimit = 100;
+
+export type Lease = {
+  attemptId: string;
+  generation: number;
+  workerId: string;
+  expiresAt: number;
+  job: Job;
+};
+
+type ClaimOutcome =
+  | { kind: "lost" }
+  | { kind: "empty" }
+  | { kind: "claimed"; lease: Lease };
+
+export class LeaseLostError extends Error {
+  constructor() {
+    super("Worker lease is expired, invalid or no longer active");
+    this.name = "LeaseLostError";
+  }
+}
+
+export class WorkerCapabilityMismatchError extends Error {
+  constructor() {
+    super("Requested providers exceed registered worker capabilities");
+    this.name = "WorkerCapabilityMismatchError";
+  }
+}
+
+export class ClaimRequestConflictError extends Error {
+  constructor() {
+    super("Claim request was previously used for a different provider");
+    this.name = "ClaimRequestConflictError";
+  }
+}
+
+export class ClaimStore {
+  private readonly db: DatabaseSync;
+  private readonly now: () => number;
+  private readonly leaseMs: number;
+  private readonly maxConcurrent: number | undefined;
+
+  constructor(
+    path: string,
+    options: { now?: () => number; leaseMs?: number; maxConcurrent?: number } = {},
+  ) {
+    this.leaseMs = z.number().int().min(5_000).max(300_000).parse(options.leaseMs ?? 60_000);
+    this.maxConcurrent = options.maxConcurrent === undefined
+      ? undefined
+      : z.number().int().min(1).max(32).parse(options.maxConcurrent);
+    this.now = options.now ?? Date.now;
+    this.db = openDatabase(path);
+  }
+
+  /** The caller must authenticate the worker and supply its registered capabilities. */
+  claimNext(input: z.input<typeof claimInput>): Lease | null {
+    const request = claimInput.parse(input);
+    const result = this.transaction(() => this.claimInside(request, this.clock()));
+
+    return this.claimResult(result);
+  }
+
+  claimForCredential(
+    credential: string,
+    requestId: string,
+    providers?: z.input<typeof requestedProvidersSchema>,
+  ): Lease | null {
+    const parsedRequestId = z.string().uuid().parse(requestId);
+    const requestedProviders = providers === undefined ? undefined : requestedProvidersSchema.parse(providers);
+    const result = this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+
+      if (requestedProviders?.some((value) => !worker.providers.includes(value))) {
+        throw new WorkerCapabilityMismatchError();
+      }
+
+      return this.claimInside({
+        workerId: worker.id,
+        requestId: parsedRequestId,
+        providers: requestedProviders ?? worker.providers,
+      }, this.clock());
+    });
+
+    return this.claimResult(result);
+  }
+
+  private claimInside(request: z.output<typeof claimInput>, now: number): ClaimOutcome {
+    this.interruptExpired(now);
+    const settings = readSettings(this.db);
+
+    const previous = this.db.prepare(`
+      SELECT id, job_id, generation, worker_id, state, lease_expires_at
+      FROM job_attempts WHERE worker_id = ? AND request_id = ?
+    `).get(request.workerId, request.requestId);
+
+    if (previous) {
+      const attempt = claimReplayRow.parse(previous);
+
+      if (!["claimed", "working", "waiting", "verifying"].includes(attempt.state)) {
+        return { kind: "lost" };
+      }
+
+      const job = this.job(attempt.job_id);
+
+      if (!request.providers.includes(job.provider)) {
+        throw new ClaimRequestConflictError();
+      }
+
+      return {
+        kind: "claimed",
+        lease: {
+          attemptId: attempt.id,
+          generation: attempt.generation,
+          workerId: attempt.worker_id,
+          expiresAt: attempt.lease_expires_at,
+          job,
+        },
+      };
+    }
+
+    const { count } = z.object({ count: z.number().int() }).parse(
+      this.db.prepare(`SELECT COUNT(*) AS count FROM job_attempts WHERE state IN (${activeStates})`).get(),
+    );
+
+    const maxConcurrent = Math.min(settings.maxConcurrent, this.maxConcurrent ?? settings.maxConcurrent);
+    const enabledProviders = request.providers.filter((value) => settings.enabledProviders.includes(value));
+
+    if (count >= maxConcurrent || enabledProviders.length === 0) {
+      return { kind: "empty" };
+    }
+
+    const placeholders = enabledProviders.map(() => "?").join(", ");
+    const row = this.db.prepare(`
+      SELECT * FROM jobs
+      WHERE state = 'queued' AND (worker_id IS NULL OR worker_id = ?)
+        AND provider IN (${placeholders})
+      ORDER BY created_at, id
+      LIMIT 1
+    `).get(request.workerId, ...enabledProviders);
+
+    if (!row) {
+      return { kind: "empty" };
+    }
+
+    const job = toJob(row);
+    const { generation } = z.object({ generation: z.number().int().min(1) }).parse(
+      this.db.prepare(`
+        SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM job_attempts WHERE job_id = ?
+      `).get(job.id),
+    );
+    const attemptId = randomUUID();
+    const expiresAt = now + this.leaseMs;
+
+    this.db.prepare(`
+      INSERT INTO job_attempts (
+        id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?)
+    `).run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now);
+
+    return {
+      kind: "claimed",
+      lease: {
+        attemptId,
+        generation,
+        workerId: request.workerId,
+        expiresAt,
+        job: this.moveJob(job, "claimed"),
+      },
+    };
+  }
+
+  private claimResult(result: ClaimOutcome): Lease | null {
+    if (result.kind === "lost") {
+      throw new LeaseLostError();
+    }
+
+    return result.kind === "claimed" ? result.lease : null;
+  }
+
+  heartbeat(input: z.input<typeof leaseInput>): number {
+    const lease = leaseInput.parse(input);
+    return this.transaction(() => this.heartbeatInside(lease));
+  }
+
+  private heartbeatInside(lease: z.output<typeof leaseInput>): number {
+    const now = this.clock();
+    const expiresAt = now + this.leaseMs;
+    const result = this.db.prepare(`
+      UPDATE job_attempts SET lease_expires_at = ?, updated_at = ?
+      WHERE id = ? AND worker_id = ? AND generation = ? AND lease_expires_at > ?
+        AND state IN (${activeStates})
+    `).run(expiresAt, now, lease.attemptId, lease.workerId, lease.generation, now);
+
+    if (result.changes !== 1) {
+      throw new LeaseLostError();
+    }
+
+    return expiresAt;
+  }
+
+  heartbeatForCredential(credential: string, input: z.input<typeof workerLeaseInput>): number {
+    const lease = workerLeaseInput.parse(input);
+
+    return this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      return this.heartbeatInside({ ...lease, workerId: worker.id });
+    });
+  }
+
+  reportState(
+    input: z.input<typeof leaseInput>,
+    next: "working" | "waiting" | "verifying" | "ready" | "failed",
+  ): Job {
+    const lease = leaseInput.parse(input);
+    const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
+    return this.transaction(() => this.reportStateInside(lease, state, this.clock()));
+  }
+
+  reportForCredential(
+    credential: string,
+    input: z.input<typeof workerLeaseInput>,
+    next: "working" | "waiting" | "verifying" | "ready" | "failed",
+  ): Job {
+    const lease = workerLeaseInput.parse(input);
+    const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
+    return this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      return this.reportStateInside({ ...lease, workerId: worker.id }, state, this.clock());
+    });
+  }
+
+  private reportStateInside(
+    lease: z.output<typeof leaseInput>,
+    state: "working" | "waiting" | "verifying" | "ready" | "failed",
+    now: number,
+  ): Job {
+    const attempt = this.activeAttempt(lease, now);
+    const job = this.job(attempt.job_id);
+
+    if (job.state !== attempt.state) {
+      throw new Error("Job and attempt states do not match");
+    }
+
+    const moved = this.moveJob(job, state);
+    this.db.prepare("UPDATE job_attempts SET state = ?, updated_at = ? WHERE id = ?").run(state, now, attempt.id);
+
+    return moved;
+  }
+
+  /** Interrupt at most 100 expired attempts atomically; live leases are untouched. */
+  recoverExpired(limit = expirySweepLimit): number {
+    const batchSize = z.number().int().min(1).max(expirySweepLimit).parse(limit);
+    return this.transaction(() => this.interruptExpired(this.clock(), batchSize));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private activeAttempt(lease: z.output<typeof leaseInput>, now: number): z.output<typeof attemptRow> {
+    const row = this.db.prepare(`
+      SELECT id, job_id, generation, worker_id, state, lease_expires_at FROM job_attempts
+      WHERE id = ? AND worker_id = ? AND generation = ? AND lease_expires_at > ?
+        AND state IN (${activeStates})
+    `).get(lease.attemptId, lease.workerId, lease.generation, now);
+
+    if (!row) {
+      throw new LeaseLostError();
+    }
+
+    return attemptRow.parse(row);
+  }
+
+  private authenticatedWorker(credential: string) {
+    const worker = authenticateWorker(this.db, credential);
+
+    if (!worker) {
+      throw new WorkerAuthenticationError();
+    }
+
+    return worker;
+  }
+
+  private interruptExpired(now: number, limit = expirySweepLimit): number {
+    const expired = this.db.prepare(`
+      SELECT id, job_id, generation, worker_id, state, lease_expires_at FROM job_attempts
+      WHERE lease_expires_at <= ? AND state IN (${activeStates})
+      ORDER BY lease_expires_at, id LIMIT ?
+    `).all(now, limit).map((row) => attemptRow.parse(row));
+
+    for (const attempt of expired) {
+      const job = this.job(attempt.job_id);
+
+      if (job.state !== attempt.state) {
+        throw new Error("Job and attempt states do not match");
+      }
+
+      this.moveJob(job, "interrupted");
+      this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
+        .run(now, attempt.id);
+    }
+
+    return expired.length;
+  }
+
+  private job(id: string): Job {
+    const row = this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id);
+
+    if (!row) {
+      throw new Error("Job for attempt not found");
+    }
+
+    return toJob(row);
+  }
+
+  private moveJob(job: Job, next: JobState): Job {
+    if (!canTransition(job.state, next)) {
+      throw new InvalidJobTransitionError(job.state, next);
+    }
+
+    const version = job.version + 1;
+    this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ?").run(next, version, job.id);
+    this.db.prepare(`
+      INSERT INTO job_events (job_id, sequence, type, data, created_at)
+      VALUES (?, ?, 'state_changed', ?, ?)
+    `).run(job.id, version, JSON.stringify({ from: job.state, to: next }), new Date(this.clock()).toISOString());
+
+    return { ...job, state: next, version };
+  }
+
+  private clock(): number {
+    return z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - this.leaseMs).parse(this.now());
+  }
+
+  private transaction<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}

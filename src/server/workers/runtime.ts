@@ -1,0 +1,61 @@
+import { randomUUID } from "node:crypto";
+import { isAbsolute } from "node:path";
+import { ClaimStore } from "../../storage/claims.ts";
+import { WorkerCredentialStore } from "../../workers/credentials.ts";
+import { startClaimMaintenance } from "../claim-maintenance.ts";
+import { createWorkerApi } from "./api.ts";
+
+type WorkerApi = ReturnType<typeof createWorkerApi>;
+type WorkerAction = Parameters<WorkerApi>[0];
+
+declare global {
+  var factoryWorkerApi: WorkerApi | undefined;
+}
+
+function workerApi(): WorkerApi {
+  if (globalThis.factoryWorkerApi) {
+    return globalThis.factoryWorkerApi;
+  }
+
+  const path = process.env.FACTORY_DATABASE_PATH;
+
+  if (!path || !isAbsolute(path)) {
+    throw new Error("FACTORY_DATABASE_PATH must be an absolute path");
+  }
+
+  const claims = new ClaimStore(path);
+  let workers: WorkerCredentialStore | undefined;
+
+  try {
+    workers = new WorkerCredentialStore(path);
+    const api = createWorkerApi({ claims, workers });
+    startClaimMaintenance(path);
+    globalThis.factoryWorkerApi = api;
+    return api;
+  } catch (error) {
+    workers?.close();
+    claims.close();
+    throw error;
+  }
+}
+
+export async function workerRequest(action: WorkerAction, request: Request): Promise<Response> {
+  try {
+    return await workerApi()(action, request);
+  } catch {
+    const requestId = randomUUID();
+    console.error("Worker API unavailable", { requestId });
+
+    return Response.json(
+      {
+        error: {
+          code: "unavailable",
+          message: "Worker API unavailable",
+          requestId,
+          retryable: action === "claim" || action === "heartbeat",
+        },
+      },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  }
+}

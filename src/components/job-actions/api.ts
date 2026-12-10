@@ -1,0 +1,113 @@
+import { z } from "zod";
+import { jobState, type Job } from "../../jobs/model";
+
+const jobSchema = z.object({
+  id: z.string().uuid(),
+  repositoryId: z.string(),
+  title: z.string(),
+  description: z.string(),
+  provider: z.enum(["claude", "codex", "copilot"]),
+  workerId: z.string().nullable(),
+  state: jobState,
+  version: z.number().int().positive(),
+  createdAt: z.string(),
+});
+
+const handoffSchema = z.object({
+  workerId: z.string(),
+  generation: z.number().int().positive(),
+  branch: z.string(),
+});
+
+export type JobHandoff = z.infer<typeof handoffSchema>;
+
+export class JobActionsApiError extends Error {
+  readonly ambiguous: boolean;
+
+  constructor(public readonly status: number | null) {
+    super(status === 401 || status === 403
+      ? "This request was not authorized. Sign in again and use the same site origin."
+      : status === 404
+        ? "This job or its handoff no longer exists. Refresh the job."
+        : status === 409
+          ? "This job changed or cannot be moved to that state. Refresh it before trying again."
+          : status === 400 || status === 415
+            ? "The request was rejected. Refresh the job and try a valid action."
+            : "The request could not be completed. Its outcome may be unknown; refresh the job before trying again.");
+    this.name = "JobActionsApiError";
+    this.ambiguous = status === null || status >= 500;
+  }
+}
+
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+    });
+  } catch {
+    throw new JobActionsApiError(null);
+  }
+  if (!response.ok) {
+    throw new JobActionsApiError(response.status);
+  }
+  return response;
+}
+
+export async function transitionJob(job: Job, state: Job["state"]): Promise<Job> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/state`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version: job.version, state }),
+    });
+    const result = z.object({ job: jobSchema }).parse(await response.json());
+    if (result.job.id !== job.id || result.job.state !== state || result.job.version !== job.version + 1) {
+      throw new Error("Unexpected job response");
+    }
+    return result.job;
+  } catch (error) {
+    if (error instanceof JobActionsApiError) {
+      throw error;
+    }
+    throw new JobActionsApiError(null);
+  }
+}
+
+export async function getJob(jobId: string): Promise<Job> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+    const result = z.object({ job: jobSchema }).parse(await response.json());
+
+    if (result.job.id !== jobId) {
+      throw new Error("Unexpected job response");
+    }
+
+    return result.job;
+  } catch (error) {
+    if (error instanceof JobActionsApiError) {
+      throw error;
+    }
+
+    throw new JobActionsApiError(null);
+  }
+}
+
+export async function getJobHandoff(jobId: string): Promise<JobHandoff | null> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/handoff`);
+    const result = z.object({ handoff: handoffSchema.nullable() }).parse(await response.json());
+    if (result.handoff && result.handoff.branch !== `jobs/${jobId}-${result.handoff.generation}`) {
+      throw new Error("Unexpected handoff branch");
+    }
+    return result.handoff;
+  } catch (error) {
+    if (error instanceof JobActionsApiError) {
+      throw error;
+    }
+    throw new JobActionsApiError(null);
+  }
+}

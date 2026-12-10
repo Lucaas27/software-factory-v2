@@ -1,0 +1,96 @@
+import { z } from "zod";
+
+const githubIssue = z.object({
+  provider: z.literal("github"),
+  id: z.string().trim().min(1).max(200),
+  url: z.string().url().max(2048),
+}).strict();
+
+export const jobInput = z.object({
+  repositoryId: z.string().trim().min(1).max(200),
+  title: z.string().trim().min(1).max(300),
+  description: z.string().max(100_000),
+  provider: z.enum(["claude", "codex", "copilot"]),
+  workerId: z.string().trim().min(1).max(200).nullable(),
+  externalIssue: githubIssue.optional(),
+}).strict();
+
+export const manualJobInput = jobInput.omit({ externalIssue: true });
+export const githubSnapshotInput = jobInput.extend({ externalIssue: githubIssue });
+
+export type JobInput = z.input<typeof jobInput>;
+export type ManualJobInput = z.input<typeof manualJobInput>;
+export type GithubSnapshotInput = z.input<typeof githubSnapshotInput>;
+
+export const jobState = z.enum([
+  "queued",
+  "claimed",
+  "working",
+  "waiting",
+  "verifying",
+  "ready",
+  "done",
+  "failed",
+  "stopped",
+  "interrupted",
+]);
+
+export type JobState = z.infer<typeof jobState>;
+
+export class InvalidJobTransitionError extends Error {
+  constructor(from: JobState, to: JobState) {
+    super(`Invalid job transition: ${from} to ${to}`);
+    this.name = "InvalidJobTransitionError";
+  }
+}
+
+const transitions: Record<JobState, readonly JobState[]> = {
+  queued: ["claimed", "stopped"],
+  claimed: ["working", "failed", "stopped", "interrupted"],
+  working: ["waiting", "verifying", "failed", "stopped", "interrupted"],
+  waiting: ["working", "failed", "stopped", "interrupted"],
+  verifying: ["working", "ready", "failed", "stopped", "interrupted"],
+  ready: ["done", "working", "stopped"],
+  done: [],
+  failed: ["queued"],
+  stopped: ["queued"],
+  interrupted: ["queued", "stopped"],
+};
+
+export function canTransition(from: JobState, to: JobState): boolean {
+  return transitions[from].includes(to);
+}
+
+export type Job = {
+  id: string;
+  repositoryId: string;
+  title: string;
+  description: string;
+  provider: "claude" | "codex" | "copilot";
+  workerId: string | null;
+  state: JobState;
+  version: number;
+  createdAt: string;
+};
+
+export type JobEvent = {
+  sequence: number;
+  type: "created" | "state_changed";
+  data: { from: JobState; to: JobState } | null;
+  createdAt: string;
+};
+
+export const listJobsInput = z.object({
+  limit: z.number().int().min(1).max(100).default(50),
+  cursor: z.object({
+    createdAt: z.iso.datetime({ precision: 3 }),
+    id: z.string().uuid(),
+  }).strict().optional(),
+}).strict();
+
+export type ListJobsInput = z.input<typeof listJobsInput>;
+
+export type JobPage = {
+  jobs: Job[];
+  nextCursor: { createdAt: string; id: string } | null;
+};

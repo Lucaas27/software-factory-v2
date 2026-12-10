@@ -1,0 +1,99 @@
+# Software Factory
+
+A self-hosted Node.js application for creating and tracking software jobs,
+running an AI agent on a trusted worker, and reviewing the resulting work
+before the user pushes it. Jobs belong to the factory, not to GitHub Issues.
+
+**Early development: not production-ready or deployable. Do not expose it to
+the internet.** A Linux worker flow has passed with a fake agent; real agent
+credentials, fresh Compose image builds, HTTPS and deployment restore remain
+unverified.
+
+## How it works
+
+1. Sign in to the dashboard with an allowlisted GitHub or OIDC identity.
+2. Register a repository and create a job, choosing an agent and optionally a
+   worker. The control plane stores jobs and ordered events in SQLite.
+3. An enrolled POSIX worker polls for eligible jobs. Claims use leases,
+   heartbeats and fencing to reject stale worker reports.
+4. The worker creates a Git worktree from a configured local checkout, runs the
+   selected agent and a configured verifier, and reports the job state.
+5. Review the retained worktree and commit and push changes yourself. The
+   factory does not push or merge them.
+
+The dashboard receives live job state through server-sent events, with
+replay and a polling fallback. It does not currently stream agent logs.
+An expired attempt becomes interrupted, not automatically retried; confirm
+the previous worker has stopped before retrying.
+
+## Available so far
+
+- **Jobs:** creation, listing, state transitions and history; manual actions
+  use version checks. Creation supports a 24-hour idempotency key.
+- **Dashboard:** authenticated job and repository views, job creation,
+  live state updates, worker enrollment and revocation, and global provider
+  and concurrency settings.
+- **Authentication:** GitHub OAuth or generic OIDC with identity allowlisting,
+  secure sessions and protected browser APIs.
+- **Repositories:** registration and read-only GitHub and Bitbucket Cloud
+  adapters. Registration records metadata without verifying remote access.
+  Storage supports idempotent GitHub issue snapshots; issue import is not yet
+  exposed through the dashboard or API.
+- **Workers:** a POSIX bootstrap, single-use enrollment, revocable credentials,
+  provider capability checks, supervised processes and local worktrees.
+  Claude Code, Codex and Copilot CLI runner primitives are implemented; actual
+  CLI authentication and behavior still need live verification.
+- **Operations:** Compose and Caddy configuration, an optional worker profile,
+  and an online SQLite backup command with an integrity check. Public npm is
+  the default; an optional BuildKit secret supports a private registry.
+
+## Planned and unverified
+
+- Complete and verify the dashboard, worker execution, real agent CLIs and
+  GitHub/Bitbucket integrations end to end.
+- Support persistent agent questions and answers, session resumption,
+  active-job cancellation, and richer repository and job settings.
+- Provide a reviewable VPS handoff, including a bundle or patch where needed.
+  Delivery remains user-managed.
+- Verify a fresh image build, deployed login, HTTPS, backup restore and
+  operational security. Native Windows workers are not supported.
+
+The target is one owner with trusted repositories and a small number of
+concurrent jobs. Workers, containers and Git worktrees are **not** sandboxes
+for hostile code. Node 24.14.1 marks `node:sqlite` experimental. One host and
+its volumes are a single point of failure.
+
+## Development
+
+1. Install Node.js 24.14.1.
+2. Install dependencies:
+
+   ```sh
+   npm ci --no-audit --ignore-scripts
+   ```
+
+3. Run checks or start the development server:
+
+   ```sh
+   npm test
+   npm run typecheck
+   npm run dev
+   ```
+
+The dashboard requires authentication configuration; see
+[deployment](docs/deployment.md). Registry access is required for a clean
+online install; the public-registry image build has not yet been verified.
+
+## Technology and documentation
+
+The control plane uses Next.js, React, TypeScript and SQLite. Workers are
+separate Node processes. Compose and Caddy are prepared for deployment.
+Supabase, Vercel, Upstash and an external queue are not used. Identity,
+source-control and AI providers remain external services where used.
+
+- [Deployment and backup](docs/deployment.md)
+- [Worker setup and manual handoff](docs/worker.md)
+- [API contracts](docs/api.md)
+- [Progress and verification](docs/progress.md)
+- [Technology stack](docs/tech-stack.md)
+- [Target architecture diagram](docs/architecture.html)

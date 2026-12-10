@@ -1,0 +1,116 @@
+# Implementation progress
+
+## Completed
+
+- Established the new Node project and recorded its architecture and
+  development practices.
+- Added SQLite-backed factory-owned jobs, ordered events and versioned
+  transitions. GitHub issue snapshots are imported idempotently.
+- Separated job lifecycle rules and application operations from the SQLite
+  adapter. Manual creation rejects issue-import fields.
+- Added bounded, cursor-based job listing and tested rollback when writing a
+  transition event fails.
+- Documented the approved technology stack and migrated the job tests to
+  Vitest. Added project-local TypeScript checking.
+- Added fail-closed authentication configuration validation and exact identity
+  allowlisting for GitHub user IDs and OIDC issuer/subject pairs. These checks
+  do not authenticate a user by themselves.
+- Added SQLite-backed sessions with random bearer tokens stored as hashes,
+  12-hour absolute expiry, individual and global revocation, and allowlist
+  revalidation. Database migrations preserve existing job data.
+- Added transactional worker claims with provider and worker affinity,
+  capacity limits, idempotent claim requests, heartbeats, expiry interruption
+  and per-job fencing generations. Active attempts cannot be changed through
+  the unfenced job transition operation. After an API initializes, periodic
+  maintenance interrupts expired attempts even when no worker is polling;
+  it does not retry them.
+- Added bounded, read-only GitHub and Bitbucket Cloud repository adapters with
+  validated inputs and responses, fixed API hosts and explicit errors.
+- Added single-use, ten-minute worker enrollment and revocable worker
+  credentials, storing only token hashes and binding each worker to its
+  registered provider capabilities. Worker claim, heartbeat and report
+  operations can verify credentials and authorization in the same transaction.
+- Added local Git worktree creation for trusted repositories without pushing,
+  deleting work, or passing source-control credentials. Worktrees share Git
+  metadata and are not an isolation boundary.
+- Added verified GitHub OAuth and generic OIDC provider operations, including
+  state, PKCE, OIDC signature and allowlist checks. Configuration changes
+  revoke existing sessions, including after reverting a configuration change.
+  Login, logout and secure session cookies are wired to the dashboard.
+- Added a responsive Next.js dashboard shell adapted from the previous design.
+  Authenticated users can register repositories and create and view jobs.
+  The project launch scripts disable Next.js telemetry.
+- Added factory-owned repository registration with UUIDs, case-insensitive
+  uniqueness and caller-supplied default branches. Repository details are not
+  verified remotely, and existing job repository identifiers are not linked
+  automatically.
+- Added enrollment, claim, heartbeat and report worker HTTP handlers, plus a
+  POSIX worker bootstrap. Claims are limited to the worker's configured runners
+  and enrolled capabilities. Enrollment and claim retries have different
+  semantics.
+- Added authenticated job, repository and worker-enrollment APIs, including
+  idempotent job creation and replayable, bounded per-job SSE streams. See
+  [API contracts](api.md) for retry and event-stream behavior.
+- Connected up to four loaded jobs to live event streams, prioritizing active
+  jobs. Other loaded jobs refresh periodically, with a visible fallback when
+  streams are unavailable.
+- Added paginated worker status without exposing credentials. Execution settings
+  persist provider availability and concurrency; claims enforce both in the
+  same database transaction. The dashboard can enroll and revoke workers and
+  edit these settings. Changing settings does not stop active work.
+- Added authenticated, version-checked manual job actions and worker handoff
+  details. Before retrying an interrupted job, the operator must confirm its
+  previous worker has stopped.
+- Prepared a Compose and Caddy configuration. The lockfile now uses public npm
+  by default; this network resets direct public npm connections, so a fresh
+  online image build remains unverified. See [deployment](deployment.md).
+  The factory is not yet deployable.
+- Added an optional BuildKit secret for an authorized private-registry token.
+  Compose configuration and private-registry routing and authentication were
+  tested with synthetic values; a real authenticated image build remains
+  unverified.
+- Verified a clean Windows install offline using cached, integrity-checked
+  packages and the public-URL lockfile. Public availability and matching
+  integrity of those exact tarballs remain unverified on this network.
+- Retried the default Compose build with the public lockfile. It reached
+  dependency installation but npm failed with "Exit handler never called";
+  direct requests to public npm separately reset on this network.
+- Added a non-overwriting SQLite online backup command with an integrity check;
+  tests restore a snapshot while the original database remains open and verify
+  restrictive backup-file permissions on Linux.
+
+## Verification
+
+- `npm test`: tests cover authentication configuration, sessions, migrations,
+  job operations, worker claims and repository read adapters, including
+  concurrent claims against the same SQLite database.
+- `npm run typecheck`: passes with the project-local TypeScript compiler.
+- The production build passed. On a temporary loopback-only server the dashboard
+  returned HTTP 200 with a CSP, while settings and worker APIs returned 401
+  without a session. Browser automation was blocked by the machine's DevTools
+  policy.
+- The complete Vitest run passed 167 tests; 17 POSIX-specific tests were
+  skipped on Windows. Separate Linux process-supervision tests passed.
+- Worker listing, execution settings, claims and admin endpoints passed 18
+  targeted tests, and the project typecheck passed after integration.
+- Seventeen process-supervision tests passed under Linux in an isolated container
+  with networking disabled. Native Windows worker execution remains unsupported.
+- An offline Linux integration test exercised a real Git worktree, worker API,
+  fake agent process and supervised verification through a ready job. It uses
+  `node --experimental-transform-types --test test/worker-linux-e2e.cjs`;
+  real provider CLIs and a deployed worker remain unverified.
+- npm's advisory audit is prohibited by project decision. Use `--no-audit`
+  when installing dependencies. Dependency vulnerabilities have not been
+  assessed using that service.
+
+## Remaining work
+
+- Secure and verify every new dashboard and API operation; the existing
+  dashboard requires a session and worker endpoints require worker credentials.
+- Verify session cleanup, authentication configuration changes and allowlist
+  revalidation under deployment conditions.
+- Verify real provider CLIs, safe manual handoff and Compose deployment end to
+  end. Windows workers are unsupported.
+- Complete dashboard integration and verify it in a deployment.
+- Confirm production suitability of Node's experimental SQLite API and verify
+  the public lockfile and deployment with online image builds.

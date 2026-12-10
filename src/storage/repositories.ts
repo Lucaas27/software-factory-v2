@@ -1,0 +1,127 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import {
+  RepositoryConflictError,
+  listRepositoriesInput,
+  repositoryId,
+  repositoryInput,
+  type ListRepositoriesInput,
+  type Repository,
+  type RepositoryInput,
+  type RepositoryPage,
+} from "../repositories/model.ts";
+import { openDatabase } from "./database.ts";
+
+const repositoryRow = z.object({
+  id: repositoryId,
+  provider: repositoryInput.shape.provider,
+  owner: z.string(),
+  name: z.string(),
+  default_branch: z.string(),
+  created_at: z.iso.datetime(),
+});
+
+function toRepository(value: unknown): Repository {
+  const row = repositoryRow.parse(value);
+
+  return {
+    id: row.id,
+    provider: row.provider,
+    owner: row.owner,
+    name: row.name,
+    defaultBranch: row.default_branch,
+    createdAt: row.created_at,
+  };
+}
+
+export class RepositoryStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = openDatabase(path);
+  }
+
+  create(input: RepositoryInput): Repository {
+    const data = repositoryInput.parse(input);
+    const repository: Repository = {
+      ...data,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+    };
+    const result = this.db.prepare(`
+      INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (provider, owner, name) DO NOTHING
+    `).run(
+      repository.id,
+      repository.provider,
+      repository.owner,
+      repository.name,
+      repository.defaultBranch,
+      repository.createdAt,
+    );
+
+    if (result.changes === 0) {
+      throw new RepositoryConflictError();
+    }
+
+    return repository;
+  }
+
+  ensure(input: RepositoryInput): Repository {
+    const data = repositoryInput.parse(input);
+    this.db.exec("BEGIN IMMEDIATE");
+
+    try {
+      const existing = this.db.prepare(`
+        SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ?
+      `).get(data.provider, data.owner, data.name);
+      const repository = existing ? toRepository(existing) : this.create(data);
+
+      if (repository.defaultBranch !== data.defaultBranch) {
+        throw new RepositoryConflictError();
+      }
+
+      this.db.exec("COMMIT");
+
+      return repository;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  get(id: string): Repository | null {
+    const row = this.db.prepare("SELECT * FROM repositories WHERE id = ?").get(repositoryId.parse(id));
+
+    return row ? toRepository(row) : null;
+  }
+
+  list(): Repository[] {
+    return this.db.prepare(`
+      SELECT * FROM repositories ORDER BY provider, owner COLLATE NOCASE, name COLLATE NOCASE, id
+    `).all().map(toRepository);
+  }
+
+  listPage(input: ListRepositoriesInput = {}): RepositoryPage {
+    const { limit, cursor } = listRepositoriesInput.parse(input);
+    const rows = cursor
+      ? this.db.prepare(`
+          SELECT * FROM repositories WHERE id > ? ORDER BY id LIMIT ?
+        `).all(cursor, limit + 1)
+      : this.db.prepare(`
+          SELECT * FROM repositories ORDER BY id LIMIT ?
+        `).all(limit + 1);
+    const repositories = rows.slice(0, limit).map(toRepository);
+
+    return {
+      repositories,
+      nextCursor: rows.length > limit ? repositories.at(-1)!.id : null,
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
