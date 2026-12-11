@@ -27,6 +27,7 @@ import {
 import { changeType } from "../../delivery/conventional.ts";
 import { goalPlan, planProblem } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
+import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
@@ -145,6 +146,10 @@ type AdminDecisions = {
   setArchived(id: number, archived: boolean): Decision | null;
 };
 
+type AdminSource = {
+  view(target: SourceTarget, input: { branch?: string | null; path?: string | null }): Promise<SourceView>;
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
@@ -163,6 +168,8 @@ type Dependencies = {
   goals?: AdminGoals;
   // Decisions and notes for the Reference page. Absent in tests that do not need them.
   decisions?: AdminDecisions;
+  // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
+  source?: AdminSource;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -196,6 +203,7 @@ type AdminAction =
   | "listTokens"
   | "listAudit"
   | "listDecisions"
+  | "getSource"
   | "createDecision"
   | "archiveDecision"
   | "listPlaybooks"
@@ -264,7 +272,7 @@ const deliveryWords: Record<string, string> = {
 
 export function createAdminApi(
   { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
-    isIdempotencyConflict }: Dependencies,
+    source, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -300,6 +308,7 @@ export function createAdminApi(
         || action === "listTokens"
         || action === "listAudit"
         || action === "listDecisions"
+        || action === "getSource"
         || action === "listPlaybooks"
         || action === "listGoals"
         || action === "getGoal"
@@ -428,6 +437,29 @@ export function createAdminApi(
         }).strict().parse(await readJson(request, 8_192));
         const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getSource") {
+        const repository = repositories.get(z.string().uuid().parse(params.id));
+
+        if (!repository) {
+          throw new RequestError(404, "not_found", "Repository not found");
+        }
+
+        const search = query(request, ["branch", "path"]);
+
+        try {
+          const view = source
+            ? await source.view(repository, { branch: search.get("branch"), path: search.get("path") })
+            : { available: false as const, reason: "Browsing source needs the worker on this machine (local mode)." };
+          return Response.json(view, { headers: { "cache-control": "no-store" } });
+        } catch (error) {
+          if (error instanceof SourcePathError) {
+            throw new RequestError(404, "source_not_found", error.message);
+          }
+
+          throw error;
+        }
       }
 
       if (action === "listDecisions" || action === "createDecision" || action === "archiveDecision") {

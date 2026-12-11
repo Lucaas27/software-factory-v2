@@ -79,6 +79,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "goals_unavailable",
           "invalid_plan",
           "decisions_unavailable",
+          "source_not_found",
         ].includes(body.error.code)
         && typeof body.error.message === "string"
       ) {
@@ -644,4 +645,27 @@ export async function setReferenceArchived(id: number, archived: boolean): Promi
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ archived }),
   });
+}
+
+export type SourceView = import("../../source/browse").SourceView;
+
+export async function getSource(repositoryId: string, branch?: string, path?: string): Promise<SourceView> {
+  const search = new URLSearchParams();
+
+  if (branch) {
+    search.set("branch", branch);
+  }
+
+  if (path) {
+    search.set("path", path);
+  }
+
+  const response = await request(`/api/v1/source/${encodeURIComponent(repositoryId)}${search.size ? `?${search}` : ""}`);
+  const body = await response.json().catch(() => null) as unknown;
+
+  if (!isRecord(body) || typeof body.available !== "boolean") {
+    throw new DashboardApiError(null, "The source could not be read.");
+  }
+
+  return body as SourceView;
 }

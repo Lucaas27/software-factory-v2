@@ -32,6 +32,8 @@ const env = {
   ...process.env,
   FACTORY_LOCAL_MODE: "1",
   FACTORY_DATABASE_PATH: join(dataDir, "factory.sqlite"),
+  // The Source page reads the worker's checkouts here, read only.
+  FACTORY_SOURCE_DIR: join(dataDir, "worker"),
   FACTORY_SECRET_KEY: readFileSync(keyFile, "utf8").trim(),
 };
 

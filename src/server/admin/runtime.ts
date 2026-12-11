@@ -6,6 +6,7 @@ import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { AuditStore } from "../../storage/audit.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
+import { sourceBrowser } from "../../source/browse.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -79,6 +80,8 @@ function adminApi(): AdminApi {
       audit,
       goals,
       decisions,
+      // Local mode points this at the in-process worker's folder; nothing else is ever read.
+      source: sourceBrowser({ root: process.env.FACTORY_SOURCE_DIR?.trim() || null }),
       builtInPlaybooks: () => readBuiltInPlaybooks(join(process.cwd(), "playbook")),
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
