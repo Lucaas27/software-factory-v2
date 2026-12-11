@@ -1,0 +1,51 @@
+# Architecture
+
+One Node app: a Next.js dashboard and HTTP API (the **control plane**), a SQLite database, and one or more **workers**
+that run AI agent CLIs. Everything runs on a single host that you trust.
+
+```mermaid
+flowchart LR
+  you[You: dashboard] -->|HTTP + SSE| cp[Control plane<br/>Next.js, API, SQLite]
+  cp -->|claim, heartbeat, report| w[Worker]
+  w --> agent[Agent CLI<br/>Claude, Codex, Copilot]
+  w --> git[(Git worktree)]
+  w -->|push, open and merge PR| scm[GitHub / Bitbucket]
+  cp -->|read issues, create repos, releases| scm
+```
+
+## The parts
+
+| Part | What it is for | Where |
+| --- | --- | --- |
+| Dashboard | Pages for work (a board of jobs by stage), review, goals, repositories, reference, source, audit, playbooks, settings. Updates live over server-sent events. | `src/app`, `src/components` |
+| HTTP API | The only way the dashboard and workers change anything. Checks sign-in, method and origin, then calls a handler per area. | `src/app/api/v1`, `src/server/admin` |
+| Storage | One SQLite file (WAL mode) behind one store class per area (jobs, goals, repositories, claims, settings, audit, releases, …). Migrations are numbered files. | `src/storage` |
+| Jobs | The unit of work: a task for an agent on a repository, with a state machine (queued → claimed → working → verifying → ready → done, plus waiting, failed, stopped, interrupted), dependencies, attempts and history. | `src/jobs`, `src/storage/jobs.ts` |
+| Claims | How a worker takes a job: a lease with a generation number, heartbeats, and rejection of stale reports. Expired leases become `interrupted`, never auto-retried. | `src/storage/claims.ts` |
+| Goals and planner | A goal is a request in plain words. A planner agent turns it into a plan of jobs (or phases, for work too big), the person edits and approves it, and the jobs are created. | `src/goals`, `src/storage/goals.ts` |
+| Worker | Claims a job, makes a worktree, runs the agent, runs checks, delivers (branch, PR, auto-merge), reports. | `src/workers`, `src/agents`, `src/delivery` |
+| Agents | One runner per CLI (Claude Code, Codex, Copilot): flags, sign-in, model lists, usage and limit detection. | `src/agents` |
+| Source control | GitHub and Bitbucket Cloud adapters: read issues, create repositories, open and merge pull requests, publish releases. | `src/scm`, `src/releases` |
+| Knowledge | Decisions and notes the agents write and read, and the playbooks that shape every prompt. | `src/knowledge`, `playbook/` |
+| Auth | GitHub OAuth or OIDC with an allowlist, hashed session tokens, worker credentials, and local mode (no sign-in on loopback). | `src/auth`, `src/server/auth` |
+| Background upkeep | One in-process loop: expire leases, merge and conflict checks, phase starts, automatic releases, storage trimming. | `src/server/claim-maintenance.ts` |
+
+## How a request becomes code
+
+1. You write a goal (or a job). A goal queues a **planner job**; a worker runs the planner and returns a plan.
+2. You edit and approve the plan. The jobs appear on the board, ordered by dependencies.
+3. A worker claims a ready job, runs the agent in its own worktree and branch, runs the repository's checks, and
+   delivers by the repository's mode.
+4. The job lands in **Review** with the reasons it needs a person (notes, proofs, unsure points). You approve, send it
+   back with feedback, or let it merge. Finished work can be **released** (version and notes from the Conventional
+   Commit types), by hand or automatically.
+
+## Design choices
+
+- **SQLite, one process.** One owner and a handful of concurrent jobs. WAL mode keeps reads fast during writes. The
+  server and the built-in worker share a process; backups use SQLite's backup API (`scripts/backup.mjs`).
+- **Jobs belong to the factory**, not to GitHub issues. Issues can be imported as held jobs.
+- **Files, not logs, between agent and worker.** The agent writes progress, questions, proofs and plans to files whose
+  paths are in environment variables; the worker reads them (`docs/worker.md`).
+- **Trust boundary.** Agents are not sandboxed from the user they run as. Use trusted repositories.
+- **Live updates with SSE** for up to four active jobs and the open goal; a 60-second poll covers the rest.
