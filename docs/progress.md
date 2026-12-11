@@ -367,3 +367,6 @@
 - Fixed the Release dialog freezing the page. Closing it left it on screen with the page behind it locked (Radix's
   `pointer-events: none` on the body stayed), so only a refresh helped. The dialog was keyed by repository, and that
   key kept the closed dialog mounted. It is no longer keyed; it clears its loaded releases each time it opens instead.
+- The database no longer only grows: every six hours the server drops the notes, review notes and questions of jobs
+  archived more than 90 days ago (the jobs and their history stay) and compacts the file when a quarter of it is free
+  space. Settings shows the database's size under Storage.

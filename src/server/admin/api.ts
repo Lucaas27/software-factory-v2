@@ -222,6 +222,8 @@ type Dependencies = {
   releasePublisher?: () => ReleasePublisher | null;
   agentModels?: Pick<AgentModelStore, "list" | "defaults" | "setDefault">;
   limits?: { list(): unknown[] };
+  // How big the database file is. Absent in tests that do not need it.
+  storageSize?: () => { bytes: number; freeBytes: number };
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -274,6 +276,7 @@ type AdminAction =
   | "listDecisions"
   | "getSource"
   | "getReleases"
+  | "getStorage"
   | "publishRelease"
   | "createDecision"
   | "archiveDecision"
@@ -351,7 +354,7 @@ const deliveryWords: Record<string, string> = {
 
 export function createAdminApi(
   { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, projects, agents, decisions,
-    source, releases, releasePublisher, agentModels, limits, isIdempotencyConflict }: Dependencies,
+    source, releases, releasePublisher, agentModels, limits, storageSize, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   /** The open issues of a GitHub repository, read with the person's connection. */
@@ -407,6 +410,7 @@ export function createAdminApi(
         || action === "listDecisions"
         || action === "getSource"
         || action === "getReleases"
+        || action === "getStorage"
         || action === "listPlaybooks"
         || action === "listGoals"
         || action === "getGoal"
@@ -1327,6 +1331,14 @@ export function createAdminApi(
         }
 
         return Response.json({ notes: jobs.notes(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getStorage") {
+        if (!storageSize) {
+          throw new RequestError(409, "storage_unavailable", "Storage is not available on this server");
+        }
+
+        return Response.json(storageSize(), { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getUsage") {

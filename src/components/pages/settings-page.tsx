@@ -3,6 +3,7 @@
 import { WorkerSettings } from "../worker-settings/worker-settings";
 import { ModelsCard } from "../settings/models-card";
 import { TokensCard } from "../settings/tokens-card";
+import { StorageCard } from "../settings/storage-card";
 import { AgentsCard } from "../settings/agents-card";
 import { PageHeader } from "../shell/app-shell";
 
@@ -15,6 +16,7 @@ export function SettingsPage({ builtInWorker = false }: { builtInWorker?: boolea
         <TokensCard />
         <ModelsCard />
         <WorkerSettings showWorkers={!builtInWorker} />
+        <StorageCard />
       </div>
     </>
   );

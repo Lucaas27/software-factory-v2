@@ -201,6 +201,15 @@ job's missing choice from the default; a job that names its own model keeps the 
   attempt. A failed upload never fails the job.
 - `GET /api/v1/usage?days=7|30|90[&repositoryId=]` returns `{ days, total, byDay }`, each with `runs`, the four token
   counts, `costUsd` and `costKnownRuns` (runs that reported a cost). Needs a signed-in owner.
+- `GET /api/v1/storage` returns `{ bytes, freeBytes }`: the database file's size and the part of it that deleted rows
+  left free. Needs a signed-in owner. The server also trims and compacts the database (see Storage upkeep below).
+
+## Storage upkeep
+
+At start and every six hours the server drops the progress notes, review notes and questions of archived jobs that
+finished more than 90 days ago (the job, its history, delivery and usage stay), and runs `VACUUM` when at least a
+quarter of the file, and 8 MB, is free space. Audit rows (5,000), notes per job and proof files (30 days) are capped
+elsewhere. A line is logged as `[storage] …` only when something was done.
 
 ## Usage limits
 

@@ -21,6 +21,7 @@ import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
+import { StorageMaintenance } from "../../storage/maintenance.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -106,6 +107,10 @@ function adminApi(): AdminApi {
       releases,
       agentModels: new AgentModelStore(databasePath),
       limits: new LimitStore(databasePath),
+      storageSize: (() => {
+        const storage = new StorageMaintenance(databasePath);
+        return () => storage.size();
+      })(),
       releasePublisher: () => {
         const token = storedTokens.read("github_publish");
         return token ? githubReleases({ token }) : null;
