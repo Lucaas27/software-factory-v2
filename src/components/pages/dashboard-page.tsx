@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { listTokens, type TokenStatus } from "../dashboard/api";
 import { ClaudeExpiryNotice } from "../settings/tokens-card";
+import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages } from "../work/stages";
 import { UsageStats } from "../dashboard/usage-stats";
@@ -93,6 +94,23 @@ function ClaudeExpiry() {
   return <ClaudeExpiryNotice tokens={tokens} />;
 }
 
+/** The newest jobs. Each opens its panel on the Work page. */
+export function RecentJobList({ jobs }: { jobs: Job[] }) {
+  return (
+    <ul className="m-0 flex list-none flex-col p-0">
+      {jobs.map((job) => (
+        <li key={job.id} className="border-t border-border first:border-t-0">
+          <Link href={`/work#job-${job.id}`} className="flex items-center gap-3 py-2 text-inherit no-underline hover:text-primary">
+            <span className="min-w-0 flex-1 truncate text-sm"><JobNumber number={job.number} />{job.title}</span>
+            <span className="font-mono text-xs text-muted-foreground">{job.provider}</span>
+            <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{job.state}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function RecentJobs() {
   const jobs = useJobs();
   const recent = jobs.items.slice(0, 8);
@@ -106,15 +124,7 @@ function RecentJobs() {
             No jobs yet. <Link href="/work#create-job" className="text-primary">Create the first one</Link>.
           </p>
         )}
-        <ul className="m-0 flex list-none flex-col p-0">
-          {recent.map((job) => (
-            <li key={job.id} className="flex items-center gap-3 border-t border-border py-2 first:border-t-0">
-              <span className="min-w-0 flex-1 truncate text-sm"><JobNumber number={job.number} />{job.title}</span>
-              <span className="font-mono text-xs text-muted-foreground">{job.provider}</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{job.state}</span>
-            </li>
-          ))}
-        </ul>
+        <RecentJobList jobs={recent} />
       </CardContent>
     </Card>
   );

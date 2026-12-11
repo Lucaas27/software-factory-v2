@@ -332,3 +332,4 @@
   ticked. Pull requests say "Closes #5", or "Part of #5" for all but the last job of a split issue (schema 37).
 - Settings shows roughly when the Claude token expires (a year after it was saved), and the dashboard warns during its
   last 30 days and after. A token set in the environment has no known date, so nothing is shown for it.
+- Recent jobs on the dashboard open the job.
