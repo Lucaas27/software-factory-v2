@@ -1,150 +1,57 @@
-# Self-hosted deployment
+# Deployment
 
-**Not production-ready. Do not expose this project to the internet.** Fresh
-image builds, real provider CLIs, end-to-end execution, HTTPS and deployment
-restore remain unverified. See [progress](progress.md) for the current status.
+Two ways to run it. The first is in use; the second is prepared but its image build, HTTPS and restore are unverified.
 
-## Local mode
+## A. Built-in worker, sign-in required (in use)
 
-`FACTORY_LOCAL_MODE=1` (set by `npm run local`) needs only `FACTORY_DATABASE_PATH`. Requests that reach the server
-directly on `localhost`, `127.0.0.1` or `[::1]` are signed in as the local user, and writes need an `Origin` that
-matches that address. A request is not local when its Host is anything else, it carries `Forwarded`, `Via`,
-`X-Real-IP`, a Cloudflare header, an `X-Forwarded-For` with a non-loopback address, an `X-Forwarded-Host` that
-differs from Host, or `X-Forwarded-Proto: https`. Do not set it on a server reached through a proxy that rewrites
-Host to localhost and strips these headers.
+`npm run local -- --sign-in` runs the app and a self-registering worker in one process, listens on `127.0.0.1` and
+requires sign-in. Put an HTTPS reverse proxy on the same host in front of it. For a private address only your own
+devices reach, `sudo tailscale serve --bg 3000` works. Run it as a service (a systemd unit under a dedicated user is
+what the maintainer uses) and restart it only when no job is running.
 
-## Sign-in with the built-in worker
+Set in the service environment (the launcher does not read `.env`):
 
-`npm run local -- --sign-in` is `npm run local` with sign-in required: the same self-registering worker, cloning and
-Settings tokens, and no request is trusted for coming from this machine. It still listens on `127.0.0.1`, so put an
-HTTPS proxy on the same host in front of it. For a private address that only your own devices reach, Tailscale works:
+- `FACTORY_PUBLIC_ORIGIN`: the exact public origin, no trailing slash.
+- One complete GitHub or OIDC group from `.env.example`. GitHub needs the numeric account ID and the callback
+  `/auth/callback/github` (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
+- `FACTORY_SESSION_SECRET` (32 bytes, base64url) if you do not want the one created in the data folder. Changing it
+  signs everyone out.
+- `FACTORY_SECRET_KEY` seals tokens and job variables; created in the data folder if absent. Back it up.
 
-```sh
-sudo tailscale serve --bg 3000
-```
+**GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
+issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
+and agents run as the server's user: use trusted repositories only. A token saved in Settings or the environment wins.
+`workflow` lets a job that edits GitHub Actions be pushed; such a change runs in CI with that repository's secrets, so
+read it before merging. Revoke at GitHub › Settings › Applications.
 
-With GitHub sign-in, signing in also asks for the `repo` and `workflow` scopes and keeps that token, sealed, for importing issues,
-pushing branches and opening pull requests, so no token needs pasting. It reaches every repository your account can,
-and agents run as the same user as the server, so use this only with repositories you trust. A token saved in Settings
-or set in the environment is used instead. Removing it in Settings deletes it here; revoke it at GitHub under
-Settings › Applications. `workflow` lets a job that edits GitHub Actions workflows be pushed; such a change runs in
-CI with that repository's secrets, so read it before you merge, and mind workflows that run on pushed branches.
+**Local mode** (`FACTORY_LOCAL_MODE=1`, set by `npm run local`) trusts requests that reach loopback directly. A
+request is not local if its Host is anything else or it carries `Forwarded`, `Via`, `X-Real-IP`, a Cloudflare header, a
+non-loopback `X-Forwarded-For`, a differing `X-Forwarded-Host` or `X-Forwarded-Proto: https`. Never set it behind a
+proxy that rewrites Host to localhost.
 
-Set `FACTORY_PUBLIC_ORIGIN` to the address the proxy serves, and one GitHub or OIDC group from `.env.example`, in the
-environment (the launcher does not read `.env`). The session secret is created in the data folder unless
-`FACTORY_SESSION_SECRET` is set. The OAuth callback is `/auth/callback/github` or `/auth/callback/oidc` on that origin.
-Agents run as the same user as the server and can read its data folder, so use trusted repositories only.
+## B. Docker Compose with Caddy and separate workers (unverified)
 
-## 1. Prepare
+1. One Linux host, Docker Compose, trusted repositories. Dependencies install with `--no-audit --ignore-scripts`.
+2. Copy `.env.example` to `.env`, `chmod 600`, and set the same values as above. Shell variables override `.env`, and
+   `docker compose config` without `--quiet` can print secrets.
+3. `docker compose config --quiet && docker compose build`. Do not `docker compose up` on a shared machine: it
+   publishes ports 80 and 443. Verify TLS, callbacks and authorisation on the intended host first.
+4. Workers on other machines or in the `worker` profile: see [worker](worker.md). Their base image has no Git, agent
+   CLI or verifier.
+5. A private npm registry is supported through an overlay and a BuildKit secret (`compose.registry.yaml`,
+   `FACTORY_NPM_TOKEN` exported only for the build and then unset). Never put the token in `.env`, build arguments or
+   logs.
 
-Use one Linux host, Docker Compose and trusted repositories. The build uses
-public npm by default and needs registry access and any required CA trust.
-Dependencies install with `--no-audit --ignore-scripts`; dependencies requiring
-install scripts need a reviewed alternative.
+## Back up
 
-## 2. Configure
-
-Copy `.env.example` to `.env`, restrict access (for example `chmod 600 .env`)
-and set:
-
-- `FACTORY_PUBLIC_ORIGIN`: the exact public origin, without a trailing slash. Use https: the reverse proxy
-  terminates TLS, the app itself accepts http or https.
-  Point its public DNS name at the host; Caddy requires ports 80 and 443.
-- `FACTORY_SESSION_SECRET`: 32 random bytes encoded as base64url. With Node
-  installed, generate it using:
-
-  ```sh
-  node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
-  ```
-
-  Changing the secret revokes sessions.
-- One complete GitHub or OIDC group from `.env.example`. Leave unused variables
-  unset, not empty. GitHub requires the numeric account ID. Register the
-  callback at `/auth/callback/github` or `/auth/callback/oidc` on the origin.
-  Only trust OIDC additional endpoint origins whose operators may receive client
-  secrets; restrict outbound access.
-- Optionally `FACTORY_GITHUB_READ_TOKEN`: a fine-grained GitHub token with read-only access to Issues. It lets the
-  dashboard list a repository's open issues and import them as held jobs. It is only ever used to read. Without it,
-  importing is off and everything else works. Keep it apart from the worker's publishing tokens. No GitHub token can
-  be entered in the dashboard: with the built-in worker, signing in with GitHub provides the access (see above), and a
-  worker on another machine reads its own environment.
-
-Protect `.env`, the host, Docker access, backups and logs. Shell variables
-override `.env`; `docker compose config` without `--quiet` can print secrets.
-
-## 3. Validate and build
+The database is in WAL mode: **never copy `factory.sqlite` alone**. Use SQLite's backup, which also checks integrity and
+refuses to overwrite:
 
 ```sh
-docker compose config --quiet
-docker compose build
+node scripts/backup.mjs /absolute/path/to/factory.sqlite /absolute/path/to/new-backup.sqlite
+# Compose: docker compose exec -T control-plane node scripts/backup.mjs /data/factory.sqlite /data/backups/<new>.sqlite
 ```
 
-These commands do not verify login, TLS, backups or worker execution. Do not
-run `docker compose up` on a shared machine: it publishes ports 80 and 443.
-Only after the outstanding readiness and security work is complete, start on
-the intended host with `docker compose up -d` and verify TLS, callbacks,
-authentication and authorization.
-
-### Optional: private registry
-
-The optional overlay routes the public lockfile through the configured private
-registry and verifies the same integrity hashes. Other private registry hosts
-are not configured by this overlay. Supply an authorized token as a BuildKit
-secret, not in `.env`, build arguments, source, shell history or logs. Tokens
-must not contain whitespace or a trailing newline.
-
-In Bash:
-
-```sh
-read -r -s -p "Registry token: " FACTORY_NPM_TOKEN
-printf '\n'
-export FACTORY_NPM_TOKEN
-docker compose -f compose.yaml -f compose.registry.yaml build control-plane
-unset FACTORY_NPM_TOKEN
-```
-
-In PowerShell:
-
-```powershell
-$token = Read-Host "Registry token" -AsSecureString
-$env:FACTORY_NPM_TOKEN = [System.Net.NetworkCredential]::new("", $token).Password
-try {
-  docker compose -f compose.yaml -f compose.registry.yaml build control-plane
-} finally {
-  Remove-Item Env:\FACTORY_NPM_TOKEN
-  $token = $null
-}
-```
-
-Restrict access to the build host and Docker builder. The token is not needed
-to run the built image. An authenticated build remains unverified.
-
-## 4. Set up a worker
-
-The worker is optional. Its base image does **not** contain Git, an agent CLI or
-a verifier. Follow [worker setup](worker.md#docker-compose-worker) to build an
-image, configure mounts and enroll it.
-
-Workers and Git worktrees are not hostile-code sandboxes. Use trusted code and
-restrict credentials and network access.
-
-## 5. Back up
-
-SQLite is stored in the `factory-data` volume; existing volumes must be writable
-by the `node` user. Use one control-plane instance and do not use a network
-filesystem without verifying its safety. Node 24.14.1 marks `node:sqlite`
-experimental. Test upgrades and restores before deployment.
-The host and volumes remain a single point of failure.
-
-Create `/data/backups` with restricted access in the container, then run:
-
-```sh
-docker compose exec -T control-plane node scripts/backup.mjs /data/factory.sqlite /data/backups/factory-unique.sqlite
-```
-
-The command requires a new destination and checks its integrity. Securely copy
-the backup out of the volume and test restoring it elsewhere. Protect backups,
-the session secret, future encryption keys, workspaces, Git metadata and Caddy
-state. Do not copy a live SQLite file alone. A failed backup may leave an
-incomplete file; inspect and remove that specific file before retrying.
-`docker compose down -v` deletes the volumes, including the database.
+Keep `secret.key` with the backup; without it stored tokens and job variables cannot be read. Test a restore on another
+machine before you need it. `docker compose down -v` deletes the volumes, database included. Use one control-plane
+instance and no network filesystem. The host is a single point of failure.
