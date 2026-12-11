@@ -283,3 +283,5 @@
 - Model and effort. A Claude job or goal can name a model and an effort level (schema 28). The local worker asks
   Claude Code which models the sign-in can use (at start and every six hours) and the forms offer that list. A worker
   on another machine does not report a list, so the fields are hidden there.
+- First real agent run. Claude could change nothing, because it was started without a permission mode. It now
+  runs in auto mode. The job shows the agent's closing message, and says when the agent changed nothing.

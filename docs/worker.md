@@ -32,6 +32,12 @@ worker checks it again before every agent starts and fails the job instead of
 running. This keeps ambient logins away; it is not a sandbox. Network access
 and same-user files are still reachable, so keep using a dedicated account.
 
+## What the agent may do
+
+Claude runs with `--permission-mode auto`: it edits files and runs commands without asking, and Claude Code screens
+each action and blocks risky ones. This applies to every worker. It is not a sandbox: the agent runs as the worker's
+user, which in local mode is also the server's, so use trusted repositories only.
+
 ## Local worker (no config file, no enrolment)
 
 `npm run local` runs a worker inside the launcher. It registers itself in the local database, keeps its credential in

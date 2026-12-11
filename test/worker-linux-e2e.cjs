@@ -47,7 +47,7 @@ test("a worker runs a claimed job in a real worktree and verifies it before hand
   writeFileSync(agentPath, `
     const fs = require("node:fs");
     if (process.argv.includes("--help")) {
-      process.stdout.write("--print --output-format --resume");
+      process.stdout.write("--print --output-format --permission-mode --resume");
     } else {
       process.stdin.resume();
       process.stdin.on("end", () => {

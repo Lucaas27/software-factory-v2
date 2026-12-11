@@ -125,7 +125,7 @@ test("the chosen model and effort are passed to Claude", async () => {
   const record = join(directory, "args.json");
   const executable = fakeClaude(`
     if (process.argv.includes("--help")) {
-      console.log("--print --output-format --resume --model --effort");
+      console.log("--print --output-format --resume --permission-mode --model --effort");
     } else {
       require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));
       console.log(JSON.stringify({ session_id: "${randomUUID()}", result: "done", is_error: false }));
@@ -138,5 +138,5 @@ test("the chosen model and effort are passed to Claude", async () => {
   await run.completion;
 
   expect(JSON.parse(readFileSync(record, "utf8")))
-    .toEqual(["--print", "--output-format", "json", "--model", "opus", "--effort", "high"]);
+    .toEqual(["--print", "--output-format", "json", "--permission-mode", "auto", "--model", "opus", "--effort", "high"]);
 });

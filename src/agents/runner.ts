@@ -335,10 +335,16 @@ export async function startAgent(
     await verifyHelp(
       config,
       ["--help"],
-      ["--print", "--output-format", ...(sessionId ? ["--resume"] : []), ...options],
+      ["--print", "--output-format", "--permission-mode", ...(sessionId ? ["--resume"] : []), ...options],
       signal,
     );
-    args = ["--print", "--output-format", "json", ...choice, ...(sessionId ? ["--resume", sessionId] : [])];
+    // Nobody is there to approve anything, and without a mode every edit is refused. In auto mode Claude Code
+    // screens each action and blocks risky ones. It is not a sandbox.
+    args = [
+      "--print", "--output-format", "json", "--permission-mode", "auto",
+      ...choice,
+      ...(sessionId ? ["--resume", sessionId] : []),
+    ];
     input = prompt;
   } else if (config.provider === "codex") {
     await verifyHelp(config, ["exec", "--help"], ["--json", "--cd", ...(sessionId ? ["resume"] : [])], signal);

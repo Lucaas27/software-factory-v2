@@ -148,6 +148,15 @@ export async function createLocalWorkspace(
 export type WorkspaceCommit = { sha: string; message: string };
 
 /** Commits on the workspace branch that are not in the base commit, oldest first. */
+/** True when the agent left neither commits nor uncommitted changes. */
+export async function isWorkspaceUnchanged(workspace: LocalWorkspace): Promise<boolean> {
+  if ((await listWorkspaceCommits(workspace)).length) {
+    return false;
+  }
+
+  return !(await git(workspace.path, ["status", "--porcelain"])).trim();
+}
+
 export async function listWorkspaceCommits(workspace: LocalWorkspace): Promise<WorkspaceCommit[]> {
   const output = await git(workspace.path, [
     "log",
