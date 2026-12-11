@@ -370,3 +370,5 @@
 - The database no longer only grows: every six hours the server drops the notes, review notes and questions of jobs
   archived more than 90 days ago (the jobs and their history stay) and compacts the file when a quarter of it is free
   space. Settings shows the database's size under Storage.
+- The database now runs in write-ahead mode: a write no longer makes reads wait. Copy it with `scripts/backup.mjs`
+  (the nightly backup does), not by copying the one file, because recent writes sit in the `-wal` file until folded in.

@@ -120,6 +120,7 @@ test("the dashboard can read how big the database is", async () => {
     settings: new SettingsStore(path), storageSize: () => maintenance.size(), isIdempotencyConflict: () => false,
   });
 
+  maintenance.checkpoint();
   const response = await admin("getStorage", new Request("https://f.example/api/v1/storage"));
   const body = await response.json() as { bytes: number; freeBytes: number };
 
@@ -128,4 +129,37 @@ test("the dashboard can read how big the database is", async () => {
   expect(body.freeBytes).toBeGreaterThanOrEqual(0);
   maintenance.close();
   jobs.close();
+});
+
+test("the database runs in write-ahead mode, so readers and a writer do not block each other", () => {
+  const writer = openDatabase(path);
+  const reader = openDatabase(path);
+
+  expect(writer.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+  writer.exec("CREATE TABLE seen (v INTEGER)");
+  writer.exec("BEGIN IMMEDIATE");
+  writer.exec("INSERT INTO seen VALUES (1)");
+  // A rollback-journal database would make this read wait for the open write until it timed out.
+  expect(reader.prepare("SELECT count(*) c FROM seen").get()).toEqual({ c: 0 });
+  writer.exec("COMMIT");
+  expect(reader.prepare("SELECT count(*) c FROM seen").get()).toEqual({ c: 1 });
+  writer.close();
+  reader.close();
+});
+
+test("compacting also empties the write-ahead log file", () => {
+  const maintenance = new StorageMaintenance(path);
+  const db = openDatabase(path);
+  db.exec("CREATE TABLE filler (v TEXT)");
+  const insert = db.prepare("INSERT INTO filler VALUES (?)");
+
+  for (let index = 0; index < 100; index++) {
+    insert.run("x".repeat(4_000));
+  }
+
+  expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+  maintenance.checkpoint();
+  expect(statSync(`${path}-wal`).size).toBe(0);
+  db.close();
+  maintenance.close();
 });

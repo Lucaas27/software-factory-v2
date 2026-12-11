@@ -8,7 +8,9 @@ export function openDatabase(path: string): DatabaseSync {
   let inTransaction = false;
 
   try {
-    db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+    // Write-ahead mode lets reads go on while a write is under way. It is kept in the file, so it is set once and then
+    // stays; NORMAL syncing is the safe pairing for it (a crash can lose the last commit, never corrupt the file).
+    db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     db.exec("BEGIN IMMEDIATE");
     inTransaction = true;
 
