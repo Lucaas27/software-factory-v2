@@ -2,7 +2,7 @@ import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
 import type { AgentModelStore } from "../../storage/agent-models.ts";
-import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
+import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
 import {
   goalInput,
@@ -16,6 +16,7 @@ import {
 } from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { auditTypes, type AuditType } from "../../audit-types.ts";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import {
   InvalidJobTransitionError,
@@ -142,6 +143,7 @@ type AdminTokens = {
 type AdminAudit = {
   record(entry: AuditRecord): void;
   timeline(input: { limit?: number; before?: number; repositoryId?: string }): AuditEntry[];
+  page: AuditStore["page"];
 };
 
 type AdminGoals = {
@@ -274,6 +276,8 @@ function query(request: Request, allowed: string[]): URLSearchParams {
 
   return search;
 }
+
+const auditType = z.enum(Object.keys(auditTypes) as [AuditType, ...AuditType[]]);
 
 function limitFrom(search: URLSearchParams): number {
   const value = search.get("limit");
@@ -780,7 +784,30 @@ export function createAdminApi(
       }
 
       if (action === "listAudit") {
-        const search = query(request, ["limit", "before", "repositoryId"]);
+        const search = query(request, ["limit", "before", "repositoryId", "offset", "type", "actor"]);
+        const offset = search.get("offset");
+
+        if (offset !== null) {
+          if (!/^\d{1,6}$/.test(offset)) {
+            throw new RequestError(400, "invalid_query", "Invalid query");
+          }
+
+          const repository = search.get("repositoryId");
+          const type = search.get("type");
+          const actor = search.get("actor");
+          const page = audit
+            ? audit.page({
+                offset: Number(offset),
+                limit: limitFrom(search),
+                ...(repository !== null ? { repositoryId: z.string().uuid().parse(repository) } : {}),
+                ...(type !== null ? { type: auditType.parse(type) } : {}),
+                ...(actor !== null ? { actor: z.enum(["you", "worker", "factory"]).parse(actor) } : {}),
+              })
+            : { entries: [], total: 0 };
+
+          return Response.json(page, { headers: { "cache-control": "no-store" } });
+        }
+
         const before = search.get("before");
         const repositoryFilter = search.get("repositoryId");
 

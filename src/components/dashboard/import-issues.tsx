@@ -16,6 +16,61 @@ import { DashboardApiError, importRepositoryIssues, listRepositoryIssues, type R
 
 type Provider = "claude" | "codex" | "copilot";
 
+/** Every issue still to import, or none. */
+export function selectAll(issues: RepositoryIssue[], select: boolean): number[] {
+  return select ? issues.filter((issue) => issue.jobId === null).map((issue) => issue.number) : [];
+}
+
+export function IssuePicker({ issues, chosen, pending, onChange }: {
+  issues: RepositoryIssue[];
+  chosen: number[];
+  pending: boolean;
+  onChange: (chosen: number[]) => void;
+}) {
+  const importable = selectAll(issues, true);
+  const every = importable.length > 0 && chosen.length === importable.length;
+
+  return (
+    <div className="flex flex-col rounded-md border border-border">
+      <label className="flex cursor-pointer items-center gap-2 border-b border-border px-3 py-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          className="accent-primary"
+          disabled={pending || importable.length === 0}
+          checked={every}
+          ref={(box) => {
+            if (box) {
+              box.indeterminate = chosen.length > 0 && !every;
+            }
+          }}
+          onChange={() => onChange(selectAll(issues, !every))}
+        />
+        Select all ({importable.length})
+      </label>
+      <ul className="m-0 max-h-72 list-none overflow-y-auto p-1">
+        {issues.map((issue) => (
+          <li key={issue.number}>
+            <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                disabled={issue.jobId !== null || pending}
+                checked={chosen.includes(issue.number)}
+                onChange={() => onChange(chosen.includes(issue.number)
+                  ? chosen.filter((item) => item !== issue.number)
+                  : [...chosen, issue.number])}
+              />
+              <span className="font-mono text-xs text-muted-foreground">#{issue.number}</span>
+              <span className="truncate">{issue.title}</span>
+              {issue.jobId !== null && <span className="ml-auto text-xs text-muted-foreground">imported</span>}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 // Lists a GitHub repository's open issues and imports the chosen ones as held jobs.
 export function ImportIssuesDialog({ repository, open, onOpenChange, onImported }: {
   repository: Repository;
@@ -71,15 +126,15 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
       setChosen([]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not import.");
+      // Some may have been imported before the failure.
+      onImported();
+      await listRepositoryIssues(repository).then((refreshed) => {
+        setIssues(refreshed.issues);
+        setChosen([]);
+      }, () => {});
     } finally {
       setPending(false);
     }
-  }
-
-  function toggle(number: number) {
-    setChosen((current) => current.includes(number)
-      ? current.filter((item) => item !== number)
-      : current.length < 20 ? [...current, number] : current);
   }
 
   return (
@@ -98,24 +153,7 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
         {pending && issues === null && <p className="m-0 text-sm text-muted-foreground">Loading open issues…</p>}
         {issues && issues.length === 0 && <p className="m-0 text-sm text-muted-foreground">No open issues.</p>}
         {issues && issues.length > 0 && (
-          <ul className="m-0 max-h-72 list-none overflow-y-auto rounded-md border border-border p-1">
-            {issues.map((issue) => (
-              <li key={issue.number}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
-                  <input
-                    type="checkbox"
-                    className="accent-primary"
-                    disabled={issue.jobId !== null || pending}
-                    checked={chosen.includes(issue.number)}
-                    onChange={() => toggle(issue.number)}
-                  />
-                  <span className="font-mono text-xs text-muted-foreground">#{issue.number}</span>
-                  <span className="truncate">{issue.title}</span>
-                  {issue.jobId !== null && <span className="ml-auto text-xs text-muted-foreground">imported</span>}
-                </label>
-              </li>
-            ))}
-          </ul>
+          <IssuePicker issues={issues} chosen={chosen} pending={pending} onChange={setChosen} />
         )}
         {truncated && <p className="m-0 text-xs text-muted-foreground">Only the newest open issues are listed.</p>}
         {issues && issues.length > 0 && (

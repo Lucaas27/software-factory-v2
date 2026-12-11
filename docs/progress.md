@@ -315,3 +315,5 @@
 - No GitHub tokens to paste: Settings shows only whether the account is connected, and signing in deletes any GitHub
   token saved earlier. Claude and Bitbucket tokens stay.
 - The Assistant button sits at the end of each page and no longer floats over its content.
+- Audit and Repositories show a page at a time. Audit can be filtered by repository, type and who. Importing issues has
+  "Select all".

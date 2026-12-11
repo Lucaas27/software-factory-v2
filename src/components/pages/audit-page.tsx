@@ -3,11 +3,14 @@
 import { Bot, Cog, RefreshCw, User } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { auditTypes, type AuditType } from "../../audit-types";
 import { cn } from "../../lib/cn";
 import { listAudit, type AuditEntry } from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
+import { Field, Select } from "../ui/field";
+import { Pager } from "../ui/pager";
 
 type ActorFilter = "all" | AuditEntry["actor"];
 
@@ -17,7 +20,7 @@ const actors = {
   factory: { label: "Factory", icon: Cog, tone: "bg-warning/15 text-warning" },
 } as const;
 
-const pageSize = 100;
+const pageSize = 25;
 
 function dayLabel(at: number): string {
   const day = new Date(at);
@@ -39,38 +42,51 @@ function dayLabel(at: number): string {
 export function AuditPage() {
   const { repoId, repositories } = useProject();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
-  const [filter, setFilter] = useState<ActorFilter>("all");
+  const [filters, setFilters] = useState<{ repository: string; type: AuditType | ""; actor: ActorFilter; page: number }>(
+    { repository: repoId, type: "", actor: "all", page: 0 },
+  );
+  // A new filter starts again from the newest entries.
+  const narrow = (change: Partial<typeof filters>) => setFilters((current) => ({ ...current, page: 0, ...change }));
+  const filtered = filters.repository !== "" || filters.type !== "" || filters.actor !== "all";
 
-  const load = useCallback(async (before?: number) => {
+  // Picking a repository in the sidebar picks it here too.
+  useEffect(() => narrow({ repository: repoId }), [repoId]);
+
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const page = await listAudit({ before, repositoryId: repoId || undefined, limit: pageSize });
-      setEntries((current) => before === undefined ? page : [...current, ...page]);
-      setMore(page.length === pageSize);
+      const result = await listAudit({
+        offset: filters.page * pageSize,
+        limit: pageSize,
+        repositoryId: filters.repository || undefined,
+        type: filters.type || undefined,
+        actor: filters.actor === "all" ? undefined : filters.actor,
+      });
+      setEntries(result.entries);
+      setTotal(result.total);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load the timeline.");
     } finally {
       setLoading(false);
     }
-  }, [repoId]);
+  }, [filters]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const shown = entries.filter((entry) => filter === "all" || entry.actor === filter);
   const repositoryName = (id: string | null) => {
     const repository = id ? repositories.items.find((item) => item.id === id) : undefined;
     return repository ? `${repository.owner}/${repository.name}` : null;
   };
   const groups: { day: string; entries: AuditEntry[] }[] = [];
 
-  for (const entry of shown) {
+  for (const entry of entries) {
     const day = dayLabel(entry.at);
     const last = groups.at(-1);
 
@@ -92,14 +108,30 @@ export function AuditPage() {
           </Button>
         )}
       />
+      <div className="mb-3 grid gap-3 sm:grid-cols-2">
+        <Field label="Repository">
+          <Select value={filters.repository} onChange={(event) => narrow({ repository: event.target.value })}>
+            <option value="">All repositories</option>
+            {repositories.items.map((repository) => (
+              <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Type">
+          <Select value={filters.type} onChange={(event) => narrow({ type: event.target.value as AuditType | "" })}>
+            <option value="">All types</option>
+            {Object.entries(auditTypes).map(([value, type]) => <option key={value} value={value}>{type.label}</option>)}
+          </Select>
+        </Field>
+      </div>
       <div className="mb-4 flex flex-wrap gap-1" role="group" aria-label="Show entries by">
         {(["all", "you", "worker", "factory"] as const).map((value) => (
           <Button
             key={value}
             size="sm"
-            variant={filter === value ? "default" : "outline"}
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
+            variant={filters.actor === value ? "default" : "outline"}
+            aria-pressed={filters.actor === value}
+            onClick={() => narrow({ actor: value })}
           >
             {value === "all" ? "Everyone" : actors[value].label}
           </Button>
@@ -108,11 +140,10 @@ export function AuditPage() {
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {!error && entries.length === 0 && !loading && (
         <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-          Nothing has happened yet. Create a job or change a setting and it shows up here.
+          {filtered
+            ? "Nothing matches these filters."
+            : "Nothing has happened yet. Create a job or change a setting and it shows up here."}
         </p>
-      )}
-      {entries.length > 0 && shown.length === 0 && (
-        <p className="text-sm text-muted-foreground">No entries from {filter === "all" ? "anyone" : actors[filter].label.toLowerCase()} in this page.</p>
       )}
       <div className="flex flex-col gap-6">
         {groups.map((group) => (
@@ -122,7 +153,7 @@ export function AuditPage() {
               {group.entries.map((entry) => {
                 const actor = actors[entry.actor];
                 const Icon = actor.icon;
-                const repository = repoId ? null : repositoryName(entry.repositoryId);
+                const repository = filters.repository ? null : repositoryName(entry.repositoryId);
 
                 return (
                   <li key={entry.id} className="flex items-start gap-3 border-b border-border px-4 py-2.5 last:border-b-0">
@@ -154,16 +185,12 @@ export function AuditPage() {
           </section>
         ))}
       </div>
-      {more && (
-        <Button
-          variant="outline"
-          className="mt-4"
-          disabled={loading}
-          onClick={() => void load(entries.at(-1)?.at)}
-        >
-          {loading ? "Loading…" : "Show older"}
-        </Button>
-      )}
+      <Pager
+        page={filters.page}
+        pages={Math.ceil(total / pageSize)}
+        disabled={loading}
+        onPage={(page) => setFilters((current) => ({ ...current, page }))}
+      />
     </>
   );
 }

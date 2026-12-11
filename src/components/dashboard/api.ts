@@ -1,3 +1,4 @@
+import type { AuditType } from "../../audit-types";
 import type { AgentModel, ModelDefault } from "../../agents/model-names";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
@@ -303,18 +304,26 @@ export async function importRepositoryIssues(
   repository: Repository,
   input: { issues: number[]; provider: NewJob["provider"]; changeType: ChangeType },
 ): Promise<{ imported: number; skipped: number }> {
-  const response = await request(`${repositoryPath(repository)}/issues/import`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  const body: unknown = await response.json().catch(() => null);
+  const total = { imported: 0, skipped: 0 };
 
-  if (!isRecord(body) || !Array.isArray(body.imported) || !Array.isArray(body.skipped)) {
-    throw new DashboardApiError(null);
+  // The server takes 20 at a time.
+  for (let start = 0; start < input.issues.length; start += 20) {
+    const response = await request(`${repositoryPath(repository)}/issues/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...input, issues: input.issues.slice(start, start + 20) }),
+    });
+    const body: unknown = await response.json().catch(() => null);
+
+    if (!isRecord(body) || !Array.isArray(body.imported) || !Array.isArray(body.skipped)) {
+      throw new DashboardApiError(null);
+    }
+
+    total.imported += body.imported.length;
+    total.skipped += body.skipped.length;
   }
 
-  return { imported: body.imported.length, skipped: body.skipped.length };
+  return total;
 }
 
 export async function releaseJob(id: string): Promise<void> {
@@ -502,27 +511,32 @@ function isAuditEntry(value: unknown): value is AuditEntry {
     && (value.repositoryId === null || typeof value.repositoryId === "string");
 }
 
-export async function listAudit(options: { before?: number; repositoryId?: string; limit?: number } = {}):
-  Promise<AuditEntry[]> {
-  const query = new URLSearchParams({ limit: String(options.limit ?? 100) });
+export async function listAudit(options: {
+  offset: number;
+  limit: number;
+  repositoryId?: string;
+  type?: AuditType;
+  actor?: AuditEntry["actor"];
+}): Promise<{ entries: AuditEntry[]; total: number }> {
+  const query = new URLSearchParams({ limit: String(options.limit), offset: String(options.offset) });
 
-  if (options.before !== undefined) {
-    query.set("before", String(options.before));
-  }
+  for (const name of ["repositoryId", "type", "actor"] as const) {
+    const value = options[name];
 
-  if (options.repositoryId) {
-    query.set("repositoryId", options.repositoryId);
+    if (value) {
+      query.set(name, value);
+    }
   }
 
   const response = await request(`/api/v1/audit?${query}`);
   const body = await response.json().catch(() => null) as unknown;
-  const entries = isRecord(body) ? body.entries : null;
 
-  if (!Array.isArray(entries) || !entries.every(isAuditEntry)) {
+  if (!isRecord(body) || !Array.isArray(body.entries) || !body.entries.every(isAuditEntry)
+      || typeof body.total !== "number") {
     throw new DashboardApiError(null, "The audit timeline could not be read.");
   }
 
-  return entries;
+  return { entries: body.entries, total: body.total };
 }
 
 export type PlaybookDocument = {

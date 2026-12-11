@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { auditTypes, type AuditType } from "../audit-types.ts";
 import { openDatabase } from "./database.ts";
 
 // One timeline of who did what. Job state changes and deliveries are read from the tables that already record them;
@@ -94,6 +95,34 @@ export class AuditStore {
   /** Newest first. `before` pages back in time; `repositoryId` keeps one repository's work and its settings. */
   timeline(input: { limit?: number; before?: number; repositoryId?: string } = {}): AuditEntry[] {
     const limit = z.number().int().min(1).max(200).parse(input.limit ?? 100);
+
+    return this.newest(limit, input).slice(0, limit);
+  }
+
+  /**
+   * One page of the filtered history, and how many entries match. Unlike `timeline`, a repository filter keeps only
+   * that repository's entries. Entries are counted before they are cut into pages, so none falls between two.
+   */
+  page(input: {
+    limit?: number;
+    offset?: number;
+    repositoryId?: string;
+    type?: AuditType;
+    actor?: AuditActor;
+  } = {}): { entries: AuditEntry[]; total: number } {
+    const limit = z.number().int().min(1).max(200).parse(input.limit ?? 25);
+    const offset = z.number().int().min(0).parse(input.offset ?? 0);
+    const prefixes: readonly string[] | null = input.type ? auditTypes[input.type].prefixes : null;
+    const matching = this.newest(maxAuditRows, { repositoryId: input.repositoryId }).filter((entry) =>
+      (input.repositoryId === undefined || entry.repositoryId === input.repositoryId)
+      && (input.actor === undefined || entry.actor === input.actor)
+      && (!prefixes || prefixes.includes(entry.action.split(".")[0])));
+
+    return { entries: matching.slice(offset, offset + limit), total: matching.length };
+  }
+
+  /** Up to `limit` entries from each source, merged, newest first. */
+  private newest(limit: number, input: { before?: number; repositoryId?: string }): AuditEntry[] {
     const before = z.number().int().min(0).parse(input.before ?? Number.MAX_SAFE_INTEGER);
     const repositoryId = input.repositoryId === undefined ? null : z.string().uuid().parse(input.repositoryId);
     const scope = repositoryId === null ? "" : "AND j.repository_id = ?";
@@ -196,8 +225,7 @@ export class AuditStore {
     });
 
     return [...events, ...deliveries, ...logged]
-      .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))
-      .slice(0, limit);
+      .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
   }
 
   close(): void {
