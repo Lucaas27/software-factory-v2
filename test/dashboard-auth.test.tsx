@@ -16,6 +16,8 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ cookie: state.cookie }),
 }));
 
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+
 vi.mock("../src/server/auth/singleton", () => ({
   getAuthHttp: () => state.auth,
 }));
@@ -24,7 +26,9 @@ vi.mock("../src/server/auth/config", () => ({
   readServerAuthConfig: () => state.configuration,
 }));
 
-import HomePage from "../src/app/page.tsx";
+import AppLayout from "../src/app/(app)/layout.tsx";
+
+const HomePage = () => AppLayout({ children: <p>Factory content</p> });
 
 test("dashboard is rendered only for a valid authenticated session", async () => {
   const config = parseAuthConfig({
@@ -44,12 +48,12 @@ test("dashboard is rendered only for a valid authenticated session", async () =>
     state.cookie = "";
     const anonymous = renderToStaticMarkup(await HomePage());
     expect(anonymous).toContain("Continue with GitHub");
-    expect(anonymous).not.toContain("Your factory jobs");
+    expect(anonymous).not.toContain("Factory content");
 
     const session = sessions.createForVerifiedIdentity(config, { provider: "github", subject: "12345" });
     state.cookie = `__Host-factory_session=${session.token}`;
     const authenticated = renderToStaticMarkup(await HomePage());
-    expect(authenticated).toContain("Your factory jobs");
+    expect(authenticated).toContain("Factory content");
     expect(authenticated).toContain("Sign out");
 
     sessions.revoke(session.token);
