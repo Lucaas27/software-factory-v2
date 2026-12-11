@@ -306,3 +306,5 @@
   enrollment there. Servers that rely on separate workers keep it.
 - Default models are always picked from a dropdown. Only Claude reports a list so far, so Codex and Copilot offer
   just the agent's own choice.
+- The "agent's own choice" option now reads "Default (model name)". On a job form it names the default saved in
+  Settings, which the form did not show before.

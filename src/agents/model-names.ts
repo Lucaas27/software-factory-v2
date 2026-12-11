@@ -22,3 +22,14 @@ export const modelDefaultInput = z.object({
 }).strict().refine((value) => value.provider !== "copilot" || value.effort === null, {
   message: "Copilot has no effort setting here",
 });
+
+/** What "Default" stands for: the saved default, else the model the agent says is its own default. */
+export function defaultModelLabel(models: AgentModel[], saved?: string | null): string {
+  // The agent describes its default as "<model name> · <what it is for>".
+  const own = models.find((item) => item.value === "default")?.description.split(" · ");
+  const name = saved
+    ? models.find((item) => item.value === saved)?.label ?? saved
+    : own && own.length > 1 ? own[0] : undefined;
+
+  return name ? `Default (${name})` : "Default";
+}

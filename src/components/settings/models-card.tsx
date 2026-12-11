@@ -2,7 +2,7 @@
 
 import { Cpu } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { AgentModel, ModelDefault } from "../../agents/model-names";
+import { defaultModelLabel, type AgentModel, type ModelDefault } from "../../agents/model-names";
 import { getModelDefaults, saveModelDefault } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -51,7 +51,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
               effort: provider === "claude" ? null : value.effort,
             })}
           >
-            <option value="">The agent&apos;s own choice</option>
+            <option value="">{defaultModelLabel(models)}</option>
             {models.filter((item) => item.value !== "default").map((item) => (
               <option key={item.value} value={item.value}>{item.label}</option>
             ))}
@@ -67,7 +67,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
               disabled={pending || efforts.length === 0}
               onChange={(event) => setValue({ ...value, effort: event.target.value || null })}
             >
-              <option value="">The agent&apos;s own choice</option>
+              <option value="">Default</option>
               {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
             </Select>
           </Field>
