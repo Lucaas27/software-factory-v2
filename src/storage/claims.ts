@@ -254,7 +254,7 @@ export class ClaimStore {
           WHERE d.job_id = jobs.id AND dep.state <> 'done'
         )
         ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
-      ORDER BY created_at, id
+      ORDER BY created_at, rowid
       LIMIT 1
     `).get(request.workerId, ...enabledProviders);
 

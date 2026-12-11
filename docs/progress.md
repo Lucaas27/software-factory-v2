@@ -274,3 +274,5 @@
 - Image build fix. The images lacked `postcss.config.mjs` (the dashboard was unstyled) and `playbook/` (the worker
   image did not build, the Playbooks page was empty). CI now builds both images and checks for both. Running them
   behind HTTPS is still untried.
+- Creation order fix. Jobs made in the same millisecond were ordered by their random IDs in dependency lists, goal job
+  lists, worker claims and release candidates. Ties now follow the order the jobs were made in.

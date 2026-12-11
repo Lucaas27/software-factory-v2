@@ -183,7 +183,7 @@ export class GoalStore {
 
   jobsOf(goalId: string): GoalJob[] {
     const rows = this.db.prepare(`
-      SELECT id, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, id LIMIT 50
+      SELECT id, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, rowid LIMIT 50
     `).all(goalId);
     const waits = this.db.prepare("SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY rowid");
 

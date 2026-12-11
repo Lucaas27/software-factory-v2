@@ -506,7 +506,7 @@ export class JobStore {
       SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
       WHERE d.job_id IN (${placeholders}) AND dep.state <> 'done'
-      ORDER BY dep.created_at, dep.id
+      ORDER BY dep.created_at, dep.rowid
     `).all(...ids);
 
     for (const row of rows) {

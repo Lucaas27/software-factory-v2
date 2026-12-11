@@ -50,7 +50,7 @@ export class ReleaseStore {
       WHERE j.repository_id = ? AND j.state = 'done' AND d.status IN ('merged', 'pull_request_open')
         AND d.pull_request_number IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM release_jobs r WHERE r.job_id = j.id)
-      ORDER BY j.created_at, j.id
+      ORDER BY j.created_at, j.rowid
       LIMIT 500
     `).all(z.string().uuid().parse(repositoryId));
 
