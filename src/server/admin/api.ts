@@ -56,6 +56,7 @@ import {
   DependencyNotFoundError,
   JobNotArchivableError,
   JobNotFoundError,
+  NoConflictError,
   NoOpenQuestionError,
   JobVersionConflictError,
   RetryLimitError,
@@ -101,6 +102,8 @@ type AdminJobs = {
   waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
   setDependencies(id: string, dependsOn: readonly string[]): string[];
   dropDependency(id: string, dependencyId: string): void;
+  conflicting(ids: readonly string[]): Map<string, number>;
+  fixConflicts(id: string, expectedVersion: number): Job;
   setArchived(id: string, archived: boolean): void;
   archiveDone(repositoryId?: string): number;
   heldIds(ids: readonly string[]): Set<string>;
@@ -220,6 +223,7 @@ type AdminAction =
   | "setJobEnvironment"
   | "setJobDependencies"
   | "dropJobDependency"
+  | "fixJobConflicts"
   | "setJobArchived"
   | "archiveDoneJobs"
   | "setGoalArchived"
@@ -387,8 +391,10 @@ export function createAdminApi(
         const ids = page.jobs.map((job) => job.id);
         const waiting = jobs.waitsFor(ids);
         const held = jobs.heldIds(ids);
+        const conflicts = jobs.conflicting(ids);
         const listed = page.jobs.map((job) => ({
           ...job,
+          ...(conflicts.has(job.id) ? { conflictingPullRequest: conflicts.get(job.id) } : {}),
           waitsFor: waiting.get(job.id) ?? [],
           held: held.has(job.id),
         }));
@@ -404,8 +410,17 @@ export function createAdminApi(
           throw new RequestError(404, "not_found", "Job not found");
         }
 
+        const conflict = jobs.conflicting([id]).get(id);
+
         return Response.json(
-          { job: { ...job, waitsFor: jobs.waitsFor([id]).get(id) ?? [], held: jobs.heldIds([id]).has(id) } },
+          {
+            job: {
+              ...job,
+              ...(conflict ? { conflictingPullRequest: conflict } : {}),
+              waitsFor: jobs.waitsFor([id]).get(id) ?? [],
+              held: jobs.heldIds([id]).has(id),
+            },
+          },
           { headers: { "cache-control": "no-store" } },
         );
       }
@@ -1175,6 +1190,20 @@ export function createAdminApi(
         return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "fixJobConflicts") {
+        const id = z.string().uuid().parse(params.id);
+        const { version } = z.object({ version: z.number().int().min(1) }).strict().parse(await readJson(request, 256));
+        const job = jobs.fixConflicts(id, version);
+        log({
+          action: "job.fix_conflicts",
+          summary: `Asked for conflicts to be fixed: ${job.title}`,
+          jobId: id,
+          repositoryId: job.repositoryId,
+        });
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "archiveDoneJobs") {
         const { repositoryId } = z.object({ repositoryId: z.string().uuid().optional() }).strict()
           .parse(await readJson(request, 256));
@@ -1279,6 +1308,10 @@ export function createAdminApi(
 
       if (error instanceof DependencyCycleError) {
         return errorResponse(409, "dependency_cycle", error.message, requestId);
+      }
+
+      if (error instanceof NoConflictError) {
+        return errorResponse(409, "no_conflict", error.message, requestId);
       }
 
       if (error instanceof JobNotArchivableError) {

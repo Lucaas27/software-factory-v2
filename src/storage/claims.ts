@@ -92,6 +92,7 @@ function checksOf(value: string): string[] {
 }
 
 export type Lease = {
+  conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   attemptId: string;
   generation: number;
   workerId: string;
@@ -230,6 +231,7 @@ export class ClaimStore {
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
           feedback: this.feedbackFor(job.id, attempt.generation),
           plan: this.planFor(job.id),
+          ...this.conflictFor(job.id),
         },
       };
     }
@@ -297,8 +299,21 @@ export class ClaimStore {
         repository: registered?.repository ?? null,
         feedback: this.feedbackFor(job.id, generation),
         plan: this.planFor(job.id),
+        ...this.conflictFor(job.id),
       },
     };
+  }
+
+  /** Present when this attempt is to resolve the conflicts of the job's pull request, not to do the task again. */
+  private conflictFor(jobId: string): Pick<Lease, "conflict"> {
+    const row = this.db.prepare(`
+      SELECT branch, pull_request_url AS pullRequestUrl, pull_request_number AS pullRequestNumber
+      FROM conflict_fixes WHERE job_id = ?
+    `).get(jobId);
+
+    return row
+      ? { conflict: z.object({ branch: z.string(), pullRequestUrl: z.string(), pullRequestNumber: z.number().int() }).parse(row) }
+      : {};
   }
 
   private planFor(jobId: string): Lease["plan"] {
@@ -665,6 +680,11 @@ export class ClaimStore {
 
     const moved = this.moveJob(job, state);
     this.db.prepare("UPDATE job_attempts SET state = ?, updated_at = ? WHERE id = ?").run(state, now, attempt.id);
+
+    if (state === "ready") {
+      // The request to fix conflicts has been answered, whether or not it worked.
+      this.db.prepare("DELETE FROM conflict_fixes WHERE job_id = ?").run(attempt.job_id);
+    }
 
     if (delivery) {
       this.db.prepare(`

@@ -295,3 +295,5 @@
   so, with a button to start without that work (schema 29).
 - Archiving. Done jobs piled up on the board with no way to put them away. Finished jobs and goals can now be archived
   (or every done job at once), viewed with Show archived, and restored (schema 30).
+- Conflicts. Nothing noticed or fixed a pull request that conflicted. The factory now marks it, and on request the agent
+  merges the default branch into the same branch and resolves it, then hands the job back to Review (schema 31).

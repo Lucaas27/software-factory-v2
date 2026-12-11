@@ -6,6 +6,8 @@ import { z } from "zod";
 const API_ROOT = "https://api.github.com/";
 const segment = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
 
+export type PullState = "open" | "conflicting" | "checking" | "merged" | "closed";
+
 export class ReleasePublishError extends Error {}
 
 export function githubReleases(options: { token: string; fetcher?: typeof fetch }) {
@@ -36,7 +38,7 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
 
   return {
     /** "open" also covers a pull request that cannot be found, which can just mean the token lost access. */
-    async pullState(owner: string, name: string, number: number): Promise<"open" | "merged" | "closed"> {
+    async pullState(owner: string, name: string, number: number): Promise<PullState> {
       const response = await call("GET", `${base(owner, name)}/pulls/${z.number().int().positive().parse(number)}`);
 
       if (response.status === 404) {
@@ -47,13 +49,19 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
         throw new ReleasePublishError(`GitHub answered ${response.status} when checking pull request #${number}.`);
       }
 
-      const body = z.object({ merged: z.boolean(), state: z.string() }).safeParse(await response.json().catch(() => null));
+      const body = z.object({ merged: z.boolean(), state: z.string(), mergeable: z.boolean().nullish() })
+        .safeParse(await response.json().catch(() => null));
 
       if (!body.success) {
         return "open";
       }
 
-      return body.data.merged ? "merged" : body.data.state === "closed" ? "closed" : "open";
+      if (body.data.merged || body.data.state === "closed") {
+        return body.data.merged ? "merged" : "closed";
+      }
+
+      // GitHub answers null while it is still working out whether the branch merges cleanly.
+      return body.data.mergeable === false ? "conflicting" : body.data.mergeable === null ? "checking" : "open";
     },
 
     async merged(owner: string, name: string, number: number): Promise<boolean> {

@@ -75,9 +75,9 @@ The agent talks to the worker through files whose paths it gets in env variables
   without asking, then tell him.
 - Code the worker loads must be Node type-strip safe: no enums, no constructor parameter properties, no
   namespaces.
-- Migrations are idempotent and bump `PRAGMA user_version`. The schema is at **30**. Tests hard-code it:
-  `test/repositories.test.ts`, `test/settings.test.ts`, `test/storage-job-idempotency.test.ts` (30) and
-  `test/sessions.test.ts` (future version 31). Update all four with a new migration.
+- Migrations are idempotent and bump `PRAGMA user_version`. The schema is at **31**. Tests hard-code it:
+  `test/repositories.test.ts`, `test/settings.test.ts`, `test/storage-job-idempotency.test.ts` (31) and
+  `test/sessions.test.ts` (future version 32). Update all four with a new migration.
 - Lease shape changes break `toEqual` checks in `test/delivery.test.ts` and `test/local-worker.test.ts` (the lease
   repository currently carries `knowledge: ""`).
 - Secrets only from the environment or the sealed store; never log or return them. Agent output is masked.
@@ -116,6 +116,8 @@ Review, Done, with failed/stopped/interrupted as side exits.
 | 39 | `npm run local -- --sign-in` |
 | 40, 42, 43 | Fixes from the first real runs: failure reasons shown, Claude runs in auto mode, pull requests from worktrees |
 | 41 | Model and effort for Claude jobs and goals (28) |
+| 45–47 | Dependencies wait for the merge, a way out of a closed pull request (29), archiving (30) |
+| 48 | Fix conflicts on an open pull request (31) |
 
 Numbers in brackets are the schema version each PR moved to. `docs/progress.md` has the longer story.
 
@@ -140,6 +142,8 @@ These have passed tests with fakes, or less:
   person.
 - `claude setup-token` login on macOS through `npm run local -- login claude`.
 - Auto-merge, Bitbucket anything.
+- Waiting for a merge, **Start without it**, archiving and **Fix conflicts**: tested with fakes and real local Git only,
+  and their buttons have not been looked at in a browser.
 - Importing real GitHub issues; publishing a real GitHub release.
 - Quality gates running a real project's test command.
 - The Compose images behind a proxy, OIDC sign-in, an enrolled remote worker.

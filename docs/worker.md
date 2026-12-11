@@ -38,6 +38,17 @@ Claude runs with `--permission-mode auto`: it edits files and runs commands with
 each action and blocks risky ones. This applies to every worker. It is not a sandbox: the agent runs as the worker's
 user, which in local mode is also the server's, so use trusted repositories only.
 
+## Resolving conflicts
+
+When a person asks for a job's conflicts to be fixed, the claim carries `conflict` (the branch and pull request). The
+worker starts from that branch, merges the default branch into it, and has the agent resolve the marked files. It then
+commits the merge, runs the repository's checks and pushes to the same branch, without force. It never merges such a
+result automatically: the job returns to Review.
+
+Nothing is pushed, and the job returns to Review with the reason, when markers are left, a file cannot be marked
+(binary, renamed or deleted on one side), a check fails or delivery is off. A worker older than this does not read
+`conflict` and would do the task again as a new pull request, so upgrade workers with the server.
+
 ## Local worker (no config file, no enrolment)
 
 `npm run local` runs a worker inside the launcher. It registers itself in the local database, keeps its credential in

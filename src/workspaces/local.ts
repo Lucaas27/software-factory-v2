@@ -157,12 +157,14 @@ export async function isWorkspaceUnchanged(workspace: LocalWorkspace): Promise<b
   return !(await git(workspace.path, ["status", "--porcelain"])).trim();
 }
 
-export async function listWorkspaceCommits(workspace: LocalWorkspace): Promise<WorkspaceCommit[]> {
+/** `exclude` leaves out commits reachable from it too, such as another branch that was merged in. */
+export async function listWorkspaceCommits(workspace: LocalWorkspace, exclude?: string): Promise<WorkspaceCommit[]> {
   const output = await git(workspace.path, [
     "log",
     "--reverse",
     "--format=%H%x1f%B%x1e",
     `${workspace.commit}..HEAD`,
+    ...(exclude ? [`^${exclude}`] : []),
   ]);
 
   return output.split("\x1e").map((entry) => entry.replace(/^\n/, "")).filter((entry) => entry.trim()).map((entry) => {

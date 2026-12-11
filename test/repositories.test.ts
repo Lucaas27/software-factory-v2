@@ -330,7 +330,7 @@ test("v5 migration preserves every existing record and does not invent repositor
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 30 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 31 });
       expect(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all())).toEqual(before);
       expect(migrated.prepare("SELECT * FROM repositories").all()).toEqual([]);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
