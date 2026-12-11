@@ -16,8 +16,13 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh \
  && rm -rf /var/lib/apt/lists/*
 
-# The agents the factory can run. Rebuild the image to update them.
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex @github/copilot
+# The agents the factory can run, pinned so a build is repeatable and a new release cannot break it. To update one,
+# change its version here (or pass --build-arg) and run scripts/deploy.sh.
+ARG CLAUDE_CODE_VERSION=2.1.341
+ARG CODEX_VERSION=0.177.1
+ARG COPILOT_VERSION=1.0.125
+RUN npm install -g --no-audit --no-fund \
+    @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} @github/copilot@${COPILOT_VERSION}
 
 # Some arm64 kernels refuse to run the Copilot binary directly (github/copilot-cli#2060), so the system loader starts it.
 RUN if [ "$(uname -m)" = "aarch64" ]; then \
