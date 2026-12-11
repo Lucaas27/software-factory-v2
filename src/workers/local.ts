@@ -332,9 +332,6 @@ export async function runLocalWorker(options: {
     },
     httpTimeoutMs: 15_000,
     safetyMarginMs: 1_000,
-    ...(environment.FACTORY_COMMIT_NAME && environment.FACTORY_COMMIT_EMAIL
-      ? { commitIdentity: { name: environment.FACTORY_COMMIT_NAME, email: environment.FACTORY_COMMIT_EMAIL } }
-      : {}),
   };
   const tokens = () => {
     const github = tokenStore.read("github_publish");
