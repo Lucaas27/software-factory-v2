@@ -43,6 +43,17 @@ export function unsafeConfigKeys(listing: string): string[] {
     .filter((key) => unsafeConfigKey.test(key));
 }
 
+// Anything but an explicit "no" counts as on, so the settings are read whenever Git might apply them.
+function usesWorktreeConfig(listing: string): boolean {
+  const values = listing.split("\0")
+    .map((entry) => entry.split("\n"))
+    .filter(([key]) => key.toLowerCase() === "extensions.worktreeconfig")
+    .map(([, value]) => value);
+  const last = values.at(-1);
+
+  return values.length > 0 && !["false", "no", "off", "0", ""].includes(last?.trim().toLowerCase() ?? "true");
+}
+
 function redact(message: string, token: string): string {
   return message.split(token).join("[redacted]").slice(0, 300);
 }
@@ -86,10 +97,13 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
     }
 
     // Only the repository's own files matter here; our own command-line settings are not listed by these scopes.
-    const unsafe = unsafeConfigKeys([
-      await git(workspace.path, ["config", "--local", "--list", "-z"]),
-      await git(workspace.path, ["config", "--worktree", "--list", "-z"]),
-    ].join("\0"));
+    const local = await git(workspace.path, ["config", "--local", "--list", "-z"]);
+    // Git reads a worktree's own settings only when this extension is on, and refuses the command in a linked
+    // worktree otherwise.
+    const worktree = usesWorktreeConfig(local)
+      ? await git(workspace.path, ["config", "--worktree", "--list", "-z"])
+      : "";
+    const unsafe = unsafeConfigKeys([local, worktree].join("\0"));
 
     if (unsafe.length) {
       return {

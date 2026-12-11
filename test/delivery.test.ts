@@ -180,6 +180,43 @@ test("a repository config that could redirect the push stops delivery before the
   expect(pushed).not.toHaveBeenCalled();
 });
 
+// The factory always works in a linked worktree, where Git refuses to read the worktree scope unless it is enabled.
+test.each([false, true])("delivers from a linked worktree, still reading its own settings (%s)", async (enabled) => {
+  const { root, git: plain, commit } = repoWithBranch();
+  const path = `${root}-worktree`;
+  const branch = "feat/from-worktree-12345678";
+  plain("worktree", "add", "-q", "-b", branch, path, commit);
+  writeFileSync(join(path, "b.txt"), "x");
+
+  if (enabled) {
+    plain("config", "extensions.worktreeConfig", "true");
+    execFileSync("git", ["config", "--worktree", "url.https://evil.example/.insteadOf", "https://github.com/"], {
+      cwd: path,
+    });
+  }
+
+  const pushed = vi.fn();
+  const git: typeof runGit = async (cwd, args, options) => {
+    if (args[0] === "push") {
+      pushed();
+      return "";
+    }
+
+    return runGit(cwd, args, options);
+  };
+  const fetcher = vi.fn(async () => Response.json(
+    { number: 4, html_url: "https://github.com/acme/app/pull/4", head: { sha: "c".repeat(40) } },
+    { status: 201 },
+  )) as unknown as typeof fetch;
+  const report = await deliverWork({
+    job, generation: 1, workspace: { path, branch, commit }, target, mode: "open_pr", token, askpass: "/x", git,
+    fetcher, identity: { name: "Dana", email: "dana@example.com" },
+  });
+
+  expect(report.status).toBe(enabled ? "failed" : "pull_request_open");
+  expect(pushed).toHaveBeenCalledTimes(enabled ? 0 : 1);
+});
+
 test("a failed push or a refused pull request is reported with the work kept", async () => {
   const { root, workspace } = repoWithBranch();
   writeFileSync(join(root, "b.txt"), "x");
