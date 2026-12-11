@@ -12,7 +12,7 @@ and you review the result in a dashboard before it is merged. Jobs live in the f
 in GitHub issues. GitHub issues can be imported as held jobs.
 
 The UI and workflow borrow ideas, not code, from diraigent (licence unclear: copy no code or CSS from it) and
-from PStack (MIT, feature and bug-fix playbooks vendored with their notice under `playbook/vendor/pstack/`). The design
+from PStack (MIT, feature and bug-fix playbooks adapted, with their notice under `playbook/vendor/pstack/`). The design
 plan that the queue below followed is the source of truth for scope:
 https://claude.ai/artifact/DjdMbWN5JvBkkEAX1k8rVR
 

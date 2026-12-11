@@ -357,3 +357,6 @@
   server had only allowed them for Claude.
 - A job whose pull request the factory merged is now Done by itself; before, it waited in Review for a click that had
   nothing left to approve. The history says "Done, its pull request was merged" and credits the worker, not you.
+- The PStack playbooks no longer name a model, Cursor, subagents or skills (they set a Claude model and used
+  Cursor-only commands). They are adapted copies now, and a test fails if a built-in playbook names a model, an editor
+  or an agent-specific tool.

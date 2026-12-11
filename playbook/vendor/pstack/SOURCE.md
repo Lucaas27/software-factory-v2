@@ -1,9 +1,12 @@
-# PStack playbooks (pinned copy)
+# PStack playbooks (adapted)
 
-`bug-fix.md` and `feature.md` are unmodified copies of `skills/poteto-mode/playbooks/` from
-https://github.com/backnotprop/pstack at commit `9fa04c93a927f6e2adf50803acd227bfb55d77af` (copied 2026-12-10).
-That repository mirrors `cursor/plugins/pstack`. PStack is MIT licensed: see `LICENSE` in this folder.
+`bug-fix.md` and `feature.md` are adapted from `skills/poteto-mode/playbooks/` in
+https://github.com/backnotprop/pstack at commit `9fa04c93a927f6e2adf50803acd227bfb55d77af` (2026-12-10). PStack is
+MIT licensed: see `LICENSE` in this folder.
 
-Do not edit these files. To update them, copy the new versions and change the commit above. The factory shows the
-bug-fix playbook to `fix` jobs and the feature playbook to `feat` jobs, after a short note that skills and
-subagents they name may not exist here (see `loadPlaybook` in `src/workers/execution.ts`).
+They are not verbatim. The originals named one vendor's models, one editor's commands and subagents and skills that
+only exist in that editor. Here those are removed so any agent can follow them; the steps themselves are kept. A test
+checks that no built-in playbook names a model, an editor or an agent-specific tool.
+
+The factory shows the bug-fix playbook to `fix` jobs and the feature playbook to `feat` jobs (see `loadPlaybook` in
+`src/workers/execution.ts`).

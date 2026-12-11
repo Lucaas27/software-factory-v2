@@ -1,15 +1,23 @@
 ### Bug fix
 
-**You own this task. Plan, review, verify.** Delegate investigation and the fix to subagents, stay in the lead. Pick each subagent's reasoning level for the job, per the Subagents section.
+**You own this task. Plan, review, verify.**
 
-Be scientific. Every shipped line traces to runtime evidence. Belt-and-suspenders that "might help" is a hypothesis, not a fix. It does not ship. When evidence refutes a hypothesis, revert what it motivated. The smallest change the evidence justifies ships, nothing more.
+Be scientific. Every line you change traces to evidence from running the code. A change that "might help" is a guess,
+not a fix, and does not ship. When evidence disproves a guess, undo what it led to. Ship the smallest change the
+evidence justifies, nothing more.
 
-1. Reproduce it yourself on the matching surface via the control skill (Non-negotiables), even when a debug or instrumentation protocol says to ask the user to reproduce. Ask the user only with a stated, specific reason the control surface cannot reach the target, and only after driving it as far as it goes. If it won't reproduce directly, synthesize the trigger, tighten conditions, or instrument until it fires.
-2. Binary-search the cause. Form the candidate hypotheses, then rule them out until one survives. Seed them with a trace of the affected subsystem and the **why** skill for regression history. Each pass, take the split that cuts the most remaining problem space, get runtime evidence, eliminate. When program state is unclear, add instrumentation or logging and read it as the code runs. Don't guess. Drive a long or stubborn hunt with Cursor's `/loop` command. Confirm the surviving *mechanism* with runtime evidence before step 3's `architect` or an `interrogate` fan-out.
-3. Plan the fix. If it crosses a function boundary, `architect` first. Delegate implementation to a subagent using your configured bug-fix model (default `claude-opus-5-5-xhigh-fast`) with a specific scope.
-4. Verify on the same surface. The original repro now passes. "Inconclusive" or wrong-surface is not a pass. Flag it. Unit tests show branch behavior, not bug absence.
-5. Stage the commits so the failing repro lands before the fix in git history. See the **tdd** skill for the failing-test-first cadence when the bug has a cheap local test path. Skip it when the test would be expensive, integration-heavy, or unclear.
-   This is the canonical **sequence-verifiable-units** principle skill, the failing test first and the fix on top.
-6. Run **Opening a PR**.
+1. Reproduce it yourself where it really happens (run it, call it, open it), even if the task says to ask someone
+   else to. Ask only with a specific reason you cannot reach it, and only after trying as far as you can. If it will
+   not reproduce, work out the trigger, tighten the conditions or add logging until it does.
+2. Find the cause by elimination. List the candidate causes, then rule them out until one is left. Each round, take
+   the check that rules out the most, get evidence from running the code, and eliminate. When the program's state is
+   unclear, add logging and read it as the code runs. Do not guess. Look at the history of the code for why it is the
+   way it is. Confirm the surviving cause with evidence before you plan a fix.
+3. Plan the fix. If it crosses a function boundary, sketch the change first. Keep the scope specific.
+4. Verify in the same place you reproduced it: the original reproduction now passes. "Inconclusive" or checking
+   something else is not a pass; say so. Unit tests show how a branch behaves, not that the bug is gone.
+5. Order the commits so the failing reproduction lands before the fix. A failing test first is best when there is a
+   cheap way to write one. Skip it when it would be expensive, depend on much else, or be unclear.
 
-**Reply:** what was broken, root cause, fix, how you verified. Paste failing-then-passing repro output verbatim.
+**Closing summary:** what was broken, the root cause, the fix and how you verified it. Paste the failing and then
+passing output of the reproduction as it was.
