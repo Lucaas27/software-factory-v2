@@ -35,7 +35,8 @@ export function localRepositories(options: {
   // Git's environment: PATH and a clean HOME so a personal Git config is never read.
   gitEnvironment: Record<string, string>;
   // Only for private repositories; reaches Git through an askpass helper, never an argument or URL.
-  tokens?: Partial<Record<"github" | "bitbucket", string>>;
+  // Read for each clone or fetch, so a token added in Settings is used without a restart.
+  tokens?: Partial<Record<"github" | "bitbucket", string>> | (() => Partial<Record<"github" | "bitbucket", string>>);
   git?: Git;
 }) {
   const git = options.git ?? defaultGit;
@@ -66,7 +67,7 @@ export function localRepositories(options: {
     return serial(repositoryPath, async () => {
       await mkdir(workspaceRoot, { recursive: true, mode: 0o700 });
       const hooksPath = await installCommitHooks(workspaceRoot);
-      const token = options.tokens?.[target.provider];
+      const token = (typeof options.tokens === "function" ? options.tokens() : options.tokens)?.[target.provider];
       const env: Record<string, string> = {
         ...options.gitEnvironment,
         GIT_TERMINAL_PROMPT: "0",

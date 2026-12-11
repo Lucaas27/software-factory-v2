@@ -203,3 +203,9 @@
   browser into the factory's own folder for it; the worker checks `auth status` at start. Agents now always get
   `CLAUDE_CONFIG_DIR` / `CODEX_HOME` inside their isolated HOME. Checked with a fake CLI (login lands in the factory's
   folder, worker reports Claude ready with no token). Not checked with the real Claude or Codex CLI, nor on macOS.
+- Tokens in Settings. GitHub read, GitHub publish and Bitbucket publish tokens can be added in Settings › Tokens,
+  sealed in `stored_tokens` (schema 19); the environment variable still wins. The issue importer reads the token per
+  request and its "no token" message links to Settings. The local worker reads publish tokens per job. With no agent
+  ready the local worker now waits instead of failing in a loop, and starts within ten seconds of a sign-in. Node
+  engine relaxed to `>=24`. On Lucas's Mac the folder login for Claude failed ("unable to save to keychain"), so
+  `login claude` now runs `claude setup-token` and seals the pasted token (`claude_oauth`, given only to Claude).

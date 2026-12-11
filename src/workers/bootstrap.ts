@@ -591,6 +591,10 @@ export async function runWorker(
     execute?: typeof executeOneJob;
     // Finds a trusted checkout for a repository that is not in the config (used by local mode).
     resolveRepository?: WorkerExecutionOptions["resolveRepository"];
+    // Publishing tokens kept somewhere other than the environment (local mode: Settings). The environment wins.
+    publishTokens?: () => Partial<Record<"github" | "bitbucket", string>>;
+    // Agent logins kept somewhere other than the environment (local mode: Settings). The environment wins.
+    agentCredentials?: () => Partial<Record<AgentProvider, Record<string, string>>>;
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -628,9 +632,14 @@ export async function runWorker(
     },
   ])) as WorkerExecutionOptions["runners"];
   assertNoSecretArguments(config, credential, runners);
-  const providerAuth = Object.fromEntries(
-    providers.map((provider) => [provider, providerEnvironment(provider)]),
-  ) as WorkerExecutionOptions["providerCredentials"];
+  // Read for each job, so a login saved in Settings is used without a restart.
+  const providerAuth = () => {
+    const stored = options.agentCredentials?.() ?? {};
+
+    return Object.fromEntries(
+      providers.map((provider) => [provider, { ...stored[provider], ...providerEnvironment(provider) }]),
+    ) as WorkerExecutionOptions["providerCredentials"];
+  };
   const execute = options.execute ?? executeOneJob;
   const wait = options.wait ?? delay;
   const random = options.random ?? Math.random;
@@ -681,9 +690,9 @@ export async function runWorker(
         repositories,
         resolveRepository,
         runners,
-        providerCredentials: providerAuth,
+        providerCredentials: providerAuth(),
         commitIdentity: config.commitIdentity,
-        publish: { tokens: publishTokens() },
+        publish: { tokens: { ...options.publishTokens?.(), ...publishTokens() } },
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
             config,

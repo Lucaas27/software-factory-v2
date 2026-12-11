@@ -43,7 +43,10 @@ and set:
   secrets; restrict outbound access.
 - Optionally `FACTORY_GITHUB_READ_TOKEN`: a fine-grained GitHub token with read-only access to Issues. It lets the
   dashboard list a repository's open issues and import them as held jobs. It is only ever used to read. Without it,
-  importing is off and everything else works. Keep it apart from the worker's publishing tokens.
+  importing is off and everything else works. Keep it apart from the worker's publishing tokens. The same token can
+  instead be entered in Settings › Tokens (sealed with `FACTORY_SECRET_KEY`); the variable wins when both are set.
+  Publish tokens saved there are used only by the local-mode worker; a worker on another machine keeps reading its
+  own environment.
 
 Protect `.env`, the host, Docker access, backups and logs. Shell variables
 override `.env`; `docker compose config` without `--quiet` can print secrets.

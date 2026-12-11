@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 18;
+const CURRENT_VERSION = 19;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -348,6 +348,18 @@ export function openDatabase(path: string): DatabaseSync {
         );
         CREATE INDEX IF NOT EXISTS job_usage_created ON job_usage (created_at);
         CREATE INDEX IF NOT EXISTS job_usage_job ON job_usage (job_id);
+      `);
+    }
+
+    if (version < 19) {
+      // Tokens entered in Settings instead of the environment. Values are sealed with FACTORY_SECRET_KEY.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS stored_tokens (
+          name TEXT PRIMARY KEY CHECK (name IN ('claude_oauth', 'github_read', 'github_publish', 'bitbucket_publish')),
+          sealed TEXT NOT NULL,
+          hint TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
       `);
     }
 

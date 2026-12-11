@@ -4,6 +4,7 @@ import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
+import { TokenStore } from "../../storage/tokens.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
@@ -18,8 +19,9 @@ declare global {
   var factoryAdminApi: AdminApi | undefined;
 }
 
-function githubReader(): GitHubRepositoryReader | null {
-  const token = process.env.FACTORY_GITHUB_READ_TOKEN;
+// Built for each request, so a token added in Settings works straight away. The environment's token wins.
+function githubReader(tokens: TokenStore): GitHubRepositoryReader | null {
+  const token = tokens.read("github_read");
 
   if (!token) {
     return null;
@@ -29,7 +31,7 @@ function githubReader(): GitHubRepositoryReader | null {
     return new GitHubRepositoryReader({ token });
   } catch {
     // A malformed token switches importing off. It must not take the whole dashboard API down.
-    console.error("FACTORY_GITHUB_READ_TOKEN is not a valid token; importing GitHub issues is off");
+    console.error("The GitHub read token is not valid; importing GitHub issues is off");
     return null;
   }
 }
@@ -41,15 +43,19 @@ function adminApi(): AdminApi {
 
   const { databasePath } = readServerAuthConfig(process.env);
   const auth = getAuthHttp();
-  const jobs = new JobStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
+  const secretKey = parseSecretKey(process.env.FACTORY_SECRET_KEY);
+  const jobs = new JobStore(databasePath, { secretKey });
   let repositories: RepositoryStore | undefined;
   let workers: WorkerCredentialStore | undefined;
   let settings: SettingsStore | undefined;
+  let tokens: TokenStore | undefined;
 
   try {
     repositories = new RepositoryStore(databasePath);
     workers = new WorkerCredentialStore(databasePath);
     settings = new SettingsStore(databasePath);
+    const storedTokens = new TokenStore(databasePath, { secretKey });
+    tokens = storedTokens;
     const api = createAdminApi({
       auth,
       jobs,
@@ -57,7 +63,8 @@ function adminApi(): AdminApi {
       workers,
       settings,
       // Reading issues needs a token that can only read. Without one, importing is switched off.
-      githubIssues: githubReader(),
+      githubIssues: () => githubReader(storedTokens),
+      tokens: storedTokens,
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
     startClaimMaintenance(databasePath);
@@ -65,6 +72,7 @@ function adminApi(): AdminApi {
 
     return api;
   } catch (error) {
+    tokens?.close();
     settings?.close();
     workers?.close();
     repositories?.close();

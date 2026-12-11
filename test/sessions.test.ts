@@ -240,18 +240,18 @@ test("a newer database version is rejected without changing its data", () => {
       db.exec(`
         CREATE TABLE marker (value TEXT NOT NULL);
         INSERT INTO marker VALUES ('safe');
-        PRAGMA user_version = 19;
+        PRAGMA user_version = 20;
       `);
     } finally {
       db.close();
     }
 
-    expect(() => new SessionStore(path)).toThrow("Unsupported database version: 19");
+    expect(() => new SessionStore(path)).toThrow("Unsupported database version: 20");
     const check = new DatabaseSync(path);
 
     try {
       expect(check.prepare("SELECT value FROM marker").get()).toMatchObject({ value: "safe" });
-      expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 19 });
+      expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 20 });
     } finally {
       check.close();
     }

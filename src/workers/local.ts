@@ -4,6 +4,8 @@ import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentProvider } from "../agents/runner.ts";
+import { parseSecretKey } from "../secrets/crypto.ts";
+import { TokenStore } from "../storage/tokens.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
 import { localRepositories } from "./local-repositories.ts";
 import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
@@ -34,7 +36,7 @@ async function findExecutable(name: string, path: string): Promise<string | unde
 
 // Commands that sign an agent CLI in and report whether it is signed in (exit code 0 means yes).
 const loginCommands: Partial<Record<AgentProvider, { login: string[]; status: string[] }>> = {
-  claude: { login: ["auth", "login"], status: ["auth", "status"] },
+  claude: { login: ["setup-token"], status: ["auth", "status"] },
   codex: { login: ["login"], status: ["login", "status"] },
 };
 
@@ -65,14 +67,31 @@ async function signedIn(provider: AgentProvider, executable: string, home: strin
   });
 }
 
+function runInteractive(executable: string, args: string[], env: Record<string, string | undefined>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, { env: env as NodeJS.ProcessEnv, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code ?? 1));
+  });
+}
+
 /**
- * Signs an agent CLI in for the factory, in the browser, the same way as signing it in for yourself. The sign-in is
- * kept in the worker's own folder for that agent, apart from your personal one, so no token has to be copied anywhere.
+ * Signs an agent in for the factory, in the browser.
+ *
+ * Claude: runs `claude setup-token` as you (it saves nothing itself), then asks you to paste the token it prints. The
+ * token is sealed into the factory's database and given only to Claude, as CLAUDE_CODE_OAUTH_TOKEN. A folder login
+ * does not work for Claude on macOS, where it keeps logins in the Keychain of the real home folder.
+ *
+ * Codex: runs `codex login` with the worker's own HOME and CODEX_HOME, so the login file lands in the factory's
+ * folder for Codex, apart from your own.
  */
 export async function signInLocalAgent(options: {
   dataDir: string;
+  databasePath: string;
+  secretKey?: Buffer;
   provider: string;
   environment?: Record<string, string | undefined>;
+  ask?: (question: string) => Promise<string>;
 }): Promise<number> {
   const provider = options.provider as AgentProvider;
   const command = Object.hasOwn(loginCommands, provider) ? loginCommands[provider] : undefined;
@@ -88,6 +107,26 @@ export async function signInLocalAgent(options: {
     throw new Error(`${provider} is not installed, or not on PATH.`);
   }
 
+  if (provider === "claude") {
+    const code = await runInteractive(executable, ["setup-token"], options.environment ?? process.env);
+
+    if (code !== 0) {
+      return code;
+    }
+
+    const ask = options.ask ?? askLine;
+    const token = (await ask("Paste the token printed above (it starts with sk-ant-): ")).trim();
+    const store = new TokenStore(options.databasePath, { secretKey: options.secretKey, environment: {} });
+
+    try {
+      store.set("claude_oauth", token);
+    } finally {
+      store.close();
+    }
+
+    return 0;
+  }
+
   const home = localAgentHome(options.dataDir, provider);
   const login = loginDirectory(provider, home);
   await mkdir(home, { recursive: true, mode: 0o700 });
@@ -96,17 +135,22 @@ export async function signInLocalAgent(options: {
     await mkdir(login.path, { recursive: true, mode: 0o700 });
   }
 
-  const environment = {
+  return runInteractive(executable, command.login, {
     ...agentEnvironment(provider, home, path),
     ...(options.environment?.TERM ? { TERM: options.environment.TERM } : {}),
     ...(options.environment?.LANG ? { LANG: options.environment.LANG } : {}),
-  };
-
-  return new Promise((resolve, reject) => {
-    const child = spawn(executable, command.login, { env: environment as NodeJS.ProcessEnv, stdio: "inherit" });
-    child.on("error", reject);
-    child.on("exit", (code) => resolve(code ?? 1));
   });
+}
+
+async function askLine(question: string): Promise<string> {
+  const { createInterface } = await import("node:readline/promises");
+  const reader = createInterface({ input: process.stdin, output: process.stdout });
+
+  try {
+    return await reader.question(question);
+  } finally {
+    reader.close();
+  }
 }
 
 /**
@@ -121,6 +165,8 @@ export async function runLocalWorker(options: {
   signal: AbortSignal;
   log: (message: string) => void;
   environment?: NodeJS.ProcessEnv;
+  // How often a worker with no agent checks again for a sign-in.
+  recheckMs?: number;
 }): Promise<void> {
   const environment = options.environment ?? process.env;
   const path = environment.PATH ?? "/usr/local/bin:/usr/bin:/bin";
@@ -164,13 +210,21 @@ export async function runLocalWorker(options: {
     store.close();
   }
 
+  // Tokens from the environment, or else the ones entered in Settings, read again for every job.
+  const tokenStore = new TokenStore(options.databasePath, {
+    secretKey: parseSecretKey(environment.FACTORY_SECRET_KEY),
+    environment,
+  });
   const runners: WorkerBootstrapConfig["runners"] = {};
   const missing: string[] = [];
+  const ready = async (provider: AgentProvider, executable: string | undefined): Promise<boolean> =>
+    agentVariables[provider].some((name) => Boolean(environment[name])) ||
+    (provider === "claude" && tokenStore.read("claude_oauth") !== undefined) ||
+    (executable !== undefined && await signedIn(provider, executable, homes[provider], path));
 
   for (const provider of providers) {
     const executable = await findExecutable(provider, path);
-    const hasLogin = agentVariables[provider].some((name) => Boolean(environment[name])) ||
-      (executable !== undefined && await signedIn(provider, executable, homes[provider], path));
+    const hasLogin = await ready(provider, executable);
 
     if (executable && hasLogin) {
       runners[provider] = {
@@ -183,12 +237,39 @@ export async function runLocalWorker(options: {
     } else if (provider !== "copilot") {
       missing.push(!executable
         ? `${provider} is not installed`
-        : `${provider} is not signed in (run: npm run local -- login ${provider})`);
+        : `${provider} is not signed in (run: npm run local -- login ${provider}, or add a token in Settings)`);
     }
   }
 
   if (!Object.keys(runners).length) {
-    options.log(`No agent is ready, so jobs will fail until one is: ${missing.join("; ")}.`);
+    // The dashboard still works. The worker waits, and starts by itself once an agent is signed in.
+    options.log(`No agent is ready yet, so jobs stay queued: ${missing.join("; ")}.`);
+
+    try {
+      while (!options.signal.aborted) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, options.recheckMs ?? 10_000);
+          options.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+
+        for (const provider of providers) {
+          const executable = await findExecutable(provider, path);
+
+          if (!options.signal.aborted && executable && await ready(provider, executable)) {
+            options.log(`${provider} is signed in now; starting the worker.`);
+
+            return;
+          }
+        }
+      }
+
+      return;
+    } finally {
+      tokenStore.close();
+    }
   } else if (missing.length) {
     options.log(`Agents not ready: ${missing.join("; ")}.`);
   }
@@ -214,26 +295,39 @@ export async function runLocalWorker(options: {
       ? { commitIdentity: { name: environment.FACTORY_COMMIT_NAME, email: environment.FACTORY_COMMIT_EMAIL } }
       : {}),
   };
+  const tokens = () => {
+    const github = tokenStore.read("github_publish");
+    const bitbucket = tokenStore.read("bitbucket_publish");
+
+    return { ...(github ? { github } : {}), ...(bitbucket ? { bitbucket } : {}) };
+  };
   const resolveTarget = localRepositories({
     reposDir: join(root, "repositories"),
     workspacesDir: join(root, "workspaces"),
     gitEnvironment: { PATH: path, HOME: homes.git },
-    tokens: {
-      ...(environment.FACTORY_GITHUB_PUBLISH_TOKEN ? { github: environment.FACTORY_GITHUB_PUBLISH_TOKEN } : {}),
-      ...(environment.FACTORY_BITBUCKET_PUBLISH_TOKEN ? { bitbucket: environment.FACTORY_BITBUCKET_PUBLISH_TOKEN } : {}),
-    },
+    tokens,
   });
 
-  await runWorker(config, {
-    signal: options.signal,
-    resolveRepository: (target) => resolveTarget(target),
-    onResult(status, jobId) {
-      if (status !== "empty") {
-        options.log(`Job ${jobId} finished: ${status}.`);
-      }
-    },
-    onError(error, jobId) {
-      options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
-    },
-  });
+  try {
+    await runWorker(config, {
+      signal: options.signal,
+      publishTokens: tokens,
+      agentCredentials: () => {
+        const claude = tokenStore.read("claude_oauth");
+
+        return claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {};
+      },
+      resolveRepository: (target) => resolveTarget(target),
+      onResult(status, jobId) {
+        if (status !== "empty") {
+          options.log(`Job ${jobId} finished: ${status}.`);
+        }
+      },
+      onError(error, jobId) {
+        options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
+      },
+    });
+  } finally {
+    tokenStore.close();
+  }
 }
