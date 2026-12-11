@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { cn } from "../../lib/cn";
-import { stageOf, stages } from "../dashboard/job-workspace";
+import { stageOf, stages } from "../work/stages";
 import { UsageStats } from "../dashboard/usage-stats";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";

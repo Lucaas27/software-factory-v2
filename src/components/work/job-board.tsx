@@ -1,0 +1,308 @@
+"use client";
+
+import { Clock, GitBranch, Link2, Pause } from "lucide-react";
+import { useState } from "react";
+import type { Job } from "../../jobs/model";
+import type { Repository } from "../../repositories/model";
+import { cn } from "../../lib/cn";
+import { stageOf, stages, type StageId } from "../work/stages";
+import { releaseJob } from "../dashboard/api";
+import { JobActions } from "../job-actions/job-actions";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Dialog, DialogDescription, DialogHeader, DialogTitle, SheetContent } from "../ui/dialog";
+
+export const sideExits = ["failed", "stopped", "interrupted"] as const;
+
+const stageColours: Record<StageId, string> = {
+  plan: "bg-muted-foreground",
+  queued: "bg-info",
+  run: "bg-primary",
+  check: "bg-warning",
+  review: "bg-success",
+  done: "bg-muted-foreground/60",
+};
+
+const stateTones: Record<Job["state"], "default" | "primary" | "success" | "warning" | "danger" | "info"> = {
+  queued: "info",
+  claimed: "primary",
+  working: "primary",
+  waiting: "warning",
+  verifying: "warning",
+  ready: "success",
+  done: "default",
+  failed: "danger",
+  stopped: "default",
+  interrupted: "danger",
+};
+
+const agentNames: Record<Job["provider"], string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
+
+export function repositoryLabel(job: Job, repositories: Repository[]): string {
+  const repository = repositories.find((item) => item.id === job.repositoryId);
+
+  return repository ? `${repository.owner}/${repository.name}` : "Unknown repository";
+}
+
+export function ago(iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+
+  if (minutes < 1) {
+    return "just now";
+  }
+
+  if (minutes < 60) {
+    return `${minutes}m ago`;
+  }
+
+  const hours = Math.round(minutes / 60);
+
+  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+}
+
+export function StateBadge({ job }: { job: Job }) {
+  return <Badge tone={job.held ? "default" : stateTones[job.state]}>{job.held ? "held" : job.state}</Badge>;
+}
+
+function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={pending}
+        onClick={async (event) => {
+          event.stopPropagation();
+          setPending(true);
+          setError(null);
+
+          try {
+            await releaseJob(job.id);
+            await onRefresh();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "Could not release the job.");
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        {pending ? "Releasing…" : "Release"}
+      </Button>
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+    </span>
+  );
+}
+
+export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }: {
+  job: Job;
+  repositories: Repository[];
+  showRepository: boolean;
+  onOpen: (job: Job) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  return (
+    <article
+      className={cn(
+        "group flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm shadow-sm transition-colors",
+        "hover:border-primary/60",
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => onOpen(job)}
+        className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
+      >
+        {job.title}
+      </button>
+      {job.description && (
+        <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{job.description}</p>
+      )}
+      {showRepository && (
+        <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+          <GitBranch className="size-3" aria-hidden />{repositoryLabel(job, repositories)}
+        </span>
+      )}
+      {job.waitsFor && job.waitsFor.length > 0 && (
+        <span className="flex items-center gap-1 text-xs text-warning">
+          <Link2 className="size-3" aria-hidden />
+          Waits for {job.waitsFor.map((waiting) => waiting.title).join(", ")}
+        </span>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <StateBadge job={job} />
+        <Badge>{agentNames[job.provider]}</Badge>
+        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+          <Clock className="size-3" aria-hidden />{ago(job.createdAt)}
+        </span>
+      </div>
+      {job.held && (
+        <div className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1"><Pause className="size-3" aria-hidden />Held until you release it</span>
+          <ReleaseButton job={job} onRefresh={onRefresh} />
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh }: {
+  jobs: Job[];
+  repositories: Repository[];
+  showRepository: boolean;
+  onOpen: (job: Job) => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const attention = jobs.filter((job) => (sideExits as readonly string[]).includes(job.state));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="overflow-x-auto pb-2" role="region" aria-label="Job stages" tabIndex={0}>
+        <div className="grid min-w-[60rem] grid-cols-6 gap-2">
+          {stages.map((stage) => {
+            const items = jobs.filter((job) => stageOf(job) === stage.id);
+
+            return (
+              <section key={stage.id} aria-label={stage.label} className="flex min-w-0 flex-col gap-2">
+                <header className="flex items-center gap-2 px-1" title={stage.hint}>
+                  <span className={cn("size-2 rounded-full", stageColours[stage.id])} aria-hidden />
+                  <h2 className="m-0 font-mono text-xs font-semibold uppercase tracking-wide">{stage.label}</h2>
+                  <span className="ml-auto rounded-full bg-muted px-2 text-xs text-muted-foreground">
+                    {items.length}
+                  </span>
+                </header>
+                <p className="m-0 px-1 text-xs text-muted-foreground">{stage.hint}</p>
+                <div className="flex min-h-24 flex-col gap-2 rounded-lg bg-muted/40 p-2">
+                  {items.map((job) => (
+                    <JobCard
+                      key={job.id}
+                      job={job}
+                      repositories={repositories}
+                      showRepository={showRepository}
+                      onOpen={onOpen}
+                      onRefresh={onRefresh}
+                    />
+                  ))}
+                  {items.length === 0 && (
+                    <p className="m-auto text-center text-xs text-muted-foreground">Nothing here</p>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+      {attention.length > 0 && (
+        <section aria-label="Needs attention" className="flex flex-col gap-2">
+          <h2 className="m-0 flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wide">
+            <span className="size-2 rounded-full bg-danger" aria-hidden />Needs attention
+            <span className="rounded-full bg-muted px-2 font-sans text-xs font-normal text-muted-foreground">
+              {attention.length}
+            </span>
+          </h2>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {attention.map((job) => (
+              <JobCard
+                key={job.id}
+                job={job}
+                repositories={repositories}
+                showRepository={showRepository}
+                onOpen={onOpen}
+                onRefresh={onRefresh}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function JobList({ jobs, repositories, onOpen }: {
+  jobs: Job[];
+  repositories: Repository[];
+  onOpen: (job: Job) => void;
+}) {
+  return (
+    <div className="overflow-x-auto rounded-lg border border-border" role="region" aria-label="Job list" tabIndex={0}>
+      <table className="w-full border-collapse text-sm">
+        <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="px-3 py-2 font-medium">Job</th>
+            <th scope="col" className="px-3 py-2 font-medium">Repository</th>
+            <th scope="col" className="px-3 py-2 font-medium">Agent</th>
+            <th scope="col" className="px-3 py-2 font-medium">State</th>
+            <th scope="col" className="px-3 py-2 font-medium">Created</th>
+          </tr>
+        </thead>
+        <tbody>
+          {jobs.map((job) => (
+            <tr key={job.id} className="border-t border-border hover:bg-muted/40">
+              <td className="px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => onOpen(job)}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
+                >
+                  {job.title}
+                </button>
+              </td>
+              <td className="px-3 py-2 text-muted-foreground">{repositoryLabel(job, repositories)}</td>
+              <td className="px-3 py-2">{agentNames[job.provider]}</td>
+              <td className="px-3 py-2"><StateBadge job={job} /></td>
+              <td className="px-3 py-2 text-muted-foreground">{ago(job.createdAt)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Everything about one job, in a panel that slides in from the right. */
+export function JobSheet({ job, repositories, onClose, onRefresh }: {
+  job: Job | null;
+  repositories: Repository[];
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+}) {
+  return (
+    <Dialog open={job !== null} onOpenChange={(open) => !open && onClose()}>
+      {job && (
+        <SheetContent>
+          <DialogHeader>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StateBadge job={job} />
+              <Badge>{agentNames[job.provider]}</Badge>
+              {job.changeType && <Badge tone="info">{job.changeType}</Badge>}
+            </div>
+            <DialogTitle className="text-lg">{job.title}</DialogTitle>
+            <DialogDescription>
+              {repositoryLabel(job, repositories)} · created {ago(job.createdAt)}
+            </DialogDescription>
+          </DialogHeader>
+          {job.held && (
+            <div className="flex items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
+              <Pause className="size-4 text-muted-foreground" aria-hidden />
+              Held: it will not run until you release it.
+              <span className="ml-auto"><ReleaseButton job={job} onRefresh={onRefresh} /></span>
+            </div>
+          )}
+          {job.waitsFor && job.waitsFor.length > 0 && (
+            <p className="m-0 text-sm text-warning">
+              Waits for {job.waitsFor.map((waiting) => `${waiting.title} (${waiting.state})`).join(", ")}
+            </p>
+          )}
+          {job.description && (
+            <div className="whitespace-pre-wrap rounded-md border border-border bg-card p-3 text-sm">
+              {job.description}
+            </div>
+          )}
+          <JobActions job={job} onRefresh={onRefresh} />
+        </SheetContent>
+      )}
+    </Dialog>
+  );
+}

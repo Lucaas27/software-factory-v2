@@ -1,38 +1,51 @@
 "use client";
 
-import { LayoutGrid, List, Plus, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Download, LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { CreateJobForm } from "../dashboard/create-forms";
-import { ImportIssues } from "../dashboard/import-issues";
-import { JobWorkspace, type JobView } from "../dashboard/job-workspace";
+import { ImportIssuesDialog } from "../dashboard/import-issues";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
+import { Input, Select } from "../ui/field";
+import { JobBoard, JobList, JobSheet } from "../work/job-board";
+import { NewJobDialog } from "../work/new-job-dialog";
 import { useJobs } from "./use-jobs";
 
-function openCreateForm() {
-  const panel = document.getElementById("create-job");
-
-  if (panel instanceof HTMLDetailsElement) {
-    panel.open = true;
-    panel.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-}
+type View = "board" | "list";
 
 export function WorkPage() {
-  const { selected, enabled, repositories } = useProject();
+  const { selected, enabled, repositories, repoId } = useProject();
   const jobs = useJobs();
-  const [view, setView] = useState<JobView>("board");
+  const [view, setView] = useState<View>("board");
+  const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [agent, setAgent] = useState<"" | Job["provider"]>("");
   const live = useLiveJobs(jobs.items, !jobs.accessDenied, () => void jobs.refresh(), () => jobs.invalidate());
+  const refresh = () => jobs.refresh();
 
-  // A link to /work#create-job opens the new-job form.
+  // Links to /work#create-job (from the dashboard) open the new-job dialog; #job-<id> opens a job.
   useEffect(() => {
-    if (window.location.hash === "#create-job") {
-      openCreateForm();
+    const hash = window.location.hash;
+
+    if (hash === "#create-job") {
+      setCreating(true);
+    } else if (hash.startsWith("#job-")) {
+      setOpenId(hash.slice(5));
     }
   }, []);
+
+  const shown = useMemo(() => {
+    const words = query.trim().toLowerCase();
+
+    return jobs.items.filter((job) => (!agent || job.provider === agent)
+      && (!words || `${job.title} ${job.description}`.toLowerCase().includes(words)));
+  }, [jobs.items, query, agent]);
+  const openJob = openId ? jobs.items.find((job) => job.id === openId) ?? null : null;
 
   return (
     <>
@@ -43,55 +56,113 @@ export function WorkPage() {
         }`}
         actions={(
           <>
-            <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Layout">
-              {(["board", "list"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={view === option}
-                  aria-label={option === "board" ? "Board" : "List"}
-                  onClick={() => setView(option)}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs "
-                      + "text-muted-foreground [&_svg]:size-3.5",
-                    view === option && "bg-muted text-foreground",
-                  )}
-                >
-                  {option === "board" ? <LayoutGrid /> : <List />}{option === "board" ? "Board" : "List"}
-                </button>
-              ))}
-            </div>
-            <Button variant="outline" size="sm" disabled={jobs.loading} onClick={() => void jobs.refresh()}>
+            <Button variant="outline" size="sm" disabled={jobs.loading} onClick={() => void refresh()}>
               <RefreshCw />Refresh
             </Button>
-            <Button size="sm" onClick={openCreateForm}><Plus />New job</Button>
+            {selected?.provider === "github" && (
+              <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
+                <Download />Import issues
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>
           </>
         )}
       />
-      <div className="legacy-section">
-        <CreateJobForm
-          repositories={enabled}
-          repositoriesLoaded={repositories.loaded}
-          repositoriesHaveMore={repositories.nextCursor !== null}
-          jobs={jobs.items}
-          onCreated={() => void jobs.refresh()}
-        />
-        {selected?.provider === "github" && (
-          <ImportIssues repository={selected} onImported={() => void jobs.refresh()} />
-        )}
-        <JobWorkspace
-          view={view}
-          jobs={jobs.items}
-          repositories={repositories.items}
-          loaded={jobs.loaded}
-          loading={jobs.loading}
-          error={jobs.error}
-          hasMore={jobs.nextCursor !== null}
-          onLoadMore={() => void jobs.loadMore()}
-          onRetry={() => void jobs.refresh()}
-          onRefresh={() => jobs.refresh()}
-        />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-56 flex-1 sm:max-w-sm">
+          <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search jobs"
+            aria-label="Search jobs"
+            className="pl-8"
+          />
+        </div>
+        <Select
+          value={agent}
+          onChange={(event) => setAgent(event.target.value as typeof agent)}
+          aria-label="Agent"
+          className="w-auto"
+        >
+          <option value="">All agents</option>
+          <option value="claude">Claude</option>
+          <option value="codex">Codex</option>
+          <option value="copilot">Copilot</option>
+        </Select>
+        <div className="ml-auto inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Layout">
+          {(["board", "list"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={view === option}
+              onClick={() => setView(option)}
+              className={cn(
+                "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs "
+                  + "text-muted-foreground [&_svg]:size-3.5",
+                view === option && "bg-muted text-foreground",
+              )}
+            >
+              {option === "board" ? <LayoutGrid /> : <List />}{option === "board" ? "Board" : "List"}
+            </button>
+          ))}
+        </div>
       </div>
+      {!jobs.loaded && jobs.loading && <p className="text-sm text-muted-foreground" role="status">Loading jobs…</p>}
+      {jobs.error && (
+        <div role="alert" className="mb-4 flex items-center gap-3 rounded-md border border-danger/40 p-3 text-sm">
+          Could not load jobs. {jobs.error}
+          <Button size="sm" variant="outline" disabled={jobs.loading} onClick={() => void refresh()}>Retry</Button>
+        </div>
+      )}
+      {jobs.loaded && (
+        <>
+          {jobs.items.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-10 text-center">
+              <p className="m-0 text-sm text-muted-foreground">No jobs yet.</p>
+              <Button size="sm" onClick={() => setCreating(true)}><Plus />Create the first job</Button>
+            </div>
+          ) : view === "board" ? (
+            <JobBoard
+              jobs={shown}
+              repositories={repositories.items}
+              showRepository={!repoId}
+              onOpen={(job) => setOpenId(job.id)}
+              onRefresh={refresh}
+            />
+          ) : (
+            <JobList jobs={shown} repositories={repositories.items} onOpen={(job) => setOpenId(job.id)} />
+          )}
+          <div className="mt-4 flex items-center gap-3 text-xs text-muted-foreground">
+            {jobs.items.length} {jobs.items.length === 1 ? "job" : "jobs"} loaded
+            {shown.length !== jobs.items.length && `, ${shown.length} shown`}
+            {jobs.nextCursor !== null && (
+              <Button size="sm" variant="outline" disabled={jobs.loading} onClick={() => void jobs.loadMore()}>
+                {jobs.loading ? "Loading…" : "Load more"}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      <NewJobDialog
+        open={creating}
+        onOpenChange={setCreating}
+        repositories={enabled}
+        defaultRepositoryId={selected?.id ?? (enabled.length === 1 ? enabled[0].id : null)}
+        repositoriesLoaded={repositories.loaded}
+        jobs={jobs.items}
+        onCreated={() => void refresh()}
+      />
+      {selected?.provider === "github" && (
+        <ImportIssuesDialog
+          key={selected.id}
+          repository={selected}
+          open={importing}
+          onOpenChange={setImporting}
+          onImported={() => void refresh()}
+        />
+      )}
+      <JobSheet job={openJob} repositories={repositories.items} onClose={() => setOpenId(null)} onRefresh={refresh} />
     </>
   );
 }
