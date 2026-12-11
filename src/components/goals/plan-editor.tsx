@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 import type { GoalPlan, PlannedJob } from "../dashboard/api";
 import { moveJob, removeJob, toggleDependency, updateJob } from "../../goals/edit";
@@ -97,7 +98,7 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
       </div>
       {readOnly ? (
         <>
-          {job.description && <p className="m-0 whitespace-pre-wrap text-sm text-muted-foreground">{job.description}</p>}
+          {job.description && <Markdown className="text-sm text-muted-foreground">{job.description}</Markdown>}
           {job.acceptanceCriteria.length > 0 && (
             <ul className="m-0 pl-5 text-sm">
               {job.acceptanceCriteria.map((item, at) => <li key={at}>{item}</li>)}

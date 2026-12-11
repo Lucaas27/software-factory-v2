@@ -9,10 +9,15 @@ import { Field, Select } from "../ui/field";
  * Model and effort for a Claude job, from what Claude itself last reported. Leaving a field on Default sends
  * nothing, so the default from Settings applies, or else Claude's own. Nothing is shown for other agents, or before the worker has a list.
  */
-export function ModelFields({ provider, disabled }: { provider: string; disabled?: boolean }) {
+export function ModelFields({ provider, disabled, initial }: {
+  provider: string;
+  disabled?: boolean;
+  // The choice already made, when changing one.
+  initial?: { model?: string; effort?: string };
+}) {
   const [models, setModels] = useState<AgentModel[]>([]);
   const [saved, setSaved] = useState<ModelDefault | null>(null);
-  const [model, setModel] = useState("");
+  const [model, setModel] = useState(initial?.model ?? "");
 
   useEffect(() => {
     let current = true;
@@ -45,11 +50,17 @@ export function ModelFields({ provider, disabled }: { provider: string; disabled
           {models.filter((item) => item.value !== "default").map((item) => (
             <option key={item.value} value={item.value}>{item.label}</option>
           ))}
+          {model && !models.some((item) => item.value === model) && <option value={model}>{model}</option>}
         </Select>
       </Field>
       <Field label="Effort">
         {/* A new key per model, so a level the next model lacks is not kept. */}
-        <Select key={model} name="effort" defaultValue="" disabled={disabled || efforts.length === 0}>
+        <Select
+          key={model}
+          name="effort"
+          defaultValue={model === (initial?.model ?? "") ? initial?.effort ?? "" : ""}
+          disabled={disabled || efforts.length === 0}
+        >
           {/* The saved effort goes only with the saved model. */}
           <option value="">{!model && saved?.effort ? `Default (${saved.effort})` : "Default"}</option>
           {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}

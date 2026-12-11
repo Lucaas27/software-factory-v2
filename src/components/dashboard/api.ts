@@ -791,3 +791,15 @@ export async function publishRelease(repositoryId: string, major: boolean): Prom
 
   return body.release as Release;
 }
+
+export async function setAgent(
+  kind: "jobs" | "goals",
+  id: string,
+  choice: { provider: string; model?: string; effort?: string },
+): Promise<void> {
+  await request(`/api/v1/${kind}/${encodeURIComponent(id)}/agent`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(choice),
+  });
+}

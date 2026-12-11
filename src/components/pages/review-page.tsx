@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown, plainText } from "../ui/markdown";
 import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
@@ -99,9 +100,7 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
           <span className="min-w-0">
             <span className="font-medium">{reason.title}</span>
             {reason.detail && (
-              <span className="block whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                {reason.detail}
-              </span>
+              <Markdown className="text-xs text-muted-foreground">{reason.detail}</Markdown>
             )}
           </span>
         </li>
@@ -168,7 +167,7 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
         </div>
         <Badge tone="success">ready</Badge>
       </div>
-      {job.description && <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{job.description}</p>}
+      {job.description && <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>}
       <ReviewReasons jobId={job.id} version={job.version} />
       <PullRequestLink jobId={job.id} />
       {sendingBack ? (

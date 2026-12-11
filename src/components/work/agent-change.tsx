@@ -1,0 +1,80 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { setAgent } from "../dashboard/api";
+import { Button } from "../ui/button";
+import { Field, Select } from "../ui/field";
+import { ModelFields } from "./model-fields";
+
+type Current = { id: string; provider: string; model?: string; effort?: string };
+
+/** "Change agent or model" for a job or goal that has not run, or will run again. */
+export function AgentChange({ kind, current, onChanged }: {
+  kind: "jobs" | "goals";
+  current: Current;
+  onChanged: () => void | Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [provider, setProvider] = useState(current.provider);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    // The model fields appear once Claude's list has loaded; without them the choice is left as it was.
+    const kept = !data.has("model") && provider === current.provider;
+    const model = kept ? current.model : String(data.get("model") ?? "");
+    const effort = kept ? current.effort : String(data.get("effort") ?? "");
+
+    setPending(true);
+    setMessage(null);
+
+    try {
+      await setAgent(kind, current.id, { provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      await onChanged();
+      setOpen(false);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Could not change the agent.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <div>
+        <Button variant="outline" size="sm" onClick={() => {
+          setProvider(current.provider);
+          setOpen(true);
+        }}
+        >
+          Change agent or model
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3 rounded-md border border-border p-3">
+      <Field label="Agent">
+        <Select value={provider} disabled={pending} onChange={(event) => setProvider(event.target.value)}>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+          <option value="copilot">Copilot CLI</option>
+        </Select>
+      </Field>
+      <ModelFields
+        key={provider}
+        provider={provider}
+        disabled={pending}
+        initial={provider === current.provider ? current : undefined}
+      />
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={pending}>{pending ? "Saving…" : "Save"}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+      {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
+    </form>
+  );
+}

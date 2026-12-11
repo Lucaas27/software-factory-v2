@@ -317,3 +317,5 @@
 - The Assistant button sits at the end of each page and no longer floats over its content.
 - Audit and Repositories show a page at a time. Audit can be filtered by repository, type and who. Importing issues has
   "Select all".
+- Markdown is rendered wherever issues, plans, chats, decisions, playbooks and release notes appear (HTML dropped,
+  pictures shown as links). A job that is not running or done, and a draft goal, can be given another agent or model.

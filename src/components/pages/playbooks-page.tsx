@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
 import { BookOpen, FolderGit2, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
@@ -170,9 +171,9 @@ export function PlaybooksPage() {
                 <p className="m-0 mb-3 whitespace-pre-wrap text-xs text-muted-foreground">{document.source}</p>
               )}
               {document.content ? (
-                <pre className="m-0 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-background p-3 font-mono text-xs leading-relaxed">
+                <Markdown breaks={false} className="max-h-[70vh] overflow-auto rounded-md bg-background p-3 text-sm">
                   {document.content}
-                </pre>
+                </Markdown>
               ) : (
                 <p className="m-0 text-sm text-muted-foreground">This playbook file was not found on the server.</p>
               )}

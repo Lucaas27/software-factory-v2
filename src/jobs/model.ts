@@ -39,6 +39,12 @@ export const modelChoice = z.object({
   message: "Model and effort can only be chosen for Claude",
 });
 
+/** The agent a job or goal is given instead of the one it had. Left out, model and effort are the default. */
+export const agentChoice = jobInput.pick({ provider: true, model: true, effort: true }).strict()
+  .refine((value) => value.provider === "claude" || (!value.model && !value.effort), {
+    message: "Model and effort can only be chosen for Claude",
+  });
+
 export const manualJobInput = jobInput.omit({ externalIssue: true });
 export const githubSnapshotInput = jobInput.extend({ externalIssue: githubIssue });
 

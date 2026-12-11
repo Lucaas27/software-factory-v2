@@ -1,5 +1,7 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
+import { AgentChange } from "../work/agent-change";
 import { ArrowLeft, Send } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -28,7 +30,7 @@ function firstProblem(plan: GoalPlan): string | null {
 }
 
 export function GoalPage({ id }: { id: string }) {
-  const { detail, error, live } = useGoal(id);
+  const { detail, error, live, refresh } = useGoal(id);
   const { repositories } = useProject();
   const router = useRouter();
 
@@ -63,7 +65,12 @@ export function GoalPage({ id }: { id: string }) {
         )}
       />
       {detail.goal.description && (
-        <p className="m-0 mb-6 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{detail.goal.description}</p>
+        <Markdown className="mb-6 max-w-3xl text-sm text-muted-foreground">{detail.goal.description}</Markdown>
+      )}
+      {detail.goal.state === "draft" && (
+        <div className="mb-6 max-w-md">
+          <AgentChange key={detail.goal.id} kind="goals" current={detail.goal} onChanged={refresh} />
+        </div>
       )}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <PlanSection key={detail.goal.id} detail={detail} />
@@ -184,7 +191,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
           {goal.state === "draft" && goal.progress === "planning" && (
             <p role="status" className="m-0 text-sm text-muted-foreground">The planner is rewriting this plan.</p>
           )}
-          <p className="m-0 whitespace-pre-wrap text-sm">{draft.summary}</p>
+          <Markdown className="text-sm">{draft.summary}</Markdown>
           {!(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
             <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
           )}
@@ -333,7 +340,7 @@ function GoalChat({ detail }: { detail: GoalDetail }) {
             <span className="mb-1 block text-xs font-medium text-muted-foreground">
               {message.author === "you" ? "You" : "Planner"}
             </span>
-            <span className="whitespace-pre-wrap">{message.text}</span>
+            <Markdown>{message.text}</Markdown>
           </div>
         ))}
         <div ref={end} />
