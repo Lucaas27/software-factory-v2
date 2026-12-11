@@ -7,9 +7,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     npm_config_globalconfig=/nonexistent/global-config
 
 COPY package.json package-lock.json ./
-COPY scripts/install-dependencies.mjs ./scripts/install-dependencies.mjs
-RUN --mount=type=secret,id=factory_npm_token \
-    node scripts/install-dependencies.mjs
+RUN npm ci --no-audit --ignore-scripts
 
 FROM dependencies AS worker-base
 ENV NODE_ENV=production

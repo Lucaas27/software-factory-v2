@@ -38,9 +38,6 @@ proxy that rewrites Host to localhost.
    publishes ports 80 and 443. Verify TLS, callbacks and authorisation on the intended host first.
 4. Workers on other machines or in the `worker` profile: see [worker](worker.md). Their base image has no Git, agent
    CLI or verifier.
-5. A private npm registry is supported through an overlay and a BuildKit secret (`compose.registry.yaml`,
-   `FACTORY_NPM_TOKEN` exported only for the build and then unset). Never put the token in `.env`, build arguments or
-   logs.
 
 ## Back up
 
