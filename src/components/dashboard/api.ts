@@ -158,13 +158,6 @@ export async function saveModelDefault(provider: "claude" | "codex" | "copilot",
   });
 }
 
-export async function listModels(): Promise<AgentModel[]> {
-  const body = await (await request("/api/v1/models")).json().catch(() => null) as unknown;
-  const list = isRecord(body) && isRecord(body.models) ? body.models.claude : undefined;
-
-  return Array.isArray(list) ? list as AgentModel[] : [];
-}
-
 export async function setRepositoryChecks(repository: Repository, checks: string[]): Promise<void> {
   await request(
     `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
