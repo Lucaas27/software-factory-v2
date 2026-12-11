@@ -173,7 +173,8 @@ test("through the API: approving a split, reading the phases, starting one by ha
 
   expect(body.jobIds).toEqual([]);
   expect(body.goalIds).toHaveLength(3);
-  expect(f.audit.timeline({})[0].summary).toBe('Approved the split of "Big thing" into 3 phases');
+  // Not [0]: the phases' own planner jobs are stamped a few milliseconds ahead, so they can sort first.
+  expect(f.audit.timeline({}).map((entry) => entry.summary)).toContain('Approved the split of "Big thing" into 3 phases');
 
   const detail = await (await f.call("getGoal", "GET", `/api/v1/goals/${parent.id}`, undefined, { id: parent.id })).json() as
     { children: { id: string; title: string; phase: number; progress: string }[] };
