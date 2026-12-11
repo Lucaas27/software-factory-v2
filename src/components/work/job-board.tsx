@@ -2,13 +2,13 @@
 
 import { AgentChange } from "./agent-change";
 import { Markdown, plainText } from "../ui/markdown";
-import { Archive, Clock, GitBranch, Link2, Pause } from "lucide-react";
+import { Archive, Clock, GitBranch, Link2, Pause, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { jobRef, Job, JobWaitsFor } from "../../jobs/model";
+import { jobRef, type Job, type JobWaitsFor } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages, type StageId } from "../work/stages";
-import { dropJobDependency, fixJobConflicts, setJobArchived, releaseJob } from "../dashboard/api";
+import { dropJobDependency, fixJobConflicts, setJobArchived, releaseJob, deleteJob } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -182,6 +182,43 @@ function StartWithout({ job, waiting, onRefresh }: { job: Job; waiting: JobWaits
   );
 }
 
+/** Deletes a job that is still in Plan. It asks first, because the job cannot be brought back. */
+function DeleteButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await deleteJob(job.id);
+      await onRefresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete the job.");
+      setPending(false);
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {confirming ? (
+        <>
+          <span>Delete {jobRef(job)}? Jobs waiting for it are put on hold.</span>
+          <Button size="sm" variant="danger" disabled={pending} onClick={() => void remove()}>Delete</Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>Keep</Button>
+        </>
+      ) : (
+        <Button size="sm" variant="ghost" aria-label={`Delete job ${jobRef(job)}`} onClick={() => setConfirming(true)}>
+          <Trash2 />Delete
+        </Button>
+      )}
+      {error && <span role="alert" className="text-danger">{error}</span>}
+    </span>
+  );
+}
+
 function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +300,10 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
       {job.held && (
         <div className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1"><Pause className="size-3" aria-hidden />Held until you release it</span>
-          <ReleaseButton job={job} onRefresh={onRefresh} />
+          <div className="flex flex-wrap items-center gap-2">
+            <ReleaseButton job={job} onRefresh={onRefresh} />
+            <DeleteButton job={job} onRefresh={onRefresh} />
+          </div>
         </div>
       )}
     </article>
@@ -423,6 +463,7 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               <span className="ml-auto"><ReleaseButton job={job} onRefresh={onRefresh} /></span>
             </div>
           )}
+          {job.held && job.state === "queued" && <div className="text-sm"><DeleteButton job={job} onRefresh={onRefresh} /></div>}
           {job.waitsFor?.filter((waiting) => waiting.pullRequestClosed).map((waiting) => (
             <StartWithout key={waiting.id} job={job} waiting={waiting} onRefresh={onRefresh} />
           ))}

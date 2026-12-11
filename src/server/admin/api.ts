@@ -55,6 +55,7 @@ import {
   DependenciesLockedError,
   DependencyCycleError,
   DependencyNotFoundError,
+  JobNotDeletableError,
   JobNotArchivableError,
   JobNotFoundError,
   NoConflictError,
@@ -110,6 +111,7 @@ type AdminJobs = {
   archiveDone(repositoryId?: string): number;
   heldIds(ids: readonly string[]): Set<string>;
   release(id: string): boolean;
+  delete(id: string): void;
   jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
   create(input: JobInput): { job: Job; imported: boolean };
   transitionManually(
@@ -234,6 +236,7 @@ type AdminAction =
   | "archiveDoneJobs"
   | "setGoalArchived"
   | "releaseJob"
+  | "deleteJob"
   | "listRepositoryIssues"
   | "importRepositoryIssues"
   | "listRepositories"
@@ -374,7 +377,7 @@ export function createAdminApi(
           || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
-            || action === "removeRepository"
+            || action === "removeRepository" || action === "deleteJob"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -1045,6 +1048,19 @@ export function createAdminApi(
         return Response.json({ released }, { headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "deleteJob") {
+        const id = z.string().uuid().parse(params.id);
+        const job = jobs.get(id);
+
+        jobs.delete(id);
+
+        if (job) {
+          log({ action: "job.deleted", summary: `Deleted job #${job.number}: ${job.title}`, repositoryId: job.repositoryId });
+        }
+
+        return Response.json({ deleted: true }, { headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "listRepositoryIssues" || action === "importRepositoryIssues") {
         const repository = repositories.find(repositoryInput.parse({ ...params, defaultBranch: "main" }));
 
@@ -1408,6 +1424,10 @@ export function createAdminApi(
 
       if (error instanceof JobNotFoundError) {
         return errorResponse(404, "not_found", "Job not found", requestId);
+      }
+
+      if (error instanceof JobNotDeletableError) {
+        return errorResponse(409, "job_not_deletable", error.message, requestId);
       }
 
       if (error instanceof ScmReadError) {

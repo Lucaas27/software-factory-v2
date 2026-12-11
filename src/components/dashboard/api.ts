@@ -78,6 +78,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "github_unavailable",
           "unsupported_provider",
           "issue_not_found",
+          "job_not_deletable",
           "tokens_unavailable",
           "goal_state",
           "goals_unavailable",
@@ -328,6 +329,10 @@ export async function importRepositoryIssues(
 
 export async function releaseJob(id: string): Promise<void> {
   await request(`/api/v1/jobs/${encodeURIComponent(id)}/release`, { method: "POST" });
+}
+
+export async function deleteJob(id: string): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function dropJobDependency(id: string, dependencyId: string): Promise<void> {

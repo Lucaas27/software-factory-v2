@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 35;
+const CURRENT_VERSION = 36;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -596,6 +596,21 @@ export function openDatabase(path: string): DatabaseSync {
         CREATE TRIGGER jobs_number AFTER INSERT ON jobs WHEN NEW.number IS NULL
         BEGIN
           UPDATE jobs SET number = (SELECT COALESCE(MAX(number), 0) + 1 FROM jobs) WHERE id = NEW.id;
+        END;
+      `);
+    }
+
+    if (version < 36) {
+      // Jobs can be deleted, so the highest number is remembered: a number is never given to a second job.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_counter (id INTEGER PRIMARY KEY CHECK (id = 1), last INTEGER NOT NULL);
+        INSERT OR IGNORE INTO job_counter (id, last) VALUES (1, 0);
+        UPDATE job_counter SET last = MAX(last, (SELECT COALESCE(MAX(number), 0) FROM jobs));
+        DROP TRIGGER IF EXISTS jobs_number;
+        CREATE TRIGGER jobs_number AFTER INSERT ON jobs WHEN NEW.number IS NULL
+        BEGIN
+          UPDATE job_counter SET last = last + 1;
+          UPDATE jobs SET number = (SELECT last FROM job_counter) WHERE id = NEW.id;
         END;
       `);
     }

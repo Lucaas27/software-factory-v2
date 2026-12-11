@@ -48,6 +48,8 @@ describe("work board", () => {
     expect(output).toContain("Needs attention");
     expect(output.match(/Held until you release it/g)).toHaveLength(1);
     expect(output).toContain("Release");
+    // Only a job still in Plan can be deleted.
+    expect(output.match(/aria-label="Delete job /g)).toHaveLength(1);
     expect(stageOf(jobs[0])).toBe("plan");
     expect(stageOf(jobs[1])).toBe("queued");
     expect(stageOf(jobs[2])).toBeNull();
