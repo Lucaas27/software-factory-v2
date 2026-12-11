@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { onTestFinished, test } from "vitest";
-import { JobService } from "../src/jobs/service.ts";
+import { githubSnapshotInput, type ManualJobInput, manualJobInput } from "../src/jobs/model.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 
 const manual = {
@@ -11,10 +11,21 @@ const manual = {
   workerId: null,
 };
 
+// Creation as the API does it: manual jobs and GitHub snapshots are validated by different schemas.
+function jobsOf(store: JobStore) {
+  return {
+    create: (input: ManualJobInput) => store.create(manualJobInput.parse(input)).job,
+    importGithubSnapshot: (input: Parameters<typeof githubSnapshotInput.parse>[0]) =>
+      store.create(githubSnapshotInput.parse(input)),
+    get: (id: string) => store.get(id),
+    list: (input?: Parameters<JobStore["list"]>[0]) => store.list(input),
+  };
+}
+
 test("manual jobs and GitHub snapshots have distinct, validated creation paths", () => {
   const store = new JobStore(":memory:");
   onTestFinished(() => store.close());
-  const jobs = new JobService(store);
+  const jobs = jobsOf(store);
 
   const snapshot = {
     ...manual,
@@ -43,7 +54,7 @@ test("manual jobs and GitHub snapshots have distinct, validated creation paths",
 test("job pages cover every record without duplicates and validate cursors", () => {
   const store = new JobStore(":memory:");
   onTestFinished(() => store.close());
-  const jobs = new JobService(store);
+  const jobs = jobsOf(store);
   const created = Array.from({ length: 5 }, (_, index) => jobs.create({ ...manual, title: `Job ${index}` }));
 
   const first = jobs.list({ limit: 2 });
@@ -63,7 +74,7 @@ test("job pages cover every record without duplicates and validate cursors", () 
 test("jobs keep their change type and default to chore, which never causes a release", () => {
   const store = new JobStore(":memory:");
   onTestFinished(() => store.close());
-  const jobs = new JobService(store);
+  const jobs = jobsOf(store);
 
   const defaulted = jobs.create(manual);
   const chosen = jobs.create({ ...manual, title: "Fix it", changeType: "fix" });
