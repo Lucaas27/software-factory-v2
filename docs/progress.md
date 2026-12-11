@@ -304,3 +304,5 @@
 - No workers to set up where the factory runs jobs itself. The built-in worker now runs as many jobs at once as
   "Jobs at once" allows (before, it ran one at a time whatever the number), and Settings no longer shows worker
   enrollment there. Servers that rely on separate workers keep it.
+- Default models are always picked from a dropdown. Only Claude reports a list so far, so Codex and Copilot offer
+  just the agent's own choice.

@@ -6,20 +6,18 @@ import type { AgentModel, ModelDefault } from "../../agents/model-names";
 import { getModelDefaults, saveModelDefault } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Field, Input, Select } from "../ui/field";
+import { Field, Select } from "../ui/field";
 
 type Provider = "claude" | "codex" | "copilot";
 
 const names: Record<Provider, string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
 const codexEfforts = ["low", "medium", "high"];
 
-function ProviderDefault({ provider, saved, models }: { provider: Provider; saved: ModelDefault; models: AgentModel[] }) {
+export function ProviderDefault({ provider, saved, models }: { provider: Provider; saved: ModelDefault; models: AgentModel[] }) {
   const [value, setValue] = useState(saved);
   const [stored, setStored] = useState(saved);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  // Claude reports its models; the others have no list to read, so their model is typed.
-  const listed = provider === "claude" && models.length > 0;
   const chosen = models.find((item) => item.value === (value.model ?? "default"));
   const efforts = provider === "claude" ? chosen?.efforts ?? [] : provider === "codex" ? codexEfforts : [];
   const changed = value.model !== stored.model || value.effort !== stored.effort;
@@ -43,31 +41,24 @@ function ProviderDefault({ provider, saved, models }: { provider: Provider; save
     <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 border-t border-border p-0 pt-3">
       <legend className="float-left mb-3 w-full p-0 text-sm font-medium">{names[provider]}</legend>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Model">
-          {listed ? (
-            <Select
-              value={value.model ?? ""}
-              disabled={pending}
-              // A level the next model lacks is not carried over.
-              onChange={(event) => setValue({ model: event.target.value || null, effort: null })}
-            >
-              <option value="">The agent&apos;s own choice</option>
-              {models.filter((item) => item.value !== "default").map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
-              ))}
-              {value.model && !models.some((item) => item.value === value.model) && (
-                <option value={value.model}>{value.model} (no longer listed)</option>
-              )}
-            </Select>
-          ) : (
-            <Input
-              value={value.model ?? ""}
-              disabled={pending}
-              maxLength={100}
-              placeholder="The agent's own choice"
-              onChange={(event) => setValue({ ...value, model: event.target.value.trim() || null })}
-            />
-          )}
+        <Field label="Model" hint={models.length === 0 ? "No model list from this agent yet." : undefined}>
+          <Select
+            value={value.model ?? ""}
+            disabled={pending}
+            // A level the next model lacks is not carried over.
+            onChange={(event) => setValue({
+              model: event.target.value || null,
+              effort: provider === "claude" ? null : value.effort,
+            })}
+          >
+            <option value="">The agent&apos;s own choice</option>
+            {models.filter((item) => item.value !== "default").map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+            {value.model && !models.some((item) => item.value === value.model) && (
+              <option value={value.model}>{value.model} (no longer listed)</option>
+            )}
+          </Select>
         </Field>
         {provider !== "copilot" && (
           <Field label="Effort">
