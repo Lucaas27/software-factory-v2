@@ -4,7 +4,14 @@ import type { DeliveryMode } from "./policy.ts";
 import { ProviderError, PullRequestClient, remoteUrl, type MergeOptions, type PublishTarget } from "./providers.ts";
 import type { DeliveryReport } from "./report.ts";
 
-export type DeliveryJob = { id: string; title: string; description: string; changeType: ChangeType };
+export type DeliveryJob = {
+  id: string;
+  title: string;
+  description: string;
+  changeType: ChangeType;
+  // GitHub issues the job covers. Merging a pull request that says "Closes #5" closes the issue.
+  issues?: readonly { number: number; closes: boolean }[];
+};
 
 export type DeliveryRequest = {
   existing?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
@@ -59,12 +66,15 @@ function redact(message: string, token: string): string {
   return message.split(token).join("[redacted]").slice(0, 300);
 }
 
-function body(job: DeliveryJob, generation: number): string {
+export function pullRequestBody(job: DeliveryJob, generation: number): string {
   const description = job.description.trim().slice(0, 4000);
 
   return [
     description || job.title,
     "",
+    ...(job.issues?.length
+      ? [...job.issues.map((issue) => `${issue.closes ? "Closes" : "Part of"} #${issue.number}`), ""]
+      : []),
     `Opened by the software factory for job \`${job.id}\`, attempt ${generation}.`,
   ].join("\n");
 }
@@ -160,7 +170,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       branch: workspace.branch,
       base: request.target.defaultBranch,
       title,
-      description: body(job, request.generation),
+      description: pullRequestBody(job, request.generation),
     });
 
     if (request.mode === "auto_merge") {

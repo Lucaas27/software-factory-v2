@@ -250,6 +250,18 @@ export function deleteHeldJob(db: DatabaseSync, id: string): void {
   db.prepare("DELETE FROM job_dependencies WHERE job_id = ? OR depends_on_job_id = ?").run(id, id);
   db.prepare("UPDATE decisions SET job_id = NULL WHERE job_id = ?").run(id);
 
+  db.prepare("DELETE FROM job_issues WHERE job_id = ?").run(id);
+  // An issue another job still covers keeps pointing at one of them; otherwise it can be imported again.
+  db.prepare(`
+    UPDATE external_issues SET job_id = COALESCE((
+      SELECT other.job_id FROM job_issues other JOIN jobs ON jobs.id = other.job_id
+      WHERE other.number = CAST(external_issues.external_id AS INTEGER)
+        AND jobs.repository_id = external_issues.repository_id
+      ORDER BY jobs.number LIMIT 1
+    ), job_id)
+    WHERE job_id = ?
+  `).run(id);
+
   for (const table of ["external_issues", "manual_job_requests", "job_environment", "job_notes", "job_events"]) {
     db.prepare(`DELETE FROM ${table} WHERE job_id = ?`).run(id);
   }
@@ -456,6 +468,11 @@ export class JobStore {
         INSERT INTO external_issues (repository_id, provider, external_id, url, job_id)
         VALUES (?, ?, ?, ?, ?)
       `).run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
+
+      if (/^[1-9]\d{0,14}$/.test(data.externalIssue.id)) {
+        this.db.prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, 1)")
+          .run(job.id, Number(data.externalIssue.id));
+      }
     }
 
     job.number = z.object({ number: z.number().int() })

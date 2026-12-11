@@ -96,6 +96,13 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
           </div>
         )}
       </div>
+      {job.issues.length > 0 && (
+        <p className="m-0 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+          {job.issues.map((number) => (
+            <span key={number} className="rounded-full bg-muted px-2 py-0.5 font-mono">Issue #{number}</span>
+          ))}
+        </p>
+      )}
       {readOnly ? (
         <>
           {job.description && <Markdown className="text-sm text-muted-foreground">{job.description}</Markdown>}

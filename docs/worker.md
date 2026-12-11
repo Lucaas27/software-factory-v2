@@ -259,12 +259,19 @@ at most three times per attempt; after that the job fails. Do not put secrets in
 
 A goal's planner job arrives with `plan` in its lease. The worker gives the agent the playbook and a planning prompt
 instead of the task prompt, and sets `FACTORY_PLAN_FILE`. The agent reads the repository and writes a JSON plan
-there (summary, 1 to 12 jobs with title, description, change type, acceptance criteria and dependencies by position;
+there (summary, 1 to 30 jobs with title, description, change type, acceptance criteria and dependencies by position;
 no loops). The worker checks it (`src/goals/plan.ts`); an invalid plan gets one more try in the same session, then
 the job fails. A valid plan is sent with the `ready` report and stored in `goal_plans`. Planner jobs are never
 verified, never run the quality checks and never deliver anything. When the plan is stored the server moves the
 planner job straight to `done`. A message from the person on the goal page queues it again; the next lease's `plan`
 carries the conversation (the last 40 messages, up to 24,000 characters), and the planner writes a new full plan.
+
+### Goals made from GitHub issues
+
+The lease's `plan.issues` holds up to 30 issues as they were when the goal was created (number, title, URL, body up to
+6,000 characters). Each planned job lists the issues it covers in `issues`; a number the goal was not given sends the
+plan back to the planner. Every job lease also has `issues`: `{ number, closes }`, which delivery writes into the pull
+request as `Closes #n` or `Part of #n`.
 
 ## Decisions and notes
 

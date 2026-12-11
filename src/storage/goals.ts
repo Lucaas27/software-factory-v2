@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { goalPlan, type GoalPlan } from "../goals/plan.ts";
+import { goalPlan, type GoalPlan, maxIssueBody, unknownIssues, type GoalIssue } from "../goals/plan.ts";
 import { agentChoice, jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 import { archivableStates, JobNotArchivableError } from "./jobs.ts";
+import { deleteHeldJob } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
 
 export const goalInput = z.object({
@@ -48,7 +49,23 @@ export type GoalSummary = Goal & {
 // One job the approved plan created, in plan order, with the jobs it waits for.
 export type GoalJob = { id: string; number: number; title: string; state: JobState; held: boolean; dependsOn: string[] };
 
+export type GoalIssueSummary = { number: number; title: string; url: string; replaces?: number };
+
 export type GoalMessage = { id: number; author: "you" | "planner"; text: string; createdAt: number };
+
+/** The plan's jobs in an order that respects what each waits for, otherwise as listed. */
+function buildOrder(plan: GoalPlan): number[] {
+  const order: number[] = [];
+  const placed = new Set<number>();
+
+  while (order.length < plan.jobs.length) {
+    const next = plan.jobs.findIndex((job, index) => !placed.has(index) && job.dependsOn.every((at) => placed.has(at)));
+    order.push(next);
+    placed.add(next);
+  }
+
+  return order;
+}
 
 export class GoalStateError extends Error {
   constructor(message: string) {
@@ -107,7 +124,7 @@ export class GoalStore {
   }
 
   /** Creates the goal and queues its planner job in one step. The planner only reads; it never delivers. */
-  create(input: z.input<typeof goalInput>, now = Date.now()): Goal {
+  create(input: z.input<typeof goalInput>, now = Date.now(), issues: readonly GoalIssue[] = []): Goal {
     const data = goalInput.parse(input);
     modelChoice.parse(data);
     assertNotRemoved(this.db, data.repositoryId);
@@ -121,6 +138,11 @@ export class GoalStore {
         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
       `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now,
         data.model ?? null, data.effort ?? null);
+
+      for (const issue of issues) {
+        this.db.prepare("INSERT INTO goal_issues (goal_id, number, title, url, body) VALUES (?, ?, ?, ?, ?)")
+          .run(id, issue.number, issue.title, issue.url, issue.body.slice(0, maxIssueBody));
+      }
 
       return this.get(id)!;
     });
@@ -256,6 +278,31 @@ export class GoalStore {
     return { ...goal, progress, plannerState, jobs };
   }
 
+  /**
+   * The GitHub issues a goal plans. `replaces` is the number of a job already made from the issue that approving the
+   * plan would replace, because it is on hold and has never run.
+   */
+  issuesOf(goalId: string): GoalIssueSummary[] {
+    return this.db.prepare(`
+      SELECT given.number, given.title, given.url,
+        (SELECT jobs.number FROM external_issues link
+          JOIN jobs ON jobs.id = link.job_id AND jobs.state = 'queued' AND jobs.held = 1
+          WHERE link.repository_id = goals.repository_id AND link.provider = 'github'
+            AND link.external_id = CAST(given.number AS TEXT)
+            AND jobs.goal_id IS NOT goals.id
+            AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)) AS replaces
+      FROM goal_issues given JOIN goals ON goals.id = given.goal_id
+      WHERE given.goal_id = ? ORDER BY given.number
+    `).all(goalId).map((value) => {
+      const row = z.object({
+        number: z.number().int(), title: z.string(), url: z.string(), replaces: z.number().int().nullable(),
+      }).parse(value);
+      return {
+        number: row.number, title: row.title, url: row.url, ...(row.replaces === null ? {} : { replaces: row.replaces }),
+      };
+    });
+  }
+
   jobsOf(goalId: string): GoalJob[] {
     const rows = this.db.prepare(`
       SELECT id, number, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, rowid LIMIT 50
@@ -332,7 +379,13 @@ export class GoalStore {
    * Turns the plan the person approved (possibly edited) into queued jobs with their dependencies, in one step.
    * Jobs are held when `held` is set, so they wait for a release on the board.
    */
-  approve(goalId: string, input: unknown, options: { held?: boolean } = {}, now = Date.now()): string[] {
+  approve(
+    goalId: string,
+    input: unknown,
+    // `replaced` receives the numbers of the held jobs this approval removed.
+    options: { held?: boolean; replaced?: number[] } = {},
+    now = Date.now(),
+  ): string[] {
     const plan = goalPlan.parse(input);
 
     return this.transaction(() => {
@@ -355,10 +408,19 @@ export class GoalStore {
         throw new GoalStateError("The planner is still working on this goal; wait for its plan");
       }
 
+      const given = this.issuesOf(goalId);
+      const unknown = unknownIssues(plan, given);
+
+      if (unknown.length) {
+        throw new GoalStateError(`The plan names issue #${unknown.join(", #")}, which this goal was not given`);
+      }
+
+      const urls = new Map(given.map((issue) => [issue.number, issue.url]));
       const ids = plan.jobs.map(() => randomUUID());
       plan.jobs.forEach((job, index) => {
         const description = [
           job.description,
+          job.issues.map((number) => `GitHub issue #${number}: ${urls.get(number)}`).join("\n"),
           job.acceptanceCriteria.length
             ? `Acceptance criteria:\n${job.acceptanceCriteria.map((item) => `- ${item}`).join("\n")}`
             : "",
@@ -383,10 +445,80 @@ export class GoalStore {
             .run(ids[index], ids[dependency]);
         }
       });
+      this.linkIssues(goal.repositoryId, plan, ids, urls, options.replaced);
       this.db.prepare("UPDATE goals SET state = 'approved', updated_at = ? WHERE id = ?").run(now, goalId);
 
       return ids;
     });
+  }
+
+  /**
+   * Links the approved jobs to their issues. The last job of an issue closes it and waits for the others. Held jobs
+   * made from the same issues earlier are removed, so there are not two of each.
+   */
+  private linkIssues(
+    repositoryId: string,
+    plan: GoalPlan,
+    ids: string[],
+    urls: Map<number, string>,
+    replaced?: number[],
+  ): void {
+    const covering = new Map<number, number[]>();
+
+    for (const index of buildOrder(plan)) {
+      for (const number of new Set(plan.jobs[index].issues)) {
+        covering.set(number, [...covering.get(number) ?? [], index]);
+      }
+    }
+
+    this.replaceHeldJobs(repositoryId, [...covering.keys()], replaced);
+
+    for (const [number, indexes] of covering) {
+      const closer = indexes.at(-1)!;
+
+      for (const index of indexes) {
+        if (index !== closer) {
+          this.db.prepare("INSERT OR IGNORE INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+            .run(ids[closer], ids[index]);
+        }
+
+        this.db.prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, ?)")
+          .run(ids[index], number, index === closer ? 1 : 0);
+      }
+
+      // An issue whose earlier job has already started stays pointing at that job.
+      this.db.prepare(`
+        INSERT OR IGNORE INTO external_issues (repository_id, provider, external_id, url, job_id)
+        VALUES (?, 'github', ?, ?, ?)
+      `).run(repositoryId, String(number), urls.get(number)!, ids[closer]);
+    }
+  }
+
+  private replaceHeldJobs(repositoryId: string, numbers: number[], replaced?: number[]): void {
+    const planned = new Set(numbers);
+
+    for (const number of numbers) {
+      const row = this.db.prepare(`
+        SELECT jobs.id, jobs.number FROM external_issues link JOIN jobs ON jobs.id = link.job_id
+        WHERE link.repository_id = ? AND link.provider = 'github' AND link.external_id = ?
+          AND jobs.state = 'queued' AND jobs.held = 1
+          AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)
+      `).get(repositoryId, String(number));
+
+      if (!row) {
+        continue;
+      }
+
+      const job = z.object({ id: z.string(), number: z.number().int() }).parse(row);
+      const covers = this.db.prepare("SELECT number FROM job_issues WHERE job_id = ?").all(job.id)
+        .map((value) => z.object({ number: z.number().int() }).parse(value).number);
+
+      // A job that also covers an issue left out of this plan stays.
+      if (covers.every((item) => planned.has(item))) {
+        deleteHeldJob(this.db, job.id);
+        replaced?.push(job.number);
+      }
+    }
   }
 
   /** Cancels a goal. A planner that has not started is stopped; jobs already created stay as they are. */
