@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { cancelAgentSignIn, listAgents, signInAgent, signOutAgent, type AgentConnection } from "../dashboard/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 
 const names = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
@@ -94,7 +95,9 @@ export function useAgents() {
 }
 
 export function AgentsCard() {
-  const { agents, refresh } = useAgents();
+  const { agents: all, refresh } = useAgents();
+  const enabled = useEnabledProviders();
+  const agents = all.filter((agent) => enabled === null || (enabled as string[]).includes(agent.provider));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 

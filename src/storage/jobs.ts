@@ -21,7 +21,6 @@ import {
   type JobWaitsFor,
   type ListJobsInput,
   type ManualJobInput,
-  modelChoice,
   agentChoice,
 } from "../jobs/model.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
@@ -422,8 +421,6 @@ export class JobStore {
         return { job: toJob(existing), imported: false };
       }
     }
-
-    modelChoice.parse(data);
 
     const job: Job = {
       id: randomUUID(),

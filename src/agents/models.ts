@@ -114,6 +114,7 @@ const codexListed = z.object({
   description: z.string().max(500).optional(),
   isDefault: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  defaultReasoningEffort: effortName.nullish(),
   supportedReasoningEfforts: z.array(z.object({ reasoningEffort: effortName })).max(20).optional(),
 });
 
@@ -130,6 +131,7 @@ export async function listCodexModels(options: CodexOptions): Promise<AgentModel
     label: model.displayName,
     description: model.description ?? "",
     efforts: model.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort) ?? [],
+    ...(model.defaultReasoningEffort ? { defaultEffort: model.defaultReasoningEffort } : {}),
   }));
   const standard = models[listed.findIndex((model) => model.isDefault)];
 

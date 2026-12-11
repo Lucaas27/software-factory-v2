@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import type { Repository } from "../../repositories/model";
 import { Button } from "../ui/button";
 import {
@@ -87,7 +88,8 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [chosen, setChosen] = useState<number[]>([]);
-  const [provider, setProvider] = useState<Provider>("claude");
+  const [chosenProvider, setProvider, providerOptions] = useProviderChoice("claude");
+  const provider = chosenProvider as Provider;
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [needsToken, setNeedsToken] = useState(false);
@@ -165,9 +167,7 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
         {issues && issues.length > 0 && (
           <Field label="Agent">
             <Select value={provider} onChange={(event) => setProvider(event.target.value as Provider)}>
-              <option value="claude">Claude Code</option>
-              <option value="codex">Codex</option>
-              <option value="copilot">Copilot CLI</option>
+              <ProviderOptions options={providerOptions} />
             </Select>
           </Field>
         )}

@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { defaultModelLabel } from "../../agents/model-names";
+import { defaultEffortLabel, defaultModelLabel } from "../../agents/model-names";
 import { ModelChoice } from "../work/model-fields";
+import { enabledOf } from "../worker-settings/enabled-providers";
 import { ProviderDefault } from "./models-card";
 
 const none = { model: null, effort: null };
@@ -67,4 +68,30 @@ it("lets a job choose a Codex or Copilot model, and shows nothing for Claude unt
   expect(renderToStaticMarkup(<ModelChoice provider="copilot" models={[]} saved={null} />))
     .toContain('<option value="high">high</option>');
   expect(renderToStaticMarkup(<ModelChoice provider="claude" models={[]} saved={null} />)).toBe("");
+});
+
+it("says which effort Default stands for, when the agent says", () => {
+  const models = [
+    { value: "default", label: "Default", description: "A · x", efforts: ["low", "high"], defaultEffort: "low" },
+    { value: "b", label: "B", description: "", efforts: ["high"], defaultEffort: "high" },
+    { value: "c", label: "C", description: "", efforts: ["high"] },
+  ];
+
+  expect(defaultEffortLabel(models, undefined, null)).toBe("Default (low)");
+  expect(defaultEffortLabel(models, "b", null)).toBe("Default (high)");
+  expect(defaultEffortLabel(models, "c", null)).toBe("Default");
+  // The saved effort goes only with the saved model.
+  expect(defaultEffortLabel(models, undefined, { model: null, effort: "high" })).toBe("Default (high)");
+  expect(defaultEffortLabel(models, "b", { model: null, effort: "low" })).toBe("Default (high)");
+  expect(defaultEffortLabel([], undefined, null)).toBe("Default");
+
+  const html = renderToStaticMarkup(<ProviderDefault provider="codex" saved={none} models={models} />);
+  expect(html).toContain("Default (low)");
+});
+
+it("shows only the agents that are switched on", () => {
+  expect(enabledOf(["codex"], ["claude", "codex", "copilot"])).toEqual(["codex"]);
+  expect(enabledOf(null, ["claude", "codex", "copilot"])).toEqual(["claude", "codex", "copilot"]);
+  // An agent a job already has stays selectable, so the form never shows a blank.
+  expect(enabledOf(["claude"], ["claude", "codex", "copilot"], "codex")).toEqual(["claude", "codex"]);
 });

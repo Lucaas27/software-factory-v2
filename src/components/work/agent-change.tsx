@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import { setAgent } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/field";
+import { enabledOf, ProviderOptions, useEnabledProviders } from "../worker-settings/enabled-providers";
+import { providers } from "../worker-settings/api";
 import { ModelFields } from "./model-fields";
 
 type Current = { id: string; provider: string; model?: string; effort?: string };
@@ -15,7 +17,8 @@ export function AgentChange({ kind, current, onChanged }: {
   onChanged: () => void | Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const [provider, setProvider] = useState(current.provider);
+  const enabled = useEnabledProviders();
+  const [provider, setProvider] = useState<string>(current.provider);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -59,9 +62,7 @@ export function AgentChange({ kind, current, onChanged }: {
     <form onSubmit={(event) => void save(event)} className="flex flex-col gap-3 rounded-md border border-border p-3">
       <Field label="Agent">
         <Select value={provider} disabled={pending} onChange={(event) => setProvider(event.target.value)}>
-          <option value="claude">Claude Code</option>
-          <option value="codex">Codex</option>
-          <option value="copilot">Copilot CLI</option>
+          <ProviderOptions options={enabledOf(enabled, providers, current.provider)} />
         </Select>
       </Field>
       <ModelFields

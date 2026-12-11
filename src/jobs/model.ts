@@ -25,25 +25,13 @@ export const jobInput = z.object({
   // Queued but not claimed until a person releases it. Imported issues start held.
   held: z.boolean().default(false),
   externalIssue: githubIssue.optional(),
-  // Claude only. Left out, the agent uses its own default.
+  // Left out, the agent uses its own default.
   model: modelName.optional(),
   effort: effortName.optional(),
 }).strict();
 
-/** Model and effort can be chosen for Claude only, until the other agents pass them on. */
-export const modelChoice = z.object({
-  provider: z.string(),
-  model: z.string().optional(),
-  effort: z.string().optional(),
-}).refine((value) => value.provider === "claude" || (!value.model && !value.effort), {
-  message: "Model and effort can only be chosen for Claude",
-});
-
 /** The agent a job or goal is given instead of the one it had. Left out, model and effort are the default. */
-export const agentChoice = jobInput.pick({ provider: true, model: true, effort: true }).strict()
-  .refine((value) => value.provider === "claude" || (!value.model && !value.effort), {
-    message: "Model and effort can only be chosen for Claude",
-  });
+export const agentChoice = jobInput.pick({ provider: true, model: true, effort: true }).strict();
 
 export const manualJobInput = jobInput.omit({ externalIssue: true });
 export const githubSnapshotInput = jobInput.extend({ externalIssue: githubIssue });

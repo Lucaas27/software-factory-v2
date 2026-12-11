@@ -4,7 +4,7 @@ import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { recordAgentDecisions } from "./decisions.ts";
 import { goalPlan, type GoalPlan, maxIssueBody, unknownIssues, type GoalIssue } from "../goals/plan.ts";
-import { agentChoice, jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
+import { agentChoice, jobInput, jobState, type JobState } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 import { archivableStates, JobNotArchivableError } from "./jobs.ts";
 import { deleteHeldJob } from "./jobs.ts";
@@ -136,7 +136,6 @@ export class GoalStore {
   /** Creates the goal and queues its planner job in one step. The planner only reads; it never delivers. */
   create(input: z.input<typeof goalInput>, now = Date.now(), issues: readonly GoalIssue[] = []): Goal {
     const data = goalInput.parse(input);
-    modelChoice.parse(data);
     assertNotRemoved(this.db, data.repositoryId);
 
     return this.transaction(() => {
