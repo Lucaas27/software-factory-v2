@@ -325,3 +325,5 @@
   A newer agent entry replaces an agent's older one with the same title.
 - Every job has a short number (#12), given oldest first (schema 35). Cards, lists, search and the goal page
   show it, and a dependency is listed by number alone. Pull requests are written "PR #7" beside them.
+- A job still in Plan (on hold, never run) can be deleted, from its card or panel. Jobs that waited for it are put on
+  hold. Numbers are never given out twice (schema 36), and a deleted job's issue can be imported again.

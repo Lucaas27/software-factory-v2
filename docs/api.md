@@ -146,6 +146,8 @@ job's missing choice from the default; a job that names its own model keeps the 
 
 - `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`
   clears the flag (404 if unknown). `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` return `held`.
+- `DELETE /api/v1/jobs/{id}` removes a job that is on hold and has never run (`409 job_not_deletable` otherwise). Jobs
+  that waited for it stop waiting and are put on hold.
 - `GET /api/v1/jobs?repositoryId={uuid}` lists one repository's jobs only.
 - `PUT /api/v1/repositories/{provider}/{owner}/{name}` accepts `enabled` (default true). Disabled repositories are hidden
   from the dashboard picker and the job form; existing jobs keep working.

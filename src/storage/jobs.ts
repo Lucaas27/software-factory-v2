@@ -220,11 +220,41 @@ export function toJob(value: unknown): Job {
   };
 }
 
+export class JobNotDeletableError extends Error {
+  constructor() {
+    super("Only a job that is on hold and has never run can be deleted");
+    this.name = "JobNotDeletableError";
+  }
+}
+
 export class AgentLockedError extends Error {
   constructor() {
     super("The agent can only be changed while the job is not running and not done");
     this.name = "AgentLockedError";
   }
+}
+
+/** The checks and removal behind `JobStore.delete`. Call it inside a transaction. */
+export function deleteHeldJob(db: DatabaseSync, id: string): void {
+  if (!db.prepare(`
+    SELECT 1 FROM jobs WHERE id = ? AND state = 'queued' AND held = 1
+      AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)
+  `).get(id)) {
+    throw new JobNotDeletableError();
+  }
+
+  db.prepare(`
+    UPDATE jobs SET held = 1 WHERE state = 'queued'
+      AND id IN (SELECT job_id FROM job_dependencies WHERE depends_on_job_id = ?)
+  `).run(id);
+  db.prepare("DELETE FROM job_dependencies WHERE job_id = ? OR depends_on_job_id = ?").run(id, id);
+  db.prepare("UPDATE decisions SET job_id = NULL WHERE job_id = ?").run(id);
+
+  for (const table of ["external_issues", "manual_job_requests", "job_environment", "job_notes", "job_events"]) {
+    db.prepare(`DELETE FROM ${table} WHERE job_id = ?`).run(id);
+  }
+
+  db.prepare("DELETE FROM jobs WHERE id = ?").run(id);
 }
 
 export class JobStore {
@@ -569,6 +599,20 @@ export class JobStore {
     `).run(...(repositoryId ? [repositoryId] : []));
 
     return Number(result.changes);
+  }
+
+  /**
+   * Removes a job that is still on hold and has never run. Jobs that waited for it stop waiting and are put on hold,
+   * so none of them starts without the work it expected.
+   */
+  delete(id: string): void {
+    this.transaction(() => {
+      if (!this.get(id)) {
+        throw new JobNotFoundError();
+      }
+
+      deleteHeldJob(this.db, id);
+    });
   }
 
   /** Which of these jobs a person has not released yet. */
