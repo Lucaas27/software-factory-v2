@@ -355,3 +355,5 @@
   (`provider_disabled`, 409). A job that already has it keeps it in its own form. "Default" for effort now says which
   effort it stands for when the agent tells (Codex does). Model and effort can be chosen for Codex and Copilot; the
   server had only allowed them for Claude.
+- A job whose pull request the factory merged is now Done by itself; before, it waited in Review for a click that had
+  nothing left to approve. The history says "Done, its pull request was merged" and credits the worker, not you.
