@@ -43,6 +43,21 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the image and start it
+        run: |
+          docker compose build
+          docker compose up -d
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:3000/ >/dev/null && exit 0; sleep 2; done
+          docker compose logs
+          exit 1
+
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,9 +1,11 @@
-node_modules/
-.next/
-*.tsbuildinfo
+.env
 .env*
 !.env.example
+.factory-data/
+.next/
+node_modules/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
-.factory-data/
+*.tsbuildinfo
+tunnel.env

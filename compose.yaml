@@ -1,0 +1,31 @@
+# The factory, and optionally a Cloudflare Tunnel in front of it.
+#   Local:       docker compose up -d --build        then open http://localhost:3000
+#   Production:  docker compose --profile tunnel up -d --build   (needs tunnel.env)
+services:
+  factory:
+    image: software-factory:local
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - factory-data:/data
+      # Agent CLI sign-ins and caches live in the home folder.
+      - factory-home:/home/node
+    # Reachable from this machine only. The tunnel reaches it over the Compose network.
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    # Kept apart from .env so the agents never see the tunnel token.
+    env_file: tunnel.env
+    depends_on: [factory]
+
+volumes:
+  factory-data:
+  factory-home:
