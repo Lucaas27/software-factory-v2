@@ -219,10 +219,11 @@ for (const provider of ["codex", "copilot"] as const) {
         return start(...input);
       });
       f.options.gitDirectories = async () => ["/repo/.git/worktrees/job", "/repo/.git/objects"];
+      f.options.extraWritableDirectories = ["/opt/sdk/bin/cache"];
       await executeOneJob(f.options);
 
       expect(seen!.writableDirectories).toEqual([
-        join(root, "job.factory"), "/home/agent", "/repo/.git/worktrees/job", "/repo/.git/objects",
+        join(root, "job.factory"), "/home/agent", "/repo/.git/worktrees/job", "/repo/.git/objects", "/opt/sdk/bin/cache",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });

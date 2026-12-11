@@ -652,6 +652,8 @@ export async function runWorker(
     agentCredentials?: () => Partial<Record<AgentProvider, Record<string, string>>>;
     // The configured agents that can run a job right now. Absent: all of them.
     readyProviders?: () => readonly AgentProvider[];
+    // More folders Codex and Copilot may write to.
+    writableDirectories?: readonly string[];
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -757,6 +759,7 @@ export async function runWorker(
         repositories,
         resolveRepository,
         runners,
+        ...(options.writableDirectories?.length ? { extraWritableDirectories: options.writableDirectories } : {}),
         providerCredentials: providerAuth(),
         commitIdentity: config.commitIdentity,
         publish: { tokens: { ...options.publishTokens?.(), ...publishTokens() } },
