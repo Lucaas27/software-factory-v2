@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
 import { maxGoalIssues } from "../../goals/plan";
+import { NEW_PROJECT_ID } from "../../goals/new-project";
 import {
   createGoal,
   listGoals,
@@ -28,6 +29,7 @@ import {
 import { Field, Input, Select, Textarea } from "../ui/field";
 
 export const progressWords: Record<GoalSummary["progress"], string> = {
+  discussing: "Waiting for your reply",
   planning: "Planning",
   plan_ready: "Plan ready for you",
   plan_failed: "Planning failed",
@@ -38,7 +40,7 @@ export const progressWords: Record<GoalSummary["progress"], string> = {
 };
 
 export function progressTone(progress: GoalSummary["progress"]) {
-  return progress === "plan_ready" || progress === "needs_review"
+  return progress === "plan_ready" || progress === "needs_review" || progress === "discussing"
     ? "warning" as const
     : progress === "plan_failed"
       ? "danger" as const
@@ -181,9 +183,9 @@ export function ActiveGoals({ goals, repositories, archived = false, onChanged }
               <GoalProgressBar goal={goal} />
               <span className="text-xs text-muted-foreground">
                 {goal.state === "draft"
-                  ? "No jobs yet: the plan needs your approval"
+                  ? goal.discussing ? "Being talked through" : "No jobs yet: the plan needs your approval"
                   : `${goal.jobs.done} of ${goal.jobs.total} jobs done`}
-                {repository ? ` · ${repository.owner}/${repository.name}` : ""}
+                {repository ? ` · ${repository.owner}/${repository.name}` : goal.newProject ? " · New project" : ""}
               </span>
             </Link>
               {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
@@ -215,6 +217,7 @@ export function NewGoalDialog({
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
   const [chosen, setChosen] = useState<number[]>([]);
   const repository = repositories.find((item) => item.id === repositoryId);
+  const newProject = repositoryId === NEW_PROJECT_ID;
 
   // Each opening starts afresh, on the repository being looked at.
   useEffect(() => {
@@ -252,7 +255,7 @@ export function NewGoalDialog({
 
     try {
       const goal = await createGoal({
-        repositoryId,
+        ...(newProject ? { newProject: true as const } : { repositoryId }),
         title: String(form.get("title") ?? "").trim()
           || `Plan ${chosen.length} GitHub issue${chosen.length === 1 ? "" : "s"}`,
         description: String(form.get("description") ?? "").trim(),
@@ -276,8 +279,11 @@ export function NewGoalDialog({
         <DialogHeader>
           <DialogTitle>New goal</DialogTitle>
           <DialogDescription>
-            Describe what you want. An agent reads the repository and proposes a list of jobs. Nothing is built until
-            you approve the plan.
+            {newProject
+              ? "Describe your idea. You talk it through with an agent, then ask it for a plan. No repository is "
+                + "created and nothing is built until you approve."
+              : "Describe what you want. An agent reads the repository and proposes a list of jobs. Nothing is built "
+                + "until you approve the plan."}
           </DialogDescription>
         </DialogHeader>
         <form id="new-goal" className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
@@ -294,6 +300,7 @@ export function NewGoalDialog({
               }}
             >
               <option value="" disabled>Choose a repository</option>
+              <option value={NEW_PROJECT_ID}>New project (no repository yet)</option>
               {repositories.map((repository) => (
                 <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
               ))}
@@ -353,8 +360,8 @@ export function NewGoalDialog({
         </form>
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="new-goal" disabled={pending || repositories.length === 0}>
-            {pending ? "Saving…" : "Start planning"}
+          <Button type="submit" form="new-goal" disabled={pending || (!newProject && repositories.length === 0)}>
+            {pending ? "Saving…" : newProject ? "Start talking" : "Start planning"}
           </Button>
         </DialogFooter>
       </DialogContent>

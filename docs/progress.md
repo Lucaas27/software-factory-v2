@@ -337,3 +337,7 @@
   usage limit goes back to the queue, and that agent's jobs wait until the reset, or are retried every 30 minutes when
   no time is given. Claude reports its figures during runs and Codex is asked every 5 minutes. Copilot has no supported
   way to read figures, so it only pauses. Codex and Copilot are tested against fake CLIs only.
+- A goal can be for a new project with no repository (schema 39). The person talks it through with the planner, then
+  taps "Write the plan". The plan names the repository (private by default) and its jobs, the first of which sets up the
+  project. Approving creates the repository on GitHub with the signed-in account, adds it and creates the jobs.
+- A message sent while a planner is working is now answered: the planner is queued again.

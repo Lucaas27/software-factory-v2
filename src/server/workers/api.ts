@@ -19,6 +19,7 @@ import {
 import { usageInput } from "../../usage/model.ts";
 import { progressNotes } from "../../progress/notes.ts";
 import { agentLimits } from "../../usage/limits.ts";
+import { maxReply } from "../../goals/new-project.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
 type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
@@ -48,6 +49,8 @@ const reportSchema = leaseSchema.extend({
   review: z.string().trim().min(1).max(4_000).optional(),
   plan: z.unknown().optional(),
   decisions: z.unknown().optional(),
+  // A planner's answer while a new project is still being talked through.
+  reply: z.string().trim().min(1).max(maxReply).optional(),
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
@@ -156,10 +159,10 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, plan, decisions, ...lease } = input;
+      const { state, delivery, notes, question, review, plan, decisions, reply, ...lease } = input;
 
       const job = claims.reportForCredential(
-        credential, lease, state, delivery, notes, question, review, plan, decisions,
+        credential, lease, state, delivery, notes, question, review, plan, decisions, reply,
       );
       return Response.json({ job }, {
         headers: { "cache-control": "no-store" },

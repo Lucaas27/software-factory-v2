@@ -280,6 +280,11 @@ The lease's `plan.issues` holds up to 30 issues as they were when the goal was c
 plan back to the planner. Every job lease also has `issues`: `{ number, closes }`, which delivery writes into the pull
 request as `Closes #n` or `Part of #n`.
 
+### Goals for a new project
+
+The planner of a goal with no repository works in an empty repository the local worker keeps, with no remote. Only the
+local worker supports this. Agents never create repositories: the server does, when a person approves the plan.
+
 ## Decisions and notes
 
 The lease's `repository.knowledge` (decisions and notes from the Reference page, newest first, at most 24 KB) is

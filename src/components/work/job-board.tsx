@@ -1,5 +1,6 @@
 "use client";
 
+import { NEW_PROJECT_ID } from "../../goals/new-project";
 import { AgentChange } from "./agent-change";
 import { Markdown, plainText } from "../ui/markdown";
 import { Archive, Clock, GitBranch, Link2, Pause, Trash2 } from "lucide-react";
@@ -44,7 +45,9 @@ const agentNames: Record<Job["provider"], string> = { claude: "Claude", codex: "
 export function repositoryLabel(job: Job, repositories: Repository[]): string {
   const repository = repositories.find((item) => item.id === job.repositoryId);
 
-  return repository ? `${repository.owner}/${repository.name}` : "Unknown repository";
+  return repository
+    ? `${repository.owner}/${repository.name}`
+    : job.repositoryId === NEW_PROJECT_ID ? "New project" : "Unknown repository";
 }
 
 export function ago(iso: string, now = Date.now()): string {

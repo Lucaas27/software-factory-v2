@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
+import { recordAgentDecisions } from "./decisions.ts";
 import { goalPlan, type GoalPlan, maxIssueBody, unknownIssues, type GoalIssue } from "../goals/plan.ts";
 import { agentChoice, jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
@@ -30,6 +32,10 @@ export type Goal = {
   effort?: string;
   state: GoalState;
   plannerJobId: string | null;
+  // A project with no repository until its plan is approved; `repositoryId` is a placeholder until then.
+  newProject?: boolean;
+  // Still being talked through: no plan is written until the person asks for one.
+  discussing?: boolean;
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -38,7 +44,7 @@ export type Goal = {
 export type StoredPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
 
 // Progress is derived from the goal and its jobs, never stored.
-export type GoalProgress = "planning" | "plan_ready" | "plan_failed" | "running" | "needs_review" | "done" | "cancelled";
+export type GoalProgress = "discussing" | "planning" | "plan_ready" | "plan_failed" | "running" | "needs_review" | "done" | "cancelled";
 
 export type GoalSummary = Goal & {
   progress: GoalProgress;
@@ -96,6 +102,8 @@ const goalRow = z.object({
   created_at: z.number().int(),
   updated_at: z.number().int(),
   archived: z.number().int().default(0),
+  new_project: z.number().int().default(0),
+  discussing: z.number().int().default(0),
 });
 
 function toGoal(value: unknown): Goal {
@@ -111,6 +119,8 @@ function toGoal(value: unknown): Goal {
     state: row.state,
     plannerJobId: row.planner_job_id,
     ...(row.archived ? { archived: true } : {}),
+    ...(row.new_project ? { newProject: true } : {}),
+    ...(row.discussing ? { discussing: true } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -138,6 +148,10 @@ export class GoalStore {
         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
       `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now,
         data.model ?? null, data.effort ?? null);
+
+      if (data.repositoryId === NEW_PROJECT_ID) {
+        this.db.prepare("UPDATE goals SET new_project = 1, discussing = 1 WHERE id = ?").run(id);
+      }
 
       for (const issue of issues) {
         this.db.prepare("INSERT INTO goal_issues (goal_id, number, title, url, body) VALUES (?, ?, ?, ?, ?)")
@@ -265,13 +279,16 @@ export class GoalStore {
       failed: states.filter((state) => ["failed", "stopped", "interrupted"].includes(state)).length,
     };
     const hasPlan = Boolean(this.db.prepare("SELECT 1 FROM goal_plans WHERE goal_id = ? LIMIT 1").get(goal.id));
+    const failed = Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
     const progress: GoalProgress = goal.state === "cancelled"
       ? "cancelled"
+      : goal.state === "draft" && goal.discussing
+        ? plannerState === "done" ? "discussing" : failed ? "plan_failed" : "planning"
       : goal.state === "approved"
         ? jobs.total > 0 && jobs.done === jobs.total ? "done" : jobs.ready > 0 ? "needs_review" : "running"
         : (plannerState === "ready" || plannerState === "done") && hasPlan
           ? "plan_ready"
-          : plannerState && ["failed", "stopped", "interrupted"].includes(plannerState)
+          : failed
             ? "plan_failed"
             : "planning";
 
@@ -375,6 +392,83 @@ export class GoalStore {
     });
   }
 
+  /** Ends the talking: the planner is queued to write the plan. */
+  writePlan(goalId: string, now = Date.now()): void {
+    this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state !== "draft" || !goal.discussing || !goal.plannerJobId) {
+        throw new GoalStateError("This goal is not waiting for you to ask for its plan");
+      }
+
+      const job = this.plannerJob(goal.plannerJobId);
+
+      if (activeStates.includes(job.state)) {
+        throw new GoalStateError("The planner is replying; ask for the plan when it has finished");
+      }
+
+      if (job.state !== "queued") {
+        this.moveJob(goal.plannerJobId, job.state, job.version, "queued", now);
+      }
+
+      this.db.prepare("UPDATE goals SET discussing = 0, updated_at = ? WHERE id = ?").run(now, goalId);
+    });
+  }
+
+  /** Refuses a goal whose plan cannot be approved now, before anything is created for it elsewhere. */
+  assertApprovable(goalId: string): void {
+    const goal = this.get(goalId);
+
+    if (!goal) {
+      throw new GoalNotFoundError();
+    }
+
+    if (goal.state !== "draft") {
+      throw new GoalStateError("This goal's plan was already approved or the goal was cancelled");
+    }
+
+    if (goal.discussing) {
+      throw new GoalStateError("Ask for the plan first");
+    }
+
+    const planner = goal.plannerJobId ? this.plannerJob(goal.plannerJobId).state : null;
+
+    if (planner && (planner === "queued" || activeStates.includes(planner))) {
+      throw new GoalStateError("The planner is still working on this goal; wait for its plan");
+    }
+  }
+
+  /** Moves a new project's goal into the repository created for it, with what its planner decided. */
+  assignRepository(goalId: string, repositoryId: string, now = Date.now()): void {
+    this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      this.db.prepare("UPDATE goals SET repository_id = ?, updated_at = ? WHERE id = ?").run(repositoryId, now, goalId);
+
+      if (!goal.plannerJobId) {
+        return;
+      }
+
+      this.db.prepare("UPDATE jobs SET repository_id = ? WHERE id = ?").run(repositoryId, goal.plannerJobId);
+      const row = this.db.prepare(`
+        SELECT decisions FROM goal_plans WHERE goal_id = ? AND decisions IS NOT NULL ORDER BY id DESC LIMIT 1
+      `).get(goalId);
+
+      if (row) {
+        const { decisions } = z.object({ decisions: z.string() }).parse(row);
+        recordAgentDecisions(this.db, { id: goal.plannerJobId, repositoryId }, JSON.parse(decisions), now);
+      }
+    });
+  }
+
   /**
    * Turns the plan the person approved (possibly edited) into queued jobs with their dependencies, in one step.
    * Jobs are held when `held` is set, so they wait for a release on the board.
@@ -389,23 +483,11 @@ export class GoalStore {
     const plan = goalPlan.parse(input);
 
     return this.transaction(() => {
-      const goal = this.get(goalId);
+      this.assertApprovable(goalId);
+      const goal = this.get(goalId)!;
 
-      if (!goal) {
-        throw new GoalNotFoundError();
-      }
-
-      if (goal.state !== "draft") {
-        throw new GoalStateError("This goal's plan was already approved or the goal was cancelled");
-      }
-
-      const planner = goal.plannerJobId
-        ? z.object({ state: z.string() }).parse(this.db.prepare("SELECT state FROM jobs WHERE id = ?")
-          .get(goal.plannerJobId)).state
-        : null;
-
-      if (planner && (planner === "queued" || activeStates.includes(planner))) {
-        throw new GoalStateError("The planner is still working on this goal; wait for its plan");
+      if (goal.repositoryId === NEW_PROJECT_ID) {
+        throw new GoalStateError("This project's repository has not been created yet");
       }
 
       const given = this.issuesOf(goalId);
@@ -440,7 +522,10 @@ export class GoalStore {
         }, now + index);
       });
       plan.jobs.forEach((job, index) => {
-        for (const dependency of job.dependsOn) {
+        // In a new project nothing can start before the job that sets it up.
+        const dependsOn = goal.newProject && index > 0 && job.dependsOn.length === 0 ? [0] : job.dependsOn;
+
+        for (const dependency of dependsOn) {
           this.db.prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
             .run(ids[index], ids[dependency]);
         }
@@ -546,6 +631,11 @@ export class GoalStore {
       this.db.prepare("UPDATE goals SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now, goalId);
       return this.get(goalId)!;
     });
+  }
+
+  private plannerJob(id: string): { state: string; version: number } {
+    return z.object({ state: z.string(), version: z.number().int() })
+      .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(id));
   }
 
   private touch(goalId: string, now: number): void {

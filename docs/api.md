@@ -207,6 +207,16 @@ job's missing choice from the default; a job that names its own model keeps the 
   With `reached`, the attempt ends as interrupted, the job returns to the queue and the provider is paused until
   `resetsAt`, or for 30 minutes when there is none.
 
+## New project goals
+
+- `POST /api/v1/goals` with `{ newProject: true, title, description, provider, model?, effort? }` starts a goal with no
+  repository. Until approval its `repositoryId` is `00000000-0000-4000-8000-000000000000`.
+- While `discussing`, the planner only replies; the worker reports `{ state: "ready", reply }`.
+  `POST /api/v1/goals/{id}/write-plan` ends the discussion and queues the planner to write the plan.
+- The plan then has `repository: { name, description, private }`. Approving creates that repository on GitHub, with a
+  first commit, before creating the jobs. Jobs that wait for nothing else wait for the first one. A taken name or a
+  GitHub refusal is `409 repository_not_created` and the plan stays open.
+
 ## Agent questions
 
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.

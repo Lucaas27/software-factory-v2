@@ -7,7 +7,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { goalPlan } from "../../goals/plan";
-import { approveGoal, cancelGoal, sendGoalMessage, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
+import { newProjectProblem } from "../../goals/new-project";
+import { ProjectRepositoryCard } from "../goals/project-repository";
+import { approveGoal, cancelGoal, sendGoalMessage, writeGoalPlan, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
 import { ArchiveGoalButton, GoalProgressBar, isFinished, progressTone, progressWords } from "../goals/goal-cards";
 import { PlanEditor } from "../goals/plan-editor";
 import { useGoal } from "../goals/use-goal";
@@ -53,7 +55,9 @@ export function GoalPage({ id }: { id: string }) {
       <BackLink />
       <PageHeader
         title={detail.goal.title}
-        description={`${repository ? `${repository.owner}/${repository.name} · ` : ""}${
+        description={`${repository
+          ? `${repository.owner}/${repository.name} · `
+          : detail.goal.newProject ? "New project · " : ""}${
           live ? "live" : "refreshing every 20 seconds"
         }`}
         actions={(
@@ -73,10 +77,17 @@ export function GoalPage({ id }: { id: string }) {
           <AgentChange key={detail.goal.id} kind="goals" current={detail.goal} onChanged={refresh} />
         </div>
       )}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <PlanSection key={detail.goal.id} detail={detail} />
-        <GoalChat detail={detail} />
-      </div>
+      {detail.goal.state === "draft" && detail.goal.discussing ? (
+        <div className="flex max-w-3xl flex-col gap-4">
+          <GoalChat detail={detail} />
+          <Discussion detail={detail} />
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <PlanSection key={detail.goal.id} detail={detail} />
+          <GoalChat detail={detail} />
+        </div>
+      )}
     </>
   );
 }
@@ -86,6 +97,54 @@ function BackLink() {
     <Link href="/work" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground no-underline">
       <ArrowLeft className="size-4" aria-hidden />Work
     </Link>
+  );
+}
+
+/** Under the chat while a new project is still being talked through. */
+function Discussion({ detail }: { detail: GoalDetail }) {
+  const { goal } = detail;
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function act(action: (id: string) => Promise<void>, failure: string) {
+    setPending(true);
+    setError(null);
+
+    try {
+      await action(goal.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : failure);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const thinking = goal.progress === "planning";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <p role="status" className="m-0 text-sm text-muted-foreground">
+        {thinking
+          ? "The planner is thinking. Its reply appears above, usually within a minute or two."
+          : goal.progress === "plan_failed"
+            ? "The planner stopped without replying. Send a message to try again."
+            : "Reply above, or ask for the plan when you are happy."}
+      </p>
+      {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button disabled={pending || thinking} onClick={() => void act(writeGoalPlan, "The plan could not be requested.")}>
+          Write the plan
+        </Button>
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => {
+          if (window.confirm("Cancel this goal?")) {
+            void act(cancelGoal, "The goal could not be cancelled.");
+          }
+        }}
+        >
+          Cancel goal
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -181,7 +240,8 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
     }
   }
 
-  const problem = draft ? firstProblem(draft) : null;
+  const creating = goal.newProject === true && goal.state === "draft";
+  const problem = draft ? firstProblem(draft) ?? (creating ? newProjectProblem(draft) : null) : null;
 
   return (
     <section aria-labelledby="plan-heading" className="flex min-w-0 flex-col gap-4">
@@ -196,7 +256,8 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
       </div>
       {!draft && goal.progress === "planning" && (
         <p role="status" className="m-0 rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
-          The planner is reading the repository and writing a plan. It shows up here as soon as it is ready.
+          The planner is {goal.newProject ? "" : "reading the repository and "}writing a plan. It shows up here as soon
+          as it is ready.
         </p>
       )}
       {!draft && goal.progress === "plan_failed" && (
@@ -223,6 +284,13 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
             <p role="status" className="m-0 text-sm text-muted-foreground">The planner is rewriting this plan.</p>
           )}
           <Markdown className="text-sm">{draft.summary}</Markdown>
+          {creating && draft.repository && (
+            <ProjectRepositoryCard
+              repository={draft.repository}
+              readOnly={!editable}
+              onChange={(next) => change({ ...draft, repository: next })}
+            />
+          )}
           {goal.state === "draft" && <PlanIssues issues={detail.issues ?? []} plan={draft} />}
           {!(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
             <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
@@ -235,7 +303,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
           {draft && (
             <>
               <Button disabled={!editable || pending || problem !== null} onClick={() => void approve()}>
-                Approve plan
+                {creating ? "Create repository and jobs" : "Approve plan"}
               </Button>
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={held} onChange={(event) => setHeld(event.target.checked)} />
@@ -359,7 +427,9 @@ function GoalChat({ detail }: { detail: GoalDetail }) {
       <div className="flex max-h-[28rem] flex-1 flex-col gap-3 overflow-y-auto p-4" aria-live="polite">
         {detail.messages.length === 0 && (
           <p className="m-0 text-sm text-muted-foreground">
-            Ask for changes in plain words. The planner writes a new plan after each message.
+            {detail.goal.discussing
+              ? "The planner replies here with a few questions about your idea."
+              : "Ask for changes in plain words. The planner writes a new plan after each message."}
           </p>
         )}
         {detail.messages.map((message) => (
@@ -385,7 +455,7 @@ function GoalChat({ detail }: { detail: GoalDetail }) {
             rows={3}
             maxLength={4_000}
             disabled={pending}
-            placeholder="Split the export into CSV first, JSON later"
+            placeholder={detail.goal.discussing ? "Just me for now, as a web app" : "Split the export into CSV first, JSON later"}
             onChange={(event) => setText(event.target.value)}
           />
           {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}

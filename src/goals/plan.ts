@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { changeType } from "../delivery/conventional.ts";
+import { newProjectPlanRules, projectRepository } from "./new-project.ts";
 
 // What a planner agent returns for a goal: a short summary and an ordered list of jobs. Dependencies point at other
 // jobs in the same list by their position (0 is the first job). Loaded by the worker, so keep it type-strip safe.
@@ -33,6 +34,8 @@ export const plannedJob = z.object({
 export const goalPlan = z.object({
   summary: z.string().trim().min(1).max(2_000),
   jobs: z.array(plannedJob).min(1).max(maxPlanJobs),
+  // Only for a new project: the repository approving will create.
+  repository: projectRepository.optional(),
 }).strict().superRefine((plan, context) => {
   plan.jobs.forEach((job, index) => {
     for (const dependency of job.dependsOn) {
@@ -99,11 +102,13 @@ export function plannerPrompt(
   goal: { title: string; description: string },
   conversation = "",
   issues: readonly GoalIssue[] = [],
+  newProject = false,
 ): string {
   return [
-    "You are planning, not building. Read this repository and the goal below, then split the goal into a short list "
+    "You are planning, not building. " + (newProject ? "Read the goal below" : "Read this repository and the goal below")
+      + ", then split the goal into a short list "
       + `of jobs (1 to ${maxPlanJobs}) that other agents will build one at a time, each as its own pull request.`,
-    "Do not change, commit or push anything. Only read the code and write the plan file.",
+    newProject ? newProjectPlanRules : "Do not change, commit or push anything. Only read the code and write the plan file.",
     "Write the plan as JSON to the file named in the FACTORY_PLAN_FILE environment variable, in this shape:",
     JSON.stringify({
       summary: "One paragraph in plain words: what will be built and in what order.",

@@ -82,6 +82,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "tokens_unavailable",
           "goal_state",
           "goals_unavailable",
+          "repository_not_created",
+          "projects_unavailable",
           "invalid_plan",
           "decisions_unavailable",
           "source_not_found",
@@ -650,8 +652,7 @@ export async function getGoal(id: string): Promise<GoalDetail> {
   return body;
 }
 
-export async function createGoal(goal: {
-  repositoryId: string;
+export async function createGoal(goal: ({ repositoryId: string } | { newProject: true }) & {
   title: string;
   description: string;
   provider: "claude" | "codex" | "copilot";
@@ -692,6 +693,10 @@ export async function approveGoal(id: string, plan: GoalPlan, held: boolean): Pr
   const ids = isRecord(body) ? body.jobIds : null;
 
   return Array.isArray(ids) ? ids.filter((value): value is string => typeof value === "string") : [];
+}
+
+export async function writeGoalPlan(id: string): Promise<void> {
+  await request(`/api/v1/goals/${encodeURIComponent(id)}/write-plan`, { method: "POST" });
 }
 
 export async function cancelGoal(id: string): Promise<void> {
