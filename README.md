@@ -9,6 +9,8 @@ the internet.** A Linux worker flow has passed with a fake agent; real agent
 credentials, fresh Compose image builds, HTTPS and deployment restore remain
 unverified.
 
+Picking up this work? Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+
 ## Run it on your machine
 
 ```sh
