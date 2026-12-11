@@ -362,3 +362,5 @@
   or an agent-specific tool.
 - `FACTORY_AGENT_WRITABLE_DIRS` opens extra folders to Codex and Copilot jobs, for tools that write outside the
   workspace (a Flutter SDK's cache failed in Codex's read-only sandbox).
+- Fixed auto-merge giving up a second after the last check finished: GitHub still read the branch as "unstable". It now
+  looks again a few times (up to six polls) before it stops and leaves the pull request for review.
