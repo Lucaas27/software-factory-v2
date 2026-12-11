@@ -13,15 +13,18 @@ export type AgentModel = {
   efforts: string[];
 };
 
+/** The effort levels offered for an agent that has not listed its models yet. Claude's depend on the model. */
+export function fallbackEfforts(provider: string): string[] {
+  return provider === "claude" ? [] : ["low", "medium", "high"];
+}
+
 export type ModelDefault = { model: string | null; effort: string | null };
 
 export const modelDefaultInput = z.object({
   provider: z.enum(["claude", "codex", "copilot"]),
   model: modelName.nullable(),
   effort: effortName.nullable(),
-}).strict().refine((value) => value.provider !== "copilot" || value.effort === null, {
-  message: "Copilot has no effort setting here",
-});
+}).strict();
 
 /** What "Default" stands for: the saved default, else the model the agent says is its own default. */
 export function defaultModelLabel(models: AgentModel[], saved?: string | null): string {

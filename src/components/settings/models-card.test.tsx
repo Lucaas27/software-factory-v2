@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { defaultModelLabel } from "../../agents/model-names";
+import { ModelChoice } from "../work/model-fields";
 import { ProviderDefault } from "./models-card";
 
 const none = { model: null, effort: null };
@@ -44,4 +45,26 @@ it("names the saved default on a job form, and says just Default when the name i
   expect(defaultModelLabel(models, "older")).toBe("Default (older)");
   expect(defaultModelLabel([{ ...models[0], description: "Whatever the account offers" }])).toBe("Default");
   expect(defaultModelLabel([])).toBe("Default");
+});
+
+it("offers an effort for Codex and Copilot too, before and after they list their models", () => {
+  for (const provider of ["codex", "copilot"] as const) {
+    const bare = renderToStaticMarkup(<ProviderDefault provider={provider} saved={none} models={[]} />);
+    const listed = renderToStaticMarkup(<ProviderDefault provider={provider} saved={none} models={[
+      { value: "default", label: "Default", description: "", efforts: ["xhigh"] },
+    ]} />);
+
+    expect(bare).toContain('<option value="high">high</option>');
+    expect(listed).toContain('<option value="xhigh">xhigh</option>');
+  }
+});
+
+it("lets a job choose a Codex or Copilot model, and shows nothing for Claude until it has a list", () => {
+  const models = [{ value: "gpt-y", label: "GPT Y", description: "", efforts: ["low"] }];
+
+  expect(renderToStaticMarkup(<ModelChoice provider="codex" models={models} saved={null} />))
+    .toContain('<option value="gpt-y">GPT Y</option>');
+  expect(renderToStaticMarkup(<ModelChoice provider="copilot" models={[]} saved={null} />))
+    .toContain('<option value="high">high</option>');
+  expect(renderToStaticMarkup(<ModelChoice provider="claude" models={[]} saved={null} />)).toBe("");
 });

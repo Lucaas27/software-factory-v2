@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -74,22 +75,27 @@ test("notes arrive with heartbeats and reports, are masked, capped, and need a l
   }
 });
 
-function workerFixture(root: string) {
+function workerFixture(root: string, provider: "claude" | "codex" | "copilot" = "claude") {
   const jobId = randomUUID();
   const attemptId = randomUUID();
   const job = {
     id: jobId, repositoryId: "github:owner/repo", title: "Implement", description: "Changes",
-    provider: "claude" as const, workerId: null, changeType: "feat" as const, state: "claimed" as const, version: 1,
+    provider, workerId: null, changeType: "feat" as const, state: "claimed" as const, version: 1,
     createdAt: "2026-01-01T00:00:00.000Z",
   };
   const workspace = { path: join(root, "job"), branch: "feat/x", commit: "a".repeat(40) };
   const calls: { action: string; body: Record<string, any> }[] = [];
+  const checks: string[] = [];
   const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const action = String(input).split("/").pop()!;
     const body = JSON.parse(String(init?.body));
     calls.push({ action, body });
     if (action === "claim") {
-      return Response.json({ lease: { attemptId, generation: 1, expiresAt: Date.now() + 60_000, job }, serverNow: Date.now() });
+      const repository = { provider: "github", owner: "owner", name: "repo", defaultBranch: "main", checks };
+      return Response.json({
+        lease: { attemptId, generation: 1, expiresAt: Date.now() + 60_000, job, repository },
+        serverNow: Date.now(),
+      });
     }
     if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 60_000, serverNow: Date.now() });
     return Response.json({ job: { id: jobId, state: body.state } });
@@ -106,8 +112,8 @@ function workerFixture(root: string) {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
     repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
-    runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
-    supportedProviders: ["claude"],
+    runner: { executable: "agent", env: { PATH: "/bin", HOME: "/home/agent" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
+    supportedProviders: [provider],
     platform: "linux",
     fetch: fetchStub as typeof fetch,
     start,
@@ -119,9 +125,10 @@ function workerFixture(root: string) {
     verify: async () => true,
     listCommits: async () => [],
     inspectRepositoryConfig: async () => [],
+    gitDirectories: async () => [],
   };
 
-  return { options, calls, prompt: () => prompt, progressFile: () => progressFile };
+  return { options, calls, checks, prompt: () => prompt, progressFile: () => progressFile };
 }
 
 test("the agent gets the playbook and a progress file, and its lines reach the factory", async () => {
@@ -135,7 +142,8 @@ test("the agent gets the playbook and a progress file, and its lines reach the f
     expect(f.prompt()).toContain("Plain language");
     expect(f.prompt()).toContain("Always say hello.");
     expect(f.prompt()).toContain("FACTORY_PROGRESS_FILE");
-    expect(f.progressFile()).toBe(join(root, "job.progress"));
+    // The factory's files have a folder of their own, so an agent's sandbox can be opened to just that folder.
+    expect(f.progressFile()).toBe(join(root, "job.factory", "progress"));
 
     const reports = f.calls.filter((call) => call.action === "report");
     const workerNotes = reports.flatMap((call) => call.body.notes?.worker ?? []);
@@ -166,3 +174,87 @@ test("a progress file replaced by a link is ignored", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("committing in a real worktree needs only these parts of the repository's Git folder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-gitdirs-"));
+  const repository = join(root, "repo");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repository, "-c", "user.name=t",
+    "-c", "user.email=t@example.com", ...args]);
+
+  try {
+    mkdirSync(repository);
+    git("init", "--quiet", "--initial-branch=main");
+    git("commit", "--quiet", "--allow-empty", "-m", "chore: start");
+    git("worktree", "add", "--quiet", "-b", "feat/x", join(root, "job"));
+    const f = workerFixture(root, "codex");
+    let writable: readonly string[] = [];
+    const start = f.options.start!;
+    f.options.start = vi.fn(async (...input: Parameters<typeof start>) => {
+      writable = input[0].writableDirectories ?? [];
+      return start(...input);
+    });
+    delete f.options.gitDirectories;
+    await executeOneJob(f.options);
+
+    const gitFolder = join(realpathSync(repository), ".git");
+    expect(writable.filter((path) => path.startsWith(gitFolder))).toEqual([
+      join(gitFolder, "worktrees", "job"), join(gitFolder, "objects"), join(gitFolder, "refs"),
+      join(gitFolder, "logs"),
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+for (const provider of ["codex", "copilot"] as const) {
+  test(`${provider} may write its factory files and commit, but not change the repository's settings`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "factory-writable-"));
+
+    try {
+      const f = workerFixture(root, provider);
+      let seen: RunnerConfiguration | undefined;
+      const start = f.options.start!;
+      f.options.start = vi.fn(async (...input: Parameters<typeof start>) => {
+        seen = input[0];
+        return start(...input);
+      });
+      f.options.gitDirectories = async () => ["/repo/.git/worktrees/job", "/repo/.git/objects"];
+      await executeOneJob(f.options);
+
+      expect(seen!.writableDirectories).toEqual([
+        join(root, "job.factory"), "/home/agent", "/repo/.git/worktrees/job", "/repo/.git/objects",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test(`${provider}'s closing message is shown, and a resumed session's tokens are counted once`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "factory-resumed-"));
+
+    try {
+      const f = workerFixture(root, provider);
+      const sessionId = randomUUID();
+      let runs = 0;
+      // Both report the whole session's tokens again on a resumed run.
+      const totals = [
+        { inputTokens: 100, outputTokens: 10, cacheReadTokens: 40, cacheWriteTokens: 0, costUsd: null },
+        { inputTokens: 150, outputTokens: 25, cacheReadTokens: 90, cacheWriteTokens: 0, costUsd: null },
+      ];
+      f.options.runCheck = vi.fn(async () => ({ passed: runs > 1, output: "boom" }));
+      f.checks.push("npm test");
+      f.options.start = vi.fn(async (): Promise<AgentRun> => ({
+        completion: Promise.resolve({ sessionId, stdout: "", stderr: "", usage: totals[runs++], reply: "All done." }),
+        stop: async () => {},
+      }));
+      await executeOneJob(f.options);
+
+      expect(f.calls.filter((call) => call.action === "usage").map((call) => [
+        call.body.inputTokens, call.body.outputTokens, call.body.cacheReadTokens,
+      ])).toEqual([[100, 10, 40], [50, 15, 50]]);
+      expect(JSON.stringify(f.calls)).toContain("The agent said: All done.");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

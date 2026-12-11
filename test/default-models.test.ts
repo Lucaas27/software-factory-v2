@@ -90,7 +90,7 @@ test("defaults can be read back and cleared, and bad values are refused", () =>
     expect(await read()).toMatchObject({ defaults: {} });
 
     expect((await save({ provider: "claude", model: "--help", effort: null })).status).toBe(400);
-    expect((await save({ provider: "copilot", model: "x", effort: "high" })).status).toBe(400);
+    expect((await save({ provider: "copilot", model: "x", effort: "high" })).status).toBe(204);
   }));
 
 test("Codex is given the model and effort", async () => {
@@ -99,7 +99,7 @@ test("Codex is given the model and effort", async () => {
   const executable = join(dir, "codex");
   writeFileSync(executable, `#!${process.execPath}
 if (process.argv.includes("--help")) {
-  console.log("--json --cd --model --config resume");
+  console.log("--json --cd --approve-for-me --model --config resume");
 } else {
   require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)));
   console.log(JSON.stringify({ type: "thread.started", thread_id: "${randomUUID()}" }));
@@ -116,7 +116,11 @@ if (process.argv.includes("--help")) {
     await run.completion;
 
     expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(
-      ["exec", "--json", "-C", dir, "--model", "gpt-6", "--config", "model_reasoning_effort=\"low\"", "-"],
+      [
+        "exec", "--json", "-C", dir, "--approve-for-me", "-c", "sandbox_workspace_write.network_access=true",
+        "-c", "shell_environment_policy.exclude=[\"CODEX_API_KEY\",\"OPENAI_API_KEY\"]",
+        "--model", "gpt-6", "--config", "model_reasoning_effort=\"low\"", "-",
+      ],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

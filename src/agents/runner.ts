@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { AgentLimitError, jsonLines, parseLimits, type AgentLimits } from "../usage/limits.ts";
-import { parseUsage, type RunUsage } from "../usage/model.ts";
+import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts";
 import { effortName, modelName } from "./model-names.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
@@ -16,9 +18,11 @@ export type RunnerConfiguration = {
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
   maxOutputBytes: number;
-  // Claude only; left out, the CLI uses its own default.
+  // Left out, the CLI uses its own default.
   model?: string;
   effort?: string;
+  // Codex and Copilot only: the folders outside the working directory that the agent may write to.
+  writableDirectories?: readonly string[];
 };
 
 export type SupervisedCommandConfiguration = {
@@ -50,6 +54,8 @@ export type RunResult = {
   stderr: string;
   usage?: RunUsage;
   limits?: AgentLimits;
+  // Codex and Copilot only: the agent's closing message.
+  reply?: string;
 };
 
 export type AgentRun = {
@@ -110,8 +116,8 @@ function launch(
   maxOutputBytes: number,
   requireInput = false,
   signal?: AbortSignal,
-  // Keeps only the stdout lines it accepts, so a long stream does not count against the output limit.
-  keepLine?: (line: string) => boolean,
+  // Keeps only what it returns for each stdout line, so a long stream does not count against the output limit.
+  keepLine?: (line: string) => string | undefined,
 ): SupervisedCommand {
   signal?.throwIfAborted();
   const child = spawn(process.execPath, ["-e", supervisorScript], {
@@ -255,21 +261,23 @@ function launch(
 }
 
 // The streamed messages, which may be any length and are never needed.
-const streamedMessage = /^\{"type":"(assistant|user|system|stream_event)"/;
+const streamedMessage = /^\{"type":"(assistant|user|system|stream_event|item|tool|session|instruction|hook)["._]/;
 
 /**
- * Splits a stream into lines and passes on those `keep` accepts. A streamed message longer than `limit` is dropped
+ * Splits a stream into lines and passes on what `keep` returns for each. A streamed message longer than `limit` is dropped
  * whole; anything else that long is passed on, so the output limit still stops a runaway process.
  */
-function lineFilter(limit: number, keep: (line: string) => boolean, pass: (line: string) => void) {
+function lineFilter(limit: number, keep: (line: string) => string | undefined, pass: (line: string) => void) {
   let held: Buffer[] = [];
   let size = 0;
   let dropping = false;
   const finishLine = () => {
     const line = Buffer.concat(held).toString("utf8");
 
-    if (!dropping && line && keep(line)) {
-      pass(`${line}\n`);
+    const kept = !dropping && line ? keep(line) : undefined;
+
+    if (kept) {
+      pass(`${kept}\n`);
     }
 
     held = [];
@@ -312,11 +320,70 @@ function lineFilter(limit: number, keep: (line: string) => boolean, pass: (line:
   };
 }
 
-/** Claude streams every message; only its result and its limit reports are needed. */
-function keepClaudeLine(line: string): boolean {
-  const [event] = jsonLines(line);
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
 
-  return event !== undefined && (event.type === undefined || event.type === "result" || event.type === "rate_limit_event");
+/** The text of a closing message, if this event carries one. */
+function messageText(provider: AgentProvider, event: Record<string, unknown>): string | undefined {
+  const item = record(event.item);
+  const text = provider === "codex" && event.type === "item.completed" && item?.type === "agent_message" ? item.text
+    : provider === "copilot" && event.type === "assistant.message" ? record(event.data)?.content
+      : undefined;
+
+  return typeof text === "string" && text.trim() ? text : undefined;
+}
+
+// Every CLI streams all it does. Only these events are needed afterwards.
+const keptEvents: Record<AgentProvider, ReadonlySet<unknown>> = {
+  claude: new Set([undefined, "result", "rate_limit_event"]),
+  codex: new Set([undefined, "thread.started", "turn.completed", "turn.failed", "error"]),
+  copilot: new Set([undefined, "session.start", "session.error", "result", "error"]),
+};
+
+function keptLine(provider: AgentProvider): (line: string) => string | undefined {
+  return (line) => {
+    const [event] = jsonLines(line);
+
+    if (event === undefined) {
+      return undefined;
+    }
+
+    if (keptEvents[provider].has(event.type)) {
+      return line;
+    }
+
+    // A message is kept without the tool calls that may come with it, which can be long.
+    const text = messageText(provider, event);
+
+    if (text === undefined) {
+      return undefined;
+    }
+
+    return JSON.stringify(provider === "codex"
+      ? { type: event.type, item: { type: "agent_message", text } }
+      : { type: event.type, data: { content: text } });
+  };
+}
+
+/** Codex runs commands in its own sandbox, which is read-only unless told otherwise. */
+function codexSandbox(writable: readonly string[]): string[] {
+  return [
+    // Commands run in the sandbox; Codex screens by itself whatever needs more than that.
+    "--approve-for-me",
+    ...(writable.length ? ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writable)}`] : []),
+    // Installing dependencies and calling APIs need the network.
+    "-c", "sandbox_workspace_write.network_access=true",
+    // The sign-in stays out of the commands the agent runs.
+    "-c", 'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+  ];
+}
+
+async function readUsageFile(path: string): Promise<RunUsage | undefined> {
+  try {
+    return (await stat(path)).size > helpOutputBytes ? undefined : parseCopilotUsage(await readFile(path, "utf8"));
+  } catch {
+    return undefined;
+  }
 }
 
 async function verifyHelp(
@@ -397,6 +464,11 @@ export async function startAgent(
   let args: string[];
   let input = "";
   let expectedSession: string | undefined = sessionId;
+  let usageFile: string | undefined;
+  const writable = config.writableDirectories ?? [];
+  if (writable.some((directory) => !isAbsolute(directory) || /[\0\r\n]/.test(directory))) {
+    throw new Error("Writable directories must be absolute paths");
+  }
   if (config.provider === "claude") {
     const choice = [
       ...(config.model ? ["--model", modelName.parse(config.model)] : []),
@@ -425,25 +497,46 @@ export async function startAgent(
     await verifyHelp(
       config,
       ["exec", "--help"],
-      ["--json", "--cd", ...(sessionId ? ["resume"] : []), ...choice.filter((_, index) => index % 2 === 0)],
+      ["--json", "--cd", "--approve-for-me", ...(sessionId ? ["resume"] : []),
+        ...choice.filter((_, index) => index % 2 === 0)],
       signal,
     );
     if (sessionId) {
       await verifyHelp(config, ["exec", "resume", "--help"], ["SESSION_ID", "PROMPT"], signal);
     }
-    args = ["exec", "--json", "-C", config.cwd, ...choice, ...(sessionId ? ["resume", sessionId] : []), "-"];
+    args = [
+      "exec", "--json", "-C", config.cwd, ...codexSandbox(writable), ...choice,
+      ...(sessionId ? ["resume", sessionId] : []), "-",
+    ];
     input = prompt;
   } else {
     const model = config.model ? modelName.parse(config.model) : undefined;
-    const help = await verifyHelp(
-      config, ["--help"], [sessionId ? "--resume" : "--session-id", ...(model ? ["--model"] : [])], signal,
-    );
+    const effort = config.effort ? effortName.parse(config.effort) : undefined;
+    const help = await verifyHelp(config, ["--help"], [
+      sessionId ? "--resume" : "--session-id",
+      "--output-format", "--allow-all-tools", "--assisted-approval", "--no-ask-user", "--secret-env-vars",
+      "--usage-output-file",
+      ...(writable.length ? ["--add-dir"] : []),
+      ...(model ? ["--model"] : []),
+      ...(effort ? ["--reasoning-effort"] : []),
+    ], signal);
     if (!/combine with -i,\s*-p,\s*or piped stdin/i.test(help)) {
       throw new Error("Required copilot CLI capability is unavailable: piped stdin prompt");
     }
     expectedSession ??= randomUUID();
+    usageFile = join(config.env.TMPDIR ?? tmpdir(), `factory-copilot-usage-${randomUUID()}.json`);
     // Copilot's programmatic mode treats piped stdin as the prompt only without -p/--prompt.
-    args = [sessionId ? `--resume=${sessionId}` : `--session-id=${expectedSession}`, ...(model ? [`--model=${model}`] : [])];
+    // Without permission to use tools every command is refused. Assisted approval has a second model screen each
+    // one first, like Claude's auto mode. It is not a sandbox.
+    args = [
+      sessionId ? `--resume=${sessionId}` : `--session-id=${expectedSession}`,
+      "--output-format=json", "--no-ask-user", "--allow-all-tools", "--assisted-approval",
+      "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+      ...writable.map((directory) => `--add-dir=${directory}`),
+      ...(model ? [`--model=${model}`] : []),
+      ...(effort ? [`--reasoning-effort=${effort}`] : []),
+      `--usage-output-file=${usageFile}`,
+    ];
     input = prompt;
   }
 
@@ -457,9 +550,9 @@ export async function startAgent(
     config.maxOutputBytes,
     config.provider === "copilot",
     signal,
-    config.provider === "claude" ? keepClaudeLine : undefined,
+    keptLine(config.provider),
   );
-  const completion = processCompletion.then((result) => {
+  const completion = processCompletion.then(async (result) => {
     const limits = parseLimits(config.provider, result.stdout, result.stderr);
     // Claude's result is the one line of the stream that is not a limit report.
     const stdout = config.provider === "claude"
@@ -483,10 +576,11 @@ export async function startAgent(
       sessionId: actualSession,
       stdout,
       stderr: result.stderr,
-      usage: parseUsage(config.provider, stdout),
+      usage: usageFile ? await readUsageFile(usageFile) : parseUsage(config.provider, stdout),
       limits,
+      reply: jsonLines(stdout).flatMap((event) => messageText(config.provider, event) ?? []).at(-1),
     };
-  });
+  }).finally(() => usageFile && rm(usageFile, { force: true }));
 
   return { completion, stop };
 }

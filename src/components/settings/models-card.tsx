@@ -2,7 +2,7 @@
 
 import { Cpu } from "lucide-react";
 import { useEffect, useState } from "react";
-import { defaultModelLabel, type AgentModel, type ModelDefault } from "../../agents/model-names";
+import { defaultModelLabel, fallbackEfforts, type AgentModel, type ModelDefault } from "../../agents/model-names";
 import { getModelDefaults, saveModelDefault } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -11,7 +11,6 @@ import { Field, Select } from "../ui/field";
 type Provider = "claude" | "codex" | "copilot";
 
 const names: Record<Provider, string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
-const codexEfforts = ["low", "medium", "high"];
 
 export function ProviderDefault({ provider, saved, models }: { provider: Provider; saved: ModelDefault; models: AgentModel[] }) {
   const [value, setValue] = useState(saved);
@@ -19,7 +18,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const chosen = models.find((item) => item.value === (value.model ?? "default"));
-  const efforts = provider === "claude" ? chosen?.efforts ?? [] : provider === "codex" ? codexEfforts : [];
+  const efforts = models.length ? chosen?.efforts ?? [] : fallbackEfforts(provider);
   const changed = value.model !== stored.model || value.effort !== stored.effort;
 
   async function save() {
@@ -46,10 +45,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
             value={value.model ?? ""}
             disabled={pending}
             // A level the next model lacks is not carried over.
-            onChange={(event) => setValue({
-              model: event.target.value || null,
-              effort: provider === "claude" ? null : value.effort,
-            })}
+            onChange={(event) => setValue({ model: event.target.value || null, effort: null })}
           >
             <option value="">{defaultModelLabel(models)}</option>
             {models.filter((item) => item.value !== "default").map((item) => (
@@ -60,18 +56,16 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
             )}
           </Select>
         </Field>
-        {provider !== "copilot" && (
-          <Field label="Effort">
-            <Select
-              value={value.effort ?? ""}
-              disabled={pending || efforts.length === 0}
-              onChange={(event) => setValue({ ...value, effort: event.target.value || null })}
-            >
-              <option value="">Default</option>
-              {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
-            </Select>
-          </Field>
-        )}
+        <Field label="Effort">
+          <Select
+            value={value.effort ?? ""}
+            disabled={pending || efforts.length === 0}
+            onChange={(event) => setValue({ ...value, effort: event.target.value || null })}
+          >
+            <option value="">Default</option>
+            {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+          </Select>
+        </Field>
       </div>
       <div className="flex items-center gap-3">
         <Button size="sm" disabled={pending || !changed} onClick={() => void save()}>Save {names[provider]}</Button>
@@ -86,7 +80,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
 }
 
 export function ModelsCard() {
-  const [state, setState] = useState<{ models: AgentModel[]; defaults: Record<string, ModelDefault> } | null>(null);
+  const [state, setState] = useState<{ models: Partial<Record<Provider, AgentModel[]>>; defaults: Record<string, ModelDefault> } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -107,7 +101,7 @@ export function ModelsCard() {
             key={provider}
             provider={provider}
             saved={state.defaults[provider] ?? { model: null, effort: null }}
-            models={provider === "claude" ? state.models : []}
+            models={state.models[provider] ?? []}
           />
         ))}
       </CardContent>

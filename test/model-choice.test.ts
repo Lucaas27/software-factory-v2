@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { listClaudeModels } from "../src/agents/models.ts";
+import { listClaudeModels, listCodexModels, listCopilotModels } from "../src/agents/models.ts";
 import { startAgent } from "../src/agents/runner.ts";
 import { AgentModelStore } from "../src/storage/agent-models.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
@@ -109,6 +109,65 @@ test("models are read from Claude's answer and stored; unexpected entries are le
     store.set("claude", models);
     store.set("claude", models);
     expect(store.list()).toEqual({ claude: models });
+  } finally {
+    store.close();
+  }
+});
+
+test("Codex's models and effort levels come from its app server", async () => {
+  const executable = fakeClaude(`
+    let text = "";
+    process.stdin.on("data", (chunk) => {
+      text += chunk;
+      // The real server refuses model/list without a params object.
+      if (text.includes('"model/list","params":{}')) {
+        console.log(JSON.stringify({ id: 1, result: {} }));
+        console.log(JSON.stringify({ id: 2, result: { data: [
+          { id: "gpt-b", displayName: "GPT B", description: "Deep", isDefault: false,
+            supportedReasoningEfforts: [{ reasoningEffort: "high" }] },
+          { id: "gpt-a", displayName: "GPT A", description: "Everyday", isDefault: true,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] },
+          { id: "old", displayName: "Old", hidden: true },
+          { id: "--bad", displayName: "Bad" },
+        ] } }));
+      }
+    });
+  `);
+  const models = await listCodexModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 3_000 });
+
+  expect(models).toEqual([
+    { value: "default", label: "Default", description: "GPT A · Everyday", efforts: ["low", "high"] },
+    { value: "gpt-b", label: "GPT B", description: "Deep", efforts: ["high"] },
+    { value: "gpt-a", label: "GPT A", description: "Everyday", efforts: ["low", "high"] },
+  ]);
+});
+
+test("Copilot's models come from its own help, without signing in", async () => {
+  const executable = fakeClaude(`
+    console.log([
+      "Configuration Settings:",
+      "",
+      "  \`logLevel\`: how much to log.",
+      '    - "none"',
+      "",
+      "  \`model\`: AI model to use for Copilot CLI.",
+      '    - "claude-x-1"',
+      '    - "gpt-y"',
+      "",
+      "  \`contextTier\`: context window tier.",
+      '    - "default"',
+    ].join("\\n"));
+  `);
+  const models = await listCopilotModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv });
+
+  expect(models.map((model) => model.value)).toEqual(["default", "claude-x-1", "gpt-y"]);
+  expect(models[1]!.efforts).toContain("high");
+
+  const store = new AgentModelStore(path);
+
+  try {
+    store.set("copilot", models);
+    expect(store.list()).toEqual({ copilot: models });
   } finally {
     store.close();
   }

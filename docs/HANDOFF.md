@@ -7,7 +7,7 @@ rules the work follows, what is built, what has never been tried for real, and w
 ## What v2 is
 
 A self-hosted software factory in one Node app. You create jobs (or goals that a planner agent breaks into
-jobs) for a repository, a worker runs an AI agent CLI (Claude Code, Codex) on each job in its own Git worktree,
+jobs) for a repository, a worker runs an AI agent CLI (Claude Code, Codex or Copilot) on each job in its own Git worktree,
 and you review the result in a dashboard before it is merged. Jobs live in the factory's SQLite database, not
 in GitHub issues. GitHub issues can be imported as held jobs.
 
@@ -139,7 +139,8 @@ On a Linux server, with `npm run local -- --sign-in` behind an HTTPS proxy:
 
 These have passed tests with fakes, or less:
 
-- Codex, any part of it.
+- Codex and Copilot with a real account: finishing a sign-in, a run on a real model, Copilot's screening model and
+  their usage-limit messages. The real programs were run against a stand-in model (commit, progress file, resume).
 - Agent questions, resuming a session after an answer, decisions, screenshot proofs, goal chat messages from a
   person.
 - `claude setup-token` login on macOS through `npm run local -- login claude`.

@@ -146,12 +146,15 @@ function isRepository(value: unknown): value is Repository {
       || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
 }
 
-export async function getModelDefaults(): Promise<{ models: AgentModel[]; defaults: Record<string, ModelDefault> }> {
+export async function getModelDefaults(): Promise<{
+  models: Partial<Record<"claude" | "codex" | "copilot", AgentModel[]>>;
+  defaults: Record<string, ModelDefault>;
+}> {
   const body = await (await request("/api/v1/models")).json().catch(() => null) as unknown;
-  const list = isRecord(body) && isRecord(body.models) ? body.models.claude : undefined;
+  const lists = isRecord(body) && isRecord(body.models) ? body.models : {};
 
   return {
-    models: Array.isArray(list) ? list as AgentModel[] : [],
+    models: Object.fromEntries(Object.entries(lists).filter(([, list]) => Array.isArray(list))),
     defaults: isRecord(body) && isRecord(body.defaults) ? body.defaults as Record<string, ModelDefault> : {},
   };
 }

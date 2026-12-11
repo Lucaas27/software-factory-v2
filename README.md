@@ -84,8 +84,8 @@ the previous worker has stopped before retrying.
   exposed through the dashboard or API.
 - **Workers:** a POSIX bootstrap, single-use enrollment, revocable credentials,
   provider capability checks, supervised processes and local worktrees.
-  Claude Code, Codex and Copilot CLI runner primitives are implemented; actual
-  CLI authentication and behavior still need live verification.
+  Jobs run on Claude Code, Codex or Copilot CLI. Codex and Copilot are signed in
+  from Settings; neither has been run with a real account yet.
 - **Operations:** Compose and Caddy configuration, an optional worker profile,
   and an online SQLite backup command with an integrity check. Public npm is
   the default; an optional BuildKit secret supports a private registry.

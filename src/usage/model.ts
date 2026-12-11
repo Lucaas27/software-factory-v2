@@ -103,3 +103,37 @@ export function parseUsage(provider: "claude" | "codex" | "copilot", stdout: str
 
   return undefined;
 }
+
+/** Reads the file Copilot writes with `--usage-output-file`: one entry for each model it used. */
+export function parseCopilotUsage(text: string): RunUsage | undefined {
+  let models: Record<string, unknown> | undefined;
+
+  try {
+    models = record(record(JSON.parse(text))?.modelMetrics);
+  } catch {
+    return undefined;
+  }
+
+  const entries = Object.values(models ?? {}).flatMap((model): Record<string, unknown>[] => {
+    const usage = record(record(model)?.usage);
+
+    return usage ? [usage] : [];
+  });
+
+  if (!entries.length) {
+    return undefined;
+  }
+
+  const total: RunUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: null };
+
+  for (const usage of entries) {
+    const cached = whole(usage.cacheReadTokens);
+    // As with Codex, cached tokens are counted inside the input tokens.
+    total.inputTokens += Math.max(0, whole(usage.inputTokens) - cached);
+    total.cacheReadTokens += cached;
+    total.cacheWriteTokens += whole(usage.cacheWriteTokens);
+    total.outputTokens += whole(usage.outputTokens);
+  }
+
+  return total;
+}

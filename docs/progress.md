@@ -344,3 +344,7 @@
 - Settings has an Agents card (schema 40). Codex and Copilot are signed in there with a link and a code, using each
   tool's own device sign-in, or given an API key or token instead. The worker picks a sign-in up without a restart, and
   a queued job whose agent is not connected says so.
+- Jobs run on Codex and Copilot. Without permission flags both refused to change anything, so Codex now runs in its own
+  sandbox with only what a commit and the factory's files need, and Copilot with a screening model. Their closing
+  message, token counts, model and effort choices and model lists work as Claude's do. The factory's per-job files moved
+  into one `<workspace>.factory/` folder. Checked with the real programs against a stand-in model, not a real account.

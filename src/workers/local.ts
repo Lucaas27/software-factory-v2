@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import { AgentSignIns } from "../agents/sign-in.ts";
 import { fileURLToPath } from "node:url";
 import { readCodexLimits } from "../agents/codex-limits.ts";
-import { listClaudeModels } from "../agents/models.ts";
+import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
 import { LimitStore } from "../storage/limits.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
@@ -23,6 +23,12 @@ const agentVariables: Record<AgentProvider, readonly string[]> = {
   claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
   copilot: ["COPILOT_GITHUB_TOKEN"],
+};
+// The variable each agent reads the token saved in Settings from.
+const tokenVariables: Record<AgentProvider, string> = {
+  claude: "CLAUDE_CODE_OAUTH_TOKEN",
+  codex: "CODEX_API_KEY",
+  copilot: "COPILOT_GITHUB_TOKEN",
 };
 const verifyScript = fileURLToPath(new URL("../../scripts/local-verify.mjs", import.meta.url));
 
@@ -329,44 +335,57 @@ export async function runLocalWorker(options: {
     tokens,
   });
 
-  // The list the dashboard offers when creating a Claude job. A failure keeps the previous list.
-  const refreshModels = async () => {
-    const claude = runners.claude;
-    const token = tokenStore.read("claude_oauth");
+  // What the CLIs are asked with when no job is running: their own sign-in and whatever token there is.
+  const askingEnvironment = (provider: AgentProvider): NodeJS.ProcessEnv => {
+    const token = tokenStore.read(savedTokens[provider]);
 
-    if (!claude) {
-      return;
-    }
+    return {
+      ...agentEnvironment(provider, homes[provider], path),
+      ...Object.fromEntries(agentVariables[provider].flatMap((name) =>
+        environment[name] ? [[name, environment[name]]] : [])),
+      ...(token ? { [tokenVariables[provider]]: token } : {}),
+    } as NodeJS.ProcessEnv;
+  };
+  const modelLists = { claude: listClaudeModels, codex: listCodexModels, copilot: listCopilotModels };
+  // The lists the dashboard offers when creating a job. A failure keeps the previous list.
+  const refreshModels = async (only?: AgentProvider) => {
+    for (const provider of only ? [only] : Object.keys(runners) as AgentProvider[]) {
+      const runner = runners[provider];
 
-    try {
-      const models = await listClaudeModels({
-        executable: claude.executable,
-        cwd: join(root, "tmp"),
-        env: {
-          ...agentEnvironment("claude", homes.claude, path),
-          ...Object.fromEntries(agentVariables.claude.flatMap((name) =>
-            environment[name] ? [[name, environment[name]]] : [])),
-          ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
-        } as NodeJS.ProcessEnv,
-      });
-
-      if (models.length && !options.signal.aborted) {
-        const store = new AgentModelStore(options.databasePath);
-
-        try {
-          store.set("claude", models);
-        } finally {
-          store.close();
-        }
+      if (!runner) {
+        continue;
       }
-    } catch (error) {
-      options.log(`Could not list Claude's models: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+
+      try {
+        const models = await modelLists[provider]({
+          executable: runner.executable,
+          cwd: join(root, "tmp"),
+          env: askingEnvironment(provider),
+        });
+
+        if (models.length && !options.signal.aborted) {
+          const store = new AgentModelStore(options.databasePath);
+
+          try {
+            store.set(provider, models);
+          } finally {
+            store.close();
+          }
+        }
+      } catch (error) {
+        options.log(`Could not list ${provider}'s models: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+      }
     }
   };
   // Signing in or out from Settings is picked up while the worker runs.
   const recheckAgents = async () => {
     for (const provider of Object.keys(runners) as AgentProvider[]) {
       if (await ready(provider, runners[provider]!.executable)) {
+        // What a model list offers can depend on who is signed in.
+        if (!readyNow.has(provider)) {
+          void refreshModels(provider);
+        }
+
         readyNow.add(provider);
       } else {
         readyNow.delete(provider);
@@ -386,11 +405,7 @@ export async function runLocalWorker(options: {
       const limits = await readCodexLimits({
         executable: codex.executable,
         cwd: join(root, "tmp"),
-        env: {
-          ...agentEnvironment("codex", homes.codex, path),
-          ...Object.fromEntries(agentVariables.codex.flatMap((name) =>
-            environment[name] ? [[name, environment[name]]] : [])),
-        } as NodeJS.ProcessEnv,
+        env: askingEnvironment("codex"),
       });
 
       if (limits && !options.signal.aborted) {
