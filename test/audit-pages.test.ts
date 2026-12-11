@@ -21,21 +21,32 @@ test("the audit log pages through history and filters it by repository, type and
   const audit = new AuditStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, audit, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    audit,
+    isIdempotencyConflict: () => false,
   });
   const read = async (query: string) => {
     const response = await admin("listAudit", new Request(`https://f.example/api/v1/audit?${query}`));
 
     expect(response.status).toBe(200);
-    return await response.json() as Body;
+    return (await response.json()) as Body;
   };
 
   try {
     const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
     const site = repositories.ensure({ provider: "github", owner: "acme", name: "site", defaultBranch: "main" });
-    const job = (repositoryId: string, title: string) => jobs.create({
-      repositoryId, title, description: "", provider: "claude", workerId: null, changeType: "feat",
-    });
+    const job = (repositoryId: string, title: string) =>
+      jobs.create({
+        repositoryId,
+        title,
+        description: "",
+        provider: "claude",
+        workerId: null,
+        changeType: "feat",
+      });
 
     for (const title of ["one", "two", "three"]) {
       job(app.id, title);
@@ -48,7 +59,11 @@ test("the audit log pages through history and filters it by repository, type and
     audit.record({ action: "repository.checks", summary: "app checks", repositoryId: app.id }, 1_000);
 
     const pages = await Promise.all([0, 3, 6].map((offset) => read(`limit=3&offset=${offset}`)));
-    expect(pages.map((page) => [page.entries.length, page.total])).toEqual([[3, 7], [3, 7], [1, 7]]);
+    expect(pages.map((page) => [page.entries.length, page.total])).toEqual([
+      [3, 7],
+      [3, 7],
+      [1, 7],
+    ]);
     expect(new Set(pages.flatMap((page) => page.entries.map((entry) => entry.summary))).size).toBe(7);
 
     const mine = await read(`offset=0&repositoryId=${app.id}`);

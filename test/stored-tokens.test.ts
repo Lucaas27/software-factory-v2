@@ -102,75 +102,89 @@ function request(method: string, options: { token?: string; origin?: string; bod
   });
 }
 
-test("Settings can add and remove a token through the API, never reading it back", () => withDatabase(async (path) => {
-  const sessions = new SessionStore(path);
-  const jobs = new JobStore(path);
-  const repositories = new RepositoryStore(path);
-  const workers = new WorkerCredentialStore(path);
-  const settings = new SettingsStore(path);
-  const tokens = new TokenStore(path, { secretKey: key, environment: {} });
-  const auth = new AuthHttp(config, new AuthProviders(config, sessions), sessions);
-  let reads = 0;
-  const handle = createAdminApi({
-    auth,
-    jobs,
-    repositories,
-    workers,
-    settings,
-    tokens,
-    githubIssues: () => {
-      const token = tokens.read("bitbucket_publish");
+test("Settings can add and remove a token through the API, never reading it back", () =>
+  withDatabase(async (path) => {
+    const sessions = new SessionStore(path);
+    const jobs = new JobStore(path);
+    const repositories = new RepositoryStore(path);
+    const workers = new WorkerCredentialStore(path);
+    const settings = new SettingsStore(path);
+    const tokens = new TokenStore(path, { secretKey: key, environment: {} });
+    const auth = new AuthHttp(config, new AuthProviders(config, sessions), sessions);
+    let reads = 0;
+    const handle = createAdminApi({
+      auth,
+      jobs,
+      repositories,
+      workers,
+      settings,
+      tokens,
+      githubIssues: () => {
+        const token = tokens.read("bitbucket_publish");
 
-      return token ? { listOpenIssues: async () => { reads += 1; return { issues: [], truncated: false }; } } : null;
-    },
-    isIdempotencyConflict: (error: unknown) => error instanceof IdempotencyConflictError,
-  });
-
-  try {
-    const token = sessions.createForVerifiedIdentity(config, { provider: "github", subject: "12345" }).token;
-    const origin = config.publicOrigin;
-    const params = { provider: "github" as const, owner: "owner", name: "repo" };
-    repositories.ensure({ ...params, defaultBranch: "main" });
-    const issues = () => handle("listRepositoryIssues", request("GET", { token }), params);
-
-    expect((await handle("listTokens", request("GET"))).status).toBe(401);
-    expect(await (await issues()).json()).toMatchObject({ error: { code: "github_not_configured" } });
-    const attacker = request("PUT", { token, origin: "https://attacker.example", body: { value: secret } });
-    expect((await handle("setToken", attacker, { name: "bitbucket_publish" })).status).toBe(403);
-    expect((await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
-      name: "not_a_token",
-    })).status).toBe(400);
-
-    const saved = await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
-      name: "bitbucket_publish",
+        return token
+          ? {
+              listOpenIssues: async () => {
+                reads += 1;
+                return { issues: [], truncated: false };
+              },
+            }
+          : null;
+      },
+      isIdempotencyConflict: (error: unknown) => error instanceof IdempotencyConflictError,
     });
-    expect(saved.status).toBe(200);
-    expect(await saved.text()).not.toContain(secret);
 
-    // GitHub is connected by signing in, so no GitHub token can be pasted.
-    for (const name of ["github_read", "github_publish", "github_account"]) {
-      const refused = await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), { name });
+    try {
+      const token = sessions.createForVerifiedIdentity(config, { provider: "github", subject: "12345" }).token;
+      const origin = config.publicOrigin;
+      const params = { provider: "github" as const, owner: "owner", name: "repo" };
+      repositories.ensure({ ...params, defaultBranch: "main" });
+      const issues = () => handle("listRepositoryIssues", request("GET", { token }), params);
 
-      expect([name, refused.status]).toEqual([name, 400]);
+      expect((await handle("listTokens", request("GET"))).status).toBe(401);
+      expect(await (await issues()).json()).toMatchObject({ error: { code: "github_not_configured" } });
+      const attacker = request("PUT", { token, origin: "https://attacker.example", body: { value: secret } });
+      expect((await handle("setToken", attacker, { name: "bitbucket_publish" })).status).toBe(403);
+      expect(
+        (
+          await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
+            name: "not_a_token",
+          })
+        ).status,
+      ).toBe(400);
+
+      const saved = await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
+        name: "bitbucket_publish",
+      });
+      expect(saved.status).toBe(200);
+      expect(await saved.text()).not.toContain(secret);
+
+      // GitHub is connected by signing in, so no GitHub token can be pasted.
+      for (const name of ["github_read", "github_publish", "github_account"]) {
+        const refused = await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), { name });
+
+        expect([name, refused.status]).toEqual([name, 400]);
+      }
+
+      // The token works straight away, without a restart.
+      expect((await issues()).status).toBe(200);
+      expect(reads).toBe(1);
+
+      const listed = await (await handle("listTokens", request("GET", { token }))).text();
+      expect(listed).not.toContain(secret);
+      expect(JSON.parse(listed).tokens).toContainEqual(
+        expect.objectContaining({ name: "bitbucket_publish", hint: "1234" }),
+      );
+
+      const removed = await handle("removeToken", request("DELETE", { token, origin }), { name: "bitbucket_publish" });
+      expect(removed.status).toBe(200);
+      expect((await issues()).status).toBe(409);
+    } finally {
+      tokens.close();
+      settings.close();
+      workers.close();
+      repositories.close();
+      jobs.close();
+      sessions.close();
     }
-
-    // The token works straight away, without a restart.
-    expect((await issues()).status).toBe(200);
-    expect(reads).toBe(1);
-
-    const listed = await (await handle("listTokens", request("GET", { token }))).text();
-    expect(listed).not.toContain(secret);
-    expect(JSON.parse(listed).tokens).toContainEqual(expect.objectContaining({ name: "bitbucket_publish", hint: "1234" }));
-
-    const removed = await handle("removeToken", request("DELETE", { token, origin }), { name: "bitbucket_publish" });
-    expect(removed.status).toBe(200);
-    expect((await issues()).status).toBe(409);
-  } finally {
-    tokens.close();
-    settings.close();
-    workers.close();
-    repositories.close();
-    jobs.close();
-    sessions.close();
-  }
-}));
+  }));

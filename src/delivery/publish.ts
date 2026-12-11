@@ -1,7 +1,7 @@
-import { runGit, listWorkspaceCommits, type LocalWorkspace, type WorkspaceCommit } from "../workspaces/local.ts";
-import { pullRequestTitle, type ChangeType } from "./conventional.ts";
+import { type LocalWorkspace, listWorkspaceCommits, runGit, type WorkspaceCommit } from "../workspaces/local.ts";
+import { type ChangeType, pullRequestTitle } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
-import { ProviderError, PullRequestClient, remoteUrl, type MergeOptions, type PublishTarget } from "./providers.ts";
+import { type MergeOptions, ProviderError, type PublishTarget, PullRequestClient, remoteUrl } from "./providers.ts";
 import type { DeliveryReport } from "./report.ts";
 
 export type DeliveryJob = {
@@ -31,29 +31,36 @@ export type DeliveryRequest = {
 };
 
 // Settings in the shared repository config that could redirect a push or run code while it happens.
-const unsafeConfigKey = new RegExp([
-  "^url\\.",
-  "^credential\\.",
-  "^https?\\.",
-  "^protocol\\.",
-  "^include",
-  "^alias\\.",
-  "^filter\\.",
-  "^gpg\\.",
-  "^ssh\\.",
-  "^core\\.(sshcommand|gitproxy|askpass|fsmonitor|hookspath|editor|pager)$",
-  "^remote\\..*\\.(pushurl|proxy|proxyauthmethod|uploadpack|receivepack|vcs|promisor)$",
-].join("|"), "i");
+const unsafeConfigKey = new RegExp(
+  [
+    "^url\\.",
+    "^credential\\.",
+    "^https?\\.",
+    "^protocol\\.",
+    "^include",
+    "^alias\\.",
+    "^filter\\.",
+    "^gpg\\.",
+    "^ssh\\.",
+    "^core\\.(sshcommand|gitproxy|askpass|fsmonitor|hookspath|editor|pager)$",
+    "^remote\\..*\\.(pushurl|proxy|proxyauthmethod|uploadpack|receivepack|vcs|promisor)$",
+  ].join("|"),
+  "i",
+);
 
 /** Names of configuration keys that make pushing with a credential unsafe. Values are never returned. */
 export function unsafeConfigKeys(listing: string): string[] {
-  return listing.split("\0").filter(Boolean).map((entry) => entry.split("\n", 1)[0])
+  return listing
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => entry.split("\n", 1)[0])
     .filter((key) => unsafeConfigKey.test(key));
 }
 
 // Anything but an explicit "no" counts as on, so the settings are read whenever Git might apply them.
 function usesWorktreeConfig(listing: string): boolean {
-  const values = listing.split("\0")
+  const values = listing
+    .split("\0")
     .map((entry) => entry.split("\n"))
     .filter(([key]) => key.toLowerCase() === "extensions.worktreeconfig")
     .map(([, value]) => value);
@@ -122,8 +129,9 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       return {
         ...base,
         status: "failed",
-        detail: `Not pushed: the repository config sets ${unsafe.slice(0, 5).join(", ")}. `
-          + "Review the branch on the worker and push it yourself.",
+        detail:
+          `Not pushed: the repository config sets ${unsafe.slice(0, 5).join(", ")}. ` +
+          "Review the branch on the worker and push it yourself.",
       };
     }
 
@@ -134,12 +142,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
     }
 
     try {
-      await git(workspace.path, [
-        "push",
-        "--no-verify",
-        remoteUrl(request.target),
-        `HEAD:refs/heads/${branch}`,
-      ], {
+      await git(workspace.path, ["push", "--no-verify", remoteUrl(request.target), `HEAD:refs/heads/${branch}`], {
         timeoutMs: 120_000,
         env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
       });
@@ -211,15 +214,14 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       status: "pull_request_open",
       pullRequestUrl: pull.url,
       pullRequestNumber: pull.number,
-      detail: request.mode === "open_pr"
-        ? "Pull request opened. It is waiting for review."
-        : "Pull request opened.",
+      detail: request.mode === "open_pr" ? "Pull request opened. It is waiting for review." : "Pull request opened.",
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : "unknown error";
-    const detail = error instanceof ProviderError
-      ? `The branch was pushed but the pull request failed: ${reason}.`
-      : `Delivery failed: ${reason}`;
+    const detail =
+      error instanceof ProviderError
+        ? `The branch was pushed but the pull request failed: ${reason}.`
+        : `Delivery failed: ${reason}`;
 
     return { ...base, status: "failed", detail: redact(detail, request.token) };
   }

@@ -2,17 +2,17 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
-import { ClaimStore } from "../src/storage/claims.ts";
 import { AuditStore } from "../src/storage/audit.ts";
+import { ClaimStore } from "../src/storage/claims.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob } from "../src/workers/execution.ts";
-import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 
 const plan_ = {
   summary: "Add sign-in, then a profile page.",
@@ -36,16 +36,30 @@ async function setup() {
   };
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    ...stores, isIdempotencyConflict: () => false,
+    ...stores,
+    isIdempotencyConflict: () => false,
   });
   const workerApi = createWorkerApi({ claims: stores.claims, workers: stores.workers });
-  const repository = stores.repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
-  const created = await admin("createGoal", new Request("https://f.example/api/v1/goals", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ repositoryId: repository.id, title: "Accounts", description: "People sign in.", provider: "claude" }),
-  }));
-  const { goal } = await created.json() as { goal: { id: string; progress: string; plannerJobId: string } };
+  const repository = stores.repositories.ensure({
+    provider: "github",
+    owner: "acme",
+    name: "app",
+    defaultBranch: "main",
+  });
+  const created = await admin(
+    "createGoal",
+    new Request("https://f.example/api/v1/goals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        repositoryId: repository.id,
+        title: "Accounts",
+        description: "People sign in.",
+        provider: "claude",
+      }),
+    }),
+  );
+  const { goal } = (await created.json()) as { goal: { id: string; progress: string; plannerJobId: string } };
   const { credential } = stores.workers.redeemEnrollment(
     stores.workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
   );
@@ -56,7 +70,9 @@ async function setup() {
     return executeOneJob({
       apiUrl: "https://factory.example",
       credential,
-      repositories: new Map([[repository.id, { repositoryPath: "/repo", workspaceRoot: dir, baseCommit: "a".repeat(40) }]]),
+      repositories: new Map([
+        [repository.id, { repositoryPath: "/repo", workspaceRoot: dir, baseCommit: "a".repeat(40) }],
+      ]),
       runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
       supportedProviders: ["claude"],
       platform: "linux",
@@ -72,7 +88,11 @@ async function setup() {
           stop: async () => {},
         };
       },
-      createWorkspace: async () => ({ path: join(dir, `job-${prompts.length}`), branch: "chore/x", commit: "a".repeat(40) }),
+      createWorkspace: async () => ({
+        path: join(dir, `job-${prompts.length}`),
+        branch: "chore/x",
+        commit: "a".repeat(40),
+      }),
       verify: async () => {
         throw new Error("A planner is never verified");
       },
@@ -84,7 +104,7 @@ async function setup() {
 
   async function read() {
     const fetched = await admin("getGoal", new Request(`https://f.example/api/v1/goals/${goal.id}`), { id: goal.id });
-    return await fetched.json() as {
+    return (await fetched.json()) as {
       goal: { progress: string; state: string; jobs: { total: number } };
       plan: { plan: typeof plan_ } | null;
       messages: { author: string; text: string }[];
@@ -93,11 +113,15 @@ async function setup() {
 
   function post(action: "sendGoalMessage" | "approveGoal" | "cancelGoal", body?: unknown) {
     const name = action === "sendGoalMessage" ? "messages" : action === "approveGoal" ? "approve" : "cancel";
-    return admin(action, new Request(`https://f.example/api/v1/goals/${goal.id}/${name}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }), { id: goal.id });
+    return admin(
+      action,
+      new Request(`https://f.example/api/v1/goals/${goal.id}/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      { id: goal.id },
+    );
   }
 
   const close = () => {
@@ -130,7 +154,13 @@ test("a goal queues a read-only planner whose valid plan is stored with the goal
 });
 
 test("an invalid plan gets one more try, then the planner job fails", async () => {
-  const looped = { summary: "s", jobs: [{ title: "a", dependsOn: [1] }, { title: "b", dependsOn: [0] }] };
+  const looped = {
+    summary: "s",
+    jobs: [
+      { title: "a", dependsOn: [1] },
+      { title: "b", dependsOn: [0] },
+    ],
+  };
   const { result, body, prompts, close } = await run([
     (file) => writeFileSync(file, "not json"),
     (file) => writeFileSync(file, JSON.stringify(looped)),
@@ -155,12 +185,12 @@ test("approving the plan creates its jobs with their dependencies, once", async 
     expect(stores.jobs.get(goal.plannerJobId)?.state).toBe("done");
     const invalid = await post("approveGoal", { plan: { summary: "s", jobs: [] } });
     expect(invalid.status).toBe(400);
-    expect((await invalid.json() as { error: { code: string } }).error.code).toBe("invalid_plan");
+    expect(((await invalid.json()) as { error: { code: string } }).error.code).toBe("invalid_plan");
 
     const edited = { ...plan_, jobs: [...plan_.jobs, { title: "Add sign-out", dependsOn: [0] }] };
     const approved = await post("approveGoal", { plan: edited, held: true });
     expect(approved.status).toBe(200);
-    const { jobIds } = await approved.json() as { jobIds: string[] };
+    const { jobIds } = (await approved.json()) as { jobIds: string[] };
     expect(jobIds).toHaveLength(3);
 
     const jobs = jobIds.map((id) => stores.jobs.get(id)!);
@@ -173,7 +203,8 @@ test("approving the plan creates its jobs with their dependencies, once", async 
 
     const body = await read();
     expect(body.goal).toMatchObject({ state: "approved", progress: "running", jobs: { total: 3 } });
-    const listed = (body as unknown as { jobs: { id: string; held: boolean; state: string; dependsOn: string[] }[] }).jobs;
+    const listed = (body as unknown as { jobs: { id: string; held: boolean; state: string; dependsOn: string[] }[] })
+      .jobs;
     expect(listed.map((job) => job.id)).toEqual(jobIds);
     expect(listed[2]).toMatchObject({ held: true, state: "queued", dependsOn: [jobIds[0]] });
     expect((await post("approveGoal", { plan: edited })).status).toBe(409);

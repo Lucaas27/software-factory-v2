@@ -1,26 +1,26 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deliveryReport } from "../../delivery/report.ts";
+import { maxReply } from "../../goals/new-project.ts";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
+import { progressNotes } from "../../progress/notes.ts";
 import { InvalidProofError, proofName } from "../../proofs/model.ts";
 import {
   ClaimRequestConflictError,
-  ClaimStore,
+  type ClaimStore,
   LeaseLostError,
   ProofLimitError,
   requestedProvidersSchema,
   WorkerCapabilityMismatchError,
 } from "../../storage/claims.ts";
+import { agentLimits } from "../../usage/limits.ts";
+import { usageInput } from "../../usage/model.ts";
 import {
   EnrollmentRejectedError,
   WorkerAuthenticationError,
-  WorkerCredentialStore,
+  type WorkerCredentialStore,
 } from "../../workers/credentials.ts";
-import { usageInput } from "../../usage/model.ts";
-import { progressNotes } from "../../progress/notes.ts";
-import { agentLimits } from "../../usage/limits.ts";
-import { maxReply } from "../../goals/new-project.ts";
-import { errorResponse, readJson, RequestError } from "../http.ts";
+import { errorResponse, RequestError, readJson } from "../http.ts";
 
 type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
 type Dependencies = {
@@ -29,36 +29,49 @@ type Dependencies = {
   now?: () => number;
 };
 
-const requestIdSchema = z.object({
-  requestId: z.string().uuid(),
-  providers: requestedProvidersSchema.optional(),
-}).strict();
+const requestIdSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    providers: requestedProvidersSchema.optional(),
+  })
+  .strict();
 const enrollmentSchema = z.object({ token: z.string().max(128) }).strict();
-const leaseSchema = z.object({
-  attemptId: z.string().uuid(),
-  generation: z.number().int().min(1),
-}).strict();
-const notesSchema = z.object({
-  worker: progressNotes.optional(),
-  agent: progressNotes.optional(),
-}).strict();
+const leaseSchema = z
+  .object({
+    attemptId: z.string().uuid(),
+    generation: z.number().int().min(1),
+  })
+  .strict();
+const notesSchema = z
+  .object({
+    worker: progressNotes.optional(),
+    agent: progressNotes.optional(),
+  })
+  .strict();
 const heartbeatSchema = leaseSchema.extend({ notes: notesSchema.optional() }).strict();
-const reportSchema = leaseSchema.extend({
-  notes: notesSchema.optional(),
-  question: z.string().trim().min(1).max(2_000).optional(),
-  review: z.string().trim().min(1).max(4_000).optional(),
-  plan: z.unknown().optional(),
-  decisions: z.unknown().optional(),
-  // A planner's answer while a new project is still being talked through.
-  reply: z.string().trim().min(1).max(maxReply).optional(),
-  state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
-  delivery: deliveryReport.optional(),
-}).strict();
-const proofSchema = leaseSchema.extend({
-  name: proofName,
-  kind: z.enum(["image", "text"]),
-  data: z.string().max(1_450_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
-}).strict();
+const reportSchema = leaseSchema
+  .extend({
+    notes: notesSchema.optional(),
+    question: z.string().trim().min(1).max(2_000).optional(),
+    review: z.string().trim().min(1).max(4_000).optional(),
+    plan: z.unknown().optional(),
+    decisions: z.unknown().optional(),
+    // A planner's answer while a new project is still being talked through.
+    reply: z.string().trim().min(1).max(maxReply).optional(),
+    state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
+    delivery: deliveryReport.optional(),
+  })
+  .strict();
+const proofSchema = leaseSchema
+  .extend({
+    name: proofName,
+    kind: z.enum(["image", "text"]),
+    data: z
+      .string()
+      .max(1_450_000)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  })
+  .strict();
 const usageSchema = leaseSchema.extend(usageInput.shape).strict();
 const limitsSchema = leaseSchema.extend({ limits: agentLimits }).strict();
 const MAX_PROOF_BODY_BYTES = 1_500_000;
@@ -120,24 +133,32 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
           ? MAX_PROOF_BODY_BYTES
           : action === "report"
             ? MAX_REPORT_BODY_BYTES
-            : action === "heartbeat" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
+            : action === "heartbeat"
+              ? MAX_PROGRESS_BODY_BYTES
+              : MAX_BODY_BYTES,
       );
 
       if (action === "claim") {
         const input = requestIdSchema.parse(body);
         const lease = claims.claimForCredential(credential, input.requestId, input.providers);
-        return Response.json({ lease, serverNow: now() }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { lease, serverNow: now() },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "heartbeat") {
         const { notes, ...input } = heartbeatSchema.parse(body);
         const expiresAt = claims.heartbeatForCredential(credential, input, notes);
         const answer = claims.answerForCredential(credential, input);
-        return Response.json({ expiresAt, answer, serverNow: now() }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { expiresAt, answer, serverNow: now() },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "usage") {
@@ -162,11 +183,23 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       const { state, delivery, notes, question, review, plan, decisions, reply, ...lease } = input;
 
       const job = claims.reportForCredential(
-        credential, lease, state, delivery, notes, question, review, plan, decisions, reply,
+        credential,
+        lease,
+        state,
+        delivery,
+        notes,
+        question,
+        review,
+        plan,
+        decisions,
+        reply,
       );
-      return Response.json({ job }, {
-        headers: { "cache-control": "no-store" },
-      });
+      return Response.json(
+        { job },
+        {
+          headers: { "cache-control": "no-store" },
+        },
+      );
     } catch (error) {
       if (error instanceof RequestError) {
         return errorResponse(error.status, error.code, error.message, requestId);

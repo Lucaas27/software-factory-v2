@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { agentDecisions, knowledgeText, type KnowledgeEntry } from "../knowledge/decisions.ts";
+import { agentDecisions, type KnowledgeEntry, knowledgeText } from "../knowledge/decisions.ts";
 import { openDatabase } from "./database.ts";
 
 export type Decision = KnowledgeEntry & {
@@ -12,14 +12,16 @@ export type Decision = KnowledgeEntry & {
 };
 
 /** What a person writes on the Reference page. A note keeps its text in `decision`. */
-export const personEntry = z.object({
-  repositoryId: z.string().uuid(),
-  kind: z.enum(["decision", "note"]),
-  title: z.string().trim().min(1).max(200),
-  context: z.string().trim().max(2_000).default(""),
-  decision: z.string().trim().min(1).max(4_000),
-  consequences: z.string().trim().max(2_000).default(""),
-}).strict();
+export const personEntry = z
+  .object({
+    repositoryId: z.string().uuid(),
+    kind: z.enum(["decision", "note"]),
+    title: z.string().trim().min(1).max(200),
+    context: z.string().trim().max(2_000).default(""),
+    decision: z.string().trim().min(1).max(4_000),
+    consequences: z.string().trim().max(2_000).default(""),
+  })
+  .strict();
 
 const row = z.object({
   id: z.number(),
@@ -61,12 +63,19 @@ export class DecisionStore {
 
   list(input: { repositoryId?: string; archived?: boolean; limit?: number } = {}): Decision[] {
     const repositoryId = input.repositoryId === undefined ? null : z.string().uuid().parse(input.repositoryId);
-    const limit = z.number().int().min(1).max(500).parse(input.limit ?? 200);
-    const rows = this.db.prepare(`
+    const limit = z
+      .number()
+      .int()
+      .min(1)
+      .max(500)
+      .parse(input.limit ?? 200);
+    const rows = this.db
+      .prepare(`
       SELECT * FROM decisions
       WHERE archived = ? ${repositoryId ? "AND repository_id = ?" : ""}
       ORDER BY id DESC LIMIT ?
-    `).all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []), limit);
+    `)
+      .all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []), limit);
 
     return rows.map(toDecision);
   }
@@ -78,18 +87,20 @@ export class DecisionStore {
 
   add(input: z.input<typeof personEntry>, now = Date.now()): Decision {
     const entry = personEntry.parse(input);
-    const result = this.db.prepare(`
+    const result = this.db
+      .prepare(`
       INSERT INTO decisions (repository_id, job_id, kind, author, title, context, decision, consequences, created_at)
       VALUES (?, NULL, ?, 'you', ?, ?, ?, ?, ?)
-    `).run(
-      entry.repositoryId,
-      entry.kind,
-      entry.title,
-      entry.kind === "note" ? "" : entry.context,
-      entry.decision,
-      entry.kind === "note" ? "" : entry.consequences,
-      now,
-    );
+    `)
+      .run(
+        entry.repositoryId,
+        entry.kind,
+        entry.title,
+        entry.kind === "note" ? "" : entry.context,
+        entry.decision,
+        entry.kind === "note" ? "" : entry.consequences,
+        now,
+      );
 
     return this.get(Number(result.lastInsertRowid))!;
   }
@@ -126,8 +137,15 @@ export function recordAgentDecisions(
 
   decisions.forEach((decision, index) => {
     replace.run(job.repositoryId, decision.title);
-    insert.run(job.repositoryId, job.id, decision.title, decision.context, decision.decision, decision.consequences,
-      now + index);
+    insert.run(
+      job.repositoryId,
+      job.id,
+      decision.title,
+      decision.context,
+      decision.decision,
+      decision.consequences,
+      now + index,
+    );
   });
 
   return decisions.length;
@@ -135,9 +153,11 @@ export function recordAgentDecisions(
 
 /** What the next job in a repository reads. */
 export function repositoryKnowledge(db: DatabaseSync, repositoryId: string): string {
-  const rows = db.prepare(`
+  const rows = db
+    .prepare(`
     SELECT * FROM decisions WHERE repository_id = ? AND archived = 0 ORDER BY id DESC LIMIT 200
-  `).all(repositoryId);
+  `)
+    .all(repositoryId);
 
   return knowledgeText(rows.map(toDecision));
 }

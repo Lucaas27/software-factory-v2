@@ -110,9 +110,7 @@ function newestChange(dir) {
 
 // Fail before building when the sign-in settings are incomplete.
 if (signIn) {
-  const { readServerAuthConfig } = await import(
-    pathToFileURL(join(root, "src", "server", "auth", "config.ts")).href
-  );
+  const { readServerAuthConfig } = await import(pathToFileURL(join(root, "src", "server", "auth", "config.ts")).href);
 
   try {
     readServerAuthConfig(env);
@@ -124,11 +122,14 @@ if (signIn) {
 }
 
 const buildId = join(root, ".next", "BUILD_ID");
-const stale = !existsSync(buildId) || statSync(buildId).mtimeMs < Math.max(
-  newestChange(join(root, "src")),
-  statSync(join(root, "package.json")).mtimeMs,
-  statSync(join(root, "next.config.mjs")).mtimeMs,
-);
+const stale =
+  !existsSync(buildId) ||
+  statSync(buildId).mtimeMs <
+    Math.max(
+      newestChange(join(root, "src")),
+      statSync(join(root, "package.json")).mtimeMs,
+      statSync(join(root, "next.config.mjs")).mtimeMs,
+    );
 
 if (stale || process.argv.includes("--rebuild")) {
   console.log("Building the dashboard (first run, or the code changed)...");
@@ -139,9 +140,11 @@ const databasePath = env.FACTORY_DATABASE_PATH;
 const apiUrl = `http://127.0.0.1:${port}`;
 const { runLocalWorker } = await import(pathToFileURL(join(root, "src", "workers", "local.ts")).href);
 
-console.log(signIn
-  ? `Factory is starting on 127.0.0.1:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
-  : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`);
+console.log(
+  signIn
+    ? `Factory is starting on 127.0.0.1:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
+    : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`,
+);
 
 const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", "127.0.0.1", "-p", port], {
   cwd: root,
@@ -161,7 +164,7 @@ process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 server.on("exit", (code) => {
   controller.abort();
-  process.exit(stopping ? 0 : code ?? 1);
+  process.exit(stopping ? 0 : (code ?? 1));
 });
 
 async function serverReady() {

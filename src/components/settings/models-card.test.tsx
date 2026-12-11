@@ -29,7 +29,9 @@ it("lists what the agent reported and keeps a saved model that is no longer list
 });
 
 it("names the model that Default stands for", () => {
-  const models = [{ value: "default", label: "Default (recommended)", description: "Sonnet 5.5 · Routine", efforts: [] }];
+  const models = [
+    { value: "default", label: "Default (recommended)", description: "Sonnet 5.5 · Routine", efforts: [] },
+  ];
   const html = renderToStaticMarkup(<ProviderDefault provider="claude" saved={none} models={models} />);
 
   expect(html).toContain("Default (Sonnet 5.5)");
@@ -51,9 +53,13 @@ it("names the saved default on a job form, and says just Default when the name i
 it("offers an effort for Codex and Copilot too, before and after they list their models", () => {
   for (const provider of ["codex", "copilot"] as const) {
     const bare = renderToStaticMarkup(<ProviderDefault provider={provider} saved={none} models={[]} />);
-    const listed = renderToStaticMarkup(<ProviderDefault provider={provider} saved={none} models={[
-      { value: "default", label: "Default", description: "", efforts: ["xhigh"] },
-    ]} />);
+    const listed = renderToStaticMarkup(
+      <ProviderDefault
+        provider={provider}
+        saved={none}
+        models={[{ value: "default", label: "Default", description: "", efforts: ["xhigh"] }]}
+      />,
+    );
 
     expect(bare).toContain('<option value="high">high</option>');
     expect(listed).toContain('<option value="xhigh">xhigh</option>');
@@ -63,10 +69,12 @@ it("offers an effort for Codex and Copilot too, before and after they list their
 it("lets a job choose a Codex or Copilot model, and shows nothing for Claude until it has a list", () => {
   const models = [{ value: "gpt-y", label: "GPT Y", description: "", efforts: ["low"] }];
 
-  expect(renderToStaticMarkup(<ModelChoice provider="codex" models={models} saved={null} />))
-    .toContain('<option value="gpt-y">GPT Y</option>');
-  expect(renderToStaticMarkup(<ModelChoice provider="copilot" models={[]} saved={null} />))
-    .toContain('<option value="high">high</option>');
+  expect(renderToStaticMarkup(<ModelChoice provider="codex" models={models} saved={null} />)).toContain(
+    '<option value="gpt-y">GPT Y</option>',
+  );
+  expect(renderToStaticMarkup(<ModelChoice provider="copilot" models={[]} saved={null} />)).toContain(
+    '<option value="high">high</option>',
+  );
   expect(renderToStaticMarkup(<ModelChoice provider="claude" models={[]} saved={null} />)).toBe("");
 });
 

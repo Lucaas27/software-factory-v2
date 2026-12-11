@@ -8,19 +8,23 @@ export type LimitWindowName = (typeof limitWindows)[number];
 
 const instant = z.number().int().positive().max(8_640_000_000_000_000);
 
-export const limitWindow = z.object({
-  window: z.enum(limitWindows),
-  // Share of the window used, 0 to 1. Null when the agent only says that it is used up.
-  used: z.number().min(0).max(100).nullable(),
-  resetsAt: instant.nullable(),
-}).strict();
+export const limitWindow = z
+  .object({
+    window: z.enum(limitWindows),
+    // Share of the window used, 0 to 1. Null when the agent only says that it is used up.
+    used: z.number().min(0).max(100).nullable(),
+    resetsAt: instant.nullable(),
+  })
+  .strict();
 
-export const agentLimits = z.object({
-  reached: z.boolean(),
-  // When work can start again after the limit was reached. Null when the agent does not say.
-  resetsAt: instant.nullable(),
-  windows: z.array(limitWindow).max(limitWindows.length),
-}).strict();
+export const agentLimits = z
+  .object({
+    reached: z.boolean(),
+    // When work can start again after the limit was reached. Null when the agent does not say.
+    resetsAt: instant.nullable(),
+    windows: z.array(limitWindow).max(limitWindows.length),
+  })
+  .strict();
 
 export type LimitWindow = z.output<typeof limitWindow>;
 export type AgentLimits = z.output<typeof agentLimits>;
@@ -39,7 +43,7 @@ export class AgentLimitError extends Error {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : undefined;
 }
 
@@ -81,7 +85,11 @@ function claudeLimits(stdout: string): AgentLimits | undefined {
   return { reached, resetsAt: reached ? seconds(info.resetsAt) : null, windows };
 }
 
-const windowByMinutes: readonly [number, LimitWindowName][] = [[300, "five_hour"], [10_080, "seven_day"], [43_200, "month"]];
+const windowByMinutes: readonly [number, LimitWindowName][] = [
+  [300, "five_hour"],
+  [10_080, "seven_day"],
+  [43_200, "month"],
+];
 
 /** The answer of Codex's `account/rateLimits/read`. Each window says how long it is. */
 export function codexLimits(result: unknown): AgentLimits | undefined {
@@ -93,7 +101,9 @@ export function codexLimits(result: unknown): AgentLimits | undefined {
 
   const windows = [limits.primary, limits.secondary].flatMap((value) => {
     const entry = record(value);
-    const name = windowByMinutes.find(([minutes]) => Math.abs(Number(entry?.windowDurationMins) - minutes) <= minutes / 10);
+    const name = windowByMinutes.find(
+      ([minutes]) => Math.abs(Number(entry?.windowDurationMins) - minutes) <= minutes / 10,
+    );
 
     return entry && name && typeof entry.usedPercent === "number"
       ? [{ window: name[1], used: Math.max(0, entry.usedPercent / 100), resetsAt: seconds(entry.resetsAt) }]
@@ -121,8 +131,12 @@ export function parseLimits(
   if (provider === "codex") {
     // Only Codex's own error events count, never words an agent wrote.
     const reached = jsonLines(stdout).some((event) => {
-      const message = event.type === "error" ? event.message
-        : event.type === "turn.failed" ? record(event.error)?.message : undefined;
+      const message =
+        event.type === "error"
+          ? event.message
+          : event.type === "turn.failed"
+            ? record(event.error)?.message
+            : undefined;
 
       return typeof message === "string" && message.includes("hit your usage limit");
     });
@@ -131,6 +145,9 @@ export function parseLimits(
   }
 
   // Copilot writes these to its error output and gives no reset time that can be read.
-  return /run out of your included AI credits|hit your session rate limit|reached your weekly rate limit|quota_exceeded/i
-    .test(stderr) ? reachedUnknown : undefined;
+  return /run out of your included AI credits|hit your session rate limit|reached your weekly rate limit|quota_exceeded/i.test(
+    stderr,
+  )
+    ? reachedUnknown
+    : undefined;
 }

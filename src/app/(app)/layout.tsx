@@ -17,5 +17,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
-  return <AppShell local={identity.provider === "local"} nonce={nonce}>{children}</AppShell>;
+  return (
+    <AppShell local={identity.provider === "local"} nonce={nonce}>
+      {children}
+    </AppShell>
+  );
 }

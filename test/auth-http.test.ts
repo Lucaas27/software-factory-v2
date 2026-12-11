@@ -65,10 +65,14 @@ test("login, callback, session authentication and logout enforce browser and ses
   const sessions = new SessionStore(":memory:");
   try {
     const http = new AuthHttp(config, new AuthProviders(config, sessions, fetcher), sessions);
-    const invalidHeaders: Array<Record<string, string>> = [{}, { origin: "https://evil.example" }, {
-      origin: "https://factory.example",
-      "sec-fetch-site": "cross-site",
-    }];
+    const invalidHeaders: Array<Record<string, string>> = [
+      {},
+      { origin: "https://evil.example" },
+      {
+        origin: "https://factory.example",
+        "sec-fetch-site": "cross-site",
+      },
+    ];
     for (const headers of invalidHeaders) {
       expect((await http.login(request("/auth/login/github", "POST", headers), "github")).status).toBe(403);
     }
@@ -85,34 +89,45 @@ test("login, callback, session authentication and logout enforce browser and ses
     const missing = await http.callback(request(path), "github");
     expect(missing.status).toBe(400);
     expect(calls).toBe(0);
-    const duplicate = await http.callback(request(`${path}&code=other`, "GET", {
-      cookie: cookiePair(binding),
-    }), "github");
+    const duplicate = await http.callback(
+      request(`${path}&code=other`, "GET", {
+        cookie: cookiePair(binding),
+      }),
+      "github",
+    );
     expect(duplicate.status).toBe(400);
     expect(calls).toBe(0);
     const success = await http.callback(request(path, "GET", { cookie: cookiePair(binding) }), "github");
     expect(success.status).toBe(303);
     expect(success.headers.get("location")).toBe("https://factory.example/");
     expect(success.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(createHash("sha256").update(verifier).digest("base64url"))
-      .toBe(authorization.searchParams.get("code_challenge"));
+    expect(createHash("sha256").update(verifier).digest("base64url")).toBe(
+      authorization.searchParams.get("code_challenge"),
+    );
     expect(setCookie(success, bindingCookie)).toContain("Max-Age=0");
     const session = setCookie(success, sessionCookie);
     expect(session).toMatch(/Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Lax/);
     const authenticated = request("/", "GET", { cookie: cookiePair(session) });
     expect(http.authenticate(authenticated)).toEqual({ provider: "github", subject: "12345" });
-    expect(http.authenticate(request("/", "GET", { cookie: `${cookiePair(session)}; ${cookiePair(session)}` })))
-      .toBeNull();
+    expect(
+      http.authenticate(request("/", "GET", { cookie: `${cookiePair(session)}; ${cookiePair(session)}` })),
+    ).toBeNull();
     expect((await http.callback(request(path, "GET", { cookie: cookiePair(binding) }), "github")).status).toBe(401);
-    expect(http.logout(request("/auth/logout", "POST", {
-      origin: "https://evil.example",
-      cookie: cookiePair(session),
-    })).status).toBe(403);
+    expect(
+      http.logout(
+        request("/auth/logout", "POST", {
+          origin: "https://evil.example",
+          cookie: cookiePair(session),
+        }),
+      ).status,
+    ).toBe(403);
     expect(http.authenticate(authenticated)).not.toBeNull();
-    const logout = http.logout(request("/auth/logout", "POST", {
-      origin: config.publicOrigin,
-      cookie: cookiePair(session),
-    }));
+    const logout = http.logout(
+      request("/auth/logout", "POST", {
+        origin: config.publicOrigin,
+        cookie: cookiePair(session),
+      }),
+    );
     expect(logout.status).toBe(303);
     expect(setCookie(logout, sessionCookie)).toContain("Max-Age=0");
     expect(http.authenticate(authenticated)).toBeNull();
@@ -131,9 +146,12 @@ test("rejects forged binding and provider errors without issuing sessions", asyn
     const start = await http.login(request("/auth/login/github", "POST", { origin: config.publicOrigin }), "github");
     const state = new URL(start.headers.get("location")!).searchParams.get("state");
     const forged = `${bindingCookie}=${randomBytes(32).toString("base64url")}`;
-    const result = await http.callback(request(`/auth/callback/github?state=${state}&code=abc`, "GET", {
-      cookie: forged,
-    }), "github");
+    const result = await http.callback(
+      request(`/auth/callback/github?state=${state}&code=abc`, "GET", {
+        cookie: forged,
+      }),
+      "github",
+    );
     expect(result.status).toBe(401);
     expect(result.headers.getSetCookie().every((value) => !value.startsWith(`${sessionCookie}=`))).toBe(true);
     expect(result.headers.getSetCookie()).not.toContain("should not exchange");
@@ -148,18 +166,22 @@ test("rate limits a process-wide login budget regardless of forwarded headers", 
   try {
     const http = new AuthHttp(config, new AuthProviders(config, sessions), sessions, () => now);
     for (let i = 0; i < 30; i++) {
-      const result = await http.login(request("/auth/login/github", "POST", {
-        origin: config.publicOrigin,
-        "x-forwarded-for": `192.0.2.${i}`,
-      }), "github");
+      const result = await http.login(
+        request("/auth/login/github", "POST", {
+          origin: config.publicOrigin,
+          "x-forwarded-for": `192.0.2.${i}`,
+        }),
+        "github",
+      );
       expect(result.status).toBe(303);
     }
     const limited = await http.login(request("/auth/login/github", "POST", { origin: config.publicOrigin }), "github");
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBe("60");
     now += 60_000;
-    expect((await http.login(request("/auth/login/github", "POST", { origin: config.publicOrigin }), "github")).status)
-      .toBe(303);
+    expect(
+      (await http.login(request("/auth/login/github", "POST", { origin: config.publicOrigin }), "github")).status,
+    ).toBe(303);
   } finally {
     sessions.close();
   }

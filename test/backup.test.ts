@@ -52,8 +52,7 @@ test("backup refuses existing targets, missing sources and relative paths", asyn
   try {
     await expect(backupDatabase(source, destination)).rejects.toThrow();
     expect(readFileSync(destination, "utf8")).toBe("preserve");
-    await expect(backupDatabase(join(directory, "missing.sqlite"), join(directory, "new.sqlite")))
-      .rejects.toThrow();
+    await expect(backupDatabase(join(directory, "missing.sqlite"), join(directory, "new.sqlite"))).rejects.toThrow();
     await expect(backupDatabase("relative.sqlite", destination)).rejects.toThrow(/absolute paths/);
   } finally {
     jobs.close();

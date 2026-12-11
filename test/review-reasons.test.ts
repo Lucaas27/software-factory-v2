@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { reviewReasons } from "../src/jobs/review.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
@@ -12,33 +13,46 @@ import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
-import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 
 const jobInput = {
-  repositoryId: "github:o/r", title: "T", description: "", provider: "claude" as const, workerId: null,
+  repositoryId: "github:o/r",
+  title: "T",
+  description: "",
+  provider: "claude" as const,
+  workerId: null,
   changeType: "feat" as const,
 };
 
 test("review reasons describe the delivery, doubts, questions and missing proof in plain words", () => {
-  expect(reviewReasons({
-    delivery: { status: "not_merged", detail: "Pull request opened, not merged: required checks failed." },
-    unsure: "I could not run the mobile layout.",
-    questionsAsked: 2,
-    proofs: 0,
-    sentBack: 1,
-  }).map((reason) => [reason.kind, reason.tone, reason.title])).toEqual([
+  expect(
+    reviewReasons({
+      delivery: { status: "not_merged", detail: "Pull request opened, not merged: required checks failed." },
+      unsure: "I could not run the mobile layout.",
+      questionsAsked: 2,
+      proofs: 0,
+      sentBack: 1,
+    }).map((reason) => [reason.kind, reason.tone, reason.title]),
+  ).toEqual([
     ["not_merged", "attention", "Checks did not pass"],
     ["agent_unsure", "attention", "Agent unsure"],
     ["asked_questions", "info", "Asked 2 questions"],
     ["no_proof", "attention", "No proof attached"],
     ["sent_back_before", "info", "Sent back once before"],
   ]);
-  expect(reviewReasons({
-    delivery: { status: "not_merged", detail: "Pull request opened, not merged: merge conflict." },
-    unsure: null, questionsAsked: 0, proofs: 1, sentBack: 0,
-  }).map((reason) => reason.title)).toEqual(["Merge conflict"]);
-  expect(reviewReasons({ delivery: null, unsure: null, questionsAsked: 0, proofs: 2, sentBack: 0 })
-    .map((reason) => reason.kind)).toEqual(["manual_delivery"]);
+  expect(
+    reviewReasons({
+      delivery: { status: "not_merged", detail: "Pull request opened, not merged: merge conflict." },
+      unsure: null,
+      questionsAsked: 0,
+      proofs: 1,
+      sentBack: 0,
+    }).map((reason) => reason.title),
+  ).toEqual(["Merge conflict"]);
+  expect(
+    reviewReasons({ delivery: null, unsure: null, questionsAsked: 0, proofs: 2, sentBack: 0 }).map(
+      (reason) => reason.kind,
+    ),
+  ).toEqual(["manual_delivery"]);
 });
 
 test("an agent's doubts reach the Review Queue and a send-back carries feedback to the next attempt", async () => {
@@ -52,36 +66,53 @@ test("an agent's doubts reach the Review Queue and a send-back carries feedback 
   const workerApi = createWorkerApi({ claims, workers });
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    isIdempotencyConflict: () => false,
   });
 
   try {
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     const { job } = jobs.create(jobInput);
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
     expect(lease.feedback).toBeNull();
-    const report = (body: object) => workerApi("report", new Request("https://f.example", {
-      method: "POST",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-      body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
-    }));
+    const report = (body: object) =>
+      workerApi(
+        "report",
+        new Request("https://f.example", {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+          body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
+        }),
+      );
 
     expect((await report({ state: "working", review: "Too early" })).status).toBe(400);
     expect((await report({ state: "working" })).status).toBe(200);
     expect((await report({ state: "verifying" })).status).toBe(200);
     expect((await report({ state: "ready", review: "I guessed the colour." })).status).toBe(200);
 
-    const reviewed = await admin("getJobReview", new Request(`https://f.example/api/v1/jobs/${job.id}/review`), { id: job.id });
-    const { review } = await reviewed.json() as { review: { reasons: { kind: string; detail: string | null }[] } };
+    const reviewed = await admin("getJobReview", new Request(`https://f.example/api/v1/jobs/${job.id}/review`), {
+      id: job.id,
+    });
+    const { review } = (await reviewed.json()) as { review: { reasons: { kind: string; detail: string | null }[] } };
     expect(review.reasons.map((reason) => reason.kind)).toEqual(["manual_delivery", "agent_unsure", "no_proof"]);
     expect(review.reasons[1].detail).toBe("I guessed the colour.");
 
     const current = jobs.get(job.id)!;
-    const sendBack = (body: object) => admin("sendBackJob", new Request(`https://f.example/api/v1/jobs/${job.id}/rework`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }), { id: job.id });
+    const sendBack = (body: object) =>
+      admin(
+        "sendBackJob",
+        new Request(`https://f.example/api/v1/jobs/${job.id}/rework`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        { id: job.id },
+      );
 
     expect((await sendBack({ version: current.version, feedback: "   " })).status).toBe(400);
     expect((await sendBack({ version: current.version + 5, feedback: "Use blue." })).status).toBe(409);
@@ -120,13 +151,16 @@ test("the worker passes feedback to the agent and sends back what the agent was 
           serverNow: Date.now(),
         });
       }
-      if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+      if (action === "heartbeat")
+        return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
       return Response.json({ job: { id: jobId, state: body.state } });
     });
     const options: WorkerExecutionOptions = {
       apiUrl: "https://factory.example",
       credential: `worker_${"a".repeat(43)}`,
-      repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
+      repositories: new Map([
+        [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }],
+      ]),
       runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
       supportedProviders: ["claude"],
       platform: "linux",

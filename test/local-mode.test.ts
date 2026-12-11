@@ -40,10 +40,15 @@ test("only a request that comes straight to a loopback address counts as local",
   expect(local({ host: "localhost.evil.example" })).toBe(false);
   expect(local({ host: "evil.example:3000@localhost" })).toBe(false);
   // Next.js adds these itself for a direct request.
-  expect(local({
-    host: "localhost:3000", "x-forwarded-for": "::1", "x-forwarded-host": "localhost:3000",
-    "x-forwarded-port": "3000", "x-forwarded-proto": "http",
-  })).toBe(true);
+  expect(
+    local({
+      host: "localhost:3000",
+      "x-forwarded-for": "::1",
+      "x-forwarded-host": "localhost:3000",
+      "x-forwarded-port": "3000",
+      "x-forwarded-proto": "http",
+    }),
+  ).toBe(true);
   expect(local({ host: "localhost:3000", "x-forwarded-for": "::ffff:127.0.0.1" })).toBe(true);
   expect(local({ host: "localhost:3000", "x-forwarded-for": "203.0.113.5" })).toBe(false);
   expect(local({ host: "localhost:3000", "x-forwarded-for": "127.0.0.1, 203.0.113.5" })).toBe(false);
@@ -65,12 +70,16 @@ test("in local mode a local request is signed in and its writes need a same-orig
     const write = (headers: Record<string, string>) => local.hasTrustedOrigin(request(headers, "POST"));
 
     expect(write({ host: "localhost:3000", origin: "http://localhost:3000" })).toBe(true);
-    expect(write({ host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-origin" })).toBe(true);
+    expect(write({ host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "same-origin" })).toBe(
+      true,
+    );
     expect(write({ host: "localhost:3000" })).toBe(false);
     expect(write({ host: "localhost:3000", origin: "null" })).toBe(false);
     expect(write({ host: "localhost:3000", origin: "https://evil.example" })).toBe(false);
     expect(write({ host: "localhost:3000", origin: "http://localhost:3001" })).toBe(false);
-    expect(write({ host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "cross-site" })).toBe(false);
+    expect(write({ host: "localhost:3000", origin: "http://localhost:3000", "sec-fetch-site": "cross-site" })).toBe(
+      false,
+    );
   } finally {
     sessions.close();
   }

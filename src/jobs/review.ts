@@ -45,7 +45,12 @@ export function reviewReasons(facts: ReviewFacts): ReviewReason[] {
   } else if (delivery.status === "merged") {
     reasons.push({ kind: "merged", tone: "info", title: "Merged", detail: delivery.detail });
   } else if (delivery.status === "pull_request_open") {
-    reasons.push({ kind: "pull_request_open", tone: "info", title: "Pull request waiting for you", detail: delivery.detail });
+    reasons.push({
+      kind: "pull_request_open",
+      tone: "info",
+      title: "Pull request waiting for you",
+      detail: delivery.detail,
+    });
   } else if (delivery.status === "not_merged") {
     const detail = delivery.detail;
     const title = /conflict/i.test(detail)

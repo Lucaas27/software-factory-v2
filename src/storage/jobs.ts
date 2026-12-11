@@ -1,32 +1,32 @@
-import { proofRetentionMs, type ProofSummary } from "../proofs/model.ts";
-import type { StoredNote } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
-import { assertNotRemoved } from "./repositories.ts";
+import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import {
+  agentChoice,
   canTransition,
   InvalidJobTransitionError,
-  jobInput,
-  jobState,
-  listJobsInput,
-  manualJobInput,
-  maxDependencies,
   type Job,
   type JobEvent,
   type JobInput,
   type JobPage,
   type JobState,
   type JobWaitsFor,
+  jobInput,
+  jobState,
   type ListJobsInput,
+  listJobsInput,
   type ManualJobInput,
-  agentChoice,
+  manualJobInput,
+  maxDependencies,
 } from "../jobs/model.ts";
-import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
+import type { StoredNote } from "../progress/notes.ts";
+import { type ProofSummary, proofRetentionMs } from "../proofs/model.ts";
 import { fingerprint, seal } from "../secrets/crypto.ts";
 import type { JobEnvironmentInput } from "../secrets/env.ts";
 import { openDatabase } from "./database.ts";
+import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
+import { assertNotRemoved } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 import { placeholders } from "./sql.ts";
 
@@ -47,22 +47,24 @@ const jobRow = z.object({
   archived: z.number().int().default(0),
 });
 
-const jobSnapshot = z.object({
-  id: z.string(),
-  number: z.number().int().optional(),
-  repositoryId: z.string(),
-  title: z.string(),
-  description: z.string(),
-  provider: jobInput.shape.provider,
-  workerId: z.string().nullable(),
-  // Snapshots written before change types existed omit it.
-  changeType: jobInput.shape.changeType.optional().default("chore"),
-  model: z.string().optional(),
-  effort: z.string().optional(),
-  state: jobState,
-  version: z.number(),
-  createdAt: z.string(),
-}).strict();
+const jobSnapshot = z
+  .object({
+    id: z.string(),
+    number: z.number().int().optional(),
+    repositoryId: z.string(),
+    title: z.string(),
+    description: z.string(),
+    provider: jobInput.shape.provider,
+    workerId: z.string().nullable(),
+    // Snapshots written before change types existed omit it.
+    changeType: jobInput.shape.changeType.optional().default("chore"),
+    model: z.string().optional(),
+    effort: z.string().optional(),
+    state: jobState,
+    version: z.number(),
+    createdAt: z.string(),
+  })
+  .strict();
 
 const requestLifetimeMs = 24 * 60 * 60 * 1000;
 
@@ -236,10 +238,14 @@ export class AgentLockedError extends Error {
 
 /** The checks and removal behind `JobStore.delete`. Call it inside a transaction. */
 export function deleteHeldJob(db: DatabaseSync, id: string): void {
-  if (!db.prepare(`
+  if (
+    !db
+      .prepare(`
     SELECT 1 FROM jobs WHERE id = ? AND state = 'queued' AND held = 1
       AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)
-  `).get(id)) {
+  `)
+      .get(id)
+  ) {
     throw new JobNotDeletableError();
   }
 
@@ -315,8 +321,12 @@ export class JobStore {
       // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
       ...(environment.length && this.secretKey
         ? {
-            environment: fingerprint(this.secretKey, JSON.stringify([...environment]
-              .sort((a, b) => a.name.localeCompare(b.name)).map((entry) => [entry.name, entry.value]))),
+            environment: fingerprint(
+              this.secretKey,
+              JSON.stringify(
+                [...environment].sort((a, b) => a.name.localeCompare(b.name)).map((entry) => [entry.name, entry.value]),
+              ),
+            ),
           }
         : {}),
     });
@@ -324,9 +334,9 @@ export class JobStore {
     return this.transaction(() => {
       const now = Date.now();
       this.db.prepare("DELETE FROM manual_job_requests WHERE expires_at <= ?").run(now);
-      const existing = this.db.prepare(
-        "SELECT payload, job_snapshot FROM manual_job_requests WHERE request_id = ?",
-      ).get(key);
+      const existing = this.db
+        .prepare("SELECT payload, job_snapshot FROM manual_job_requests WHERE request_id = ?")
+        .get(key);
 
       if (existing) {
         const row = z.object({ payload: z.string(), job_snapshot: z.string() }).parse(existing);
@@ -339,10 +349,12 @@ export class JobStore {
 
       const { job } = this.createInside(data);
       this.storeEnvironment(job.id, environment, now);
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO manual_job_requests (request_id, payload, job_id, job_snapshot, expires_at)
         VALUES (?, ?, ?, ?, ?)
-      `).run(key, payload, job.id, JSON.stringify(job), now + requestLifetimeMs);
+      `)
+        .run(key, payload, job.id, JSON.stringify(job), now + requestLifetimeMs);
 
       return { job, created: true };
     });
@@ -367,7 +379,8 @@ export class JobStore {
         throw new AgentLockedError();
       }
 
-      this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+      this.db
+        .prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
         .run(choice.provider, choice.model ?? null, choice.effort ?? null, id);
     });
   }
@@ -382,10 +395,12 @@ export class JobStore {
         throw new JobNotFoundError();
       }
 
-      const active = this.db.prepare(`
+      const active = this.db
+        .prepare(`
         SELECT id FROM job_attempts
         WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying') LIMIT 1
-      `).get(id);
+      `)
+        .get(id);
 
       if (active) {
         throw new ActiveJobAttemptConflictError();
@@ -400,23 +415,28 @@ export class JobStore {
 
   /** Names only. Values can be read by the claiming worker and by nothing else. */
   environmentNames(id: string): string[] {
-    return this.db.prepare("SELECT name FROM job_environment WHERE job_id = ? ORDER BY name").all(id)
+    return this.db
+      .prepare("SELECT name FROM job_environment WHERE job_id = ? ORDER BY name")
+      .all(id)
       .map((row) => z.object({ name: z.string() }).parse(row).name);
   }
 
   private storeEnvironment(jobId: string, environment: JobEnvironmentInput, now: number): void {
     for (const entry of environment) {
-      this.db.prepare("INSERT INTO job_environment (job_id, name, sealed, created_at) VALUES (?, ?, ?, ?)")
+      this.db
+        .prepare("INSERT INTO job_environment (job_id, name, sealed, created_at) VALUES (?, ?, ?, ?)")
         .run(jobId, entry.name, seal(this.secretKey!, entry.value, `${jobId}:${entry.name}`), now);
     }
   }
 
   private createInside(data: z.output<typeof jobInput>): { job: Job; imported: boolean } {
     if (data.externalIssue) {
-      const existing = this.db.prepare(`
+      const existing = this.db
+        .prepare(`
         SELECT jobs.* FROM jobs JOIN external_issues ON external_issues.job_id = jobs.id
         WHERE external_issues.repository_id = ? AND external_issues.provider = ? AND external_issues.external_id = ?
-      `).get(data.repositoryId, data.externalIssue.provider, data.externalIssue.id);
+      `)
+        .get(data.repositoryId, data.externalIssue.provider, data.externalIssue.id);
 
       if (existing) {
         return { job: toJob(existing), imported: false };
@@ -439,50 +459,58 @@ export class JobStore {
     };
 
     assertNotRemoved(this.db, data.repositoryId);
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO jobs (
         id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held,
         model, effort
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      job.id,
-      job.repositoryId,
-      job.title,
-      job.description,
-      job.provider,
-      job.workerId,
-      job.changeType,
-      job.state,
-      job.version,
-      job.createdAt,
-      data.held ? 1 : 0,
-      job.model ?? null,
-      job.effort ?? null,
-    );
+    `)
+      .run(
+        job.id,
+        job.repositoryId,
+        job.title,
+        job.description,
+        job.provider,
+        job.workerId,
+        job.changeType,
+        job.state,
+        job.version,
+        job.createdAt,
+        data.held ? 1 : 0,
+        job.model ?? null,
+        job.effort ?? null,
+      );
 
     if (data.externalIssue) {
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO external_issues (repository_id, provider, external_id, url, job_id)
         VALUES (?, ?, ?, ?, ?)
-      `).run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
+      `)
+        .run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
 
       if (/^[1-9]\d{0,14}$/.test(data.externalIssue.id)) {
-        this.db.prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, 1)")
+        this.db
+          .prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, 1)")
           .run(job.id, Number(data.externalIssue.id));
       }
     }
 
-    job.number = z.object({ number: z.number().int() })
+    job.number = z
+      .object({ number: z.number().int() })
       .parse(this.db.prepare("SELECT number FROM jobs WHERE id = ?").get(job.id)).number;
 
     // A new job has no dependents, so it cannot close a circle.
     this.insertDependencies(job.id, data.dependsOn);
 
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, 1, 'created', 'null', ?)
-    `).run(job.id, job.createdAt);
+    `)
+      .run(job.id, job.createdAt);
 
     return { job, imported: Boolean(data.externalIssue) };
   }
@@ -493,7 +521,8 @@ export class JobStore {
         throw new DependencyNotFoundError();
       }
 
-      this.db.prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+      this.db
+        .prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
         .run(jobId, dependencyId);
     }
   }
@@ -527,9 +556,12 @@ export class JobStore {
 
   /** Every job this one waits for, done or not. */
   dependencyIds(id: string): string[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY depends_on_job_id
-    `).all(id).map((row) => z.object({ depends_on_job_id: z.string() }).parse(row).depends_on_job_id);
+    `)
+      .all(id)
+      .map((row) => z.object({ depends_on_job_id: z.string() }).parse(row).depends_on_job_id);
   }
 
   /**
@@ -537,8 +569,11 @@ export class JobStore {
    * and a list that would make jobs wait for each other in a circle.
    */
   setDependencies(id: string, dependsOn: readonly string[]): string[] {
-    const ids = z.array(z.string().uuid()).max(maxDependencies)
-      .refine((value) => new Set(value).size === value.length).parse(dependsOn);
+    const ids = z
+      .array(z.string().uuid())
+      .max(maxDependencies)
+      .refine((value) => new Set(value).size === value.length)
+      .parse(dependsOn);
 
     return this.transaction(() => {
       const current = this.get(id);
@@ -581,7 +616,8 @@ export class JobStore {
         throw new DependenciesLockedError();
       }
 
-      const result = this.db.prepare("DELETE FROM job_dependencies WHERE job_id = ? AND depends_on_job_id = ?")
+      const result = this.db
+        .prepare("DELETE FROM job_dependencies WHERE job_id = ? AND depends_on_job_id = ?")
         .run(id, z.string().uuid().parse(dependencyId));
 
       if (!result.changes) {
@@ -609,9 +645,11 @@ export class JobStore {
 
   /** Put away every done job, of one repository or all. Returns how many. */
   archiveDone(repositoryId?: string): number {
-    const result = this.db.prepare(`
+    const result = this.db
+      .prepare(`
       UPDATE jobs SET archived = 1 WHERE state = 'done' AND archived = 0 ${repositoryId ? "AND repository_id = ?" : ""}
-    `).run(...(repositoryId ? [repositoryId] : []));
+    `)
+      .run(...(repositoryId ? [repositoryId] : []));
 
     return Number(result.changes);
   }
@@ -638,8 +676,12 @@ export class JobStore {
 
     const marks = placeholders(ids);
 
-    return new Set(this.db.prepare(`SELECT id FROM jobs WHERE held = 1 AND id IN (${marks})`).all(...ids)
-      .map((row) => z.object({ id: z.string() }).parse(row).id));
+    return new Set(
+      this.db
+        .prepare(`SELECT id FROM jobs WHERE held = 1 AND id IN (${marks})`)
+        .all(...ids)
+        .map((row) => z.object({ id: z.string() }).parse(row).id),
+    );
   }
 
   /** Lets workers claim a held job. Releasing a job that is not held does nothing. */
@@ -662,10 +704,12 @@ export class JobStore {
     }
 
     const marks = placeholders(issueIds);
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT external_id, job_id FROM external_issues
       WHERE repository_id = ? AND provider = ? AND external_id IN (${marks})
-    `).all(repositoryId, provider, ...issueIds);
+    `)
+      .all(repositoryId, provider, ...issueIds);
 
     for (const row of rows) {
       const parsed = z.object({ external_id: z.string(), job_id: z.string() }).parse(row);
@@ -684,20 +728,29 @@ export class JobStore {
     }
 
     const marks = placeholders(ids);
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT d.job_id AS job_id, dep.id AS id, dep.number AS number, dep.title AS title, dep.state AS state,
         CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request,
         (SELECT closed FROM job_deliveries WHERE job_id = dep.id ORDER BY generation DESC LIMIT 1) AS closed
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
       WHERE d.job_id IN (${marks}) AND ${dependencyUnmet}
       ORDER BY dep.created_at, dep.rowid
-    `).all(...ids);
+    `)
+      .all(...ids);
 
     for (const row of rows) {
-      const parsed = z.object({
-        job_id: z.string(), id: z.string(), number: z.number().int(), title: z.string(), state: jobState,
-        pull_request: z.number().int().nullable(), closed: z.number().int().nullable(),
-      }).parse(row);
+      const parsed = z
+        .object({
+          job_id: z.string(),
+          id: z.string(),
+          number: z.number().int(),
+          title: z.string(),
+          state: jobState,
+          pull_request: z.number().int().nullable(),
+          closed: z.number().int().nullable(),
+        })
+        .parse(row);
       const list = result.get(parsed.job_id) ?? [];
       list.push({
         id: parsed.id,
@@ -715,7 +768,8 @@ export class JobStore {
 
   /** Pull requests that a queued job is waiting to see merged. */
   unmergedDependencies(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT DISTINCT dep.id AS jobId, delivery.generation, repository.owner, repository.name,
         delivery.pull_request_number AS number
       FROM job_dependencies d
@@ -726,23 +780,35 @@ export class JobStore {
         AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = dep.id)
       WHERE delivery.pull_request_number = ${unmergedPullRequest}
       LIMIT 50
-    `).all();
+    `)
+      .all();
 
-    return rows.map((row) => z.object({
-      jobId: z.string(), generation: z.number().int(), owner: z.string(), name: z.string(), number: z.number().int(),
-    }).parse(row));
+    return rows.map((row) =>
+      z
+        .object({
+          jobId: z.string(),
+          generation: z.number().int(),
+          owner: z.string(),
+          name: z.string(),
+          number: z.number().int(),
+        })
+        .parse(row),
+    );
   }
 
   markMerged(jobId: string, generation: number): void {
-    this.db.prepare(`
+    this.db
+      .prepare(`
       UPDATE job_deliveries SET status = 'merged', detail = 'Pull request merged.'
       WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
-    `).run(jobId, generation);
+    `)
+      .run(jobId, generation);
   }
 
   /** The latest pull requests of jobs in Review or Done that are neither merged nor archived, plus any waited for. */
   openPullRequests(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT j.id AS jobId, delivery.generation, repository.owner, repository.name,
         delivery.pull_request_number AS number
       FROM jobs j
@@ -753,17 +819,27 @@ export class JobStore {
         AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.pull_request_number IS NOT NULL
       ORDER BY delivery.created_at DESC
       LIMIT 100
-    `).all();
-    const found = rows.map((row) => z.object({
-      jobId: z.string(), generation: z.number().int(), owner: z.string(), name: z.string(), number: z.number().int(),
-    }).parse(row));
+    `)
+      .all();
+    const found = rows.map((row) =>
+      z
+        .object({
+          jobId: z.string(),
+          generation: z.number().int(),
+          owner: z.string(),
+          name: z.string(),
+          number: z.number().int(),
+        })
+        .parse(row),
+    );
     const listed = new Set(found.map((item) => item.jobId));
 
     return [...found, ...this.unmergedDependencies().filter((item) => !listed.has(item.jobId))];
   }
 
   markConflicting(jobId: string, generation: number, conflicting: boolean): void {
-    this.db.prepare("UPDATE job_deliveries SET conflicting = ? WHERE job_id = ? AND generation = ?")
+    this.db
+      .prepare("UPDATE job_deliveries SET conflicting = ? WHERE job_id = ? AND generation = ?")
       .run(conflicting ? 1 : 0, jobId, generation);
   }
 
@@ -773,19 +849,23 @@ export class JobStore {
       return new Map();
     }
 
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT j.id, delivery.pull_request_number AS number
       FROM jobs j
       JOIN job_deliveries delivery ON delivery.job_id = j.id
         AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id)
       WHERE j.id IN (${placeholders(ids)}) AND j.state IN ('ready', 'done')
         AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.conflicting = 1 AND delivery.closed = 0
-    `).all(...ids);
+    `)
+      .all(...ids);
 
-    return new Map(rows.map((row) => {
-      const value = z.object({ id: z.string(), number: z.number().int() }).parse(row);
-      return [value.id, value.number];
-    }));
+    return new Map(
+      rows.map((row) => {
+        const value = z.object({ id: z.string(), number: z.number().int() }).parse(row);
+        return [value.id, value.number];
+      }),
+    );
   }
 
   /** Queue the job again to have its pull request's conflicts resolved on the same branch. */
@@ -807,18 +887,21 @@ export class JobStore {
         throw new NoConflictError();
       }
 
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT OR REPLACE INTO conflict_fixes (job_id, branch, pull_request_url, pull_request_number)
         SELECT job_id, branch, pull_request_url, pull_request_number FROM job_deliveries
         WHERE job_id = ? ORDER BY generation DESC LIMIT 1
-      `).run(id);
+      `)
+        .run(id);
 
       return this.updateStateInside(current, "queued");
     });
   }
 
   markClosed(jobId: string, generation: number, closed: boolean): void {
-    this.db.prepare("UPDATE job_deliveries SET closed = ? WHERE job_id = ? AND generation = ?")
+    this.db
+      .prepare("UPDATE job_deliveries SET closed = ? WHERE job_id = ? AND generation = ?")
       .run(closed ? 1 : 0, jobId, generation);
   }
 
@@ -829,42 +912,50 @@ export class JobStore {
   }
 
   latestAttempt(id: string): LatestJobAttempt | null {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT worker_id, generation FROM job_attempts
       WHERE job_id = ? ORDER BY generation DESC LIMIT 1
-    `).get(id);
+    `)
+      .get(id);
 
     if (!row) {
       return null;
     }
 
-    const attempt = z.object({
-      worker_id: z.string(),
-      generation: z.number().int().positive().safe(),
-    }).parse(row);
+    const attempt = z
+      .object({
+        worker_id: z.string(),
+        generation: z.number().int().positive().safe(),
+      })
+      .parse(row);
     return { workerId: attempt.worker_id, generation: attempt.generation };
   }
 
   /** Delivery records for a job, newest attempt first. */
   /** The agent's latest question, answered or not, or null if it never asked one. */
   question(jobId: string): StoredQuestion | null {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT id, generation, question, asked_at, answer, answered_at FROM job_questions
       WHERE job_id = ? ORDER BY id DESC LIMIT 1
-    `).get(jobId);
+    `)
+      .get(jobId);
 
     if (!row) {
       return null;
     }
 
-    const value = z.object({
-      id: z.number().int(),
-      generation: z.number().int(),
-      question: z.string(),
-      asked_at: z.number().int(),
-      answer: z.string().nullable(),
-      answered_at: z.number().int().nullable(),
-    }).parse(row);
+    const value = z
+      .object({
+        id: z.number().int(),
+        generation: z.number().int(),
+        question: z.string(),
+        asked_at: z.number().int(),
+        answer: z.string().nullable(),
+        answered_at: z.number().int().nullable(),
+      })
+      .parse(row);
 
     return {
       id: value.id,
@@ -893,7 +984,8 @@ export class JobStore {
         throw new NoOpenQuestionError();
       }
 
-      this.db.prepare("UPDATE job_questions SET answer = ?, answered_at = ? WHERE id = ?")
+      this.db
+        .prepare("UPDATE job_questions SET answer = ?, answered_at = ? WHERE id = ?")
         .run(answer, Date.now(), open.id);
 
       return this.question(jobId)!;
@@ -906,7 +998,8 @@ export class JobStore {
    */
   usageSummary(days: number, repositoryId?: string, now = Date.now()): UsageSummary {
     const since = now - days * 24 * 60 * 60 * 1000;
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day,
         COUNT(*) AS runs,
         SUM(u.input_tokens) AS input_tokens,
@@ -918,16 +1011,22 @@ export class JobStore {
       FROM job_usage u JOIN jobs j ON j.id = u.job_id
       WHERE u.created_at >= ? AND (? IS NULL OR j.repository_id = ?)
       GROUP BY day ORDER BY day
-    `).all(since, repositoryId ?? null, repositoryId ?? null).map((value) => z.object({
-      day: z.string(),
-      runs: z.number().int(),
-      input_tokens: z.number(),
-      output_tokens: z.number(),
-      cache_read_tokens: z.number(),
-      cache_write_tokens: z.number(),
-      cost_usd: z.number().nullable(),
-      cost_known_runs: z.number().int(),
-    }).parse(value));
+    `)
+      .all(since, repositoryId ?? null, repositoryId ?? null)
+      .map((value) =>
+        z
+          .object({
+            day: z.string(),
+            runs: z.number().int(),
+            input_tokens: z.number(),
+            output_tokens: z.number(),
+            cache_read_tokens: z.number(),
+            cache_write_tokens: z.number(),
+            cost_usd: z.number().nullable(),
+            cost_known_runs: z.number().int(),
+          })
+          .parse(value),
+      );
     const total: UsageTotals = {
       runs: 0,
       inputTokens: 0,
@@ -966,37 +1065,42 @@ export class JobStore {
   proofs(jobId: string): ProofSummary[] {
     this.db.prepare("DELETE FROM job_proofs WHERE created_at < ?").run(Date.now() - proofRetentionMs);
 
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT id, generation, name, kind, type, size, created_at FROM job_proofs
       WHERE job_id = ? ORDER BY created_at DESC, rowid DESC
-    `).all(jobId).map((value) => {
-      const row = z.object({
-        id: z.string(),
-        generation: z.number().int(),
-        name: z.string(),
-        kind: z.enum(["image", "text"]),
-        type: z.string(),
-        size: z.number().int(),
-        created_at: z.number().int(),
-      }).parse(value);
+    `)
+      .all(jobId)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.string(),
+            generation: z.number().int(),
+            name: z.string(),
+            kind: z.enum(["image", "text"]),
+            type: z.string(),
+            size: z.number().int(),
+            created_at: z.number().int(),
+          })
+          .parse(value);
 
-      return {
-        id: row.id,
-        generation: row.generation,
-        name: row.name,
-        kind: row.kind,
-        type: row.type,
-        size: row.size,
-        createdAt: row.created_at,
-      };
-    });
+        return {
+          id: row.id,
+          generation: row.generation,
+          name: row.name,
+          kind: row.kind,
+          type: row.type,
+          size: row.size,
+          createdAt: row.created_at,
+        };
+      });
   }
 
   /** One proof file's bytes and content type, or null. */
   proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null {
-    const row = this.db.prepare(
-      "SELECT type, content, created_at FROM job_proofs WHERE job_id = ? AND id = ?",
-    ).get(jobId, id);
+    const row = this.db
+      .prepare("SELECT type, content, created_at FROM job_proofs WHERE job_id = ? AND id = ?")
+      .get(jobId, id);
 
     if (!row) {
       return null;
@@ -1009,52 +1113,68 @@ export class JobStore {
 
   /** Progress notes, oldest first. Only the latest `limit` are returned. */
   notes(jobId: string, limit = 300): StoredNote[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT id, generation, source, text, created_at FROM (
         SELECT id, generation, source, text, created_at FROM job_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
       ) ORDER BY id
-    `).all(jobId, limit).map((value) => {
-      const row = z.object({
-        id: z.number().int(),
-        generation: z.number().int(),
-        source: z.enum(["worker", "agent"]),
-        text: z.string(),
-        created_at: z.number().int(),
-      }).parse(value);
+    `)
+      .all(jobId, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.number().int(),
+            generation: z.number().int(),
+            source: z.enum(["worker", "agent"]),
+            text: z.string(),
+            created_at: z.number().int(),
+          })
+          .parse(value);
 
-      return { id: row.id, generation: row.generation, source: row.source, text: row.text, createdAt: row.created_at };
-    });
+        return {
+          id: row.id,
+          generation: row.generation,
+          source: row.source,
+          text: row.text,
+          createdAt: row.created_at,
+        };
+      });
   }
 
   deliveries(jobId: string): StoredDelivery[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at
       FROM job_deliveries WHERE job_id = ? ORDER BY generation DESC LIMIT 20
-    `).all(jobId).map((value) => {
-      const row = z.object({
-        generation: z.number().int(),
-        status: z.string(),
-        branch: z.string(),
-        head_sha: z.string().nullable(),
-        pull_request_url: z.string().nullable(),
-        pull_request_number: z.number().int().nullable(),
-        detail: z.string(),
-        created_at: z.number().int(),
-      }).parse(value);
+    `)
+      .all(jobId)
+      .map((value) => {
+        const row = z
+          .object({
+            generation: z.number().int(),
+            status: z.string(),
+            branch: z.string(),
+            head_sha: z.string().nullable(),
+            pull_request_url: z.string().nullable(),
+            pull_request_number: z.number().int().nullable(),
+            detail: z.string(),
+            created_at: z.number().int(),
+          })
+          .parse(value);
 
-      return {
-        ...deliveryReport.parse({
-          status: row.status,
-          branch: row.branch,
-          headSha: row.head_sha,
-          pullRequestUrl: row.pull_request_url,
-          pullRequestNumber: row.pull_request_number,
-          detail: row.detail,
-        }),
-        generation: row.generation,
-        createdAt: row.created_at,
-      };
-    });
+        return {
+          ...deliveryReport.parse({
+            status: row.status,
+            branch: row.branch,
+            headSha: row.head_sha,
+            pullRequestUrl: row.pull_request_url,
+            pullRequestNumber: row.pull_request_number,
+            detail: row.detail,
+          }),
+          generation: row.generation,
+          createdAt: row.created_at,
+        };
+      });
   }
 
   list(input: ListJobsInput = {}): JobPage {
@@ -1062,16 +1182,20 @@ export class JobStore {
     const scope = repositoryId === undefined ? "" : "repository_id = ? AND ";
     const scoped = [...(repositoryId === undefined ? [] : [repositoryId]), archived ? 1 : 0];
     const rows = cursor
-      ? this.db.prepare(`
+      ? this.db
+          .prepare(`
           SELECT * FROM jobs
           WHERE ${scope}archived = ? AND (created_at < ? OR (created_at = ? AND id < ?))
           ORDER BY created_at DESC, id DESC LIMIT ?
-        `).all(...scoped, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
-      : this.db.prepare(`
+        `)
+          .all(...scoped, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
+      : this.db
+          .prepare(`
           SELECT * FROM jobs
           WHERE ${scope}archived = ?
           ORDER BY created_at DESC, id DESC LIMIT ?
-        `).all(...scoped, limit + 1);
+        `)
+          .all(...scoped, limit + 1);
     const jobs = rows.slice(0, limit).map(toJob);
     const last = jobs.at(-1);
 
@@ -1092,11 +1216,13 @@ export class JobStore {
         throw new Error("Job not found");
       }
 
-      const activeAttempt = this.db.prepare(`
+      const activeAttempt = this.db
+        .prepare(`
         SELECT id FROM job_attempts
         WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying')
         LIMIT 1
-      `).get(id);
+      `)
+        .get(id);
 
       if (activeAttempt) {
         throw new Error("Active job attempts require a fenced transition");
@@ -1116,28 +1242,37 @@ export class JobStore {
 
   /** What the agent was unsure about and what people sent back, oldest first. */
   reviewNotes(jobId: string, limit = 50): ReviewNote[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT id, generation, kind, text, created_at FROM (
         SELECT id, generation, kind, text, created_at FROM job_review_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
       ) ORDER BY id
-    `).all(jobId, limit).map((value) => {
-      const row = z.object({
-        id: z.number().int(),
-        generation: z.number().int(),
-        kind: z.enum(["unsure", "rework"]),
-        text: z.string(),
-        created_at: z.number().int(),
-      }).parse(value);
+    `)
+      .all(jobId, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.number().int(),
+            generation: z.number().int(),
+            kind: z.enum(["unsure", "rework"]),
+            text: z.string(),
+            created_at: z.number().int(),
+          })
+          .parse(value);
 
-      return { id: row.id, generation: row.generation, kind: row.kind, text: row.text, createdAt: row.created_at };
-    });
+        return { id: row.id, generation: row.generation, kind: row.kind, text: row.text, createdAt: row.created_at };
+      });
   }
 
   /** How many questions the agent asked in one attempt. */
   questionCount(jobId: string, generation: number): number {
-    return z.object({ n: z.number().int() }).parse(this.db.prepare(
-      "SELECT COUNT(*) AS n FROM job_questions WHERE job_id = ? AND generation = ?",
-    ).get(jobId, generation)).n;
+    return z
+      .object({ n: z.number().int() })
+      .parse(
+        this.db
+          .prepare("SELECT COUNT(*) AS n FROM job_questions WHERE job_id = ? AND generation = ?")
+          .get(jobId, generation),
+      ).n;
   }
 
   /**
@@ -1164,9 +1299,11 @@ export class JobStore {
       }
 
       const generation = this.latestAttempt(id)?.generation ?? 0;
-      this.db.prepare(
-        "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
-      ).run(id, generation, text, Date.now());
+      this.db
+        .prepare(
+          "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
+        )
+        .run(id, generation, text, Date.now());
 
       return this.updateStateInside(current, "queued");
     });
@@ -1176,7 +1313,12 @@ export class JobStore {
    * Owner-driven transition. Moving a failed, stopped or interrupted job back to the queue is a retry; once the
    * job has used the configured number of attempts it needs `retryAnyway`, so a loop of paid runs is a choice.
    */
-  transitionManually(id: string, expectedVersion: number, next: JobState, options: { retryAnyway?: boolean } = {}): Job {
+  transitionManually(
+    id: string,
+    expectedVersion: number,
+    next: JobState,
+    options: { retryAnyway?: boolean } = {},
+  ): Job {
     const state = jobState.parse(next);
     z.number().int().min(1).parse(expectedVersion);
 
@@ -1191,11 +1333,13 @@ export class JobStore {
         throw new JobVersionConflictError();
       }
 
-      const activeAttempt = this.db.prepare(`
+      const activeAttempt = this.db
+        .prepare(`
         SELECT id FROM job_attempts
         WHERE job_id = ? AND state IN ('claimed', 'working', 'waiting', 'verifying')
         LIMIT 1
-      `).get(id);
+      `)
+        .get(id);
 
       if (activeAttempt) {
         throw new ActiveJobAttemptConflictError();
@@ -1206,9 +1350,9 @@ export class JobStore {
       }
 
       if (state === "queued" && !options.retryAnyway) {
-        const { count } = z.object({ count: z.number().int() }).parse(
-          this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id),
-        );
+        const { count } = z
+          .object({ count: z.number().int() })
+          .parse(this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id));
         const { maxAttempts } = readSettings(this.db);
 
         if (count >= maxAttempts) {
@@ -1226,10 +1370,12 @@ export class JobStore {
     }
 
     const version = current.version + 1;
-    const update = this.db.prepare(`
+    const update = this.db
+      .prepare(`
       UPDATE jobs SET state = ?, version = ?, archived = 0
       WHERE id = ? AND version = ? AND state = ?
-    `).run(state, version, current.id, current.version, current.state);
+    `)
+      .run(state, version, current.id, current.version, current.state);
 
     if (Number(update.changes) !== 1) {
       const latest = this.get(current.id);
@@ -1245,15 +1391,12 @@ export class JobStore {
       throw new InvalidJobTransitionError(latest.state, state);
     }
 
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, ?, 'state_changed', ?, ?)
-    `).run(
-      current.id,
-      version,
-      JSON.stringify({ from: current.state, to: state }),
-      new Date().toISOString(),
-    );
+    `)
+      .run(current.id, version, JSON.stringify({ from: current.state, to: state }), new Date().toISOString());
 
     return { ...current, state, version };
   }
@@ -1261,24 +1404,29 @@ export class JobStore {
   events(id: string, after = 0): JobEvent[] {
     const sequence = z.number().int().min(0).parse(after);
 
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT sequence, type, data, created_at FROM job_events
       WHERE job_id = ? AND sequence > ? ORDER BY sequence LIMIT 100
-    `).all(id, sequence).map((value) => {
-      const row = z.object({
-        sequence: z.number(),
-        type: z.enum(["created", "state_changed"]),
-        data: z.string(),
-        created_at: z.string(),
-      }).parse(value);
+    `)
+      .all(id, sequence)
+      .map((value) => {
+        const row = z
+          .object({
+            sequence: z.number(),
+            type: z.enum(["created", "state_changed"]),
+            data: z.string(),
+            created_at: z.string(),
+          })
+          .parse(value);
 
-      return {
-        sequence: row.sequence,
-        type: row.type,
-        data: z.object({ from: jobState, to: jobState }).strict().nullable().parse(JSON.parse(row.data)),
-        createdAt: row.created_at,
-      };
-    });
+        return {
+          sequence: row.sequence,
+          type: row.type,
+          data: z.object({ from: jobState, to: jobState }).strict().nullable().parse(JSON.parse(row.data)),
+          createdAt: row.created_at,
+        };
+      });
   }
 
   private transaction<T>(operation: () => T): T {

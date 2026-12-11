@@ -1,11 +1,11 @@
 export { BitbucketCloudRepositoryReader } from "./bitbucket.ts";
 export {
-  ScmReadError,
   type ScmBranch,
   type ScmBranchPage,
   type ScmIssue,
   type ScmIssuePage,
   type ScmProvider,
+  ScmReadError,
   type ScmReadErrorCode,
   type ScmRepository,
   type ScmTextFile,

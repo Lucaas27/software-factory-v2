@@ -6,10 +6,7 @@ import { useProject } from "../shell/project-context";
 /** Jobs of the repository chosen in the sidebar (or all), newest first, a page at a time. */
 export function useJobs(archived = false) {
   const { repoId } = useProject();
-  const load = useCallback(
-    (cursor?: string) => listJobs(cursor, repoId || undefined, archived),
-    [repoId, archived],
-  );
+  const load = useCallback((cursor?: string) => listJobs(cursor, repoId || undefined, archived), [repoId, archived]);
 
   return usePages(load, `${repoId}:${archived}`);
 }

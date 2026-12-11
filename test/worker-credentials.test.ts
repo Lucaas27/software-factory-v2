@@ -24,11 +24,13 @@ test("enrollment is single-use, stores only hashes and produces revocable worker
       name: "VPS worker",
       providers: ["claude", "codex"],
     });
-    expect(store.listPage().workers).toEqual([{
-      ...enrollment.worker,
-      status: "pending",
-      enrollmentExpiresAt: enrollment.expiresAt,
-    }]);
+    expect(store.listPage().workers).toEqual([
+      {
+        ...enrollment.worker,
+        status: "pending",
+        enrollmentExpiresAt: enrollment.expiresAt,
+      },
+    ]);
     const db = new DatabaseSync(path);
 
     try {
@@ -94,15 +96,17 @@ test("worker listing uses a stable bounded cursor without exposing secrets", () 
 
   try {
     const enrollments = Array.from({ length: 3 }, (_, index) =>
-      store.issueEnrollment({ name: `worker ${index}`, providers: ["claude"] }));
+      store.issueEnrollment({ name: `worker ${index}`, providers: ["claude"] }),
+    );
     const first = store.listPage({ limit: 2 });
     expect(first.workers).toHaveLength(2);
     expect(first.nextCursor).toBe(first.workers[1].id);
     const second = store.listPage({ limit: 2, cursor: first.nextCursor! });
     expect(second.workers).toHaveLength(1);
     expect(second.nextCursor).toBeNull();
-    expect([...first.workers, ...second.workers].map((worker) => worker.id).sort())
-      .toEqual(enrollments.map(({ worker }) => worker.id).sort());
+    expect([...first.workers, ...second.workers].map((worker) => worker.id).sort()).toEqual(
+      enrollments.map(({ worker }) => worker.id).sort(),
+    );
     expect(() => store.listPage({ limit: 101 })).toThrow();
   } finally {
     store.close();
@@ -145,8 +149,7 @@ test("claim operations derive worker identity and capabilities from revocable cr
 
     expect(workers.revoke(first.worker.id)).toBe(true);
     expect(() => claims.heartbeatForCredential(firstCredential, reference)).toThrow(WorkerAuthenticationError);
-    expect(() => claims.reportForCredential(firstCredential, reference, "failed"))
-      .toThrow(WorkerAuthenticationError);
+    expect(() => claims.reportForCredential(firstCredential, reference, "failed")).toThrow(WorkerAuthenticationError);
     expect(() => claims.claimForCredential(firstCredential, randomUUID())).toThrow(WorkerAuthenticationError);
     expect(jobs.get(claude.id)?.state).toBe("working");
   } finally {

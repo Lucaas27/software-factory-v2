@@ -1,25 +1,18 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
 import { Archive, ArchiveRestore, Bot, Plus, RefreshCw, User } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import type { Repository } from "../../repositories/model";
-import { addReference, listReference, setReferenceArchived, type ReferenceEntry } from "../dashboard/api";
+import { addReference, listReference, type ReferenceEntry, setReferenceArchived } from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { Markdown } from "../ui/markdown";
 
 type Tab = "decision" | "note" | "archived";
 
@@ -71,16 +64,22 @@ export function ReferencePage() {
     <>
       <PageHeader
         title="Reference"
-        description={`${selected ? `${selected.owner}/${selected.name}` : "All repositories"} · agents read the newest `
-          + "decisions and notes, up to 24 KB, before every job in a repository"}
-        actions={(
+        description={
+          `${selected ? `${selected.owner}/${selected.name}` : "All repositories"} · agents read the newest ` +
+          "decisions and notes, up to 24 KB, before every job in a repository"
+        }
+        actions={
           <>
             <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
-              <RefreshCw />Refresh
+              <RefreshCw />
+              Refresh
             </Button>
-            <Button size="sm" onClick={() => setAdding(true)}><Plus />Add</Button>
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <Plus />
+              Add
+            </Button>
           </>
-        )}
+        }
       />
       <div className="mb-4 inline-flex rounded-md border border-border p-0.5" role="tablist" aria-label="Reference">
         {tabs.map((option) => (
@@ -99,7 +98,11 @@ export function ReferencePage() {
           </button>
         ))}
       </div>
-      {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-danger">
+          {error}
+        </p>
+      )}
       {loaded && shown.length === 0 && !error && (
         <div className="rounded-lg border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
           {tab === "decision"
@@ -134,7 +137,11 @@ export function ReferencePage() {
   );
 }
 
-function EntryCard({ entry, repository, onToggle }: {
+function EntryCard({
+  entry,
+  repository,
+  onToggle,
+}: {
   entry: ReferenceEntry;
   repository?: Repository;
   onToggle: () => void;
@@ -153,7 +160,8 @@ function EntryCard({ entry, repository, onToggle }: {
             onClick={onToggle}
             aria-label={`${entry.archived ? "Restore" : "Archive"} ${entry.title}`}
           >
-            {entry.archived ? <ArchiveRestore /> : <Archive />}{entry.archived ? "Restore" : "Archive"}
+            {entry.archived ? <ArchiveRestore /> : <Archive />}
+            {entry.archived ? "Restore" : "Archive"}
           </Button>
         </div>
       </div>
@@ -163,7 +171,8 @@ function EntryCard({ entry, repository, onToggle }: {
         {repository && ` · ${repository.owner}/${repository.name}`}
         {entry.jobId && (
           <>
-            {" · "}<Link href={`/work#job-${entry.jobId}`}>open the job</Link>
+            {" · "}
+            <Link href={`/work#job-${entry.jobId}`}>open the job</Link>
           </>
         )}
       </p>
@@ -171,10 +180,25 @@ function EntryCard({ entry, repository, onToggle }: {
         <Markdown className="mt-3 text-sm">{entry.decision}</Markdown>
       ) : (
         <dl className="m-0 mt-3 grid gap-2 text-sm sm:grid-cols-[8rem_1fr]">
-          {entry.context && <><dt className="text-muted-foreground">Context</dt><dd className="m-0 min-w-0"><Markdown>{entry.context}</Markdown></dd></>}
-          <dt className="text-muted-foreground">Decision</dt><dd className="m-0 min-w-0"><Markdown>{entry.decision}</Markdown></dd>
+          {entry.context && (
+            <>
+              <dt className="text-muted-foreground">Context</dt>
+              <dd className="m-0 min-w-0">
+                <Markdown>{entry.context}</Markdown>
+              </dd>
+            </>
+          )}
+          <dt className="text-muted-foreground">Decision</dt>
+          <dd className="m-0 min-w-0">
+            <Markdown>{entry.decision}</Markdown>
+          </dd>
           {entry.consequences && (
-            <><dt className="text-muted-foreground">Consequences</dt><dd className="m-0 min-w-0"><Markdown>{entry.consequences}</Markdown></dd></>
+            <>
+              <dt className="text-muted-foreground">Consequences</dt>
+              <dd className="m-0 min-w-0">
+                <Markdown>{entry.consequences}</Markdown>
+              </dd>
+            </>
           )}
         </dl>
       )}
@@ -182,7 +206,14 @@ function EntryCard({ entry, repository, onToggle }: {
   );
 }
 
-function AddDialog({ open, onOpenChange, kind: initialKind, repositories, defaultRepositoryId, onAdded }: {
+function AddDialog({
+  open,
+  onOpenChange,
+  kind: initialKind,
+  repositories,
+  defaultRepositoryId,
+  onAdded,
+}: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   kind: "decision" | "note";
@@ -230,9 +261,7 @@ function AddDialog({ open, onOpenChange, kind: initialKind, repositories, defaul
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{kind === "note" ? "Add a note" : "Record a decision"}</DialogTitle>
-          <DialogDescription>
-            Every later job in the repository reads it. Never put secrets here.
-          </DialogDescription>
+          <DialogDescription>Every later job in the repository reads it. Never put secrets here.</DialogDescription>
         </DialogHeader>
         <form id="add-reference" className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -244,9 +273,13 @@ function AddDialog({ open, onOpenChange, kind: initialKind, repositories, defaul
             </Field>
             <Field label="Repository">
               <Select name="repositoryId" required defaultValue={defaultRepositoryId ?? ""} disabled={pending}>
-                <option value="" disabled>Choose a repository</option>
+                <option value="" disabled>
+                  Choose a repository
+                </option>
                 {repositories.map((repository) => (
-                  <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+                  <option key={repository.id} value={repository.id}>
+                    {repository.owner}/{repository.name}
+                  </option>
                 ))}
               </Select>
             </Field>
@@ -273,10 +306,16 @@ function AddDialog({ open, onOpenChange, kind: initialKind, repositories, defaul
               <Textarea name="consequences" rows={2} maxLength={2_000} disabled={pending} />
             </Field>
           )}
-          {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
+          {message && (
+            <p role="alert" className="m-0 text-sm text-danger">
+              {message}
+            </p>
+          )}
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
           <Button type="submit" form="add-reference" disabled={pending || repositories.length === 0}>
             {pending ? "Saving…" : "Save"}
           </Button>

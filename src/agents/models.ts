@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { askCodex, type CodexOptions } from "./codex-app-server.ts";
-import { effortName, modelName, type AgentModel } from "./model-names.ts";
+import { type AgentModel, effortName, modelName } from "./model-names.ts";
 
 const listed = z.object({
   value: modelName,
@@ -85,26 +85,32 @@ export function listClaudeModels(options: {
         const answer = initialized.safeParse(message);
 
         if (answer.success) {
-          settle(answer.data.response.response.models.flatMap((entry) => {
-            const model = listed.safeParse(entry);
+          settle(
+            answer.data.response.response.models.flatMap((entry) => {
+              const model = listed.safeParse(entry);
 
-            return model.success
-              ? [{
-                  value: model.data.value,
-                  label: model.data.displayName,
-                  description: model.data.description ?? "",
-                  efforts: model.data.supportedEffortLevels ?? [],
-                }]
-              : [];
-          }));
+              return model.success
+                ? [
+                    {
+                      value: model.data.value,
+                      label: model.data.displayName,
+                      description: model.data.description ?? "",
+                      efforts: model.data.supportedEffortLevels ?? [],
+                    },
+                  ]
+                : [];
+            }),
+          );
         }
       }
     });
-    child.stdin.write(`${JSON.stringify({
-      type: "control_request",
-      request_id: "models",
-      request: { subtype: "initialize" },
-    })}\n`);
+    child.stdin.write(
+      `${JSON.stringify({
+        type: "control_request",
+        request_id: "models",
+        request: { subtype: "initialize" },
+      })}\n`,
+    );
   });
 }
 
@@ -115,7 +121,10 @@ const codexListed = z.object({
   isDefault: z.boolean().optional(),
   hidden: z.boolean().optional(),
   defaultReasoningEffort: effortName.nullish(),
-  supportedReasoningEfforts: z.array(z.object({ reasoningEffort: effortName })).max(20).optional(),
+  supportedReasoningEfforts: z
+    .array(z.object({ reasoningEffort: effortName }))
+    .max(20)
+    .optional(),
 });
 
 /** Codex's own list, from its app server. It marks one model as the default. */
@@ -137,8 +146,10 @@ export async function listCodexModels(options: CodexOptions): Promise<AgentModel
 
   // "Default" says which model it stands for, the way Claude's list does.
   return standard
-    ? [{ ...standard, value: "default", label: "Default", description: `${standard.label} · ${standard.description}` },
-      ...models]
+    ? [
+        { ...standard, value: "default", label: "Default", description: `${standard.label} · ${standard.description}` },
+        ...models,
+      ]
     : models;
 }
 
@@ -151,10 +162,14 @@ const copilotEfforts = ["low", "medium", "high", "xhigh", "max"];
  */
 export async function listCopilotModels(options: CodexOptions): Promise<AgentModel[]> {
   const { stdout } = await promisify(execFile)(options.executable, ["help", "config"], {
-    cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 1_000_000,
+    cwd: options.cwd,
+    env: options.env,
+    timeout: options.timeoutMs ?? 30_000,
+    maxBuffer: 1_000_000,
   });
   const section = stdout.split(/\n(?= {0,2}`)/).find((part) => part.trimStart().startsWith("`model`:")) ?? "";
-  const names = [...section.matchAll(/^\s*- "([^"]+)"\s*$/gm)].map((match) => match[1]!)
+  const names = [...section.matchAll(/^\s*- "([^"]+)"\s*$/gm)]
+    .map((match) => match[1]!)
     .filter((name) => modelName.safeParse(name).success)
     .slice(0, 100);
   const entry = (value: string, label: string) => ({ value, label, description: "", efforts: copilotEfforts });

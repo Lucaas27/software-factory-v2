@@ -6,13 +6,18 @@ import { AgentSignIns, parseDevicePrompt, SignInError } from "../src/agents/sign
 
 // What `codex login --device-auth` and `copilot login --device-code` print, as seen from the real tools.
 const codexPrompt = [
-  "", "Welcome to Codex [v\u001b[90m0.177.1\u001b[0m]", "",
+  "",
+  "Welcome to Codex [v\u001b[90m0.177.1\u001b[0m]",
+  "",
   "1. Open this link in your browser and sign in to your account",
-  "   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m", "",
+  "   \u001b[94mhttps://auth.openai.com/codex/device\u001b[0m",
+  "",
   "2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m",
-  "   \u001b[94mAB12-CD345\u001b[0m", "",
+  "   \u001b[94mAB12-CD345\u001b[0m",
+  "",
 ].join("\n");
-const copilotPrompt = "To authenticate, visit https://github.com/login/device and enter code 1A2B-3C4D\nWaiting for authorization...\n";
+const copilotPrompt =
+  "To authenticate, visit https://github.com/login/device and enter code 1A2B-3C4D\nWaiting for authorization...\n";
 
 function setup(bodies: { codex?: string; copilot?: string }) {
   const root = mkdtempSync(join(tmpdir(), "factory-sign-in-"));
@@ -20,13 +25,20 @@ function setup(bodies: { codex?: string; copilot?: string }) {
   mkdirSync(bin);
 
   for (const [name, body] of Object.entries(bodies)) {
-    writeFileSync(join(bin, name), `#!${process.execPath}\nconst fs = require("fs"); const args = process.argv.slice(2).join(" ");\n${body}`);
+    writeFileSync(
+      join(bin, name),
+      `#!${process.execPath}\nconst fs = require("fs"); const args = process.argv.slice(2).join(" ");\n${body}`,
+    );
     chmodSync(join(bin, name), 0o755);
   }
 
   return {
     root,
-    signIns: new AgentSignIns({ homes: join(root, "home"), path: [bin, "/usr/bin", "/bin"].join(delimiter), promptTimeoutMs: 15_000 }),
+    signIns: new AgentSignIns({
+      homes: join(root, "home"),
+      path: [bin, "/usr/bin", "/bin"].join(delimiter),
+      promptTimeoutMs: 15_000,
+    }),
   };
 }
 
@@ -41,14 +53,20 @@ const codex = (approved: string) => `
 `;
 
 const until = async (done: () => Promise<boolean>) => {
-  for (let i = 0; i < 400 && !await done(); i += 1) {
+  for (let i = 0; i < 400 && !(await done()); i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };
 
 test("the link and code are read from what each tool prints", () => {
-  expect(parseDevicePrompt("codex", codexPrompt)).toEqual({ url: "https://auth.openai.com/codex/device", code: "AB12-CD345" });
-  expect(parseDevicePrompt("copilot", copilotPrompt)).toEqual({ url: "https://github.com/login/device", code: "1A2B-3C4D" });
+  expect(parseDevicePrompt("codex", codexPrompt)).toEqual({
+    url: "https://auth.openai.com/codex/device",
+    code: "AB12-CD345",
+  });
+  expect(parseDevicePrompt("copilot", copilotPrompt)).toEqual({
+    url: "https://github.com/login/device",
+    code: "1A2B-3C4D",
+  });
   expect(parseDevicePrompt("codex", "Welcome to Codex")).toBeNull();
 });
 
@@ -87,7 +105,9 @@ test("Copilot is told to keep its login in the factory's folder, and is signed i
 
   const home = join(root, "home", "copilot");
   expect(existsSync(join(home, ".factory-signed-in"))).toBe(true);
-  expect(JSON.parse(readFileSync(join(home, ".copilot", "settings.json"), "utf8"))).toMatchObject({ storeTokenPlaintext: true });
+  expect(JSON.parse(readFileSync(join(home, ".copilot", "settings.json"), "utf8"))).toMatchObject({
+    storeTokenPlaintext: true,
+  });
   await signIns.signOut("copilot");
   expect((await signIns.status("copilot")).signedIn).toBe(false);
 });
@@ -128,31 +148,40 @@ test("a worker asks only for jobs of agents that are signed in at that moment", 
   mkdirSync(join(root, "tmp"));
   const verifier = runner("verifier");
 
-  await runWorker({
-    apiUrl: "http://127.0.0.1:1",
-    credentialFile,
-    poll: { minimumDelayMs: 100, maximumDelayMs: 100 },
-    environment: { path: "/usr/bin:/bin", tempDirectory: join(root, "tmp") },
-    repositories: [],
-    runners: { claude: runner("claude"), codex: runner("codex") },
-    verification: { executable: process.execPath, args: [], home: verifier.home, timeoutMs: 60_000, maxOutputBytes: 1024 },
-    httpTimeoutMs: 1_000,
-    safetyMarginMs: 500,
-  } as never, {
-    signal: controller.signal,
-    readyProviders: () => ready,
-    wait: async () => {},
-    execute: async (options) => {
-      asked.push([...options.supportedProviders ?? []]);
-      ready = ["claude", "codex"];
+  await runWorker(
+    {
+      apiUrl: "http://127.0.0.1:1",
+      credentialFile,
+      poll: { minimumDelayMs: 100, maximumDelayMs: 100 },
+      environment: { path: "/usr/bin:/bin", tempDirectory: join(root, "tmp") },
+      repositories: [],
+      runners: { claude: runner("claude"), codex: runner("codex") },
+      verification: {
+        executable: process.execPath,
+        args: [],
+        home: verifier.home,
+        timeoutMs: 60_000,
+        maxOutputBytes: 1024,
+      },
+      httpTimeoutMs: 1_000,
+      safetyMarginMs: 500,
+    } as never,
+    {
+      signal: controller.signal,
+      readyProviders: () => ready,
+      wait: async () => {},
+      execute: async (options) => {
+        asked.push([...(options.supportedProviders ?? [])]);
+        ready = ["claude", "codex"];
 
-      if (asked.length === 2) {
-        controller.abort();
-      }
+        if (asked.length === 2) {
+          controller.abort();
+        }
 
-      return { status: "empty" };
+        return { status: "empty" };
+      },
     },
-  });
+  );
 
   expect(asked).toEqual([["claude"], ["claude", "codex"]]);
 });

@@ -39,7 +39,7 @@ test("worker API enrolls once, binds claims to credentials and rejects revoked w
     const enrolled = await handle("enroll", request({ token: enrollment.token }));
     expect(enrolled.status).toBe(200);
     expect(enrolled.headers.get("cache-control")).toBe("no-store");
-    const { credential } = await enrolled.json() as { credential: string };
+    const { credential } = (await enrolled.json()) as { credential: string };
     expect((await handle("enroll", request({ token: enrollment.token }))).status).toBe(401);
 
     const id = randomUUID();
@@ -87,10 +87,13 @@ test("worker API rejects malformed and oversized requests without exposing error
     expect(invalid.status).toBe(400);
     const oversized = await handle("enroll", request({ token: "a".repeat(9_000) }));
     expect(oversized.status).toBe(413);
-    const wrongMedia = await handle("enroll", new Request("https://factory.example", {
-      method: "POST",
-      body: "text",
-    }));
+    const wrongMedia = await handle(
+      "enroll",
+      new Request("https://factory.example", {
+        method: "POST",
+        body: "text",
+      }),
+    );
     expect(wrongMedia.status).toBe(415);
   } finally {
     workers.close();
@@ -125,24 +128,50 @@ test("claims are limited to configured providers within the enrolled capabilitie
     const enrollment = workers.issueEnrollment({ name: "worker", providers: ["claude", "codex"] });
     const { credential } = workers.redeemEnrollment(enrollment.token);
 
-    expect((await handle("claim", request({
-      requestId: randomUUID(),
-      providers: ["claude", "copilot"],
-    }, credential))).status).toBe(403);
+    expect(
+      (
+        await handle(
+          "claim",
+          request(
+            {
+              requestId: randomUUID(),
+              providers: ["claude", "copilot"],
+            },
+            credential,
+          ),
+        )
+      ).status,
+    ).toBe(403);
     expect((await handle("claim", request({ requestId: randomUUID(), providers: [] }, credential))).status).toBe(400);
 
     const requestId = randomUUID();
-    const response = await handle("claim", request({
-      requestId,
-      providers: ["claude"],
-    }, credential));
+    const response = await handle(
+      "claim",
+      request(
+        {
+          requestId,
+          providers: ["claude"],
+        },
+        credential,
+      ),
+    );
     expect(response.status).toBe(200);
     expect((await response.json()).lease.job.id).toBe(claude.id);
     expect(jobs.get(codex.id)?.state).toBe("queued");
-    expect((await handle("claim", request({
-      requestId,
-      providers: ["codex"],
-    }, credential))).status).toBe(409);
+    expect(
+      (
+        await handle(
+          "claim",
+          request(
+            {
+              requestId,
+              providers: ["codex"],
+            },
+            credential,
+          ),
+        )
+      ).status,
+    ).toBe(409);
   } finally {
     workers.close();
     claims.close();

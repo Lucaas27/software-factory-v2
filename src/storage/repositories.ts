@@ -1,19 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { deliveryMode } from "../delivery/policy.ts";
 import {
-  RepositoryConflictError,
-  listRepositoriesInput,
-  repositoryChecks,
-  repositoryId,
-  repositoryPlaybook,
-  repositoryInput,
   type ListRepositoriesInput,
+  listRepositoriesInput,
   type Repository,
+  RepositoryConflictError,
   type RepositoryInput,
   type RepositoryPage,
+  repositoryChecks,
+  repositoryId,
+  repositoryInput,
+  repositoryPlaybook,
 } from "../repositories/model.ts";
-import { deliveryMode } from "../delivery/policy.ts";
 import { openDatabase } from "./database.ts";
 
 const repositoryRow = z.object({
@@ -96,18 +96,20 @@ export class RepositoryStore {
       checks: [],
       playbook: "",
     };
-    const result = this.db.prepare(`
+    const result = this.db
+      .prepare(`
       INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (provider, owner, name) DO NOTHING
-    `).run(
-      repository.id,
-      repository.provider,
-      repository.owner,
-      repository.name,
-      repository.defaultBranch,
-      repository.createdAt,
-    );
+    `)
+      .run(
+        repository.id,
+        repository.provider,
+        repository.owner,
+        repository.name,
+        repository.defaultBranch,
+        repository.createdAt,
+      );
 
     if (result.changes === 0) {
       throw new RepositoryConflictError();
@@ -125,10 +127,14 @@ export class RepositoryStore {
     this.db.exec("BEGIN IMMEDIATE");
 
     try {
-      const { count } = z.object({ count: z.number().int() }).parse(this.db.prepare(`
+      const { count } = z.object({ count: z.number().int() }).parse(
+        this.db
+          .prepare(`
         SELECT COUNT(*) AS count FROM jobs
         WHERE repository_id = ? AND state NOT IN ('done', 'failed', 'stopped', 'interrupted')
-      `).get(value));
+      `)
+          .get(value),
+      );
 
       if (count) {
         throw new RepositoryBusyError(count);
@@ -136,10 +142,12 @@ export class RepositoryStore {
 
       this.db.prepare("UPDATE repositories SET removed = 1 WHERE id = ?").run(value);
       this.db.prepare("UPDATE jobs SET archived = 1 WHERE repository_id = ?").run(value);
-      this.db.prepare(`
+      this.db
+        .prepare(`
         UPDATE goals SET archived = 1, state = CASE WHEN state = 'draft' THEN 'cancelled' ELSE state END
         WHERE repository_id = ?
-      `).run(value);
+      `)
+        .run(value);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -152,11 +160,14 @@ export class RepositoryStore {
     this.db.exec("BEGIN IMMEDIATE");
 
     try {
-      const existing = this.db.prepare(`
+      const existing = this.db
+        .prepare(`
         SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ?
-      `).get(data.provider, data.owner, data.name);
+      `)
+        .get(data.provider, data.owner, data.name);
       if (existing && z.object({ removed: z.number() }).parse(existing).removed) {
-        this.db.prepare("UPDATE repositories SET removed = 0, enabled = 1, default_branch = ? WHERE id = ?")
+        this.db
+          .prepare("UPDATE repositories SET removed = 0, enabled = 1, default_branch = ? WHERE id = ?")
           .run(data.defaultBranch, toRepository(existing).id);
       }
 
@@ -178,7 +189,8 @@ export class RepositoryStore {
   /** Sets the repository's delivery mode, or null to follow the global default. */
   setDeliveryMode(id: string, mode: z.infer<typeof deliveryMode> | null): Repository {
     const value = deliveryMode.nullable().parse(mode);
-    const row = this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
+    const row = this.db
+      .prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
       .get(value, repositoryId.parse(id));
 
     if (!row) {
@@ -190,7 +202,8 @@ export class RepositoryStore {
 
   /** Turns automatic releases on or off. */
   setAutoRelease(id: string, autoRelease: boolean): Repository {
-    const row = this.db.prepare("UPDATE repositories SET auto_release = ? WHERE id = ? RETURNING *")
+    const row = this.db
+      .prepare("UPDATE repositories SET auto_release = ? WHERE id = ? RETURNING *")
       .get(autoRelease ? 1 : 0, repositoryId.parse(id));
 
     if (!row) {
@@ -202,14 +215,17 @@ export class RepositoryStore {
 
   /** The repositories that release by themselves. */
   autoReleasing(): Repository[] {
-    return this.db.prepare("SELECT * FROM repositories WHERE auto_release = 1 AND enabled = 1 ORDER BY created_at")
-      .all().map(toRepository);
+    return this.db
+      .prepare("SELECT * FROM repositories WHERE auto_release = 1 AND enabled = 1 ORDER BY created_at")
+      .all()
+      .map(toRepository);
   }
 
   /** Replaces the instructions every job in this repository reads. Empty removes them. */
   setPlaybook(id: string, playbook: string): Repository {
     const value = repositoryPlaybook.parse(playbook).trim();
-    const row = this.db.prepare("UPDATE repositories SET playbook = ? WHERE id = ? RETURNING *")
+    const row = this.db
+      .prepare("UPDATE repositories SET playbook = ? WHERE id = ? RETURNING *")
       .get(value, repositoryId.parse(id));
 
     if (!row) {
@@ -222,7 +238,8 @@ export class RepositoryStore {
   /** Replaces the commands that must pass before a job reaches Review. */
   setChecks(id: string, checks: readonly string[]): Repository {
     const value = repositoryChecks.parse(checks);
-    const row = this.db.prepare("UPDATE repositories SET checks = ? WHERE id = ? RETURNING *")
+    const row = this.db
+      .prepare("UPDATE repositories SET checks = ? WHERE id = ? RETURNING *")
       .get(JSON.stringify(value), repositoryId.parse(id));
 
     if (!row) {
@@ -234,7 +251,8 @@ export class RepositoryStore {
 
   /** Shows or hides the repository in the dashboard's dropdown. Its jobs and history are kept. */
   setEnabled(id: string, enabled: boolean): Repository {
-    const row = this.db.prepare("UPDATE repositories SET enabled = ? WHERE id = ? RETURNING *")
+    const row = this.db
+      .prepare("UPDATE repositories SET enabled = ? WHERE id = ? RETURNING *")
       .get(z.boolean().parse(enabled) ? 1 : 0, repositoryId.parse(id));
 
     if (!row) {
@@ -246,7 +264,8 @@ export class RepositoryStore {
 
   find(input: RepositoryInput): Repository | null {
     const data = repositoryInput.parse(input);
-    const row = this.db.prepare("SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ? AND removed = 0")
+    const row = this.db
+      .prepare("SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ? AND removed = 0")
       .get(data.provider, data.owner, data.name);
 
     return row ? toRepository(row) : null;
@@ -259,20 +278,27 @@ export class RepositoryStore {
   }
 
   list(): Repository[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT * FROM repositories WHERE removed = 0 ORDER BY provider, owner COLLATE NOCASE, name COLLATE NOCASE, id
-    `).all().map(toRepository);
+    `)
+      .all()
+      .map(toRepository);
   }
 
   listPage(input: ListRepositoriesInput = {}): RepositoryPage {
     const { limit, cursor } = listRepositoriesInput.parse(input);
     const rows = cursor
-      ? this.db.prepare(`
+      ? this.db
+          .prepare(`
           SELECT * FROM repositories WHERE removed = 0 AND id > ? ORDER BY id LIMIT ?
-        `).all(cursor, limit + 1)
-      : this.db.prepare(`
+        `)
+          .all(cursor, limit + 1)
+      : this.db
+          .prepare(`
           SELECT * FROM repositories WHERE removed = 0 ORDER BY id LIMIT ?
-        `).all(limit + 1);
+        `)
+          .all(limit + 1);
     const repositories = rows.slice(0, limit).map(toRepository);
 
     return {

@@ -1,5 +1,5 @@
 import type { AuthConfig, VerifiedIdentity } from "../../auth/config.ts";
-import { isLocalRequest, loopbackHost, localIdentity, type LocalIdentity } from "./local.ts";
+import { isLocalRequest, type LocalIdentity, localIdentity, loopbackHost } from "./local.ts";
 
 type Provider = "github" | "oidc";
 interface Providers {
@@ -46,7 +46,10 @@ function readCookie(request: Request, name: string): string | null {
   if (!header || header.length > 8192) {
     return null;
   }
-  const matches = header.split(";").map((part) => part.trim()).filter((part) => part.startsWith(`${name}=`));
+  const matches = header
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${name}=`));
   if (matches.length !== 1) {
     return null;
   }
@@ -82,9 +85,8 @@ export class AuthHttp {
   hasTrustedOrigin(request: Request): boolean {
     const fetchSite = request.headers.get("sec-fetch-site");
     // In local mode the page is served over plain http on this machine, so the origin is the Host it was reached on.
-    const origin = this.config.local && isLocalRequest(request.headers)
-      ? `http://${loopbackHost(request.headers)}`
-      : this.origin;
+    const origin =
+      this.config.local && isLocalRequest(request.headers) ? `http://${loopbackHost(request.headers)}` : this.origin;
     return request.headers.get("origin") === origin && (!fetchSite || fetchSite === "same-origin");
   }
 
@@ -161,15 +163,26 @@ export class AuthHttp {
     const state = query.getAll("state");
     const code = query.getAll("code");
     const binding = readCookie(request, BINDING_COOKIE[provider]);
-    if (state.length !== 1 || code.length !== 1 || query.has("error") || !binding
-      || !OPAQUE.test(state[0]) || !code[0] || code[0].length > 4096) {
+    if (
+      state.length !== 1 ||
+      code.length !== 1 ||
+      query.has("error") ||
+      !binding ||
+      !OPAQUE.test(state[0]) ||
+      !code[0] ||
+      code[0].length > 4096
+    ) {
       return clearBinding(response("Invalid authentication response", 400));
     }
 
     this.inFlight++;
     try {
       this.prune();
-      const session = await this.providers.complete(provider, { state: state[0], code: code[0], browserBinding: binding });
+      const session = await this.providers.complete(provider, {
+        state: state[0],
+        code: code[0],
+        browserBinding: binding,
+      });
       if (!OPAQUE.test(session.token) || !Number.isFinite(session.expiresAt)) {
         throw new Error("Invalid session");
       }

@@ -18,8 +18,10 @@ function CloseButton() {
   return (
     <Primitive.Close
       aria-label="Close"
-      className={"absolute right-3 top-3 inline-flex size-8 cursor-pointer items-center justify-center rounded-md "
-        + "border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"}
+      className={
+        "absolute right-3 top-3 inline-flex size-8 cursor-pointer items-center justify-center rounded-md " +
+        "border-0 bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"
+      }
     >
       <X />
     </Primitive.Close>
@@ -32,9 +34,9 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
       <Overlay />
       <Primitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 "
-            + "flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-6 text-popover-foreground "
-            + "shadow-xl outline-none",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 " +
+            "flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-popover p-6 text-popover-foreground " +
+            "shadow-xl outline-none",
           className,
         )}
         {...props}
@@ -52,8 +54,8 @@ export function SheetContent({ className, children, ...props }: ComponentProps<t
       <Overlay />
       <Primitive.Content
         className={cn(
-          "fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col gap-4 overflow-y-auto border-l border-border "
-            + "bg-popover p-6 text-popover-foreground shadow-xl outline-none",
+          "fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col gap-4 overflow-y-auto border-l border-border " +
+            "bg-popover p-6 text-popover-foreground shadow-xl outline-none",
           className,
         )}
         {...props}

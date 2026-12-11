@@ -45,20 +45,22 @@ export function JobEnvironment({ jobId, locked }: { jobId: string; locked: boole
   return (
     <details onToggle={(event) => event.currentTarget.open && names === null && void load()}>
       <summary>Environment variables</summary>
-      {names === null ? <p role="status">Loading…</p> : (
-        <p>
-          {names.length ? `Set: ${names.join(", ")}. Values are hidden.` : "None set."}
-        </p>
+      {names === null ? (
+        <p role="status">Loading…</p>
+      ) : (
+        <p>{names.length ? `Set: ${names.join(", ")}. Values are hidden.` : "None set."}</p>
       )}
-      {locked
-        ? <p>They can be changed once the worker has finished this attempt.</p>
-        : (
-          <>
-            <p>Saving replaces everything above. Leave empty and save to remove all.</p>
-            <EnvironmentFields rows={rows} onChange={setRows} disabled={busy} />
-            <button type="button" disabled={busy} onClick={() => void save()}>Save variables</button>
-          </>
-        )}
+      {locked ? (
+        <p>They can be changed once the worker has finished this attempt.</p>
+      ) : (
+        <>
+          <p>Saving replaces everything above. Leave empty and save to remove all.</p>
+          <EnvironmentFields rows={rows} onChange={setRows} disabled={busy} />
+          <button type="button" disabled={busy} onClick={() => void save()}>
+            Save variables
+          </button>
+        </>
+      )}
       {message && <p role="status">{message}</p>}
     </details>
   );

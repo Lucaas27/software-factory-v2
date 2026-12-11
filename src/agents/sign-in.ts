@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -10,7 +10,12 @@ import { delimiter, join } from "node:path";
  */
 export type SignInProvider = "codex" | "copilot";
 export type PendingSignIn = { url: string; code: string; expiresAt: number };
-export type SignInStatus = { installed: boolean; signedIn: boolean; pending: PendingSignIn | null; error: string | null };
+export type SignInStatus = {
+  installed: boolean;
+  signedIn: boolean;
+  pending: PendingSignIn | null;
+  error: string | null;
+};
 
 export class SignInError extends Error {
   constructor(message: string) {
@@ -32,9 +37,10 @@ const plain = (text: string) => text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
 
 export function parseDevicePrompt(provider: SignInProvider, output: string): { url: string; code: string } | null {
   const text = plain(output);
-  const url = provider === "codex"
-    ? text.match(/https:\/\/auth\.openai\.com\/\S+/)?.[0]
-    : text.match(/https:\/\/github\.com\/login\/device\b/)?.[0];
+  const url =
+    provider === "codex"
+      ? text.match(/https:\/\/auth\.openai\.com\/\S+/)?.[0]
+      : text.match(/https:\/\/github\.com\/login\/device\b/)?.[0];
   const code = text.match(/(?:^\s+|\bcode )([A-Z0-9]{4}-[A-Z0-9]{4,6})\b/m)?.[1];
 
   return url && code ? { url, code } : null;
@@ -60,7 +66,7 @@ export class AgentSignIns {
 
     return {
       installed: executable !== undefined,
-      signedIn: executable !== undefined && await this.signedIn(provider, executable),
+      signedIn: executable !== undefined && (await this.signedIn(provider, executable)),
       pending: this.attempts.get(provider)?.shown ?? null,
       error: this.errors.get(provider) ?? null,
     };
@@ -95,7 +101,9 @@ export class AgentSignIns {
     }
 
     const child = spawn(executable, commands[provider].login, {
-      cwd: this.home(provider), env: env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"],
+      cwd: this.home(provider),
+      env: env as NodeJS.ProcessEnv,
+      stdio: ["ignore", "pipe", "pipe"],
     });
     const attempt: Attempt = { child, shown: null, pending: undefined as unknown as Promise<PendingSignIn> };
     this.attempts.set(provider, attempt);
@@ -136,7 +144,12 @@ export class AgentSignIns {
         this.attempts.delete(provider);
 
         if (code !== 0) {
-          const reason = plain(errors || output).trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
+          const reason = plain(errors || output)
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+            .at(-1)
+            ?.slice(0, 300);
           const message = reason ?? "The code was not entered in time. Start again.";
           this.errors.set(provider, message);
           reject(new SignInError(message));
@@ -220,13 +233,18 @@ export class AgentSignIns {
 
   private async signedIn(provider: SignInProvider, executable: string): Promise<boolean> {
     if (provider === "copilot") {
-      return access(join(this.home(provider), marker)).then(() => true, () => false);
+      return access(join(this.home(provider), marker)).then(
+        () => true,
+        () => false,
+      );
     }
 
     const env = await this.environment(provider);
 
     return new Promise((resolve) => {
-      execFile(executable, ["login", "status"], { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, (error) => resolve(!error));
+      execFile(executable, ["login", "status"], { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, (error) =>
+        resolve(!error),
+      );
     });
   }
 }

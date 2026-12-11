@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { open, parseSecretKey, seal, SecretKeyError } from "../src/secrets/crypto.ts";
+import { open, parseSecretKey, SecretKeyError, seal } from "../src/secrets/crypto.ts";
 import { jobEnvironmentInput, maskSecrets } from "../src/secrets/env.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { IdempotencyConflictError, JobStore, SecretsNotConfiguredError } from "../src/storage/jobs.ts";
@@ -45,7 +45,12 @@ test("names are validated and reserved names are refused", () => {
   expect(jobEnvironmentInput.safeParse([{ name: "PATH", value: "x" }]).success).toBe(false);
   expect(jobEnvironmentInput.safeParse([{ name: "GIT_ASKPASS", value: "x" }]).success).toBe(false);
   expect(jobEnvironmentInput.safeParse([{ name: "FACTORY_PUSH_TOKEN", value: "x" }]).success).toBe(false);
-  expect(jobEnvironmentInput.safeParse([{ name: "A", value: "x" }, { name: "A", value: "y" }]).success).toBe(false);
+  expect(
+    jobEnvironmentInput.safeParse([
+      { name: "A", value: "x" },
+      { name: "A", value: "y" },
+    ]).success,
+  ).toBe(false);
   expect(maskSecrets("token abc12345 end", ["abc12345", "ab"])).toBe("token •••• end");
 });
 
@@ -59,8 +64,9 @@ test("jobs store sealed variables, show names only, and enforce idempotency", ()
 
       expect(store.environmentNames(first.job.id)).toEqual(["API_TOKEN"]);
       expect(store.createIdempotent(jobInput, requestId, [{ name: "API_TOKEN", value: "one" }]).created).toBe(false);
-      expect(() => store.createIdempotent(jobInput, requestId, [{ name: "API_TOKEN", value: "two" }]))
-        .toThrow(IdempotencyConflictError);
+      expect(() => store.createIdempotent(jobInput, requestId, [{ name: "API_TOKEN", value: "two" }])).toThrow(
+        IdempotencyConflictError,
+      );
       expect(store.setEnvironment(first.job.id, [{ name: "OTHER", value: "v" }])).toEqual(["OTHER"]);
       expect(store.setEnvironment(first.job.id, [])).toEqual([]);
     } finally {
@@ -74,8 +80,9 @@ test("variables need a configured key", () => {
     const store = new JobStore(path);
 
     try {
-      expect(() => store.createIdempotent(jobInput, randomUUID(), [{ name: "A", value: "v" }]))
-        .toThrow(SecretsNotConfiguredError);
+      expect(() => store.createIdempotent(jobInput, randomUUID(), [{ name: "A", value: "v" }])).toThrow(
+        SecretsNotConfiguredError,
+      );
     } finally {
       store.close();
     }
@@ -88,7 +95,9 @@ test("claims return decrypted variables and skip such jobs when no key is config
     const workers = new WorkerCredentialStore(path);
 
     try {
-      const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+      const { credential } = workers.redeemEnrollment(
+        workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+      );
       jobs.createIdempotent(jobInput, randomUUID(), [{ name: "API_TOKEN", value: "plain" }]);
 
       const withoutKey = new ClaimStore(path);

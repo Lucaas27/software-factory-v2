@@ -3,7 +3,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runGit, type LocalWorkspace } from "../workspaces/local.ts";
+import { type LocalWorkspace, runGit } from "../workspaces/local.ts";
 
 type Identity = { name: string; email: string } | undefined;
 
@@ -16,7 +16,10 @@ function environment(identity: Identity): Record<string, string> {
 }
 
 async function succeeds(workspace: LocalWorkspace, args: string[]): Promise<boolean> {
-  return runGit(workspace.path, args).then(() => true, () => false);
+  return runGit(workspace.path, args).then(
+    () => true,
+    () => false,
+  );
 }
 
 /**
@@ -28,7 +31,7 @@ export async function startMerge(workspace: LocalWorkspace, base: string, identi
     await runGit(workspace.path, ["merge", "--no-commit", "--no-ff", base], { env: environment(identity) });
   } catch (error) {
     // Git also "fails" when it stops on conflicts. Anything else leaves no merge behind.
-    if (!await succeeds(workspace, ["rev-parse", "--verify", "-q", "MERGE_HEAD"])) {
+    if (!(await succeeds(workspace, ["rev-parse", "--verify", "-q", "MERGE_HEAD"]))) {
       throw error;
     }
   }
@@ -54,7 +57,9 @@ export async function startMerge(workspace: LocalWorkspace, base: string, identi
   }
 
   return unmarkable.length
-    ? { unsupported: `These conflicts need a person: ${unmarkable.slice(0, 5).join(", ")} (binary, renamed or deleted).` }
+    ? {
+        unsupported: `These conflicts need a person: ${unmarkable.slice(0, 5).join(", ")} (binary, renamed or deleted).`,
+      }
     : { files };
 }
 
@@ -88,7 +93,7 @@ export async function finishMerge(
     });
   }
 
-  return await succeeds(workspace, ["merge-base", "--is-ancestor", base, "HEAD"])
+  return (await succeeds(workspace, ["merge-base", "--is-ancestor", base, "HEAD"]))
     ? null
     : `The merge of ${defaultBranch} was undone, so the conflicts remain.`;
 }

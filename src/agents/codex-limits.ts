@@ -1,4 +1,4 @@
-import { codexLimits, type AgentLimits } from "../usage/limits.ts";
+import { type AgentLimits, codexLimits } from "../usage/limits.ts";
 import { askCodex, type CodexOptions } from "./codex-app-server.ts";
 
 /** Asks Codex how much of its usage limit is used. */

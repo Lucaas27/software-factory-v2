@@ -13,7 +13,11 @@ function size(bytes: number | null): string {
     return "";
   }
 
-  return bytes < 1_024 ? `${bytes} B` : bytes < 1_048_576 ? `${(bytes / 1_024).toFixed(1)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+  return bytes < 1_024
+    ? `${bytes} B`
+    : bytes < 1_048_576
+      ? `${(bytes / 1_024).toFixed(1)} KB`
+      : `${(bytes / 1_048_576).toFixed(1)} MB`;
 }
 
 export function SourcePage() {
@@ -62,14 +66,19 @@ export function SourcePage() {
     <>
       <PageHeader
         title="Source"
-        description={selected
-          ? `${selected.owner}/${selected.name} · read only, from the copy the worker downloaded`
-          : "Choose a repository in the sidebar to browse its files and job branches"}
-        actions={selected && (
-          <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
-            <RefreshCw />Refresh
-          </Button>
-        )}
+        description={
+          selected
+            ? `${selected.owner}/${selected.name} · read only, from the copy the worker downloaded`
+            : "Choose a repository in the sidebar to browse its files and job branches"
+        }
+        actions={
+          selected && (
+            <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
+              <RefreshCw />
+              Refresh
+            </Button>
+          )
+        }
       />
       {!selected && (
         <div className="rounded-lg border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
@@ -77,7 +86,11 @@ export function SourcePage() {
           {enabled.length ? "Pick a repository from the picker at the top of the sidebar." : "Add a repository first."}
         </div>
       )}
-      {error && <p role="alert" className="mb-4 text-sm text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-danger">
+          {error}
+        </p>
+      )}
       {view && !view.available && (
         <p role="status" className="rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
           {view.reason}
@@ -97,10 +110,19 @@ export function SourcePage() {
             >
               {(["default", "job", "remote"] as const).map((kind) => {
                 const group = view.branches.filter((item) => item.kind === kind);
-                return group.length > 0 && (
-                  <optgroup key={kind} label={kind === "default" ? "Default branch" : kind === "job" ? "Job branches" : "Other branches"}>
-                    {group.map((item) => <option key={item.ref} value={item.name}>{item.name}</option>)}
-                  </optgroup>
+                return (
+                  group.length > 0 && (
+                    <optgroup
+                      key={kind}
+                      label={kind === "default" ? "Default branch" : kind === "job" ? "Job branches" : "Other branches"}
+                    >
+                      {group.map((item) => (
+                        <option key={item.ref} value={item.name}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )
                 );
               })}
             </Select>
@@ -132,7 +154,9 @@ export function SourcePage() {
           </div>
           {view.entries && (
             <ul className="m-0 list-none divide-y divide-border overflow-hidden rounded-lg border border-border p-0">
-              {view.entries.length === 0 && <li className="p-3 text-sm text-muted-foreground">This folder is empty.</li>}
+              {view.entries.length === 0 && (
+                <li className="p-3 text-sm text-muted-foreground">This folder is empty.</li>
+              )}
               {view.entries.map((entry) => {
                 const Icon = entry.type === "dir" ? Folder : entry.type === "link" ? FileSymlink : File;
                 return (
@@ -140,12 +164,19 @@ export function SourcePage() {
                     <button
                       type="button"
                       onClick={() => setPath(entry.path)}
-                      className={"flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-3 py-2 "
-                        + "text-left text-sm hover:bg-muted"}
+                      className={
+                        "flex w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-3 py-2 " +
+                        "text-left text-sm hover:bg-muted"
+                      }
                     >
-                      <Icon className={entry.type === "dir" ? "size-4 text-primary" : "size-4 text-muted-foreground"} aria-hidden />
+                      <Icon
+                        className={entry.type === "dir" ? "size-4 text-primary" : "size-4 text-muted-foreground"}
+                        aria-hidden
+                      />
                       <span className="min-w-0 flex-1 truncate font-mono">{entry.name}</span>
-                      <span className="text-xs text-muted-foreground">{entry.type === "dir" ? "" : size(entry.size)}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {entry.type === "dir" ? "" : size(entry.size)}
+                      </span>
                     </button>
                   </li>
                 );
@@ -161,12 +192,15 @@ export function SourcePage() {
               {view.file.text !== null ? (
                 <pre className="m-0 max-h-[70vh] overflow-auto p-0 text-xs leading-5">
                   <code className="grid grid-cols-[auto_1fr]">
-                    {view.file.text.replace(/\n$/, "").split("\n").map((line, index) => (
-                      <span key={index} className="contents">
-                        <span className="select-none px-3 text-right text-muted-foreground">{index + 1}</span>
-                        <span className="whitespace-pre pr-4">{line || " "}</span>
-                      </span>
-                    ))}
+                    {view.file.text
+                      .replace(/\n$/, "")
+                      .split("\n")
+                      .map((line, index) => (
+                        <span key={index} className="contents">
+                          <span className="select-none px-3 text-right text-muted-foreground">{index + 1}</span>
+                          <span className="whitespace-pre pr-4">{line || " "}</span>
+                        </span>
+                      ))}
                   </code>
                 </pre>
               ) : (

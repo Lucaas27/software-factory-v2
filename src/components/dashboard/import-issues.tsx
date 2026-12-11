@@ -1,18 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import type { Repository } from "../../repositories/model";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Field, Select } from "../ui/field";
+import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import { DashboardApiError, importRepositoryIssues, listRepositoryIssues, type RepositoryIssue } from "./api";
 
 type Provider = "claude" | "codex" | "copilot";
@@ -22,7 +15,14 @@ export function selectAll(issues: RepositoryIssue[], select: boolean, any = fals
   return select ? issues.filter((issue) => any || issue.jobId === null).map((issue) => issue.number) : [];
 }
 
-export function IssuePicker({ issues, chosen, pending, onChange, any = false, limit = Infinity }: {
+export function IssuePicker({
+  issues,
+  chosen,
+  pending,
+  onChange,
+  any = false,
+  limit = Infinity,
+}: {
   issues: RepositoryIssue[];
   chosen: number[];
   pending: boolean;
@@ -58,12 +58,19 @@ export function IssuePicker({ issues, chosen, pending, onChange, any = false, li
               <input
                 type="checkbox"
                 className="accent-primary"
-                disabled={pending || (!any && issue.jobId !== null)
-                  || (chosen.length >= limit && !chosen.includes(issue.number))}
+                disabled={
+                  pending ||
+                  (!any && issue.jobId !== null) ||
+                  (chosen.length >= limit && !chosen.includes(issue.number))
+                }
                 checked={chosen.includes(issue.number)}
-                onChange={() => onChange(chosen.includes(issue.number)
-                  ? chosen.filter((item) => item !== issue.number)
-                  : [...chosen, issue.number])}
+                onChange={() =>
+                  onChange(
+                    chosen.includes(issue.number)
+                      ? chosen.filter((item) => item !== issue.number)
+                      : [...chosen, issue.number],
+                  )
+                }
               />
               <span className="font-mono text-xs text-muted-foreground">#{issue.number}</span>
               <span className="truncate">{issue.title}</span>
@@ -79,7 +86,12 @@ export function IssuePicker({ issues, chosen, pending, onChange, any = false, li
 }
 
 // Lists a GitHub repository's open issues and imports the chosen ones as held jobs.
-export function ImportIssuesDialog({ repository, open, onOpenChange, onImported }: {
+export function ImportIssuesDialog({
+  repository,
+  open,
+  onOpenChange,
+  onImported,
+}: {
   repository: Repository;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -136,20 +148,20 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
       setMessage(error instanceof Error ? error.message : "Could not import.");
       // Some may have been imported before the failure.
       onImported();
-      await listRepositoryIssues(repository).then((refreshed) => {
-        setIssues(refreshed.issues);
-        setChosen([]);
-      }, () => {});
+      await listRepositoryIssues(repository).then(
+        (refreshed) => {
+          setIssues(refreshed.issues);
+          setChosen([]);
+        },
+        () => {},
+      );
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Import GitHub issues</DialogTitle>
@@ -177,7 +189,9 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
             {needsToken && (
               <>
                 {" "}
-                <a href="/settings#tokens" className="text-primary">Check the connection</a>
+                <a href="/settings#tokens" className="text-primary">
+                  Check the connection
+                </a>
               </>
             )}
           </p>

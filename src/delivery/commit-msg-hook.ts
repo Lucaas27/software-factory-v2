@@ -22,7 +22,7 @@ if (process.argv[1]?.endsWith("commit-msg-hook.ts") && process.argv[2]) {
   const result = checkCommitMessageFile(process.argv[2]);
 
   if (!result.ok) {
-    console.error("Commit rejected. Use Conventional Commits, for example \"fix: handle empty input\".");
+    console.error('Commit rejected. Use Conventional Commits, for example "fix: handle empty input".');
 
     for (const problem of result.problems) {
       console.error(`- ${problem}`);

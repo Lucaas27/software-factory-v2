@@ -38,9 +38,11 @@ function forwardedLikeDirect(headers: Headers, host: string): boolean {
   const forwardedHost = headers.get("x-forwarded-host");
   const proto = headers.get("x-forwarded-proto");
 
-  return (addresses === null || addresses.split(",").every(loopbackAddress))
-    && (forwardedHost === null || forwardedHost === host)
-    && (proto === null || proto === "http");
+  return (
+    (addresses === null || addresses.split(",").every(loopbackAddress)) &&
+    (forwardedHost === null || forwardedHost === host) &&
+    (proto === null || proto === "http")
+  );
 }
 
 export function isLocalRequest(headers: Headers): boolean {

@@ -1,12 +1,12 @@
 import {
-  githubSnapshotInput,
-  manualJobInput,
   type GithubSnapshotInput,
+  githubSnapshotInput,
   type Job,
   type JobInput,
   type JobPage,
   type ListJobsInput,
   type ManualJobInput,
+  manualJobInput,
 } from "./model.ts";
 
 type JobRepository = {

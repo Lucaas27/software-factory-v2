@@ -16,8 +16,10 @@ it("renders the markdown of an issue", () => {
 });
 
 it("runs no HTML, script links or remote images from the text", () => {
-  const html = render('<script>alert(1)</script><img src="https://x.example/p.png">\n\n'
-    + "[click](javascript:alert(1)) ![shot](https://x.example/s.png)\n<!-- template hint -->");
+  const html = render(
+    '<script>alert(1)</script><img src="https://x.example/p.png">\n\n' +
+      "[click](javascript:alert(1)) ![shot](https://x.example/s.png)\n<!-- template hint -->",
+  );
 
   expect(html).not.toContain("<script");
   expect(html).not.toContain("<img");
@@ -28,6 +30,7 @@ it("runs no HTML, script links or remote images from the text", () => {
 });
 
 it("drops the markup from short previews", () => {
-  expect(plainText("<!-- hint -->\n## Title\n- **bold** and `code` [link](https://x.example)"))
-    .toBe("Title bold and code link");
+  expect(plainText("<!-- hint -->\n## Title\n- **bold** and `code` [link](https://x.example)")).toBe(
+    "Title bold and code link",
+  );
 });

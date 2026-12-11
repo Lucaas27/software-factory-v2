@@ -1,21 +1,21 @@
 "use client";
 
-import Link from "next/link";
 import { Plus } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { listTokens, type TokenStatus } from "../dashboard/api";
-import { ClaudeExpiryNotice } from "../settings/tokens-card";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { stageOf, stages } from "../work/stages";
-import { UsageStats } from "../dashboard/usage-stats";
+import { listTokens, type TokenStatus } from "../dashboard/api";
 import { UsageLimits } from "../dashboard/usage-limits";
+import { UsageStats } from "../dashboard/usage-stats";
+import { ClaudeExpiryNotice } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { useJobs } from "./use-jobs";
 import { JobNumber } from "../work/job-number";
+import { stageOf, stages } from "../work/stages";
+import { useJobs } from "./use-jobs";
 
 const tones: Record<string, string> = {
   plan: "text-muted-foreground",
@@ -47,14 +47,21 @@ export function DashboardPage() {
       <PageHeader
         title="Dashboard"
         description={selected ? `${selected.owner}/${selected.name}` : "All repositories"}
-        actions={(
+        actions={
           <Button asChild>
-            <Link href="/work#create-job"><Plus />New job</Link>
+            <Link href="/work#create-job">
+              <Plus />
+              New job
+            </Link>
           </Button>
-        )}
+        }
       />
       <ClaudeExpiry />
-      {jobs.error && <p className="m-0 mb-4 text-sm text-danger" role="alert">Could not load jobs. {jobs.error}</p>}
+      {jobs.error && (
+        <p className="m-0 mb-4 text-sm text-danger" role="alert">
+          Could not load jobs. {jobs.error}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {cards.map((card) => (
           <Link
@@ -64,10 +71,12 @@ export function DashboardPage() {
             className={cn("text-inherit no-underline", card.id === "attention" && "col-span-2 xl:col-span-1")}
           >
             <Card className="h-full transition-colors hover:border-primary">
-              <CardHeader><CardTitle className="font-sans text-xs font-normal text-muted-foreground">{card.label}</CardTitle></CardHeader>
+              <CardHeader>
+                <CardTitle className="font-sans text-xs font-normal text-muted-foreground">{card.label}</CardTitle>
+              </CardHeader>
               <CardContent>
                 <p className={cn("m-0 font-mono text-3xl font-semibold", tones[card.id])}>
-                  {jobs.loaded ? counts.get(card.id) ?? 0 : "…"}
+                  {jobs.loaded ? (counts.get(card.id) ?? 0) : "…"}
                 </p>
                 <p className="m-0 mt-1 text-xs text-muted-foreground">{card.hint}</p>
               </CardContent>
@@ -102,8 +111,14 @@ export function RecentJobList({ jobs }: { jobs: Job[] }) {
     <ul className="m-0 flex list-none flex-col p-0">
       {jobs.map((job) => (
         <li key={job.id} className="border-t border-border first:border-t-0">
-          <Link href={`/work#job-${job.id}`} className="flex items-center gap-3 py-2 text-inherit no-underline hover:text-primary">
-            <span className="min-w-0 flex-1 truncate text-sm"><JobNumber number={job.number} />{job.title}</span>
+          <Link
+            href={`/work#job-${job.id}`}
+            className="flex items-center gap-3 py-2 text-inherit no-underline hover:text-primary"
+          >
+            <span className="min-w-0 flex-1 truncate text-sm">
+              <JobNumber number={job.number} />
+              {job.title}
+            </span>
             <span className="font-mono text-xs text-muted-foreground">{job.provider}</span>
             <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{job.state}</span>
           </Link>
@@ -119,11 +134,17 @@ function RecentJobs() {
 
   return (
     <Card className="mt-8">
-      <CardHeader><CardTitle>Recent jobs</CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle>Recent jobs</CardTitle>
+      </CardHeader>
       <CardContent>
         {jobs.loaded && recent.length === 0 && (
           <p className="m-0 text-sm text-muted-foreground">
-            No jobs yet. <Link href="/work#create-job" className="text-primary">Create the first one</Link>.
+            No jobs yet.{" "}
+            <Link href="/work#create-job" className="text-primary">
+              Create the first one
+            </Link>
+            .
           </p>
         )}
         <RecentJobList jobs={recent} />

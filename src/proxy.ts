@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { readServerAuthConfig } from "./server/auth/config.ts";
 
 export function proxy(request: NextRequest) {
@@ -21,13 +21,16 @@ export function proxy(request: NextRequest) {
     }
   } catch {
     console.error("Authentication configuration is unavailable");
-    return NextResponse.json({ error: "Authentication unavailable" }, {
-      status: 503,
-      headers: {
-        "cache-control": "no-store",
-        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+    return NextResponse.json(
+      { error: "Authentication unavailable" },
+      {
+        status: 503,
+        headers: {
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        },
       },
-    });
+    );
   }
 
   const directives = [

@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
-import { currentVersion } from "../src/storage/migrations/index.ts";
 import { parseAuthConfig } from "../src/auth/config.ts";
 import { JobStore } from "../src/storage/jobs.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { SESSION_LIFETIME_MS, SessionStore } from "../src/storage/sessions.ts";
 
 const config = parseAuthConfig({

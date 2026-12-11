@@ -5,9 +5,8 @@ export const migration: Migration = {
   version: 16,
   name: "held-jobs-and-enabled-repositories",
   up(db: DatabaseSync): void {
-    const hasColumn = (table: string, column: string) => Boolean(
-      db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column),
-    );
+    const hasColumn = (table: string, column: string) =>
+      Boolean(db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column));
 
     // A held job is queued but not claimed until a person releases it. A disabled repository stays in
     // the database with its history and is hidden from the repository dropdown.

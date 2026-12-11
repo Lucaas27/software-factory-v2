@@ -37,13 +37,16 @@ export function getAuthHttp(): AuthHttp {
         new AuthProviders(auth, sessions, fetch, Date.now, repositoryTokenKeeper(databasePath)),
         sessions,
       );
-      setInterval(() => {
-        try {
-          sessions.pruneExpired();
-        } catch {
-          console.error("Authentication session cleanup failed");
-        }
-      }, 60 * 60 * 1000).unref();
+      setInterval(
+        () => {
+          try {
+            sessions.pruneExpired();
+          } catch {
+            console.error("Authentication session cleanup failed");
+          }
+        },
+        60 * 60 * 1000,
+      ).unref();
     } catch (error) {
       sessions.close();
       throw error;

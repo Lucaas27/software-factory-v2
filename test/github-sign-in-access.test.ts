@@ -20,27 +20,42 @@ const accessToken = "gho_zzqqSignInToken9876";
 /** Signs in as `userId`, with GitHub granting `scope`, and returns the tokens handed over for repository work. */
 async function signIn(options: { userId?: number; scope?: string; keep?: boolean; failing?: boolean }) {
   const kept: string[] = [];
-  const fetcher: typeof fetch = async (input) => Response.json(String(input).includes("access_token")
-    ? { access_token: accessToken, scope: options.scope ?? "read:user,repo,workflow" }
-    : { id: options.userId ?? 12345 });
+  const fetcher: typeof fetch = async (input) =>
+    Response.json(
+      String(input).includes("access_token")
+        ? { access_token: accessToken, scope: options.scope ?? "read:user,repo,workflow" }
+        : { id: options.userId ?? 12345 },
+    );
   const sessions = new SessionStore(":memory:");
 
   try {
-    const auth = new AuthProviders(config, sessions, fetcher, Date.now, options.keep === false ? undefined : (token) => {
-      if (options.failing) {
-        throw new Error("disk full");
-      }
+    const auth = new AuthProviders(
+      config,
+      sessions,
+      fetcher,
+      Date.now,
+      options.keep === false
+        ? undefined
+        : (token) => {
+            if (options.failing) {
+              throw new Error("disk full");
+            }
 
-      kept.push(token);
-    });
+            kept.push(token);
+          },
+    );
     const start = await auth.start("github");
     const url = new URL(start.authorizationUrl);
     let signedIn = true;
-    await auth.complete("github", {
-      state: url.searchParams.get("state")!,
-      code: "code",
-      browserBinding: start.browserBinding,
-    }).catch(() => { signedIn = false; });
+    await auth
+      .complete("github", {
+        state: url.searchParams.get("state")!,
+        code: "code",
+        browserBinding: start.browserBinding,
+      })
+      .catch(() => {
+        signedIn = false;
+      });
 
     return { kept, signedIn, scope: url.searchParams.get("scope") };
   } finally {

@@ -71,66 +71,69 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key = "
     });
   }, []);
 
-  const fetchPage = useCallback(async (cursor?: string) => {
-    if (busy.current) {
-      if (!cursor) {
-        refreshPending.current = true;
+  const fetchPage = useCallback(
+    async (cursor?: string) => {
+      if (busy.current) {
+        if (!cursor) {
+          refreshPending.current = true;
+        }
+        return;
       }
-      return;
-    }
-    busy.current = true;
-    const requestGeneration = generation.current;
-    setState((previous) => ({ ...previous, loading: true, error: null }));
-    try {
-      let page: Page<T>;
-      if (!cursor) {
-        const result = await reloadPages((next) => loadRef.current(next), Math.max(pageCount.current, 1));
+      busy.current = true;
+      const requestGeneration = generation.current;
+      setState((previous) => ({ ...previous, loading: true, error: null }));
+      try {
+        let page: Page<T>;
+        if (!cursor) {
+          const result = await reloadPages((next) => loadRef.current(next), Math.max(pageCount.current, 1));
+          if (requestGeneration !== generation.current) {
+            return;
+          }
+          page = result.page;
+          seenCursors.current = result.cursors;
+          pageCount.current = result.count;
+        } else {
+          page = await loadRef.current(cursor);
+          if (requestGeneration !== generation.current) {
+            return;
+          }
+          seenCursors.current.add(cursor);
+          if (page.nextCursor && seenCursors.current.has(page.nextCursor)) {
+            throw new Error("The server returned a repeated page cursor.");
+          }
+          pageCount.current += 1;
+        }
+        setState((previous) => ({
+          items: cursor ? [...previous.items, ...page.items] : page.items,
+          nextCursor: page.nextCursor,
+          loaded: true,
+          loading: false,
+          error: null,
+          accessDenied: false,
+        }));
+      } catch (error) {
         if (requestGeneration !== generation.current) {
           return;
         }
-        page = result.page;
-        seenCursors.current = result.cursors;
-        pageCount.current = result.count;
-      } else {
-        page = await loadRef.current(cursor);
-        if (requestGeneration !== generation.current) {
+        if (error instanceof DashboardApiError && (error.status === 401 || error.status === 403)) {
+          invalidate();
           return;
         }
-        seenCursors.current.add(cursor);
-        if (page.nextCursor && seenCursors.current.has(page.nextCursor)) {
-          throw new Error("The server returned a repeated page cursor.");
+        setState((previous) => ({
+          ...previous,
+          loading: false,
+          error: error instanceof Error ? error.message : "The request could not be completed.",
+        }));
+      } finally {
+        busy.current = false;
+        if (refreshPending.current) {
+          refreshPending.current = false;
+          void fetchPage();
         }
-        pageCount.current += 1;
       }
-      setState((previous) => ({
-        items: cursor ? [...previous.items, ...page.items] : page.items,
-        nextCursor: page.nextCursor,
-        loaded: true,
-        loading: false,
-        error: null,
-        accessDenied: false,
-      }));
-    } catch (error) {
-      if (requestGeneration !== generation.current) {
-        return;
-      }
-      if (error instanceof DashboardApiError && (error.status === 401 || error.status === 403)) {
-        invalidate();
-        return;
-      }
-      setState((previous) => ({
-        ...previous,
-        loading: false,
-        error: error instanceof Error ? error.message : "The request could not be completed.",
-      }));
-    } finally {
-      busy.current = false;
-      if (refreshPending.current) {
-        refreshPending.current = false;
-        void fetchPage();
-      }
-    }
-  }, [invalidate]);
+    },
+    [invalidate],
+  );
 
   const firstKey = useRef(key);
 
@@ -151,6 +154,6 @@ export function usePages<T>(load: (cursor?: string) => Promise<Page<T>>, key = "
     ...state,
     invalidate,
     refresh: () => fetchPage(),
-    loadMore: () => state.nextCursor ? fetchPage(state.nextCursor) : Promise.resolve(),
+    loadMore: () => (state.nextCursor ? fetchPage(state.nextCursor) : Promise.resolve()),
   };
 }

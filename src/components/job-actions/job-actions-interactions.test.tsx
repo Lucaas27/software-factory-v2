@@ -124,9 +124,10 @@ test("handoff loads only on opening the disclosure, not on render or closing", a
 test.each(["success", "ambiguous"] as const)(
   "%s writes stay locked after a swallowed or queued refresh until newer props arrive",
   async (outcome) => {
-    const fetch = outcome === "success"
-      ? vi.fn().mockResolvedValue(Response.json({ job: { ...job, state: "stopped", version: 4 } }))
-      : vi.fn().mockRejectedValue(new Error("Lost response"));
+    const fetch =
+      outcome === "success"
+        ? vi.fn().mockResolvedValue(Response.json({ job: { ...job, state: "stopped", version: 4 } }))
+        : vi.fn().mockRejectedValue(new Error("Lost response"));
     const onRefresh = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("fetch", fetch);
 
@@ -204,7 +205,8 @@ test.each(["ambiguous", "conflict"] as const)(
 
 test("reconciliation with a newer version uses the fetched version for subsequent actions", async () => {
   const stopped: Job = { ...job, state: "stopped", version: 4 };
-  const fetch = vi.fn()
+  const fetch = vi
+    .fn()
     .mockRejectedValueOnce(new Error("Lost response"))
     .mockResolvedValueOnce(Response.json({ job: stopped }))
     .mockResolvedValueOnce(Response.json({ job: { ...stopped, state: "queued", version: 5 } }));
@@ -236,11 +238,14 @@ test("reconciliation with a newer version uses the fetched version for subsequen
 
 test("a retry refused for the attempt limit offers Retry anyway, which resends with the override", async () => {
   const failed = { ...job, state: "failed" as const };
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json(
-      { error: { code: "retry_limit", message: "This job has used 3 of 3 attempts. Retry anyway to run it again." } },
-      { status: 409 },
-    ))
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "retry_limit", message: "This job has used 3 of 3 attempts. Retry anyway to run it again." } },
+        { status: 409 },
+      ),
+    )
     .mockResolvedValueOnce(Response.json({ job: { ...failed, state: "queued", version: 4 } }));
   vi.stubGlobal("fetch", fetch);
 
@@ -248,8 +253,9 @@ test("a retry refused for the attempt limit offers Retry anyway, which resends w
   button(render(failed), "Confirm retry job").props.onClick!();
 
   await vi.waitFor(() => {
-    expect(elements(render(failed)).some((item) => item.type === "button" && item.props.children === "Retry anyway"))
-      .toBe(true);
+    expect(
+      elements(render(failed)).some((item) => item.type === "button" && item.props.children === "Retry anyway"),
+    ).toBe(true);
   });
   // A clear refusal leaves nothing to reconcile: the other controls stay usable.
   expect(button(render(failed), "Retry job").props.disabled).toBe(false);

@@ -33,7 +33,11 @@ function open(path: string) {
   const other = repositories.ensure({ provider: "github", owner: "acme", name: "other", defaultBranch: "main" });
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, goals, repositories, workers, settings,
+    jobs,
+    goals,
+    repositories,
+    workers,
+    settings,
     isIdempotencyConflict: () => false,
   });
 
@@ -42,10 +46,21 @@ function open(path: string) {
     db.prepare("UPDATE jobs SET state = ? WHERE id = ?").run(state, created.id);
     return jobs.get(created.id)!;
   };
-  const titles = (archived = false) => jobs.list({ archived }).jobs.map((item) => item.title).sort();
+  const titles = (archived = false) =>
+    jobs
+      .list({ archived })
+      .jobs.map((item) => item.title)
+      .sort();
 
   return {
-    jobs, goals, admin, db, job, titles, appId: app.id, otherId: other.id,
+    jobs,
+    goals,
+    admin,
+    db,
+    job,
+    titles,
+    appId: app.id,
+    otherId: other.id,
     close: () => {
       db.close();
       settings.close();
@@ -77,27 +92,30 @@ test.each(["queued", "working", "waiting", "ready"])("a %s job cannot be archive
     const active = job("Active", state);
 
     expect(() => jobs.setArchived(active.id, true)).toThrow(JobNotArchivableError);
+  }),
+);
+
+test("retrying an archived job brings it back", () =>
+  withFactory(({ jobs, job, titles }) => {
+    const failed = job("Failed", "failed");
+    jobs.setArchived(failed.id, true);
+
+    jobs.transition(failed.id, failed.version, "queued");
+
+    expect(titles()).toEqual(["Failed"]);
   }));
 
-test("retrying an archived job brings it back", () => withFactory(({ jobs, job, titles }) => {
-  const failed = job("Failed", "failed");
-  jobs.setArchived(failed.id, true);
+test("archive all takes the done jobs of the chosen repository only", () =>
+  withFactory(({ jobs, job, titles, appId, otherId }) => {
+    job("Done", "done");
+    job("Failed", "failed");
+    job("Elsewhere", "done", otherId);
 
-  jobs.transition(failed.id, failed.version, "queued");
-
-  expect(titles()).toEqual(["Failed"]);
-}));
-
-test("archive all takes the done jobs of the chosen repository only", () => withFactory(({ jobs, job, titles, appId, otherId }) => {
-  job("Done", "done");
-  job("Failed", "failed");
-  job("Elsewhere", "done", otherId);
-
-  expect(jobs.archiveDone(appId)).toBe(1);
-  expect(titles()).toEqual(["Elsewhere", "Failed"]);
-  expect(jobs.archiveDone()).toBe(1);
-  expect(titles()).toEqual(["Failed"]);
-}));
+    expect(jobs.archiveDone(appId)).toBe(1);
+    expect(titles()).toEqual(["Elsewhere", "Failed"]);
+    expect(jobs.archiveDone()).toBe(1);
+    expect(titles()).toEqual(["Failed"]);
+  }));
 
 test("archiving a finished goal takes its jobs with it, and restoring brings them back", () =>
   withFactory(({ goals, db, titles, appId }) => {
@@ -117,24 +135,32 @@ test("archiving a finished goal takes its jobs with it, and restoring brings the
     expect(titles()).toHaveLength(1);
   }));
 
-test("the API archives, lists and restores", () => withFactory(async ({ admin, goals, job, appId }) => {
-  const done = job("Done", "done");
-  job("Also done", "done");
-  const goal = goals.create({ repositoryId: appId, title: "Goal", description: "", provider: "claude" });
-  goals.cancel(goal.id);
-  const get = async (action: "listJobs" | "listGoals", search = "") =>
-    (await admin(action, new Request(`https://f.example/api/v1/x${search}`))).json() as Promise<{
-      jobs?: { title: string }[]; goals?: unknown[];
-    }>;
-  const post = (action: "setJobArchived" | "archiveDoneJobs" | "setGoalArchived", body: object, id?: string) =>
-    admin(action, new Request("https://f.example/api/v1/x", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    }), { id });
+test("the API archives, lists and restores", () =>
+  withFactory(async ({ admin, goals, job, appId }) => {
+    const done = job("Done", "done");
+    job("Also done", "done");
+    const goal = goals.create({ repositoryId: appId, title: "Goal", description: "", provider: "claude" });
+    goals.cancel(goal.id);
+    const get = async (action: "listJobs" | "listGoals", search = "") =>
+      (await admin(action, new Request(`https://f.example/api/v1/x${search}`))).json() as Promise<{
+        jobs?: { title: string }[];
+        goals?: unknown[];
+      }>;
+    const post = (action: "setJobArchived" | "archiveDoneJobs" | "setGoalArchived", body: object, id?: string) =>
+      admin(
+        action,
+        new Request("https://f.example/api/v1/x", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        { id },
+      );
 
-  expect((await post("setJobArchived", { archived: true }, done.id)).status).toBe(204);
-  expect((await get("listJobs", "?archived=true")).jobs).toMatchObject([{ title: "Done" }]);
-  expect(await (await post("archiveDoneJobs", {})).json()).toEqual({ archived: 1 });
-  expect((await post("setGoalArchived", { archived: true }, goal.id)).status).toBe(204);
-  expect((await get("listGoals")).goals).toEqual([]);
-  expect((await get("listGoals", "?archived=true")).goals).toHaveLength(1);
-}));
+    expect((await post("setJobArchived", { archived: true }, done.id)).status).toBe(204);
+    expect((await get("listJobs", "?archived=true")).jobs).toMatchObject([{ title: "Done" }]);
+    expect(await (await post("archiveDoneJobs", {})).json()).toEqual({ archived: 1 });
+    expect((await post("setGoalArchived", { archived: true }, goal.id)).status).toBe(204);
+    expect((await get("listGoals")).goals).toEqual([]);
+    expect((await get("listGoals", "?archived=true")).goals).toHaveLength(1);
+  }));

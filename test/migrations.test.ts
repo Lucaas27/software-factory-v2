@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
 import { currentVersion, migrations } from "../src/storage/migrations/index.ts";

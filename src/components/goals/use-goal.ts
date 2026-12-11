@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { getGoal, readGoalDetail, type GoalDetail } from "../dashboard/api";
+import { type GoalDetail, getGoal, readGoalDetail } from "../dashboard/api";
 
 /**
  * One goal, kept live: the server streams a new snapshot whenever the goal, its plan or its chat changes.

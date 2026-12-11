@@ -7,8 +7,9 @@ export const vendoredPlaybooks: Partial<Record<ChangeType, { file: string; title
   fix: { file: "bug-fix.md", title: "PStack bug-fix playbook" },
 };
 
-export const vendoredNote = "This is a reference adapted from another tool. Follow the steps that make sense in this "
-  + "workspace. The factory's own rules above win wherever they differ.";
+export const vendoredNote =
+  "This is a reference adapted from another tool. Follow the steps that make sense in this " +
+  "workspace. The factory's own rules above win wherever they differ.";
 
 // Instructions for one repository, written on the Playbooks page. Agents in that repository's jobs read them.
 export const maxRepositoryPlaybookLength = 20_000;

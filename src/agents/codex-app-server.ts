@@ -12,7 +12,9 @@ export type CodexOptions = {
 export function askCodex(options: CodexOptions, method: string, params?: object): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const child = spawn(options.executable, ["app-server"], {
-      cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "ignore"],
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["pipe", "pipe", "ignore"],
     });
     let buffered = "";
     let settled = false;
@@ -34,8 +36,10 @@ export function askCodex(options: CodexOptions, method: string, params?: object)
     }
 
     const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
-    const timer = setTimeout(() => settle(new Error(`Codex did not answer ${method} in time`)),
-      options.timeoutMs ?? 30_000);
+    const timer = setTimeout(
+      () => settle(new Error(`Codex did not answer ${method} in time`)),
+      options.timeoutMs ?? 30_000,
+    );
 
     child.on("error", (error) => settle(error));
     child.on("close", () => settle(new Error(`Codex exited without answering ${method}`)));

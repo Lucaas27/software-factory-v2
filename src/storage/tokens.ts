@@ -9,7 +9,13 @@ import { openDatabase } from "./database.ts";
  * token is set and its last four characters.
  */
 export const tokenNames = [
-  "claude_oauth", "codex_api_key", "copilot_token", "github_account", "github_read", "github_publish", "bitbucket_publish",
+  "claude_oauth",
+  "codex_api_key",
+  "copilot_token",
+  "github_account",
+  "github_read",
+  "github_publish",
+  "bitbucket_publish",
 ] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);
@@ -27,7 +33,12 @@ export const tokenVariables: Record<TokenName, string> = {
 // The token from signing in with GitHub stands in for these when none is set for them.
 const servedBySignIn: readonly TokenName[] = ["github_read", "github_publish"];
 
-export const tokenValue = z.string().trim().min(8).max(1_024).regex(/^[\x21-\x7e]+$/, "A token has no spaces");
+export const tokenValue = z
+  .string()
+  .trim()
+  .min(8)
+  .max(1_024)
+  .regex(/^[\x21-\x7e]+$/, "A token has no spaces");
 
 export type TokenStatus = {
   name: TokenName;
@@ -70,7 +81,9 @@ export class TokenStore {
 
   list(): TokenStatus[] {
     const stored = new Map(
-      this.db.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens").all()
+      this.db
+        .prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens")
+        .all()
         .map((value) => row.parse(value))
         .map((value) => [value.name, value]),
     );
@@ -79,7 +92,11 @@ export class TokenStore {
       const saved = stored.get(name);
       const source = this.fromEnvironment(name)
         ? "environment"
-        : saved ? "settings" : servedBySignIn.includes(name) && stored.has("github_account") ? "sign-in" : null;
+        : saved
+          ? "settings"
+          : servedBySignIn.includes(name) && stored.has("github_account")
+            ? "sign-in"
+            : null;
 
       return {
         name,
@@ -99,10 +116,12 @@ export class TokenStore {
     }
 
     const token = tokenValue.parse(value);
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, hint = excluded.hint, updated_at = excluded.updated_at
-    `).run(name, seal(key, token, context(name)), token.slice(-4), now);
+    `)
+      .run(name, seal(key, token, context(name)), token.slice(-4), now);
 
     // Signing in replaces any GitHub token saved by hand before; the app no longer shows those.
     if (name === "github_account") {

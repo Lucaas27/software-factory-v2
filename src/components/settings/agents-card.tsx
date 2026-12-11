@@ -2,17 +2,18 @@
 
 import { Bot } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { cancelAgentSignIn, listAgents, signInAgent, signOutAgent, type AgentConnection } from "../dashboard/api";
+import { type AgentConnection, cancelAgentSignIn, listAgents, signInAgent, signOutAgent } from "../dashboard/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 
 const names = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
 const hints: Record<AgentConnection["provider"], string> = {
   claude: "Connect it with the Claude token below.",
-  codex: "Uses your ChatGPT plan. First turn on device code sign-in in ChatGPT, under Settings, Security. Or save an "
-    + "API key below.",
+  codex:
+    "Uses your ChatGPT plan. First turn on device code sign-in in ChatGPT, under Settings, Security. Or save an " +
+    "API key below.",
   copilot: "Uses your Copilot subscription. Or save a fine-grained token with the Copilot Requests permission below.",
 };
 
@@ -26,7 +27,13 @@ export function waitingForAgent(
   return job.state === "queued" && agent && !agent.ready ? `Waiting: connect ${names[job.provider]} in Settings` : null;
 }
 
-export function AgentsView({ agents, busy, onSignIn, onCancel, onSignOut }: {
+export function AgentsView({
+  agents,
+  busy,
+  onSignIn,
+  onCancel,
+  onSignOut,
+}: {
   agents: readonly AgentConnection[];
   busy?: string | null;
   onSignIn: (provider: AgentConnection["provider"]) => void;
@@ -39,11 +46,13 @@ export function AgentsView({ agents, busy, onSignIn, onCancel, onSignOut }: {
         <li key={agent.provider} className="flex flex-col gap-2 border-t border-border py-3 first:border-t-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{names[agent.provider]}</span>
-            {!agent.installed
-              ? <Badge tone="danger">Not installed</Badge>
-              : agent.ready
-                ? <Badge tone="success">{agent.method === "token" ? "Using a saved token" : "Signed in"}</Badge>
-                : <Badge tone="warning">Not connected</Badge>}
+            {!agent.installed ? (
+              <Badge tone="danger">Not installed</Badge>
+            ) : agent.ready ? (
+              <Badge tone="success">{agent.method === "token" ? "Using a saved token" : "Signed in"}</Badge>
+            ) : (
+              <Badge tone="warning">Not connected</Badge>
+            )}
             <span className="ml-auto flex gap-2">
               {agent.canSignIn && agent.installed && !agent.ready && !agent.pending && (
                 <Button size="sm" disabled={busy === agent.provider} onClick={() => onSignIn(agent.provider)}>
@@ -51,14 +60,19 @@ export function AgentsView({ agents, busy, onSignIn, onCancel, onSignOut }: {
                 </Button>
               )}
               {agent.method === "sign-in" && (
-                <Button size="sm" variant="ghost" onClick={() => onSignOut(agent.provider)}>Sign out</Button>
+                <Button size="sm" variant="ghost" onClick={() => onSignOut(agent.provider)}>
+                  Sign out
+                </Button>
               )}
             </span>
           </div>
           {agent.pending && (
             <div className="flex flex-col gap-2 rounded-md border border-primary/50 p-3 text-sm">
               <span>
-                1. Open <a href={agent.pending.url} target="_blank" rel="noreferrer">{agent.pending.url}</a>
+                1. Open{" "}
+                <a href={agent.pending.url} target="_blank" rel="noreferrer">
+                  {agent.pending.url}
+                </a>
               </span>
               <span>2. Enter this code</span>
               <code className="select-all text-center font-mono text-2xl tracking-widest">{agent.pending.code}</code>
@@ -70,7 +84,11 @@ export function AgentsView({ agents, busy, onSignIn, onCancel, onSignOut }: {
               </Button>
             </div>
           )}
-          {agent.error && <p role="alert" className="m-0 text-sm text-danger">{agent.error}</p>}
+          {agent.error && (
+            <p role="alert" className="m-0 text-sm text-danger">
+              {agent.error}
+            </p>
+          )}
           {!agent.ready && <p className="m-0 text-sm text-muted-foreground">{hints[agent.provider]}</p>}
         </li>
       ))}
@@ -118,10 +136,17 @@ export function AgentsCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><Bot className="size-4" aria-hidden />Agents</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <Bot className="size-4" aria-hidden />
+          Agents
+        </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
-        {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="m-0 text-sm text-danger">
+            {error}
+          </p>
+        )}
         <AgentsView
           agents={agents}
           busy={busy}

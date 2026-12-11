@@ -26,13 +26,15 @@ async function read(path: string): Promise<string> {
 export async function readBuiltInPlaybooks(directory: string): Promise<PlaybookDocument[]> {
   const factory = await read(join(directory, "default.md"));
   const source = (await read(join(directory, "vendor", "pstack", "SOURCE.md"))).trim() || null;
-  const vendored = await Promise.all(Object.entries(vendoredPlaybooks).map(async ([type, entry]) => ({
-    id: `pstack-${type}`,
-    title: entry!.title,
-    appliesTo: `${type} jobs, after the factory playbook`,
-    content: await read(join(directory, "vendor", "pstack", entry!.file)),
-    source,
-  })));
+  const vendored = await Promise.all(
+    Object.entries(vendoredPlaybooks).map(async ([type, entry]) => ({
+      id: `pstack-${type}`,
+      title: entry!.title,
+      appliesTo: `${type} jobs, after the factory playbook`,
+      content: await read(join(directory, "vendor", "pstack", entry!.file)),
+      source,
+    })),
+  );
 
   return [
     { id: "factory", title: "Factory playbook", appliesTo: "every job", content: factory, source: null },

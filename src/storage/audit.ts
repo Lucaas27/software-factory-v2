@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { auditTypes, type AuditType } from "../audit-types.ts";
+import { type AuditType, auditTypes } from "../audit-types.ts";
 import { openDatabase } from "./database.ts";
 
 // One timeline of who did what. Job state changes and deliveries are read from the tables that already record them;
@@ -44,7 +44,11 @@ const stateLabels: Record<string, string> = {
 };
 
 /** Who made a state change, from the change itself: only people approve, retry, send back or stop queued work. */
-function describeChange(from: string, to: string, automatic = false): { actor: AuditActor; action: string; verb: string } {
+function describeChange(
+  from: string,
+  to: string,
+  automatic = false,
+): { actor: AuditActor; action: string; verb: string } {
   if (from === "ready" && to === "done" && automatic) {
     return { actor: "worker", action: "job.merged_done", verb: "Done, its pull request was merged" };
   }
@@ -85,22 +89,32 @@ export class AuditStore {
   }
 
   record(entry: AuditRecord, now = Date.now()): void {
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO audit_log (at, actor, action, summary, job_id, repository_id) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      now,
-      entry.actor ?? "you",
-      z.string().regex(/^[a-z_]+\.[a-z_]+$/).parse(entry.action),
-      summary.parse(entry.summary.slice(0, 500)),
-      entry.jobId ?? null,
-      entry.repositoryId ?? null,
-    );
+    `)
+      .run(
+        now,
+        entry.actor ?? "you",
+        z
+          .string()
+          .regex(/^[a-z_]+\.[a-z_]+$/)
+          .parse(entry.action),
+        summary.parse(entry.summary.slice(0, 500)),
+        entry.jobId ?? null,
+        entry.repositoryId ?? null,
+      );
     this.db.prepare(`DELETE FROM audit_log WHERE id <= (SELECT MAX(id) FROM audit_log) - ${maxAuditRows}`).run();
   }
 
   /** Newest first. `before` pages back in time; `repositoryId` keeps one repository's work and its settings. */
   timeline(input: { limit?: number; before?: number; repositoryId?: string } = {}): AuditEntry[] {
-    const limit = z.number().int().min(1).max(200).parse(input.limit ?? 100);
+    const limit = z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .parse(input.limit ?? 100);
 
     return this.newest(limit, input).slice(0, limit);
   }
@@ -109,129 +123,163 @@ export class AuditStore {
    * One page of the filtered history, and how many entries match. Unlike `timeline`, a repository filter keeps only
    * that repository's entries. Entries are counted before they are cut into pages, so none falls between two.
    */
-  page(input: {
-    limit?: number;
-    offset?: number;
-    repositoryId?: string;
-    type?: AuditType;
-    actor?: AuditActor;
-  } = {}): { entries: AuditEntry[]; total: number } {
-    const limit = z.number().int().min(1).max(200).parse(input.limit ?? 25);
-    const offset = z.number().int().min(0).parse(input.offset ?? 0);
+  page(input: { limit?: number; offset?: number; repositoryId?: string; type?: AuditType; actor?: AuditActor } = {}): {
+    entries: AuditEntry[];
+    total: number;
+  } {
+    const limit = z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .parse(input.limit ?? 25);
+    const offset = z
+      .number()
+      .int()
+      .min(0)
+      .parse(input.offset ?? 0);
     const prefixes: readonly string[] | null = input.type ? auditTypes[input.type].prefixes : null;
-    const matching = this.newest(maxAuditRows, { repositoryId: input.repositoryId }).filter((entry) =>
-      (input.repositoryId === undefined || entry.repositoryId === input.repositoryId)
-      && (input.actor === undefined || entry.actor === input.actor)
-      && (!prefixes || prefixes.includes(entry.action.split(".")[0])));
+    const matching = this.newest(maxAuditRows, { repositoryId: input.repositoryId }).filter(
+      (entry) =>
+        (input.repositoryId === undefined || entry.repositoryId === input.repositoryId) &&
+        (input.actor === undefined || entry.actor === input.actor) &&
+        (!prefixes || prefixes.includes(entry.action.split(".")[0])),
+    );
 
     return { entries: matching.slice(offset, offset + limit), total: matching.length };
   }
 
   /** Up to `limit` entries from each source, merged, newest first. */
   private newest(limit: number, input: { before?: number; repositoryId?: string }): AuditEntry[] {
-    const before = z.number().int().min(0).parse(input.before ?? Number.MAX_SAFE_INTEGER);
+    const before = z
+      .number()
+      .int()
+      .min(0)
+      .parse(input.before ?? Number.MAX_SAFE_INTEGER);
     const repositoryId = input.repositoryId === undefined ? null : z.string().uuid().parse(input.repositoryId);
     const scope = repositoryId === null ? "" : "AND j.repository_id = ?";
     const args = repositoryId === null ? [] : [repositoryId];
 
-    const events = this.db.prepare(`
+    const events = this.db
+      .prepare(`
       SELECT e.job_id, e.sequence, e.type, e.data, e.created_at, j.title, j.repository_id,
         (SELECT 1 FROM goals g WHERE g.planner_job_id = e.job_id) AS planner
       FROM job_events e
       JOIN jobs j ON j.id = e.job_id
       WHERE e.created_at < ? ${scope}
       ORDER BY e.created_at DESC LIMIT ?
-    `).all(before >= 253402300800000 ? "9999-12-31T23:59:59.999Z" : new Date(before).toISOString(), ...args, limit).map((value) => {
-      const row = z.object({
-        job_id: z.string(),
-        sequence: z.number().int(),
-        type: z.string(),
-        data: z.string(),
-        created_at: z.string(),
-        title: z.string(),
-        repository_id: z.string(),
-        planner: z.number().nullable(),
-      }).parse(value);
-      const at = Date.parse(row.created_at);
-      const change = z.object({ from: z.string(), to: z.string(), automatic: z.boolean().optional() }).nullable().catch(null)
-        .parse(JSON.parse(row.data));
-      const described = row.type === "created" || !change
-        ? { actor: "you" as const, action: "job.created", verb: "Created" }
-        : row.planner && change.to === "done"
-          ? { actor: "worker" as const, action: "goal.planned", verb: "Wrote the plan" }
-          : row.planner && change.from === "done" && change.to === "queued"
-            ? { actor: "you" as const, action: "goal.replan", verb: "Asked the planner again" }
-            : row.planner && change.to === "ready"
-              ? { actor: "worker" as const, action: "goal.plan_ready", verb: "Plan written, waiting for your approval" }
-              : describeChange(change.from, change.to, change.automatic);
+    `)
+      .all(before >= 253402300800000 ? "9999-12-31T23:59:59.999Z" : new Date(before).toISOString(), ...args, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            job_id: z.string(),
+            sequence: z.number().int(),
+            type: z.string(),
+            data: z.string(),
+            created_at: z.string(),
+            title: z.string(),
+            repository_id: z.string(),
+            planner: z.number().nullable(),
+          })
+          .parse(value);
+        const at = Date.parse(row.created_at);
+        const change = z
+          .object({ from: z.string(), to: z.string(), automatic: z.boolean().optional() })
+          .nullable()
+          .catch(null)
+          .parse(JSON.parse(row.data));
+        const described =
+          row.type === "created" || !change
+            ? { actor: "you" as const, action: "job.created", verb: "Created" }
+            : row.planner && change.to === "done"
+              ? { actor: "worker" as const, action: "goal.planned", verb: "Wrote the plan" }
+              : row.planner && change.from === "done" && change.to === "queued"
+                ? { actor: "you" as const, action: "goal.replan", verb: "Asked the planner again" }
+                : row.planner && change.to === "ready"
+                  ? {
+                      actor: "worker" as const,
+                      action: "goal.plan_ready",
+                      verb: "Plan written, waiting for your approval",
+                    }
+                  : describeChange(change.from, change.to, change.automatic);
 
-      return {
-        id: `event:${row.job_id}:${row.sequence}`,
-        at,
-        actor: described.actor,
-        action: described.action,
-        summary: `${described.verb}: ${row.title}`,
-        jobId: row.job_id,
-        repositoryId: row.repository_id,
-      };
-    });
+        return {
+          id: `event:${row.job_id}:${row.sequence}`,
+          at,
+          actor: described.actor,
+          action: described.action,
+          summary: `${described.verb}: ${row.title}`,
+          jobId: row.job_id,
+          repositoryId: row.repository_id,
+        };
+      });
 
-    const deliveries = this.db.prepare(`
+    const deliveries = this.db
+      .prepare(`
       SELECT d.job_id, d.generation, d.status, d.pull_request_number, d.created_at, j.title, j.repository_id
       FROM job_deliveries d JOIN jobs j ON j.id = d.job_id
       WHERE d.created_at < ? ${scope}
       ORDER BY d.created_at DESC LIMIT ?
-    `).all(before, ...args, limit).map((value) => {
-      const row = z.object({
-        job_id: z.string(),
-        generation: z.number().int(),
-        status: z.string(),
-        pull_request_number: z.number().int().nullable(),
-        created_at: z.number().int(),
-        title: z.string(),
-        repository_id: z.string(),
-      }).parse(value);
-      const number = row.pull_request_number ? ` #${row.pull_request_number}` : "";
+    `)
+      .all(before, ...args, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            job_id: z.string(),
+            generation: z.number().int(),
+            status: z.string(),
+            pull_request_number: z.number().int().nullable(),
+            created_at: z.number().int(),
+            title: z.string(),
+            repository_id: z.string(),
+          })
+          .parse(value);
+        const number = row.pull_request_number ? ` #${row.pull_request_number}` : "";
 
-      return {
-        id: `delivery:${row.job_id}:${row.generation}`,
-        at: row.created_at,
-        actor: "worker" as const,
-        action: `delivery.${row.status}`,
-        summary: `${(deliveryVerbs[row.status] ?? row.status).replace("pull request", `pull request${number}`)}: ${row.title}`,
-        jobId: row.job_id,
-        repositoryId: row.repository_id,
-      };
-    });
+        return {
+          id: `delivery:${row.job_id}:${row.generation}`,
+          at: row.created_at,
+          actor: "worker" as const,
+          action: `delivery.${row.status}`,
+          summary: `${(deliveryVerbs[row.status] ?? row.status).replace("pull request", `pull request${number}`)}: ${row.title}`,
+          jobId: row.job_id,
+          repositoryId: row.repository_id,
+        };
+      });
 
-    const logged = this.db.prepare(`
+    const logged = this.db
+      .prepare(`
       SELECT id, at, actor, action, summary, job_id, repository_id FROM audit_log
       WHERE at < ? ${repositoryId === null ? "" : "AND (repository_id = ? OR repository_id IS NULL)"}
       ORDER BY at DESC, id DESC LIMIT ?
-    `).all(before, ...args, limit).map((value) => {
-      const row = z.object({
-        id: z.number().int(),
-        at: z.number().int(),
-        actor: z.enum(["you", "worker", "factory"]),
-        action: z.string(),
-        summary: z.string(),
-        job_id: z.string().nullable(),
-        repository_id: z.string().nullable(),
-      }).parse(value);
+    `)
+      .all(before, ...args, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.number().int(),
+            at: z.number().int(),
+            actor: z.enum(["you", "worker", "factory"]),
+            action: z.string(),
+            summary: z.string(),
+            job_id: z.string().nullable(),
+            repository_id: z.string().nullable(),
+          })
+          .parse(value);
 
-      return {
-        id: `log:${row.id}`,
-        at: row.at,
-        actor: row.actor,
-        action: row.action,
-        summary: row.summary,
-        jobId: row.job_id,
-        repositoryId: row.repository_id,
-      };
-    });
+        return {
+          id: `log:${row.id}`,
+          at: row.at,
+          actor: row.actor,
+          action: row.action,
+          summary: row.summary,
+          jobId: row.job_id,
+          repositoryId: row.repository_id,
+        };
+      });
 
-    return [...events, ...deliveries, ...logged]
-      .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    return [...events, ...deliveries, ...logged].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
   }
 
   close(): void {

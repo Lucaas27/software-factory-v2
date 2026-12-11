@@ -1,10 +1,16 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { AgentsView, waitingForAgent } from "../src/components/settings/agents-card";
 
 const agent = (provider: "claude" | "codex" | "copilot", change: Record<string, unknown> = {}) => ({
-  provider, canSignIn: provider !== "claude", installed: true, ready: false, method: null, pending: null, error: null, ...change,
+  provider,
+  canSignIn: provider !== "claude",
+  installed: true,
+  ready: false,
+  method: null,
+  pending: null,
+  error: null,
+  ...change,
 });
 const view = (agents: ReturnType<typeof agent>[]) =>
   renderToStaticMarkup(<AgentsView agents={agents} onSignIn={() => {}} onCancel={() => {}} onSignOut={() => {}} />);
@@ -19,9 +25,11 @@ test("an agent that is not connected can be signed in", () => {
 });
 
 test("a waiting sign-in shows the link and the code to type", () => {
-  const output = view([agent("copilot", {
-    pending: { url: "https://github.com/login/device", code: "1A2B-3C4D", expiresAt: 1 },
-  })]);
+  const output = view([
+    agent("copilot", {
+      pending: { url: "https://github.com/login/device", code: "1A2B-3C4D", expiresAt: 1 },
+    }),
+  ]);
 
   expect(output).toContain('href="https://github.com/login/device"');
   expect(output).toContain("1A2B-3C4D");

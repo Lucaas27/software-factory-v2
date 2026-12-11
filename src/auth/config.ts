@@ -6,13 +6,15 @@ function isWebUrl(value: string, originOnly: boolean, protocols: string[]): bool
   try {
     const url = new URL(value);
 
-    return protocols.includes(url.protocol)
-      && !url.username
-      && !url.password
-      && !url.hostname.includes("*")
-      && !value.includes("?")
-      && !value.includes("#")
-      && (!originOnly || url.pathname === "/");
+    return (
+      protocols.includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.hostname.includes("*") &&
+      !value.includes("?") &&
+      !value.includes("#") &&
+      (!originOnly || url.pathname === "/")
+    );
   } catch {
     return false;
   }
@@ -31,40 +33,67 @@ function isSessionSecret(value: string): boolean {
   return bytes.length === 32 && bytes.toString("base64url") === value;
 }
 
-const credential = z.string().min(1).max(4096).refine((value) => value.trim().length > 0);
+const credential = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((value) => value.trim().length > 0);
 
-const authConfig = z.object({
-  publicOrigin: z.string().max(2048).refine((value) => isWebUrl(value, true, ["https:", "http:"]), {
-    message: "Must be an http or https origin without a path, credentials, query or fragment",
-  }),
-  sessionSecret: z.string().refine(isSessionSecret, {
-    message: "Must be a base64url-encoded 32-byte secret",
-  }),
-  // Local mode: no sign-in for requests that come straight from this machine (see src/server/auth/local.ts).
-  local: z.literal(true).optional(),
-  github: z.object({
-    clientId: credential,
-    clientSecret: credential,
-    allowedUserId: z.string().regex(/^[1-9][0-9]{0,19}$/),
-  }).strict().optional(),
-  oidc: z.object({
-    issuer: z.string().max(2048).refine((value) => isHttpsUrl(value, false), {
-      message: "Must be an HTTPS issuer without credentials, query or fragment",
+const authConfig = z
+  .object({
+    publicOrigin: z
+      .string()
+      .max(2048)
+      .refine((value) => isWebUrl(value, true, ["https:", "http:"]), {
+        message: "Must be an http or https origin without a path, credentials, query or fragment",
+      }),
+    sessionSecret: z.string().refine(isSessionSecret, {
+      message: "Must be a base64url-encoded 32-byte secret",
     }),
-    // Discovery endpoints default to the issuer origin. Operators may explicitly trust up to 16 additional
-    // HTTPS origins (e.g. https://keys.example:8443); each is trusted for every endpoint, including token
-    // requests containing the client secret. Trust their operators, DNS and TLS. Origin checks do not prevent
-    // DNS rebinding or access to private addresses: enforce an appropriate outbound network policy separately.
-    additionalEndpointOrigins: z.array(z.string().max(2048).refine((value) => isHttpsUrl(value, true), {
-      message: "Must be an HTTPS origin without a path, credentials, query or fragment",
-    })).max(16).optional(),
-    clientId: credential,
-    clientSecret: credential,
-    allowedSubject: z.string().min(1).max(255),
-  }).strict().optional(),
-}).strict().refine((value) => value.local === true || value.github !== undefined || value.oidc !== undefined, {
-  message: "Configure at least one identity provider",
-});
+    // Local mode: no sign-in for requests that come straight from this machine (see src/server/auth/local.ts).
+    local: z.literal(true).optional(),
+    github: z
+      .object({
+        clientId: credential,
+        clientSecret: credential,
+        allowedUserId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+      })
+      .strict()
+      .optional(),
+    oidc: z
+      .object({
+        issuer: z
+          .string()
+          .max(2048)
+          .refine((value) => isHttpsUrl(value, false), {
+            message: "Must be an HTTPS issuer without credentials, query or fragment",
+          }),
+        // Discovery endpoints default to the issuer origin. Operators may explicitly trust up to 16 additional
+        // HTTPS origins (e.g. https://keys.example:8443); each is trusted for every endpoint, including token
+        // requests containing the client secret. Trust their operators, DNS and TLS. Origin checks do not prevent
+        // DNS rebinding or access to private addresses: enforce an appropriate outbound network policy separately.
+        additionalEndpointOrigins: z
+          .array(
+            z
+              .string()
+              .max(2048)
+              .refine((value) => isHttpsUrl(value, true), {
+                message: "Must be an HTTPS origin without a path, credentials, query or fragment",
+              }),
+          )
+          .max(16)
+          .optional(),
+        clientId: credential,
+        clientSecret: credential,
+        allowedSubject: z.string().min(1).max(255),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine((value) => value.local === true || value.github !== undefined || value.oidc !== undefined, {
+    message: "Configure at least one identity provider",
+  });
 
 export type AuthConfig = z.infer<typeof authConfig>;
 
@@ -91,15 +120,19 @@ export function parseAuthConfig(input: unknown): AuthConfig {
 }
 
 export const verifiedIdentity = z.discriminatedUnion("provider", [
-  z.object({
-    provider: z.literal("github"),
-    subject: z.string().regex(/^[1-9][0-9]{0,19}$/),
-  }).strict(),
-  z.object({
-    provider: z.literal("oidc"),
-    issuer: z.string().min(1).max(2048),
-    subject: z.string().min(1).max(255),
-  }).strict(),
+  z
+    .object({
+      provider: z.literal("github"),
+      subject: z.string().regex(/^[1-9][0-9]{0,19}$/),
+    })
+    .strict(),
+  z
+    .object({
+      provider: z.literal("oidc"),
+      issuer: z.string().min(1).max(2048),
+      subject: z.string().min(1).max(255),
+    })
+    .strict(),
 ]);
 
 export type VerifiedIdentity = z.infer<typeof verifiedIdentity>;
@@ -116,6 +149,5 @@ export function isAllowedVerifiedIdentity(config: AuthConfig, input: unknown): b
     return config.github?.allowedUserId === identity.data.subject;
   }
 
-  return config.oidc?.issuer === identity.data.issuer
-    && config.oidc.allowedSubject === identity.data.subject;
+  return config.oidc?.issuer === identity.data.issuer && config.oidc.allowedSubject === identity.data.subject;
 }

@@ -9,7 +9,11 @@ const external = { target: "_blank", rel: "noreferrer noopener" } as const;
  * Text written in markdown by people, issues and agents. HTML in it is dropped, and a picture is only a link, so
  * opening a page never fetches an address someone put in an issue.
  */
-export function Markdown({ children, className, breaks = true }: {
+export function Markdown({
+  children,
+  className,
+  breaks = true,
+}: {
   children: string;
   className?: string;
   // Keep each line break, as issues and chats do. Off for files wrapped at a fixed width.
@@ -21,8 +25,16 @@ export function Markdown({ children, className, breaks = true }: {
         skipHtml
         remarkPlugins={breaks ? [remarkGfm, remarkBreaks] : [remarkGfm]}
         components={{
-          a: ({ href, children: label }) => <a href={href} {...external}>{label}</a>,
-          img: ({ src, alt }) => <a href={typeof src === "string" ? src : undefined} {...external}>{alt || "image"}</a>,
+          a: ({ href, children: label }) => (
+            <a href={href} {...external}>
+              {label}
+            </a>
+          ),
+          img: ({ src, alt }) => (
+            <a href={typeof src === "string" ? src : undefined} {...external}>
+              {alt || "image"}
+            </a>
+          ),
         }}
       >
         {children}

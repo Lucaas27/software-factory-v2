@@ -1,4 +1,3 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { approveGoal } from "../src/components/dashboard/api";
@@ -25,9 +24,12 @@ test("editing the jobs keeps the repository", () => {
 
 test("the reason a repository was not created reaches the person", async () => {
   const message = "You already have a repository with that name. Change the name and approve again.";
-  vi.stubGlobal("fetch", async () => Response.json({ error: { code: "repository_not_created", message } }, { status: 409 }));
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ error: { code: "repository_not_created", message } }, { status: 409 }),
+  );
 
-  await expect(approveGoal("goal", goalPlan.parse({ summary: "s", repository, jobs: [{ title: "Set up" }] }), false))
-    .rejects.toThrow(message);
+  await expect(
+    approveGoal("goal", goalPlan.parse({ summary: "s", repository, jobs: [{ title: "Set up" }] }), false),
+  ).rejects.toThrow(message);
   vi.unstubAllGlobals();
 });

@@ -11,16 +11,19 @@ const directory = mkdtempSync(join(tmpdir(), "factory-limits-"));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 // The shape `claude --print --output-format stream-json` writes.
-const limitEvent = (status: string, five: number, week: number) => JSON.stringify({
-  type: "rate_limit_event",
-  rate_limit_info: {
-    status, resetsAt: 1_797_010_200, rateLimitType: "five_hour",
-    unifiedWindows: {
-      five_hour: { utilization: five, resetsAt: 1_797_010_200, status },
-      seven_day: { utilization: week, resetsAt: 1_797_501_600, status: "allowed" },
+const limitEvent = (status: string, five: number, week: number) =>
+  JSON.stringify({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      status,
+      resetsAt: 1_797_010_200,
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: five, resetsAt: 1_797_010_200, status },
+        seven_day: { utilization: week, resetsAt: 1_797_501_600, status: "allowed" },
+      },
     },
-  },
-});
+  });
 
 test("Claude's rate limit events give both windows", () => {
   expect(parseLimits("claude", `${limitEvent("allowed", 0.09, 0.07)}\n`)).toEqual({
@@ -31,25 +34,35 @@ test("Claude's rate limit events give both windows", () => {
       { window: "seven_day", used: 0.07, resetsAt: 1_797_501_600_000 },
     ],
   });
-  expect(parseLimits("claude", limitEvent("rejected", 1, 0.5))).toMatchObject({ reached: true, resetsAt: 1_797_010_200_000 });
+  expect(parseLimits("claude", limitEvent("rejected", 1, 0.5))).toMatchObject({
+    reached: true,
+    resetsAt: 1_797_010_200_000,
+  });
   expect(parseLimits("claude", JSON.stringify({ type: "result", result: "done" }))).toBeUndefined();
 });
 
 function fakeClaude(body: string): string {
   const path = join(directory, `${randomUUID()}.cjs`);
-  writeFileSync(path, `#!${process.execPath}\n
+  writeFileSync(
+    path,
+    `#!${process.execPath}\n
     if (process.argv.includes("--help")) {
       console.log("--print --output-format --resume --permission-mode");
     } else {
       ${body}
     }
-  `);
+  `,
+  );
   chmodSync(path, 0o755);
   return path;
 }
 
 const config = (executable: string) => ({
-  provider: "claude" as const, executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 20_000,
+  provider: "claude" as const,
+  executable,
+  cwd: directory,
+  env: {} as NodeJS.ProcessEnv,
+  timeoutMs: 20_000,
   maxOutputBytes: 10_000,
 });
 
@@ -115,7 +128,9 @@ test("Copilot saying the limit is hit is recognised from its error output", () =
 
 test("Codex usage windows are read from its app server", async () => {
   const executable = join(directory, `${randomUUID()}.cjs`);
-  writeFileSync(executable, `#!${process.execPath}\n
+  writeFileSync(
+    executable,
+    `#!${process.execPath}\n
     require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
       const request = JSON.parse(line);
       if (request.method === "account/rateLimits/read") {
@@ -126,7 +141,8 @@ test("Codex usage windows are read from its app server", async () => {
         } } }));
       }
     });
-  `);
+  `,
+  );
   chmodSync(executable, 0o755);
 
   await expect(readCodexLimits({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv })).resolves.toEqual({

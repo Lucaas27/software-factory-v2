@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { listJobs } from "./api";
-import { selectLiveJobs, startLiveJobs, type LiveJob, type LiveStatus } from "./live-jobs";
+import { type LiveJob, type LiveStatus, selectLiveJobs, startLiveJobs } from "./live-jobs";
 
 export function useLiveJobs(
   jobs: readonly LiveJob[],

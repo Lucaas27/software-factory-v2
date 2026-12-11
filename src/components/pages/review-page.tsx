@@ -1,19 +1,19 @@
 "use client";
 
-import { Markdown, plainText } from "../ui/markdown";
 import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { getJobReview, sendBackJob, type JobReview } from "../dashboard/api";
-import { getJobHandoff, transitionJob, type JobHandoff } from "../job-actions/api";
-import { JobQuestionPanel } from "../job-actions/job-question";
+import { getJobReview, type JobReview, sendBackJob } from "../dashboard/api";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
+import { getJobHandoff, type JobHandoff, transitionJob } from "../job-actions/api";
+import { JobQuestionPanel } from "../job-actions/job-question";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
+import { Markdown, plainText } from "../ui/markdown";
 import { ago, JobSheet, repositoryLabel } from "../work/job-board";
 import { useJobs } from "./use-jobs";
 import "../job-actions/job-actions.css";
@@ -27,11 +27,14 @@ function PullRequestLink({ jobId }: { jobId: string }) {
   useEffect(() => {
     let cancelled = false;
 
-    getJobHandoff(jobId).then((value) => {
-      if (!cancelled) {
-        setHandoff(value);
-      }
-    }, () => undefined);
+    getJobHandoff(jobId).then(
+      (value) => {
+        if (!cancelled) {
+          setHandoff(value);
+        }
+      },
+      () => undefined,
+    );
 
     return () => {
       cancelled = true;
@@ -67,16 +70,19 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
   useEffect(() => {
     let cancelled = false;
 
-    getJobReview(jobId).then((value) => {
-      if (!cancelled) {
-        setReview(value);
-        setFailed(false);
-      }
-    }, () => {
-      if (!cancelled) {
-        setFailed(true);
-      }
-    });
+    getJobReview(jobId).then(
+      (value) => {
+        if (!cancelled) {
+          setReview(value);
+          setFailed(false);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setFailed(true);
+        }
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -95,14 +101,14 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0" aria-label="Why this is in review">
       {review.reasons.map((reason) => (
         <li key={reason.kind} className="flex items-start gap-2 text-sm">
-          {reason.tone === "attention"
-            ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
-            : <Info className="mt-0.5 size-3.5 shrink-0 text-info" aria-hidden />}
+          {reason.tone === "attention" ? (
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+          ) : (
+            <Info className="mt-0.5 size-3.5 shrink-0 text-info" aria-hidden />
+          )}
           <span className="min-w-0">
             <span className="font-medium">{reason.title}</span>
-            {reason.detail && (
-              <Markdown className="text-xs text-muted-foreground">{reason.detail}</Markdown>
-            )}
+            {reason.detail && <Markdown className="text-xs text-muted-foreground">{reason.detail}</Markdown>}
           </span>
         </li>
       ))}
@@ -110,7 +116,12 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
   );
 }
 
-function ReviewCard({ job, label, onOpen, onRefresh }: {
+function ReviewCard({
+  job,
+  label,
+  onOpen,
+  onRefresh,
+}: {
   job: Job;
   label: string;
   onOpen: () => void;
@@ -162,13 +173,18 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
             onClick={onOpen}
             className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
           >
-            <JobNumber number={job.number} />{job.title}
+            <JobNumber number={job.number} />
+            {job.title}
           </button>
-          <span className="text-xs text-muted-foreground">{label} · {ago(job.createdAt)}</span>
+          <span className="text-xs text-muted-foreground">
+            {label} · {ago(job.createdAt)}
+          </span>
         </div>
         <Badge tone="success">ready</Badge>
       </div>
-      {job.description && <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>}
+      {job.description && (
+        <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>
+      )}
       <ReviewReasons jobId={job.id} version={job.version} />
       <PullRequestLink jobId={job.id} />
       {sendingBack ? (
@@ -205,16 +221,30 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
           <Button size="sm" disabled={pending} onClick={() => void markDone()}>
             {pending ? "Updating…" : "Yes, mark done"}
           </Button>
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
+            Cancel
+          </Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setConfirming(true)}><Check />Approve and mark done</Button>
-          <Button size="sm" variant="outline" onClick={() => setSendingBack(true)}><Undo2 />Send back</Button>
-          <Button size="sm" variant="outline" onClick={onOpen}>Details, proof and history</Button>
+          <Button size="sm" onClick={() => setConfirming(true)}>
+            <Check />
+            Approve and mark done
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setSendingBack(true)}>
+            <Undo2 />
+            Send back
+          </Button>
+          <Button size="sm" variant="outline" onClick={onOpen}>
+            Details, proof and history
+          </Button>
         </div>
       )}
-      {error && <p role="alert" className="m-0 text-xs text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="m-0 text-xs text-danger">
+          {error}
+        </p>
+      )}
     </article>
   );
 }
@@ -224,13 +254,18 @@ export function ReviewPage() {
   const jobs = useJobs();
   const [tab, setTab] = useState<Tab>("review");
   const [openId, setOpenId] = useState<string | null>(null);
-  useLiveJobs(jobs.items, !jobs.accessDenied, () => void jobs.refresh(), () => jobs.invalidate());
+  useLiveJobs(
+    jobs.items,
+    !jobs.accessDenied,
+    () => void jobs.refresh(),
+    () => jobs.invalidate(),
+  );
   const refresh = () => jobs.refresh();
   const ready = jobs.items.filter((job) => job.state === "ready");
   const waiting = jobs.items.filter((job) => job.state === "waiting");
-  const openJob = openId ? jobs.items.find((job) => job.id === openId) ?? null : null;
+  const openJob = openId ? (jobs.items.find((job) => job.id === openId) ?? null) : null;
   const agent = (job: Job) => ({ claude: "Claude", codex: "Codex", copilot: "Copilot" })[job.provider];
-  const label = (job: Job) => repoId ? agent(job) : `${repositoryLabel(job, repositories.items)} · ${agent(job)}`;
+  const label = (job: Job) => (repoId ? agent(job) : `${repositoryLabel(job, repositories.items)} · ${agent(job)}`);
   const tabs = [
     { id: "review", label: "Ready for review", count: ready.length },
     { id: "questions", label: "Agent questions", count: waiting.length },
@@ -241,11 +276,12 @@ export function ReviewPage() {
       <PageHeader
         title="Review Queue"
         description="Work that needs you: finished jobs to check, and agents waiting for an answer."
-        actions={(
+        actions={
           <Button variant="outline" size="sm" disabled={jobs.loading} onClick={() => void refresh()}>
-            <RefreshCw />Refresh
+            <RefreshCw />
+            Refresh
           </Button>
-        )}
+        }
       />
       <div className="mb-4 flex gap-1 border-b border-border" role="tablist" aria-label="Review Queue">
         {tabs.map((item) => (
@@ -256,8 +292,8 @@ export function ReviewPage() {
             aria-selected={tab === item.id}
             onClick={() => setTab(item.id)}
             className={cn(
-              "-mb-px flex cursor-pointer items-center gap-2 border-0 border-b-2 border-transparent bg-transparent px-3 "
-                + "py-2 text-sm text-muted-foreground hover:text-foreground",
+              "-mb-px flex cursor-pointer items-center gap-2 border-0 border-b-2 border-transparent bg-transparent px-3 " +
+                "py-2 text-sm text-muted-foreground hover:text-foreground",
               tab === item.id && "border-primary text-foreground",
             )}
           >
@@ -266,10 +302,19 @@ export function ReviewPage() {
           </button>
         ))}
       </div>
-      {!jobs.loaded && jobs.loading && <p className="text-sm text-muted-foreground" role="status">Loading…</p>}
-      {jobs.error && <p role="alert" className="text-sm text-danger">Could not load jobs. {jobs.error}</p>}
-      {jobs.loaded && tab === "review" && (
-        ready.length === 0 ? (
+      {!jobs.loaded && jobs.loading && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading…
+        </p>
+      )}
+      {jobs.error && (
+        <p role="alert" className="text-sm text-danger">
+          Could not load jobs. {jobs.error}
+        </p>
+      )}
+      {jobs.loaded &&
+        tab === "review" &&
+        (ready.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             Nothing to review. Finished jobs show up here.
           </p>
@@ -285,10 +330,10 @@ export function ReviewPage() {
               />
             ))}
           </div>
-        )
-      )}
-      {jobs.loaded && tab === "questions" && (
-        waiting.length === 0 ? (
+        ))}
+      {jobs.loaded &&
+        tab === "questions" &&
+        (waiting.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             No agent is waiting for an answer.
           </p>
@@ -304,9 +349,12 @@ export function ReviewPage() {
                       onClick={() => setOpenId(job.id)}
                       className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium hover:text-primary"
                     >
-                      <JobNumber number={job.number} />{job.title}
+                      <JobNumber number={job.number} />
+                      {job.title}
                     </button>
-                    <span className="text-xs text-muted-foreground">{label(job)} · {ago(job.createdAt)}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {label(job)} · {ago(job.createdAt)}
+                    </span>
                   </div>
                 </div>
                 <div className="job-actions">
@@ -315,8 +363,7 @@ export function ReviewPage() {
               </article>
             ))}
           </div>
-        )
-      )}
+        ))}
       {jobs.nextCursor !== null && (
         <p className="mt-4 text-xs text-muted-foreground">
           Only the newest jobs are checked.{" "}

@@ -7,7 +7,9 @@ export const migration: Migration = {
   up(db: DatabaseSync): void {
     // Whether the host says a pull request conflicts, and the jobs a person has asked to have that fixed for.
     if (!db.prepare("SELECT 1 FROM pragma_table_info('job_deliveries') WHERE name = 'conflicting'").get()) {
-      db.exec("ALTER TABLE job_deliveries ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0 CHECK (conflicting IN (0, 1))");
+      db.exec(
+        "ALTER TABLE job_deliveries ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0 CHECK (conflicting IN (0, 1))",
+      );
     }
 
     db.exec(`

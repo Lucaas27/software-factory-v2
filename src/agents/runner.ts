@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { AgentLimitError, jsonLines, parseLimits, type AgentLimits } from "../usage/limits.ts";
+import { AgentLimitError, type AgentLimits, jsonLines, parseLimits } from "../usage/limits.ts";
 import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts";
 import { effortName, modelName } from "./model-names.ts";
 
@@ -101,9 +101,13 @@ function validateExecution(config: Omit<RunnerConfiguration, "provider">): void 
   if (/\.(cmd|bat)$/i.test(config.executable)) {
     throw new Error("Shell scripts are not supported as CLI executables");
   }
-  if (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs < 1 ||
-      config.timeoutMs > 2_147_483_647 ||
-      !Number.isSafeInteger(config.maxOutputBytes) || config.maxOutputBytes < 1) {
+  if (
+    !Number.isSafeInteger(config.timeoutMs) ||
+    config.timeoutMs < 1 ||
+    config.timeoutMs > 2_147_483_647 ||
+    !Number.isSafeInteger(config.maxOutputBytes) ||
+    config.maxOutputBytes < 1
+  ) {
     throw new Error("A positive timeout and output limit are required");
   }
 }
@@ -179,10 +183,12 @@ function launch(
       }
       await Promise.race([
         closed,
-        new Promise<never>((_, reject) => setTimeout(
-          () => reject(new Error("Agent process streams did not close after group termination")),
-          Math.max(1, deadline - Date.now()),
-        ).unref()),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error("Agent process streams did not close after group termination")),
+            Math.max(1, deadline - Date.now()),
+          ).unref(),
+        ),
       ]);
     })();
     termination.then(settle, (error: Error) => {
@@ -208,7 +214,7 @@ function launch(
     }
   };
   const filtered = keepLine && lineFilter(maxOutputBytes, keepLine, (line) => collect(stdout, Buffer.from(line)));
-  child.stdout!.on("data", (chunk: Buffer) => filtered ? filtered.write(chunk) : collect(stdout, chunk));
+  child.stdout!.on("data", (chunk: Buffer) => (filtered ? filtered.write(chunk) : collect(stdout, chunk)));
   child.stdout!.on("end", () => filtered?.end());
   child.stderr!.on("data", (chunk: Buffer) => collect(stderr, chunk));
   child.on("message", (message: { type: string; code: number | null; signal: NodeJS.Signals | null }) => {
@@ -321,14 +327,17 @@ function lineFilter(limit: number, keep: (line: string) => string | undefined, p
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined;
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
 
 /** The text of a closing message, if this event carries one. */
 function messageText(provider: AgentProvider, event: Record<string, unknown>): string | undefined {
   const item = record(event.item);
-  const text = provider === "codex" && event.type === "item.completed" && item?.type === "agent_message" ? item.text
-    : provider === "copilot" && event.type === "assistant.message" ? record(event.data)?.content
-      : undefined;
+  const text =
+    provider === "codex" && event.type === "item.completed" && item?.type === "agent_message"
+      ? item.text
+      : provider === "copilot" && event.type === "assistant.message"
+        ? record(event.data)?.content
+        : undefined;
 
   return typeof text === "string" && text.trim() ? text : undefined;
 }
@@ -359,9 +368,11 @@ function keptLine(provider: AgentProvider): (line: string) => string | undefined
       return undefined;
     }
 
-    return JSON.stringify(provider === "codex"
-      ? { type: event.type, item: { type: "agent_message", text } }
-      : { type: event.type, data: { content: text } });
+    return JSON.stringify(
+      provider === "codex"
+        ? { type: event.type, item: { type: "agent_message", text } }
+        : { type: event.type, data: { content: text } },
+    );
   };
 }
 
@@ -372,9 +383,11 @@ function codexSandbox(writable: readonly string[]): string[] {
     "--approve-for-me",
     ...(writable.length ? ["-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(writable)}`] : []),
     // Installing dependencies and calling APIs need the network.
-    "-c", "sandbox_workspace_write.network_access=true",
+    "-c",
+    "sandbox_workspace_write.network_access=true",
     // The sign-in stays out of the commands the agent runs.
-    "-c", 'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+    "-c",
+    'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
   ];
 }
 
@@ -407,9 +420,14 @@ function sessionFromOutput(provider: AgentProvider, stdout: string, fallback?: s
   try {
     if (provider === "claude") {
       const result: unknown = JSON.parse(stdout);
-      if (typeof result === "object" && result !== null &&
-          "session_id" in result && typeof result.session_id === "string" &&
-          "is_error" in result && result.is_error === false) {
+      if (
+        typeof result === "object" &&
+        result !== null &&
+        "session_id" in result &&
+        typeof result.session_id === "string" &&
+        "is_error" in result &&
+        result.is_error === false
+      ) {
         assertSessionId(result.session_id);
         return result.session_id;
       }
@@ -484,7 +502,12 @@ export async function startAgent(
     // Nobody is there to approve anything, and without a mode every edit is refused. In auto mode Claude Code
     // screens each action and blocks risky ones. It is not a sandbox.
     args = [
-      "--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
+      "--print",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--permission-mode",
+      "auto",
       ...choice,
       ...(sessionId ? ["--resume", sessionId] : []),
     ];
@@ -497,29 +520,49 @@ export async function startAgent(
     await verifyHelp(
       config,
       ["exec", "--help"],
-      ["--json", "--cd", "--approve-for-me", ...(sessionId ? ["resume"] : []),
-        ...choice.filter((_, index) => index % 2 === 0)],
+      [
+        "--json",
+        "--cd",
+        "--approve-for-me",
+        ...(sessionId ? ["resume"] : []),
+        ...choice.filter((_, index) => index % 2 === 0),
+      ],
       signal,
     );
     if (sessionId) {
       await verifyHelp(config, ["exec", "resume", "--help"], ["SESSION_ID", "PROMPT"], signal);
     }
     args = [
-      "exec", "--json", "-C", config.cwd, ...codexSandbox(writable), ...choice,
-      ...(sessionId ? ["resume", sessionId] : []), "-",
+      "exec",
+      "--json",
+      "-C",
+      config.cwd,
+      ...codexSandbox(writable),
+      ...choice,
+      ...(sessionId ? ["resume", sessionId] : []),
+      "-",
     ];
     input = prompt;
   } else {
     const model = config.model ? modelName.parse(config.model) : undefined;
     const effort = config.effort ? effortName.parse(config.effort) : undefined;
-    const help = await verifyHelp(config, ["--help"], [
-      sessionId ? "--resume" : "--session-id",
-      "--output-format", "--allow-all-tools", "--assisted-approval", "--no-ask-user", "--secret-env-vars",
-      "--usage-output-file",
-      ...(writable.length ? ["--add-dir"] : []),
-      ...(model ? ["--model"] : []),
-      ...(effort ? ["--reasoning-effort"] : []),
-    ], signal);
+    const help = await verifyHelp(
+      config,
+      ["--help"],
+      [
+        sessionId ? "--resume" : "--session-id",
+        "--output-format",
+        "--allow-all-tools",
+        "--assisted-approval",
+        "--no-ask-user",
+        "--secret-env-vars",
+        "--usage-output-file",
+        ...(writable.length ? ["--add-dir"] : []),
+        ...(model ? ["--model"] : []),
+        ...(effort ? ["--reasoning-effort"] : []),
+      ],
+      signal,
+    );
     if (!/combine with -i,\s*-p,\s*or piped stdin/i.test(help)) {
       throw new Error("Required copilot CLI capability is unavailable: piped stdin prompt");
     }
@@ -530,7 +573,10 @@ export async function startAgent(
     // one first, like Claude's auto mode. It is not a sandbox.
     args = [
       sessionId ? `--resume=${sessionId}` : `--session-id=${expectedSession}`,
-      "--output-format=json", "--no-ask-user", "--allow-all-tools", "--assisted-approval",
+      "--output-format=json",
+      "--no-ask-user",
+      "--allow-all-tools",
+      "--assisted-approval",
       "--secret-env-vars=COPILOT_GITHUB_TOKEN",
       ...writable.map((directory) => `--add-dir=${directory}`),
       ...(model ? [`--model=${model}`] : []),
@@ -540,8 +586,8 @@ export async function startAgent(
     input = prompt;
   }
 
-  const launchConfig = config.provider === "copilot" ?
-    { ...config, env: { ...config.env, COPILOT_DISABLE_RESUME_AUTO_CD: "1" } } : config;
+  const launchConfig =
+    config.provider === "copilot" ? { ...config, env: { ...config.env, COPILOT_DISABLE_RESUME_AUTO_CD: "1" } } : config;
   const { stop, completion: processCompletion } = launch(
     launchConfig,
     args,
@@ -552,35 +598,44 @@ export async function startAgent(
     signal,
     keptLine(config.provider),
   );
-  const completion = processCompletion.then(async (result) => {
-    const limits = parseLimits(config.provider, result.stdout, result.stderr);
-    // Claude's result is the one line of the stream that is not a limit report.
-    const stdout = config.provider === "claude"
-      ? result.stdout.split("\n").filter((line) => jsonLines(line)[0]?.type !== "rate_limit_event").join("\n").trim()
-      : result.stdout;
-    let actualSession: string;
+  const completion = processCompletion
+    .then(async (result) => {
+      const limits = parseLimits(config.provider, result.stdout, result.stderr);
+      // Claude's result is the one line of the stream that is not a limit report.
+      const stdout =
+        config.provider === "claude"
+          ? result.stdout
+              .split("\n")
+              .filter((line) => jsonLines(line)[0]?.type !== "rate_limit_event")
+              .join("\n")
+              .trim()
+          : result.stdout;
+      let actualSession: string;
 
-    try {
-      if (result.code !== 0) {
-        throw new Error(`Agent process failed (exit ${result.code}, signal ${result.signal})`);
+      try {
+        if (result.code !== 0) {
+          throw new Error(`Agent process failed (exit ${result.code}, signal ${result.signal})`);
+        }
+        actualSession = sessionFromOutput(config.provider, stdout, expectedSession);
+      } catch (error) {
+        // A run that failed because the limit was reached is not the job's fault.
+        throw limits?.reached ? new AgentLimitError(limits) : error;
       }
-      actualSession = sessionFromOutput(config.provider, stdout, expectedSession);
-    } catch (error) {
-      // A run that failed because the limit was reached is not the job's fault.
-      throw limits?.reached ? new AgentLimitError(limits) : error;
-    }
-    if (sessionId && actualSession.toLowerCase() !== sessionId.toLowerCase()) {
-      throw new Error("Agent resumed a different session");
-    }
-    return {
-      sessionId: actualSession,
-      stdout,
-      stderr: result.stderr,
-      usage: usageFile ? await readUsageFile(usageFile) : parseUsage(config.provider, stdout),
-      limits,
-      reply: jsonLines(stdout).flatMap((event) => messageText(config.provider, event) ?? []).at(-1),
-    };
-  }).finally(() => usageFile && rm(usageFile, { force: true }));
+      if (sessionId && actualSession.toLowerCase() !== sessionId.toLowerCase()) {
+        throw new Error("Agent resumed a different session");
+      }
+      return {
+        sessionId: actualSession,
+        stdout,
+        stderr: result.stderr,
+        usage: usageFile ? await readUsageFile(usageFile) : parseUsage(config.provider, stdout),
+        limits,
+        reply: jsonLines(stdout)
+          .flatMap((event) => messageText(config.provider, event) ?? [])
+          .at(-1),
+      };
+    })
+    .finally(() => usageFile && rm(usageFile, { force: true }));
 
   return { completion, stop };
 }
@@ -592,9 +647,11 @@ export async function startSupervisedCommand(
   signal?.throwIfAborted();
   validateExecution(config);
   assertSupportedPlatform();
-  if (!Array.isArray(config.args) ||
-      config.args.some((arg) => typeof arg !== "string" || arg.includes("\0")) ||
-      (config.input !== undefined && typeof config.input !== "string")) {
+  if (
+    !Array.isArray(config.args) ||
+    config.args.some((arg) => typeof arg !== "string" || arg.includes("\0")) ||
+    (config.input !== undefined && typeof config.input !== "string")
+  ) {
     throw new Error("Invalid supervised command arguments or input");
   }
   return launch(

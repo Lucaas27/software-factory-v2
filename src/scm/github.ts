@@ -7,13 +7,13 @@ import {
   parseInput,
   parseJson,
   parseTextFile,
+  type RepositoryReadOptions,
   refName,
   repositorySegment,
-  ScmReadError,
-  type RepositoryReadOptions,
   type ScmBranch,
   type ScmBranchPage,
   type ScmIssuePage,
+  ScmReadError,
   type ScmRepository,
   type ScmTextFile,
 } from "./common.ts";
@@ -23,15 +23,19 @@ const MAX_BRANCHES = 100;
 // Issue bodies can be long, so a smaller page keeps the response under the size limit.
 const MAX_ISSUES = 50;
 
-const repositoryInput = z.object({
-  owner: repositorySegment,
-  repository: repositorySegment,
-}).strict();
+const repositoryInput = z
+  .object({
+    owner: repositorySegment,
+    repository: repositorySegment,
+  })
+  .strict();
 
-const fileInput = repositoryInput.extend({
-  path: filePath,
-  ref: refName,
-}).strict();
+const fileInput = repositoryInput
+  .extend({
+    path: filePath,
+    ref: refName,
+  })
+  .strict();
 
 const repositoryResponse = z.object({
   name: z.string().min(1).max(100),
@@ -40,21 +44,29 @@ const repositoryResponse = z.object({
   private: z.boolean(),
 });
 
-const branchesResponse = z.array(z.object({
-  name: z.string().min(1).max(255),
-  commit: z.object({
-    sha: z.string().regex(/^[a-f0-9]{40,64}$/i),
-  }),
-})).max(MAX_BRANCHES);
+const branchesResponse = z
+  .array(
+    z.object({
+      name: z.string().min(1).max(255),
+      commit: z.object({
+        sha: z.string().regex(/^[a-f0-9]{40,64}$/i),
+      }),
+    }),
+  )
+  .max(MAX_BRANCHES);
 
-const issuesResponse = z.array(z.object({
-  number: z.number().int().positive().safe(),
-  title: z.string().min(1).max(1000),
-  body: z.string().max(200_000).nullable(),
-  html_url: z.string().url().max(2048),
-  // Present when the item is a pull request, which the issues endpoint also returns.
-  pull_request: z.unknown().optional(),
-})).max(MAX_ISSUES);
+const issuesResponse = z
+  .array(
+    z.object({
+      number: z.number().int().positive().safe(),
+      title: z.string().min(1).max(1000),
+      body: z.string().max(200_000).nullable(),
+      html_url: z.string().url().max(2048),
+      // Present when the item is a pull request, which the issues endpoint also returns.
+      pull_request: z.unknown().optional(),
+    }),
+  )
+  .max(MAX_ISSUES);
 
 const fileResponse = z.object({
   type: z.literal("file"),
@@ -70,12 +82,7 @@ export class GitHubRepositoryReader {
   constructor(options: RepositoryReadOptions) {
     const parsedToken = accessToken.safeParse(options.token);
     if (!parsedToken.success) {
-      throw new ScmReadError(
-        "github",
-        "getRepository",
-        "invalid_input",
-        "Invalid GitHub access token",
-      );
+      throw new ScmReadError("github", "getRepository", "invalid_input", "Invalid GitHub access token");
     }
 
     this.token = parsedToken.data;
@@ -96,8 +103,8 @@ export class GitHubRepositoryReader {
     const result = parseJson("github", "getRepository", body, repositoryResponse);
 
     if (
-      result.owner.login.toLowerCase() !== input.owner.toLowerCase()
-      || result.name.toLowerCase() !== input.repository.toLowerCase()
+      result.owner.login.toLowerCase() !== input.owner.toLowerCase() ||
+      result.name.toLowerCase() !== input.repository.toLowerCase()
     ) {
       throw new ScmReadError(
         "github",
@@ -121,8 +128,9 @@ export class GitHubRepositoryReader {
       provider: "github",
       operation: "listBranches",
       apiRoot: API_ROOT,
-      endpoint: `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}`
-        + `/branches?per_page=${MAX_BRANCHES}`,
+      endpoint:
+        `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}` +
+        `/branches?per_page=${MAX_BRANCHES}`,
       token: this.token,
       fetcher: this.fetcher,
       accept: "application/vnd.github+json",
@@ -146,8 +154,9 @@ export class GitHubRepositoryReader {
       provider: "github",
       operation: "listIssues",
       apiRoot: API_ROOT,
-      endpoint: `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}`
-        + `/issues?state=open&sort=created&direction=desc&per_page=${MAX_ISSUES}`,
+      endpoint:
+        `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}` +
+        `/issues?state=open&sort=created&direction=desc&per_page=${MAX_ISSUES}`,
       token: this.token,
       fetcher: this.fetcher,
       accept: "application/vnd.github+json",
@@ -176,16 +185,12 @@ export class GitHubRepositoryReader {
     };
   }
 
-  async readFile(
-    owner: string,
-    repository: string,
-    path: string,
-    ref: string,
-  ): Promise<ScmTextFile> {
+  async readFile(owner: string, repository: string, path: string, ref: string): Promise<ScmTextFile> {
     const input = parseInput("github", "readFile", fileInput, { owner, repository, path, ref });
     const filePathSegments = input.path.split("/").map(encodeURIComponent).join("/");
-    const endpoint = `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}`
-      + `/contents/${filePathSegments}?ref=${encodeURIComponent(input.ref)}`;
+    const endpoint =
+      `repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repository)}` +
+      `/contents/${filePathSegments}?ref=${encodeURIComponent(input.ref)}`;
     const { body } = await boundedGet({
       provider: "github",
       operation: "readFile",
@@ -199,22 +204,12 @@ export class GitHubRepositoryReader {
     const base64 = result.content.replace(/[ \t\r\n]/g, "");
 
     if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)) {
-      throw new ScmReadError(
-        "github",
-        "readFile",
-        "invalid_response",
-        "GitHub returned invalid base64 file content",
-      );
+      throw new ScmReadError("github", "readFile", "invalid_response", "GitHub returned invalid base64 file content");
     }
 
     const bytes = Buffer.from(base64, "base64");
     if (bytes.toString("base64") !== base64 || bytes.byteLength !== result.size) {
-      throw new ScmReadError(
-        "github",
-        "readFile",
-        "invalid_response",
-        "GitHub returned inconsistent file content",
-      );
+      throw new ScmReadError("github", "readFile", "invalid_response", "GitHub returned inconsistent file content");
     }
 
     return parseTextFile("github", "readFile", input.path, input.ref, bytes);

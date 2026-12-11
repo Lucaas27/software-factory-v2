@@ -3,8 +3,11 @@ import { bumpFor, nextVersion, releaseNotes } from "./plan.ts";
 
 export type ReleaseHost = {
   merged(owner: string, name: string, number: number): Promise<boolean>;
-  create(owner: string, name: string, input: { tag: string; target: string; title: string; notes: string }):
-    Promise<string | null>;
+  create(
+    owner: string,
+    name: string,
+    input: { tag: string; target: string; title: string; notes: string },
+  ): Promise<string | null>;
 };
 
 export class NothingToReleaseError extends Error {
@@ -22,7 +25,7 @@ export async function confirmedCandidates(
   const confirmed: ReleaseCandidate[] = [];
 
   for (const candidate of candidates) {
-    if (candidate.merged || await host.merged(repository.owner, repository.name, candidate.pullRequestNumber!)) {
+    if (candidate.merged || (await host.merged(repository.owner, repository.name, candidate.pullRequestNumber!))) {
       confirmed.push(candidate);
     }
   }
@@ -58,7 +61,11 @@ export async function publishRelease(input: {
     notes,
   });
   const release = releases.record({
-    repositoryId: repository.id, version, notes, url, jobIds: confirmed.map((item) => item.jobId),
+    repositoryId: repository.id,
+    version,
+    notes,
+    url,
+    jobIds: confirmed.map((item) => item.jobId),
   });
 
   return { release, jobs: confirmed.length };

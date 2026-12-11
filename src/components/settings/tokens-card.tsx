@@ -5,10 +5,10 @@ import { useCallback, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { claudeExpiry } from "../../secrets/expiry";
 import { listTokens, removeToken, saveToken, type TokenName, type TokenStatus } from "../dashboard/api";
-import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 
 // GitHub has no token to paste: signing in connects the account.
 type ShownToken = Exclude<TokenName, "github_read" | "github_publish">;
@@ -16,8 +16,9 @@ type ShownToken = Exclude<TokenName, "github_read" | "github_publish">;
 const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {
     title: "Claude token",
-    use: "Lets Claude run jobs on your subscription. Run `claude setup-token` in a terminal and paste what it prints, "
-      + "or run `npm run local -- login claude`, which does both.",
+    use:
+      "Lets Claude run jobs on your subscription. Run `claude setup-token` in a terminal and paste what it prints, " +
+      "or run `npm run local -- login claude`, which does both.",
   },
   codex_api_key: {
     title: "Codex API key",
@@ -29,8 +30,9 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   },
   github_account: {
     title: "GitHub account",
-    use: "Connects when you sign in with GitHub, and is used to import issues, push branches and open pull requests. "
-      + "It can read and write every repository you can. If you were already signed in, sign out and in again.",
+    use:
+      "Connects when you sign in with GitHub, and is used to import issues, push branches and open pull requests. " +
+      "It can read and write every repository you can. If you were already signed in, sign out and in again.",
   },
   bitbucket_publish: {
     title: "Bitbucket publish token",
@@ -120,11 +122,19 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
             onChange={(event) => setValue(event.target.value)}
             className="h-8 min-w-64 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs"
           />
-          <Button size="sm" type="submit" disabled={pending || value.trim().length < 8}>Save</Button>
-          <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>Cancel</Button>
+          <Button size="sm" type="submit" disabled={pending || value.trim().length < 8}>
+            Save
+          </Button>
+          <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
         </form>
       )}
-      {message && <p role="status" className="m-0 text-xs text-danger">{message}</p>}
+      {message && (
+        <p role="status" className="m-0 text-xs text-danger">
+          {message}
+        </p>
+      )}
     </li>
   );
 }
@@ -142,17 +152,25 @@ export function ClaudeExpiryNotice({ tokens, now = Date.now() }: { tokens: Token
       {expiry.state === "expired"
         ? "The Claude token has probably expired, so Claude jobs will fail."
         : `The Claude token expires in about ${expiry.daysLeft} day${expiry.daysLeft === 1 ? "" : "s"}.`}{" "}
-      <a href="/settings#tokens" className="text-primary">Replace it in Settings</a>
+      <a href="/settings#tokens" className="text-primary">
+        Replace it in Settings
+      </a>
     </p>
   );
 }
 
 const tokenAgents: Partial<Record<ShownToken, string>> = {
-  claude_oauth: "claude", codex_api_key: "codex", copilot_token: "copilot",
+  claude_oauth: "claude",
+  codex_api_key: "codex",
+  copilot_token: "copilot",
 };
 
 /** Tokens of an agent that is switched off are left out. `enabled` is null until that is known. */
-export function TokenList({ tokens, onChanged, enabled = null }: {
+export function TokenList({
+  tokens,
+  onChanged,
+  enabled = null,
+}: {
   tokens: TokenStatus[];
   onChanged: () => void;
   enabled?: readonly string[] | null;
@@ -166,7 +184,9 @@ export function TokenList({ tokens, onChanged, enabled = null }: {
 
           return !agent || enabled === null || enabled.includes(agent);
         })
-        .map((token) => <TokenRow key={token.name} token={token} onChanged={onChanged} />)}
+        .map((token) => (
+          <TokenRow key={token.name} token={token} onChanged={onChanged} />
+        ))}
     </ul>
   );
 }
@@ -187,18 +207,22 @@ export function TokensCard() {
   return (
     <Card id="tokens">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><KeyRound aria-hidden /> Tokens</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <KeyRound aria-hidden /> Tokens
+        </CardTitle>
         <p className="m-0 text-xs text-muted-foreground">
           Stored encrypted on this server and never shown again. Only Claude receives the Claude token; no agent
           receives the GitHub or Bitbucket ones.
         </p>
       </CardHeader>
       <CardContent>
-        {error && <p role="status" className="m-0 text-sm text-danger">{error}</p>}
-        {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
-        {tokens && (
-          <TokenList tokens={tokens} onChanged={load} enabled={enabled} />
+        {error && (
+          <p role="status" className="m-0 text-sm text-danger">
+            {error}
+          </p>
         )}
+        {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
+        {tokens && <TokenList tokens={tokens} onChanged={load} enabled={enabled} />}
       </CardContent>
     </Card>
   );

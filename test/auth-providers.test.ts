@@ -59,8 +59,9 @@ describe("provider authentication", () => {
       const session = await auth.complete("github", input);
       expect(sessions.authenticate(config, session.token)).toEqual({ provider: "github", subject: "12345" });
       const form = calls[0].init!.body as URLSearchParams;
-      expect(createHash("sha256").update(form.get("code_verifier")!).digest("base64url"))
-        .toBe(url.searchParams.get("code_challenge"));
+      expect(createHash("sha256").update(form.get("code_verifier")!).digest("base64url")).toBe(
+        url.searchParams.get("code_challenge"),
+      );
       expect(calls[0].init?.redirect).toBe("error");
       expect((calls[1].init?.headers as Record<string, string>).authorization).toBe("Bearer access-token");
       await expect(auth.complete("github", input)).rejects.toBeInstanceOf(AuthenticationError);
@@ -82,8 +83,9 @@ describe("provider authentication", () => {
     try {
       const auth = new AuthProviders(config, sessions, fetcher, () => now);
       const first = await auth.start("github");
-      await expect(auth.complete("github", callback(first.authorizationUrl, randomBytes(32).toString("base64url"))))
-        .rejects.toBeInstanceOf(AuthenticationError);
+      await expect(
+        auth.complete("github", callback(first.authorizationUrl, randomBytes(32).toString("base64url"))),
+      ).rejects.toBeInstanceOf(AuthenticationError);
       await expect(auth.complete("github", callback(first.authorizationUrl, first.browserBinding))).rejects.toThrow();
       const second = await auth.start("github");
       await expect(auth.complete("oidc", callback(second.authorizationUrl, second.browserBinding))).rejects.toThrow();
@@ -103,7 +105,7 @@ describe("provider authentication", () => {
   test("verifies signed OIDC tokens, nonce, issuer, audience, timestamps and authorized party", async () => {
     const key = await generateKeyPair("RS256");
     const other = await generateKeyPair("RS256");
-    const publicKey = { ...await exportJWK(key.publicKey), kid: "key", use: "sig", alg: "RS256" };
+    const publicKey = { ...(await exportJWK(key.publicKey)), kid: "key", use: "sig", alg: "RS256" };
     const sessions = new SessionStore(":memory:");
     let claims: Record<string, unknown> = {};
     let signingKey = key.privateKey;
@@ -117,8 +119,9 @@ describe("provider authentication", () => {
       if (url === metadata.token_endpoint) {
         const body = init!.body as URLSearchParams;
         expect(createHash("sha256").update(body.get("code_verifier")!).digest("base64url")).toBe(challenge);
-        expect((init!.headers as Record<string, string>).authorization)
-          .toBe(`Basic ${Buffer.from("oidc-id:oidc-secret").toString("base64")}`);
+        expect((init!.headers as Record<string, string>).authorization).toBe(
+          `Basic ${Buffer.from("oidc-id:oidc-secret").toString("base64")}`,
+        );
         const now = Math.floor(Date.now() / 1000);
         const payload = {
           iss: config.oidc!.issuer,
@@ -129,8 +132,9 @@ describe("provider authentication", () => {
           exp: now + 300,
           ...claims,
         };
-        return json({ id_token: await new SignJWT(payload).setProtectedHeader({ alg: "RS256", kid: "key" })
-          .sign(signingKey) });
+        return json({
+          id_token: await new SignJWT(payload).setProtectedHeader({ alg: "RS256", kid: "key" }).sign(signingKey),
+        });
       }
       if (url === metadata.jwks_uri) {
         return json({ keys: [publicKey] });
@@ -147,8 +151,11 @@ describe("provider authentication", () => {
         return auth.complete("oidc", callback(start.authorizationUrl, start.browserBinding));
       }
       const session = await attempt();
-      expect(sessions.authenticate(config, session.token))
-        .toEqual({ provider: "oidc", issuer: config.oidc!.issuer, subject: "owner" });
+      expect(sessions.authenticate(config, session.token)).toEqual({
+        provider: "oidc",
+        issuer: config.oidc!.issuer,
+        subject: "owner",
+      });
       const now = Math.floor(Date.now() / 1000);
       for (const invalid of [
         { iss: "https://other.example" },
@@ -187,9 +194,14 @@ describe("provider authentication", () => {
       }
       const oversized = new AuthProviders(config, sessions, async () => new Response("x".repeat(256 * 1024 + 1)));
       await expect(oversized.start("oidc")).rejects.toBeInstanceOf(AuthenticationError);
-      const misleading = new AuthProviders(config, sessions, async () => new Response("x".repeat(256 * 1024 + 1), {
-        headers: { "content-length": "1" },
-      }));
+      const misleading = new AuthProviders(
+        config,
+        sessions,
+        async () =>
+          new Response("x".repeat(256 * 1024 + 1), {
+            headers: { "content-length": "1" },
+          }),
+      );
       await expect(misleading.start("oidc")).rejects.toBeInstanceOf(AuthenticationError);
       const redirected = new AuthProviders(config, sessions, async () => new Response(null, { status: 302 }));
       await expect(redirected.start("oidc")).rejects.toBeInstanceOf(AuthenticationError);
@@ -224,7 +236,7 @@ describe("provider authentication", () => {
 
   test("permits explicitly trusted additional origins through a complete OIDC login", async () => {
     const key = await generateKeyPair("RS256");
-    const publicKey = { ...await exportJWK(key.publicKey), kid: "key", use: "sig", alg: "RS256" };
+    const publicKey = { ...(await exportJWK(key.publicKey)), kid: "key", use: "sig", alg: "RS256" };
     const extended = parseAuthConfig({
       ...config,
       oidc: { ...config.oidc, additionalEndpointOrigins: ["https://login.example", "https://keys.example:8443/"] },
@@ -252,7 +264,9 @@ describe("provider authentication", () => {
           nonce,
           iat: now,
           exp: now + 300,
-        }).setProtectedHeader({ alg: "RS256", kid: "key" }).sign(key.privateKey);
+        })
+          .setProtectedHeader({ alg: "RS256", kid: "key" })
+          .sign(key.privateKey);
         return json({ id_token: idToken });
       }
       if (url === externalMetadata.jwks_uri) {
@@ -296,8 +310,9 @@ describe("provider authentication", () => {
           return new Response(null, { status: 302, headers: { location: "https://evil.example/" } });
         });
         const start = await auth.start("oidc");
-        await expect(auth.complete("oidc", callback(start.authorizationUrl, start.browserBinding)))
-          .rejects.toBeInstanceOf(AuthenticationError);
+        await expect(
+          auth.complete("oidc", callback(start.authorizationUrl, start.browserBinding)),
+        ).rejects.toBeInstanceOf(AuthenticationError);
         expect(calls).toEqual([
           "https://id.example/realm/.well-known/openid-configuration",
           metadata.token_endpoint,

@@ -1,83 +1,84 @@
-import type { StoredNote } from "../../progress/notes.ts";
-import type { ProofSummary } from "../../proofs/model.ts";
-import { reviewReasons } from "../../jobs/review.ts";
-import type { AgentModelStore } from "../../storage/agent-models.ts";
-import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
-import type { PlaybookDocument } from "../../playbook/files.ts";
-import {
-  goalInput,
-  GoalNotFoundError,
-  GoalStateError,
-  type Goal,
-  type GoalJob,
-  type GoalMessage,
-  type GoalSummary,
-  type StoredPlan, type GoalStore } from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { auditTypes, type AuditType } from "../../audit-types.ts";
 import { modelDefaultInput } from "../../agents/model-names.ts";
+import { type AgentSignIns, SignInError } from "../../agents/sign-in.ts";
+import { type AuditType, auditTypes } from "../../audit-types.ts";
+import { branchName, changeType } from "../../delivery/conventional.ts";
+import { type DeliveryMode, selectableDeliveryMode } from "../../delivery/policy.ts";
+import type { StoredDelivery } from "../../delivery/report.ts";
+import { NEW_PROJECT_ID, newProjectProblem, type ProjectRepository } from "../../goals/new-project.ts";
+import { type GoalIssue, goalPlan, maxGoalIssues, maxIssueBody, planProblem } from "../../goals/plan.ts";
 import {
+  agentChoice,
   InvalidJobTransitionError,
+  type Job,
+  type JobInput,
+  type JobPage,
+  type JobWaitsFor,
   jobState,
   listJobsInput,
   manualJobInput,
   maxDependencies,
-  type Job,
-  type JobInput,
-  type JobPage,
-  type JobWaitsFor, agentChoice } from "../../jobs/model.ts";
-import { changeType } from "../../delivery/conventional.ts";
-import { NEW_PROJECT_ID, newProjectProblem, type ProjectRepository } from "../../goals/new-project.ts";
-import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
-import { SignInError, type AgentSignIns } from "../../agents/sign-in.ts";
-import { goalPlan, maxGoalIssues, maxIssueBody, planProblem, type GoalIssue } from "../../goals/plan.ts";
-import { personEntry, type Decision } from "../../storage/decisions.ts";
-import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
+} from "../../jobs/model.ts";
+import { reviewReasons } from "../../jobs/review.ts";
+import type { PlaybookDocument } from "../../playbook/files.ts";
+import type { StoredNote } from "../../progress/notes.ts";
+import type { ProofSummary } from "../../proofs/model.ts";
+import { ReleasePublishError } from "../../releases/github.ts";
 import { bumpFor, nextVersion, releaseNotes } from "../../releases/plan.ts";
 import { NothingToReleaseError, publishRelease } from "../../releases/publish.ts";
-import { ReleasePublishError } from "../../releases/github.ts";
-import { ReleaseConflictError, type Release, type ReleaseCandidate } from "../../storage/releases.ts";
-import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
-import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
+  type Repository,
+  RepositoryConflictError,
+  type RepositoryInput,
   repositoryChecks,
   repositoryInput,
   repositoryPlaybook,
-  RepositoryConflictError,
-  type Repository,
-  type RepositoryInput,
 } from "../../repositories/model.ts";
+import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
+import { type ScmIssuePage, ScmReadError } from "../../scm/index.ts";
+import { type JobEnvironmentInput, jobEnvironmentInput } from "../../secrets/env.ts";
+import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
+import type { AgentModelStore } from "../../storage/agent-models.ts";
+import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
+import { type Decision, personEntry } from "../../storage/decisions.ts";
 import {
-  settingsUpdateInput,
-  SettingsVersionConflictError,
-  type SettingsStore,
-} from "../../storage/settings.ts";
+  type Goal,
+  type GoalJob,
+  type GoalMessage,
+  GoalNotFoundError,
+  GoalStateError,
+  type GoalStore,
+  type GoalSummary,
+  goalInput,
+  type StoredPlan,
+} from "../../storage/goals.ts";
+import type { UsageSummary } from "../../storage/jobs.ts";
 import {
   ActiveJobAttemptConflictError,
   AgentLockedError,
   DependenciesLockedError,
   DependencyCycleError,
   DependencyNotFoundError,
-  JobNotDeletableError,
   JobNotArchivableError,
+  JobNotDeletableError,
   JobNotFoundError,
+  type JobStore,
+  JobVersionConflictError,
+  type LatestJobAttempt,
   NoConflictError,
   NoOpenQuestionError,
-  JobVersionConflictError,
   RetryLimitError,
-  SecretsNotConfiguredError,
-  type LatestJobAttempt,
   type ReviewNote,
-  type StoredQuestion, type JobStore } from "../../storage/jobs.ts";
+  SecretsNotConfiguredError,
+  type StoredQuestion,
+} from "../../storage/jobs.ts";
+import { type Release, type ReleaseCandidate, ReleaseConflictError } from "../../storage/releases.ts";
 import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
-import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
-import { branchName } from "../../delivery/conventional.ts";
-import { selectableDeliveryMode, type DeliveryMode } from "../../delivery/policy.ts";
-import type { UsageSummary } from "../../storage/jobs.ts";
-import type { StoredDelivery } from "../../delivery/report.ts";
-import { enrollmentInput, WorkerCredentialStore } from "../../workers/credentials.ts";
-import { errorResponse, readJson, RequestError } from "../http.ts";
+import { type SettingsStore, SettingsVersionConflictError, settingsUpdateInput } from "../../storage/settings.ts";
+import { TokenKeyMissingError, type TokenName, type TokenStatus, tokenName, tokenValue } from "../../storage/tokens.ts";
+import { enrollmentInput, type WorkerCredentialStore } from "../../workers/credentials.ts";
+import { errorResponse, RequestError, readJson } from "../http.ts";
 
 type AdminAuth = {
   authenticate(request: Request): unknown | null;
@@ -118,12 +119,7 @@ type AdminJobs = {
   delete(id: string): void;
   jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
   create(input: JobInput): { job: Job; imported: boolean };
-  transitionManually(
-    id: string,
-    expectedVersion: number,
-    next: Job["state"],
-    options?: { retryAnyway?: boolean },
-  ): Job;
+  transitionManually(id: string, expectedVersion: number, next: Job["state"], options?: { retryAnyway?: boolean }): Job;
 };
 
 type AdminRepositories = {
@@ -190,13 +186,22 @@ type AdminReleases = {
   candidates(repositoryId: string): ReleaseCandidate[];
   history(repositoryId: string, limit?: number): Release[];
   last(repositoryId: string): Release | null;
-  record(input: { repositoryId: string; version: string; notes: string; url: string | null; jobIds: string[] }): Release;
+  record(input: {
+    repositoryId: string;
+    version: string;
+    notes: string;
+    url: string | null;
+    jobIds: string[];
+  }): Release;
 };
 
 type ReleasePublisher = {
   merged(owner: string, name: string, number: number): Promise<boolean>;
-  create(owner: string, name: string, input: { tag: string; target: string; title: string; notes: string }):
-    Promise<string | null>;
+  create(
+    owner: string,
+    name: string,
+    input: { tag: string; target: string; title: string; notes: string },
+  ): Promise<string | null>;
 };
 
 type Dependencies = {
@@ -299,7 +304,14 @@ type AdminAction =
   | "cancelGoal"
   | "setToken"
   | "removeToken";
-type Params = { id?: string; dependencyId?: string; proofId?: string; provider?: string; owner?: string; name?: string };
+type Params = {
+  id?: string;
+  dependencyId?: string;
+  proofId?: string;
+  provider?: string;
+  owner?: string;
+  name?: string;
+};
 
 function query(request: Request, allowed: string[]): URLSearchParams {
   const search = new URL(request.url).searchParams;
@@ -361,10 +373,28 @@ const deliveryWords: Record<string, string> = {
   auto_merge: "open and merge a pull request",
 };
 
-export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, projects, agents, decisions,
-    source, releases, releasePublisher, agentModels, limits, storageSize, isIdempotencyConflict }: Dependencies,
-) {
+export function createAdminApi({
+  auth,
+  jobs,
+  repositories,
+  workers,
+  settings,
+  githubIssues = null,
+  tokens,
+  audit,
+  builtInPlaybooks,
+  goals,
+  projects,
+  agents,
+  decisions,
+  source,
+  releases,
+  releasePublisher,
+  agentModels,
+  limits,
+  storageSize,
+  isIdempotencyConflict,
+}: Dependencies) {
   // The timeline must never stop the action it describes.
   /** The open issues of a GitHub repository, read with the person's connection. */
   const openIssues = async (repository: { provider: string; owner: string; name: string }) => {
@@ -375,7 +405,11 @@ export function createAdminApi(
     const reader = typeof githubIssues === "function" ? githubIssues() : githubIssues;
 
     if (!reader) {
-      throw new RequestError(409, "github_not_configured", "Sign out and sign in with GitHub again to read GitHub issues");
+      throw new RequestError(
+        409,
+        "github_not_configured",
+        "Sign out and sign in with GitHub again to read GitHub issues",
+      );
     }
 
     return reader.listOpenIssues(repository.owner, repository.name);
@@ -397,42 +431,54 @@ export function createAdminApi(
         return errorResponse(401, "unauthorized", "Authentication required", requestId);
       }
 
-      const readAction = action === "listJobs"
-        || action === "getJob"
-        || action === "getJobHandoff"
-        || action === "getJobReview"
-        || action === "getJobEnvironment"
-        || action === "getJobNotes"
-        || action === "getUsage"
-        || action === "listJobProofs"
-        || action === "getJobProof"
-        || action === "getJobQuestion"
-        || action === "listRepositoryIssues"
-        || action === "listRepositories"
-        || action === "listWorkers"
-        || action === "getSettings"
-        || action === "listModels"
-        || action === "listTokens"
-        || action === "getLimits"
-        || action === "listAgents"
-        || action === "listAudit"
-        || action === "listDecisions"
-        || action === "getSource"
-        || action === "getReleases"
-        || action === "getStorage"
-        || action === "listPlaybooks"
-        || action === "listGoals"
-        || action === "getGoal"
-        || action === "listGoalMessages";
+      const readAction =
+        action === "listJobs" ||
+        action === "getJob" ||
+        action === "getJobHandoff" ||
+        action === "getJobReview" ||
+        action === "getJobEnvironment" ||
+        action === "getJobNotes" ||
+        action === "getUsage" ||
+        action === "listJobProofs" ||
+        action === "getJobProof" ||
+        action === "getJobQuestion" ||
+        action === "listRepositoryIssues" ||
+        action === "listRepositories" ||
+        action === "listWorkers" ||
+        action === "getSettings" ||
+        action === "listModels" ||
+        action === "listTokens" ||
+        action === "getLimits" ||
+        action === "listAgents" ||
+        action === "listAudit" ||
+        action === "listDecisions" ||
+        action === "getSource" ||
+        action === "getReleases" ||
+        action === "getStorage" ||
+        action === "listPlaybooks" ||
+        action === "listGoals" ||
+        action === "getGoal" ||
+        action === "listGoalMessages";
       const expectedMethod = readAction
         ? "GET"
-        : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
-          || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
-          || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent" || action === "setGoalPlanner"
+        : action === "putRepository" ||
+            action === "updateSettings" ||
+            action === "setJobEnvironment" ||
+            action === "setJobDependencies" ||
+            action === "answerJobQuestion" ||
+            action === "setToken" ||
+            action === "setModelDefault" ||
+            action === "setJobAgent" ||
+            action === "setGoalAgent" ||
+            action === "setGoalPlanner"
           ? "PUT"
-          : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
-            || action === "removeRepository" || action === "deleteJob" || action === "cancelAgentSignIn"
-            || action === "clearGoalPlanner"
+          : action === "revokeWorker" ||
+              action === "removeToken" ||
+              action === "dropJobDependency" ||
+              action === "removeRepository" ||
+              action === "deleteJob" ||
+              action === "cancelAgentSignIn" ||
+              action === "clearGoalPlanner"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -456,9 +502,7 @@ export function createAdminApi(
           ...(repositoryFilter !== null ? { repositoryId: z.string().uuid().parse(repositoryFilter) } : {}),
           ...(cursor !== null ? { cursor: decodeCursor(cursor) } : {}),
         });
-        const nextCursor = page.nextCursor
-          ? Buffer.from(JSON.stringify(page.nextCursor)).toString("base64url")
-          : null;
+        const nextCursor = page.nextCursor ? Buffer.from(JSON.stringify(page.nextCursor)).toString("base64url") : null;
 
         const ids = page.jobs.map((job) => job.id);
         const waiting = jobs.waitsFor(ids);
@@ -525,7 +569,9 @@ export function createAdminApi(
         const attempt = jobs.latestAttempt(id);
         const notes = jobs.reviewNotes(id);
         const generation = attempt?.generation ?? 0;
-        const delivery = attempt ? jobs.deliveries(id).find((entry) => entry.generation === generation) ?? null : null;
+        const delivery = attempt
+          ? (jobs.deliveries(id).find((entry) => entry.generation === generation) ?? null)
+          : null;
         const unsure = notes.filter((note) => note.kind === "unsure" && note.generation === generation).at(-1);
         const reasons = attempt
           ? reviewReasons({
@@ -536,31 +582,41 @@ export function createAdminApi(
               sentBack: notes.filter((note) => note.kind === "rework").length,
             })
           : [];
-        const feedback = notes.filter((note) => note.kind === "rework")
+        const feedback = notes
+          .filter((note) => note.kind === "rework")
           .map((note) => ({ generation: note.generation, text: note.text, createdAt: note.createdAt }));
 
-        return Response.json({ review: { generation, reasons, feedback } }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { review: { generation, reasons, feedback } },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "sendBackJob") {
         const id = z.string().uuid().parse(params.id);
-        const input = z.object({
-          version: z.number().int().min(1),
-          feedback: z.string().trim().min(1).max(4_000),
-        }).strict().parse(await readJson(request, 16_384));
+        const input = z
+          .object({
+            version: z.number().int().min(1),
+            feedback: z.string().trim().min(1).max(4_000),
+          })
+          .strict()
+          .parse(await readJson(request, 16_384));
         const job = jobs.sendBack(id, input.version, input.feedback);
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "setJobState") {
         const id = z.string().uuid().parse(params.id);
-        const input = z.object({
-          version: z.number().int().min(1),
-          state: jobState,
-          retryAnyway: z.boolean().optional(),
-        }).strict().parse(await readJson(request, 8_192));
+        const input = z
+          .object({
+            version: z.number().int().min(1),
+            state: jobState,
+            retryAnyway: z.boolean().optional(),
+          })
+          .strict()
+          .parse(await readJson(request, 8_192));
         const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
@@ -583,15 +639,21 @@ export function createAdminApi(
           const bump = bumpFor(candidates);
           const version = bump ? nextVersion(last?.version ?? null, bump) : null;
 
-          return Response.json({
-            candidates,
-            history: releases.history(repository.id),
-            next: version ? { version, bump, notes: releaseNotes(version, new Date(), candidates) } : null,
-            canPublish: repository.provider === "github" && Boolean(releasePublisher?.()),
-          }, { headers: { "cache-control": "no-store" } });
+          return Response.json(
+            {
+              candidates,
+              history: releases.history(repository.id),
+              next: version ? { version, bump, notes: releaseNotes(version, new Date(), candidates) } : null,
+              canPublish: repository.provider === "github" && Boolean(releasePublisher?.()),
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
         }
 
-        const input = z.object({ major: z.boolean().optional() }).strict().parse(await readJson(request, 1_024));
+        const input = z
+          .object({ major: z.boolean().optional() })
+          .strict()
+          .parse(await readJson(request, 1_024));
 
         if (repository.provider !== "github") {
           throw new RequestError(409, "release_unsupported", "Releases can only be published to GitHub for now.");
@@ -600,18 +662,25 @@ export function createAdminApi(
         const publisher = releasePublisher?.();
 
         if (!publisher) {
-          throw new RequestError(409, "release_token_missing",
-            "Sign out and sign in with GitHub again to publish releases.");
+          throw new RequestError(
+            409,
+            "release_token_missing",
+            "Sign out and sign in with GitHub again to publish releases.",
+          );
         }
 
         try {
           const { release, jobs: count } = await publishRelease({
-            releases, host: publisher, repository, major: input.major,
+            releases,
+            host: publisher,
+            repository,
+            major: input.major,
           });
           log({
             action: "release.published",
-            summary: `Released v${release.version} of ${repository.owner}/${repository.name} with ${count} job`
-              + (count === 1 ? "" : "s"),
+            summary:
+              `Released v${release.version} of ${repository.owner}/${repository.name} with ${count} job` +
+              (count === 1 ? "" : "s"),
             repositoryId: repository.id,
           });
           return Response.json({ release }, { status: 201, headers: { "cache-control": "no-store" } });
@@ -669,12 +738,15 @@ export function createAdminApi(
             throw new RequestError(400, "invalid_query", "Invalid query");
           }
 
-          return Response.json({
-            decisions: decisions.list({
-              ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
-              archived: archived === "true",
-            }),
-          }, { headers: { "cache-control": "no-store" } });
+          return Response.json(
+            {
+              decisions: decisions.list({
+                ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+                archived: archived === "true",
+              }),
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
         }
 
         if (action === "createDecision") {
@@ -695,7 +767,10 @@ export function createAdminApi(
         }
 
         const id = z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).parse(params.id);
-        const input = z.object({ archived: z.boolean() }).strict().parse(await readJson(request, 1_024));
+        const input = z
+          .object({ archived: z.boolean() })
+          .strict()
+          .parse(await readJson(request, 1_024));
         const entry = decisions.setArchived(id, input.archived);
 
         if (!entry) {
@@ -712,9 +787,15 @@ export function createAdminApi(
       }
 
       if (
-        action === "listGoals" || action === "getGoal" || action === "createGoal" || action === "listGoalMessages"
-        || action === "sendGoalMessage" || action === "approveGoal" || action === "cancelGoal" || action === "writeGoalPlan"
-        || action === "startGoalPhase"
+        action === "listGoals" ||
+        action === "getGoal" ||
+        action === "createGoal" ||
+        action === "listGoalMessages" ||
+        action === "sendGoalMessage" ||
+        action === "approveGoal" ||
+        action === "cancelGoal" ||
+        action === "writeGoalPlan" ||
+        action === "startGoalPhase"
       ) {
         if (!goals) {
           throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
@@ -723,12 +804,15 @@ export function createAdminApi(
         if (action === "listGoals") {
           const search = query(request, ["repositoryId", "archived"]);
           const repositoryFilter = search.get("repositoryId");
-          return Response.json({
-            goals: goals.list({
-              archived: search.get("archived") === "true",
-              ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
-            }),
-          }, { headers: { "cache-control": "no-store" } });
+          return Response.json(
+            {
+              goals: goals.list({
+                archived: search.get("archived") === "true",
+                ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+              }),
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
         }
 
         if (action === "getGoal") {
@@ -759,13 +843,19 @@ export function createAdminApi(
                 throw new RequestError(400, "invalid_query", "Invalid query");
               }
 
-              return Response.json({ messages: goals.messages(id, Number(after)) }, {
-                headers: { "cache-control": "no-store" },
-              });
+              return Response.json(
+                { messages: goals.messages(id, Number(after)) },
+                {
+                  headers: { "cache-control": "no-store" },
+                },
+              );
             }
 
             if (action === "sendGoalMessage") {
-              const body = z.object({ text: z.string() }).strict().parse(await readJson(request, 16_384));
+              const body = z
+                .object({ text: z.string() })
+                .strict()
+                .parse(await readJson(request, 16_384));
               const result = goals.say(id, body.text);
               return Response.json(result, { status: 201, headers: { "cache-control": "no-store" } });
             }
@@ -778,18 +868,26 @@ export function createAdminApi(
             if (action === "startGoalPhase") {
               goals.startPhase(id);
               log({
-                action: "goal.phase_started", summary: `Started planning "${goal.title}"`, repositoryId: goal.repositoryId,
+                action: "goal.phase_started",
+                summary: `Started planning "${goal.title}"`,
+                repositoryId: goal.repositoryId,
               });
               return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
             }
 
             if (action === "approveGoal") {
-              const body = z.object({ plan: z.unknown(), held: z.boolean().optional() }).strict()
+              const body = z
+                .object({ plan: z.unknown(), held: z.boolean().optional() })
+                .strict()
                 .parse(await readJson(request, 400_000));
               const checked = goalPlan.safeParse(body.plan);
 
               if (!checked.success) {
-                throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${planProblem(checked.error)}`);
+                throw new RequestError(
+                  400,
+                  "invalid_plan",
+                  `The plan can't be approved yet: ${planProblem(checked.error)}`,
+                );
               }
 
               if (checked.data.phases) {
@@ -799,9 +897,12 @@ export function createAdminApi(
                   summary: `Approved the split of "${goal.title}" into ${goalIds.length} phases`,
                   repositoryId: goal.repositoryId,
                 });
-                return Response.json({ jobIds: [], goalIds, goal: goals.summary(id) }, {
-                  headers: { "cache-control": "no-store" },
-                });
+                return Response.json(
+                  { jobIds: [], goalIds, goal: goals.summary(id) },
+                  {
+                    headers: { "cache-control": "no-store" },
+                  },
+                );
               }
 
               let repositoryId = goal.repositoryId;
@@ -834,16 +935,21 @@ export function createAdminApi(
               const jobIds = goals.approve(id, checked.data, { held: body.held, replaced });
               log({
                 action: "goal.approved",
-                summary: `Approved the plan for "${goal.title}": ${jobIds.length} job${jobIds.length === 1 ? "" : "s"}`
-                  + (body.held ? ", held" : "")
-                  + (replaced.length ? `, replacing #${replaced.join(", #")}` : ""),
+                summary:
+                  `Approved the plan for "${goal.title}": ${jobIds.length} job${jobIds.length === 1 ? "" : "s"}` +
+                  (body.held ? ", held" : "") +
+                  (replaced.length ? `, replacing #${replaced.join(", #")}` : ""),
                 repositoryId,
               });
               return Response.json({ jobIds, goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
             }
 
             const cancelled = goals.cancel(id);
-            log({ action: "goal.cancelled", summary: `Cancelled the goal "${goal.title}"`, repositoryId: goal.repositoryId });
+            log({
+              action: "goal.cancelled",
+              summary: `Cancelled the goal "${goal.title}"`,
+              repositoryId: goal.repositoryId,
+            });
             return Response.json({ goal: goals.summary(cancelled.id) }, { headers: { "cache-control": "no-store" } });
           } catch (error) {
             if (error instanceof GoalStateError) {
@@ -858,22 +964,37 @@ export function createAdminApi(
           }
         }
 
-        const body = await readJson(request, 64 * 1_024) as Record<string, unknown> | null;
+        const body = (await readJson(request, 64 * 1_024)) as Record<string, unknown> | null;
 
         if (body && typeof body === "object" && "newProject" in body) {
-          const { newProject: _, ...input } = goalInput.omit({ repositoryId: true })
-            .extend({ newProject: z.literal(true) }).parse(body);
+          const { newProject: _, ...input } = goalInput
+            .omit({ repositoryId: true })
+            .extend({ newProject: z.literal(true) })
+            .parse(body);
           assertEnabled(settings, input.provider);
           input.planner && assertEnabled(settings, input.planner.provider);
           const goal = goals.create({ ...input, repositoryId: NEW_PROJECT_ID });
-          log({ action: "goal.created", summary: `Set a goal for a new project: ${goal.title}`, jobId: goal.plannerJobId });
-          return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
+          log({
+            action: "goal.created",
+            summary: `Set a goal for a new project: ${goal.title}`,
+            jobId: goal.plannerJobId,
+          });
+          return Response.json(
+            { goal: goals.summary(goal.id) },
+            { status: 201, headers: { "cache-control": "no-store" } },
+          );
         }
 
-        const { issues: numbers, ...input } = goalInput.extend({
-          issues: z.array(z.number().int().positive().safe()).min(1).max(maxGoalIssues)
-            .refine((values) => new Set(values).size === values.length).optional(),
-        }).parse(body);
+        const { issues: numbers, ...input } = goalInput
+          .extend({
+            issues: z
+              .array(z.number().int().positive().safe())
+              .min(1)
+              .max(maxGoalIssues)
+              .refine((values) => new Set(values).size === values.length)
+              .optional(),
+          })
+          .parse(body);
         assertEnabled(settings, input.provider);
         input.planner && assertEnabled(settings, input.planner.provider);
         const repository = repositories.get(input.repositoryId);
@@ -906,26 +1027,31 @@ export function createAdminApi(
           jobId: goal.plannerJobId,
           repositoryId: repository.id,
         });
-        return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
+        return Response.json(
+          { goal: goals.summary(goal.id) },
+          { status: 201, headers: { "cache-control": "no-store" } },
+        );
       }
 
       if (action === "listAgents") {
         const stored = new Map(tokens?.list().map((token) => [token.name, token.source]) ?? []);
         const tokenFor = { claude: "claude_oauth", codex: "codex_api_key", copilot: "copilot_token" } as const;
-        const list = await Promise.all(jobProviders.options.map(async (provider) => {
-          const status = provider === "claude" ? undefined : await agents?.status(provider);
-          const method = stored.get(tokenFor[provider]) ? "token" : status?.signedIn ? "sign-in" : null;
+        const list = await Promise.all(
+          jobProviders.options.map(async (provider) => {
+            const status = provider === "claude" ? undefined : await agents?.status(provider);
+            const method = stored.get(tokenFor[provider]) ? "token" : status?.signedIn ? "sign-in" : null;
 
-          return {
-            provider,
-            canSignIn: Boolean(status),
-            installed: status?.installed ?? true,
-            ready: method !== null && (status?.installed ?? true),
-            method,
-            pending: status?.pending ?? null,
-            error: status?.error ?? null,
-          };
-        }));
+            return {
+              provider,
+              canSignIn: Boolean(status),
+              installed: status?.installed ?? true,
+              ready: method !== null && (status?.installed ?? true),
+              method,
+              pending: status?.pending ?? null,
+              error: status?.error ?? null,
+            };
+          }),
+        );
         return Response.json({ agents: list }, { headers: { "cache-control": "no-store" } });
       }
 
@@ -938,7 +1064,10 @@ export function createAdminApi(
 
         if (action === "signInAgent") {
           try {
-            return Response.json({ pending: await agents.start(provider) }, { headers: { "cache-control": "no-store" } });
+            return Response.json(
+              { pending: await agents.start(provider) },
+              { headers: { "cache-control": "no-store" } },
+            );
           } catch (error) {
             if (error instanceof SignInError) {
               throw new RequestError(409, "sign_in_failed", error.message);
@@ -962,9 +1091,12 @@ export function createAdminApi(
       }
 
       if (action === "listPlaybooks") {
-        return Response.json({ playbooks: builtInPlaybooks ? await builtInPlaybooks() : [] }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { playbooks: builtInPlaybooks ? await builtInPlaybooks() : [] },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "listAudit") {
@@ -1086,8 +1218,10 @@ export function createAdminApi(
 
           jobs.setAgent(id, choice);
           log({
-            action: "job.agent_changed", summary: `Changed the agent to ${named}: ${job.title}`,
-            jobId: id, repositoryId: job.repositoryId,
+            action: "job.agent_changed",
+            summary: `Changed the agent to ${named}: ${job.title}`,
+            jobId: id,
+            repositoryId: job.repositoryId,
           });
         } else {
           const goal = goals?.get(id);
@@ -1107,7 +1241,8 @@ export function createAdminApi(
           }
 
           log({
-            action: "goal.agent_changed", summary: `Changed the agent to ${named} for the goal "${goal.title}"`,
+            action: "goal.agent_changed",
+            summary: `Changed the agent to ${named} for the goal "${goal.title}"`,
             repositoryId: goal.repositoryId,
           });
         }
@@ -1139,9 +1274,10 @@ export function createAdminApi(
         const before = settings.get();
         const after = settings.update(input);
         const changes = [
-          before.maxConcurrent !== after.maxConcurrent && `jobs at once ${before.maxConcurrent} → ${after.maxConcurrent}`,
-          before.enabledProviders.join() !== after.enabledProviders.join()
-            && `agents ${after.enabledProviders.join(", ") || "none"}`,
+          before.maxConcurrent !== after.maxConcurrent &&
+            `jobs at once ${before.maxConcurrent} → ${after.maxConcurrent}`,
+          before.enabledProviders.join() !== after.enabledProviders.join() &&
+            `agents ${after.enabledProviders.join(", ") || "none"}`,
           before.deliveryMode !== after.deliveryMode && `delivery ${deliveryWords[after.deliveryMode]}`,
           before.maxAttempts !== after.maxAttempts && `attempts ${before.maxAttempts} → ${after.maxAttempts}`,
         ].filter((change): change is string => Boolean(change));
@@ -1150,9 +1286,12 @@ export function createAdminApi(
           log({ action: "settings.changed", summary: `Changed settings: ${changes.join("; ")}` });
         }
 
-        return Response.json({ settings: after }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { settings: after },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "removeRepository") {
@@ -1173,27 +1312,37 @@ export function createAdminApi(
       }
 
       if (action === "putRepository") {
-        const body = z.object({
-          defaultBranch: z.string(),
-          // "inherit" follows the global default. Merging is not selectable yet.
-          deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
-          enabled: z.boolean().optional(),
-          autoRelease: z.boolean().optional(),
-          checks: repositoryChecks.optional(),
-          playbook: repositoryPlaybook.optional(),
-        }).strict().parse(await readJson(request, 96 * 1_024));
+        const body = z
+          .object({
+            defaultBranch: z.string(),
+            // "inherit" follows the global default. Merging is not selectable yet.
+            deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
+            enabled: z.boolean().optional(),
+            autoRelease: z.boolean().optional(),
+            checks: repositoryChecks.optional(),
+            playbook: repositoryPlaybook.optional(),
+          })
+          .strict()
+          .parse(await readJson(request, 96 * 1_024));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
         const existed = repositories.find(input) !== null;
         let repository = repositories.ensure(input);
         const label = `${repository.owner}/${repository.name}`;
 
         if (!existed) {
-          log({ action: "repository.added", summary: `Added ${label} (${repository.defaultBranch})`, repositoryId: repository.id });
+          log({
+            action: "repository.added",
+            summary: `Added ${label} (${repository.defaultBranch})`,
+            repositoryId: repository.id,
+          });
         }
 
         if (body.deliveryMode !== undefined) {
           const before = repository.deliveryMode ?? "inherit";
-          repository = repositories.setDeliveryMode(repository.id, body.deliveryMode === "inherit" ? null : body.deliveryMode);
+          repository = repositories.setDeliveryMode(
+            repository.id,
+            body.deliveryMode === "inherit" ? null : body.deliveryMode,
+          );
 
           if (before !== body.deliveryMode) {
             log({
@@ -1238,8 +1387,8 @@ export function createAdminApi(
             log({
               action: "repository.checks",
               summary: repository.checks.length
-                ? `Set ${repository.checks.length} check${repository.checks.length === 1 ? "" : "s"} for ${label}: `
-                  + repository.checks.join(", ")
+                ? `Set ${repository.checks.length} check${repository.checks.length === 1 ? "" : "s"} for ${label}: ` +
+                  repository.checks.join(", ")
                 : `Removed the checks for ${label}`,
               repositoryId: repository.id,
             });
@@ -1257,9 +1406,12 @@ export function createAdminApi(
           });
         }
 
-        return Response.json({ repository }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { repository },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "releaseJob") {
@@ -1269,7 +1421,12 @@ export function createAdminApi(
         const job = released ? jobs.get(id) : null;
 
         if (job) {
-          log({ action: "job.released", summary: `Released: ${job.title}`, jobId: job.id, repositoryId: job.repositoryId });
+          log({
+            action: "job.released",
+            summary: `Released: ${job.title}`,
+            jobId: job.id,
+            repositoryId: job.repositoryId,
+          });
         }
 
         return Response.json({ released }, { headers: { "cache-control": "no-store" } });
@@ -1282,7 +1439,11 @@ export function createAdminApi(
         jobs.delete(id);
 
         if (job) {
-          log({ action: "job.deleted", summary: `Deleted job #${job.number}: ${job.title}`, repositoryId: job.repositoryId });
+          log({
+            action: "job.deleted",
+            summary: `Deleted job #${job.number}: ${job.title}`,
+            repositoryId: job.repositoryId,
+          });
         }
 
         return Response.json({ deleted: true }, { headers: { "cache-control": "no-store" } });
@@ -1296,26 +1457,39 @@ export function createAdminApi(
         }
 
         const page = await openIssues(repository);
-        const existing = jobs.jobsForIssues(repository.id, "github", page.issues.map((issue) => String(issue.number)));
+        const existing = jobs.jobsForIssues(
+          repository.id,
+          "github",
+          page.issues.map((issue) => String(issue.number)),
+        );
 
         if (action === "listRepositoryIssues") {
-          return Response.json({
-            issues: page.issues.map((issue) => ({
-              number: issue.number,
-              title: issue.title,
-              url: issue.url,
-              jobId: existing.get(String(issue.number)) ?? null,
-            })),
-            truncated: page.truncated,
-          }, { headers: { "cache-control": "no-store" } });
+          return Response.json(
+            {
+              issues: page.issues.map((issue) => ({
+                number: issue.number,
+                title: issue.title,
+                url: issue.url,
+                jobId: existing.get(String(issue.number)) ?? null,
+              })),
+              truncated: page.truncated,
+            },
+            { headers: { "cache-control": "no-store" } },
+          );
         }
 
-        const body = z.object({
-          issues: z.array(z.number().int().positive().safe()).min(1).max(20)
-            .refine((numbers) => new Set(numbers).size === numbers.length),
-          provider: jobProviders,
-          changeType: changeType.optional(),
-        }).strict().parse(await readJson(request, 8_192));
+        const body = z
+          .object({
+            issues: z
+              .array(z.number().int().positive().safe())
+              .min(1)
+              .max(20)
+              .refine((numbers) => new Set(numbers).size === numbers.length),
+            provider: jobProviders,
+            changeType: changeType.optional(),
+          })
+          .strict()
+          .parse(await readJson(request, 8_192));
         assertEnabled(settings, body.provider);
         const open = new Map(page.issues.map((issue) => [issue.number, issue]));
         const missing = body.issues.filter((number) => !open.has(number));
@@ -1346,16 +1520,20 @@ export function createAdminApi(
         if (imported.length) {
           log({
             action: "job.imported",
-            summary: `Imported ${imported.length} issue${imported.length === 1 ? "" : "s"} from `
-              + `${repository.owner}/${repository.name}: #${imported.map((entry) => entry.issue).join(", #")}`,
+            summary:
+              `Imported ${imported.length} issue${imported.length === 1 ? "" : "s"} from ` +
+              `${repository.owner}/${repository.name}: #${imported.map((entry) => entry.issue).join(", #")}`,
             repositoryId: repository.id,
           });
         }
 
-        return Response.json({ imported, skipped }, {
-          status: imported.length ? 201 : 200,
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { imported, skipped },
+          {
+            status: imported.length ? 201 : 200,
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "getJobQuestion") {
@@ -1370,13 +1548,21 @@ export function createAdminApi(
 
       if (action === "answerJobQuestion") {
         const id = z.string().uuid().parse(params.id);
-        const body = z.object({ answer: z.string() }).strict().parse(await readJson(request, 16_384));
+        const body = z
+          .object({ answer: z.string() })
+          .strict()
+          .parse(await readJson(request, 16_384));
 
         const question = jobs.answer(id, body.answer);
         const job = jobs.get(id);
 
         if (job) {
-          log({ action: "job.answered", summary: `Answered the agent: ${job.title}`, jobId: id, repositoryId: job.repositoryId });
+          log({
+            action: "job.answered",
+            summary: `Answered the agent: ${job.title}`,
+            jobId: id,
+            repositoryId: job.repositoryId,
+          });
         }
 
         return Response.json({ question }, { headers: { "cache-control": "no-store" } });
@@ -1459,7 +1645,10 @@ export function createAdminApi(
 
       if (action === "setJobEnvironment") {
         const id = z.string().uuid().parse(params.id);
-        const body = z.object({ environment: jobEnvironmentInput }).strict().parse(await readJson(request, 256 * 1_024));
+        const body = z
+          .object({ environment: jobEnvironmentInput })
+          .strict()
+          .parse(await readJson(request, 256 * 1_024));
 
         const names = jobs.setEnvironment(id, body.environment);
         const job = jobs.get(id);
@@ -1473,14 +1662,19 @@ export function createAdminApi(
           });
         }
 
-        return Response.json({ names }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { names },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "setJobDependencies") {
         const id = z.string().uuid().parse(params.id);
-        const body = z.object({ dependsOn: z.array(z.string().uuid()).max(maxDependencies) }).strict()
+        const body = z
+          .object({ dependsOn: z.array(z.string().uuid()).max(maxDependencies) })
+          .strict()
           .parse(await readJson(request, 8_192));
 
         const dependsOn = jobs.setDependencies(id, body.dependsOn);
@@ -1495,9 +1689,12 @@ export function createAdminApi(
           });
         }
 
-        return Response.json({ dependsOn }, {
-          headers: { "cache-control": "no-store" },
-        });
+        return Response.json(
+          { dependsOn },
+          {
+            headers: { "cache-control": "no-store" },
+          },
+        );
       }
 
       if (action === "dropJobDependency") {
@@ -1519,7 +1716,10 @@ export function createAdminApi(
 
       if (action === "setJobArchived" || action === "setGoalArchived") {
         const id = z.string().uuid().parse(params.id);
-        const { archived } = z.object({ archived: z.boolean() }).strict().parse(await readJson(request, 256));
+        const { archived } = z
+          .object({ archived: z.boolean() })
+          .strict()
+          .parse(await readJson(request, 256));
 
         if (action === "setJobArchived") {
           jobs.setArchived(id, archived);
@@ -1545,7 +1745,10 @@ export function createAdminApi(
 
       if (action === "fixJobConflicts") {
         const id = z.string().uuid().parse(params.id);
-        const { version } = z.object({ version: z.number().int().min(1) }).strict().parse(await readJson(request, 256));
+        const { version } = z
+          .object({ version: z.number().int().min(1) })
+          .strict()
+          .parse(await readJson(request, 256));
         const job = jobs.fixConflicts(id, version);
         log({
           action: "job.fix_conflicts",
@@ -1558,7 +1761,9 @@ export function createAdminApi(
       }
 
       if (action === "archiveDoneJobs") {
-        const { repositoryId } = z.object({ repositoryId: z.string().uuid().optional() }).strict()
+        const { repositoryId } = z
+          .object({ repositoryId: z.string().uuid().optional() })
+          .strict()
           .parse(await readJson(request, 256));
         const archived = jobs.archiveDone(repositoryId);
 
@@ -1595,12 +1800,23 @@ export function createAdminApi(
         const name = tokenName.parse(params.name);
 
         if (action === "setToken" && name.startsWith("github_")) {
-          throw new RequestError(400, "invalid_input", "Connect GitHub by signing in with it; a token cannot be pasted");
+          throw new RequestError(
+            400,
+            "invalid_input",
+            "Connect GitHub by signing in with it; a token cannot be pasted",
+          );
         }
 
-        const token = action === "setToken"
-          ? tokens.set(name, z.object({ value: tokenValue }).strict().parse(await readJson(request, 4_096)).value)
-          : tokens.remove(name);
+        const token =
+          action === "setToken"
+            ? tokens.set(
+                name,
+                z
+                  .object({ value: tokenValue })
+                  .strict()
+                  .parse(await readJson(request, 4_096)).value,
+              )
+            : tokens.remove(name);
         log({
           action: action === "setToken" ? "token.saved" : "token.removed",
           summary: `${action === "setToken" ? "Saved" : "Removed"} the ${name.replace("_", " ")} token`,
@@ -1616,7 +1832,8 @@ export function createAdminApi(
       }
 
       const idempotencyKey = z.string().uuid().parse(request.headers.get("idempotency-key"));
-      const { environment: environmentInput, ...jobFields } = z.record(z.string(), z.unknown())
+      const { environment: environmentInput, ...jobFields } = z
+        .record(z.string(), z.unknown())
         .parse(await readJson(request, 512 * 1_024));
       const input = manualJobInput.parse(jobFields);
       assertEnabled(settings, input.provider);
@@ -1654,13 +1871,18 @@ export function createAdminApi(
       }
 
       if (error instanceof ScmReadError) {
-        const unavailable = error.code === "unauthorized"
-          ? [502, "github_unauthorized", "GitHub did not accept the factory's access. Sign out and sign in with GitHub again."]
-          : error.code === "not_found"
-            ? [404, "github_not_found", "GitHub could not find the repository, or the token cannot read it"]
-            : error.code === "rate_limited"
-              ? [429, "github_rate_limited", "GitHub is rate limiting requests; try again later"]
-              : [502, "github_unavailable", "GitHub could not be read right now"];
+        const unavailable =
+          error.code === "unauthorized"
+            ? [
+                502,
+                "github_unauthorized",
+                "GitHub did not accept the factory's access. Sign out and sign in with GitHub again.",
+              ]
+            : error.code === "not_found"
+              ? [404, "github_not_found", "GitHub could not find the repository, or the token cannot read it"]
+              : error.code === "rate_limited"
+                ? [429, "github_rate_limited", "GitHub is rate limiting requests; try again later"]
+                : [502, "github_unavailable", "GitHub could not be read right now"];
 
         return errorResponse(unavailable[0] as number, unavailable[1] as string, unavailable[2] as string, requestId);
       }
@@ -1719,12 +1941,7 @@ export function createAdminApi(
       }
 
       if (error instanceof RetryLimitError) {
-        return errorResponse(
-          409,
-          "retry_limit",
-          `${error.message}. Retry anyway to run it again.`,
-          requestId,
-        );
+        return errorResponse(409, "retry_limit", `${error.message}. Retry anyway to run it again.`, requestId);
       }
 
       if (error instanceof ActiveJobAttemptConflictError) {
@@ -1735,8 +1952,11 @@ export function createAdminApi(
         return errorResponse(409, "conflict", "This job cannot be moved to the requested state", requestId);
       }
 
-      if (error instanceof RepositoryConflictError || error instanceof SettingsVersionConflictError
-          || isIdempotencyConflict(error)) {
+      if (
+        error instanceof RepositoryConflictError ||
+        error instanceof SettingsVersionConflictError ||
+        isIdempotencyConflict(error)
+      ) {
         return errorResponse(409, "conflict", "Request conflicts with existing data", requestId);
       }
 

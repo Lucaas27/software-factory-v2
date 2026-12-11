@@ -49,7 +49,8 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
         throw new ReleasePublishError(`GitHub answered ${response.status} when checking pull request #${number}.`);
       }
 
-      const body = z.object({ merged: z.boolean(), state: z.string(), mergeable: z.boolean().nullish() })
+      const body = z
+        .object({ merged: z.boolean(), state: z.string(), mergeable: z.boolean().nullish() })
         .safeParse(await response.json().catch(() => null));
 
       if (!body.success) {
@@ -79,8 +80,11 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
       return body.success && body.data.merged;
     },
 
-    async create(owner: string, name: string, input: { tag: string; target: string; title: string; notes: string }):
-      Promise<string | null> {
+    async create(
+      owner: string,
+      name: string,
+      input: { tag: string; target: string; title: string; notes: string },
+    ): Promise<string | null> {
       const response = await call("POST", `${base(owner, name)}/releases`, {
         tag_name: input.tag,
         target_commitish: input.target,

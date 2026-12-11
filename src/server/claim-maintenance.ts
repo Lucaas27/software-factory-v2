@@ -9,7 +9,7 @@ import { StorageMaintenance } from "../storage/maintenance.ts";
 import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
-import { markMergedDependencies, type MergeChecker } from "./merge-watch.ts";
+import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
 const intervalMs = 30_000;
@@ -109,7 +109,9 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       storage.checkpoint();
 
       if (trimmed > 0 || compacted) {
-        console.log(`[storage] trimmed ${trimmed} old job${trimmed === 1 ? "" : "s"}${compacted ? ", compacted the file" : ""}`);
+        console.log(
+          `[storage] trimmed ${trimmed} old job${trimmed === 1 ? "" : "s"}${compacted ? ", compacted the file" : ""}`,
+        );
       }
     } catch {
       console.error("Storage maintenance failed");
@@ -127,11 +129,17 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
 
     try {
       for (const result of await releaseAutomatically({
-        repositories, releases, audit, publisher: publisher(), failures,
+        repositories,
+        releases,
+        audit,
+        publisher: publisher(),
+        failures,
       })) {
-        console.log(result.outcome === "released"
-          ? `[release] published v${result.version} automatically`
-          : `[release] automatic release failed: ${result.error}`);
+        console.log(
+          result.outcome === "released"
+            ? `[release] published v${result.version} automatically`
+            : `[release] automatic release failed: ${result.error}`,
+        );
       }
     } catch {
       console.error("Automatic release failed");

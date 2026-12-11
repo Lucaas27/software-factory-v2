@@ -1,11 +1,11 @@
 "use client";
 
-import { WorkerSettings } from "../worker-settings/worker-settings";
-import { ModelsCard } from "../settings/models-card";
-import { TokensCard } from "../settings/tokens-card";
-import { StorageCard } from "../settings/storage-card";
 import { AgentsCard } from "../settings/agents-card";
+import { ModelsCard } from "../settings/models-card";
+import { StorageCard } from "../settings/storage-card";
+import { TokensCard } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
+import { WorkerSettings } from "../worker-settings/worker-settings";
 
 export function SettingsPage({ builtInWorker = false }: { builtInWorker?: boolean }) {
   return (

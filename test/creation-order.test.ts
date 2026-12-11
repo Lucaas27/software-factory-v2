@@ -35,7 +35,12 @@ test("what a job waits for and a goal's jobs are listed in creation order", () =
     const made = titles.map((title) => jobs.create({ ...base, title }).job);
     const last = jobs.create({ ...base, title: "last", dependsOn: made.map((job) => job.id) }).job;
 
-    expect(jobs.waitsFor([last.id]).get(last.id)?.map((job) => job.title)).toEqual(titles);
+    expect(
+      jobs
+        .waitsFor([last.id])
+        .get(last.id)
+        ?.map((job) => job.title),
+    ).toEqual(titles);
 
     const goalId = randomUUID();
     const db = new DatabaseSync(path);

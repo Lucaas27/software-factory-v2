@@ -1,11 +1,11 @@
 import {
-  listRepositoriesInput,
-  repositoryId,
-  repositoryInput,
   type ListRepositoriesInput,
+  listRepositoriesInput,
   type Repository,
   type RepositoryInput,
   type RepositoryPage,
+  repositoryId,
+  repositoryInput,
 } from "./model.ts";
 
 type RepositoryRegistry = {

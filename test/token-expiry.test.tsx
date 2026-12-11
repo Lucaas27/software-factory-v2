@@ -1,4 +1,3 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { ClaudeExpiryNotice, TokenList } from "../src/components/settings/tokens-card";
@@ -7,7 +6,10 @@ import { claudeExpiry } from "../src/secrets/expiry";
 const day = 24 * 60 * 60 * 1_000;
 const saved = Date.UTC(2026, 11, 1);
 const claude = {
-  name: "claude_oauth" as const, variable: "CLAUDE_CODE_OAUTH_TOKEN", source: "settings" as const, hint: "abcd",
+  name: "claude_oauth" as const,
+  variable: "CLAUDE_CODE_OAUTH_TOKEN",
+  source: "settings" as const,
+  hint: "abcd",
   updatedAt: saved,
 };
 
@@ -38,5 +40,5 @@ test("the dashboard warns only in the last thirty days and after", () => {
   expect(at(saved + 355 * day)).toContain("expires in about 10 days");
   expect(at(saved + 364 * day)).toContain("expires in about 1 day");
   expect(at(saved + 400 * day)).toContain("has probably expired");
-  expect(at(saved + 400 * day)).toContain("href=\"/settings#tokens\"");
+  expect(at(saved + 400 * day)).toContain('href="/settings#tokens"');
 });

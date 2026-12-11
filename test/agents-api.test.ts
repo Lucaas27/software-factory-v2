@@ -16,13 +16,29 @@ function setup(signedIn: boolean) {
   const pending = { url: "https://github.com/login/device", code: "1A2B-3C4D", expiresAt: 99 };
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs: new JobStore(path), repositories: new RepositoryStore(path), workers: new WorkerCredentialStore(path),
-    settings: new SettingsStore(path), tokens, isIdempotencyConflict: () => false,
+    jobs: new JobStore(path),
+    repositories: new RepositoryStore(path),
+    workers: new WorkerCredentialStore(path),
+    settings: new SettingsStore(path),
+    tokens,
+    isIdempotencyConflict: () => false,
     agents: {
-      status: async (provider) => ({ installed: true, signedIn: signedIn && provider === "codex", pending: null, error: null }),
-      start: async (provider) => { calls.push(`start ${provider}`); return pending; },
-      cancel: async (provider) => { calls.push(`cancel ${provider}`); },
-      signOut: async (provider) => { calls.push(`sign-out ${provider}`); },
+      status: async (provider) => ({
+        installed: true,
+        signedIn: signedIn && provider === "codex",
+        pending: null,
+        error: null,
+      }),
+      start: async (provider) => {
+        calls.push(`start ${provider}`);
+        return pending;
+      },
+      cancel: async (provider) => {
+        calls.push(`cancel ${provider}`);
+      },
+      signOut: async (provider) => {
+        calls.push(`sign-out ${provider}`);
+      },
     },
   });
   const request = (method: string) => new Request("https://f.example/api/v1/agents", { method });
@@ -34,7 +50,7 @@ test("each agent says whether it can run jobs, and how it is signed in", async (
   const { admin, tokens, request } = setup(true);
   tokens.set("copilot_token", "github_pat_abcdefgh");
 
-  const body = await (await admin("listAgents", request("GET"))).json() as { agents: Record<string, unknown>[] };
+  const body = (await (await admin("listAgents", request("GET"))).json()) as { agents: Record<string, unknown>[] };
 
   expect(body.agents).toEqual([
     expect.objectContaining({ provider: "claude", ready: false, method: null }),

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardApiError } from "../src/components/dashboard/api";
 import {
   JOB_POLL_INTERVAL_MS,
+  type LiveJob,
   selectLiveJobs,
   startLiveJobs,
-  type LiveJob,
 } from "../src/components/dashboard/live-jobs";
 import { reloadPages } from "../src/components/dashboard/use-pages";
 
@@ -134,7 +134,8 @@ describe("bounded live job updates", () => {
 
 describe("refreshing loaded pages", () => {
   it("reloads every previously loaded page using the new cursors", async () => {
-    const load = vi.fn()
+    const load = vi
+      .fn()
       .mockResolvedValueOnce({ items: ["first"], nextCursor: "new-cursor" })
       .mockResolvedValueOnce({ items: ["second"], nextCursor: "more" });
     const result = await reloadPages(load, 2);
@@ -143,7 +144,8 @@ describe("refreshing loaded pages", () => {
   });
 
   it("rejects cursor cycles rather than presenting a partial refresh as complete", async () => {
-    const load = vi.fn()
+    const load = vi
+      .fn()
       .mockResolvedValueOnce({ items: [], nextCursor: "a" })
       .mockResolvedValueOnce({ items: [], nextCursor: "b" })
       .mockResolvedValueOnce({ items: [], nextCursor: "a" });

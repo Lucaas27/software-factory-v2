@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSettings, providers, type Provider } from "./api";
+import { getSettings, type Provider, providers } from "./api";
 import { providerLabels } from "./provider-fields";
 
 /** The agents that are switched on, plus one a job already has. Before they are known, all of them. */
@@ -15,11 +15,14 @@ export function useEnabledProviders(): Provider[] | null {
 
   useEffect(() => {
     let current = true;
-    getSettings().then((settings) => {
-      if (current) {
-        setEnabled(settings.enabledProviders);
-      }
-    }, () => {});
+    getSettings().then(
+      (settings) => {
+        if (current) {
+          setEnabled(settings.enabledProviders);
+        }
+      },
+      () => {},
+    );
 
     return () => {
       current = false;
@@ -45,5 +48,9 @@ export function useProviderChoice(initial: string, keep?: string): [string, (val
 }
 
 export function ProviderOptions({ options }: { options: readonly Provider[] }) {
-  return options.map((provider) => <option key={provider} value={provider}>{providerLabels[provider]}</option>);
+  return options.map((provider) => (
+    <option key={provider} value={provider}>
+      {providerLabels[provider]}
+    </option>
+  ));
 }

@@ -1,4 +1,3 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { UsageLimitsView } from "../src/components/dashboard/usage-limits";
@@ -6,7 +5,9 @@ import { UsageLimitsView } from "../src/components/dashboard/usage-limits";
 const now = Date.UTC(2026, 11, 11, 12);
 const hour = 60 * 60_000;
 const claude = {
-  provider: "claude", updatedAt: now - hour, pausedUntil: null,
+  provider: "claude",
+  updatedAt: now - hour,
+  pausedUntil: null,
   windows: [
     { window: "five_hour" as const, used: 0.09, resetsAt: now + hour },
     { window: "seven_day" as const, used: 0.42, resetsAt: now + 100 * hour },

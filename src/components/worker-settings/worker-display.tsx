@@ -7,7 +7,11 @@ export function formatDate(value: number) {
   return Number.isNaN(result.getTime()) ? "Unknown" : result.toLocaleString();
 }
 
-export function EnrollmentToken({ value, expiresAt, onDismiss }: {
+export function EnrollmentToken({
+  value,
+  expiresAt,
+  onDismiss,
+}: {
   value: string;
   expiresAt: number;
   onDismiss: () => void;
@@ -18,7 +22,9 @@ export function EnrollmentToken({ value, expiresAt, onDismiss }: {
       <p>Transfer this token securely to the worker. It expires {formatDate(expiresAt)}.</p>
       <p>If it is lost, it cannot be recovered. Revoke the worker and create a new enrollment.</p>
       <code>{value}</code>
-      <button type="button" onClick={onDismiss}>Dismiss token</button>
+      <button type="button" onClick={onDismiss}>
+        Dismiss token
+      </button>
     </div>
   );
 }
@@ -61,7 +67,9 @@ export function WorkerRow({
           <button ref={confirmButton} type="button" disabled={revoking} onClick={onConfirm}>
             {revoking ? "Revoking…" : `Confirm revoke ${worker.name}`}
           </button>
-          <button type="button" disabled={revoking} onClick={onCancel}>Cancel</button>
+          <button type="button" disabled={revoking} onClick={onCancel}>
+            Cancel
+          </button>
         </div>
       )}
     </li>

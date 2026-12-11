@@ -33,8 +33,9 @@ export function seal(key: Buffer, plaintext: string, context: string): string {
   cipher.setAAD(Buffer.from(context));
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
 
-  return ["v1", iv, cipher.getAuthTag(), ciphertext].map((part) =>
-    typeof part === "string" ? part : part.toString("base64url")).join(".");
+  return ["v1", iv, cipher.getAuthTag(), ciphertext]
+    .map((part) => (typeof part === "string" ? part : part.toString("base64url")))
+    .join(".");
 }
 
 export function open(key: Buffer, sealed: string, context: string): string {

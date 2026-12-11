@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { enrollWorker, listWorkers, revokeWorker, type Provider, type Worker } from "./api";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { enrollWorker, listWorkers, type Provider, revokeWorker, type Worker } from "./api";
 import { ExecutionSettings } from "./execution-settings";
 import { ProviderFields } from "./provider-fields";
 import { EnrollmentToken, WorkerRow } from "./worker-display";
@@ -59,12 +59,11 @@ export function WorkerSettings({ showWorkers = true }: { showWorkers?: boolean }
         seenCursors.current.add(page.nextCursor);
       }
 
-      setWorkers((previous) => next
-        ? [
-          ...previous.filter((item) => !page.workers.some((worker) => worker.id === item.id)),
-          ...page.workers,
-        ]
-        : page.workers);
+      setWorkers((previous) =>
+        next
+          ? [...previous.filter((item) => !page.workers.some((worker) => worker.id === item.id)), ...page.workers]
+          : page.workers,
+      );
       setCursor(page.nextCursor);
       setLoaded(true);
     } catch (error) {
@@ -118,9 +117,9 @@ export function WorkerSettings({ showWorkers = true }: { showWorkers?: boolean }
       void load();
     } catch (error) {
       setEnrollmentMessage(
-        `${error instanceof Error ? error.message : "Enrollment failed."} `
-        + "The outcome may be unknown. Refresh the worker list before creating another enrollment; "
-        + "a lost token cannot be recovered.",
+        `${error instanceof Error ? error.message : "Enrollment failed."} ` +
+          "The outcome may be unknown. Refresh the worker list before creating another enrollment; " +
+          "a lost token cannot be recovered.",
       );
     } finally {
       enrollBusy.current = false;
@@ -145,17 +144,17 @@ export function WorkerSettings({ showWorkers = true }: { showWorkers?: boolean }
     try {
       await revokeWorker(confirmation.id);
 
-      setWorkers((current) => current.map((item) => item.id === confirmation.id
-        ? { ...item, status: "revoked" }
-        : item));
+      setWorkers((current) =>
+        current.map((item) => (item.id === confirmation.id ? { ...item, status: "revoked" } : item)),
+      );
       setConfirmation(null);
       setRevokeMessage("Worker revoked.");
       workersHeading.current?.focus();
       void load();
     } catch (error) {
       setRevokeMessage(
-        `${error instanceof Error ? error.message : "Revocation failed."} `
-        + "The outcome may be unknown. Refresh the worker list to check.",
+        `${error instanceof Error ? error.message : "Revocation failed."} ` +
+          "The outcome may be unknown. Refresh the worker list to check.",
       );
       setConfirmation(null);
       trigger.current?.focus();
@@ -207,8 +206,12 @@ export function WorkerSettings({ showWorkers = true }: { showWorkers?: boolean }
                 />
               )}
               <div className="worker-settings-list">
-                <h3 ref={workersHeading} tabIndex={-1}>Registered workers</h3>
-                <button type="button" onClick={() => void load()} disabled={loading}>Refresh workers</button>
+                <h3 ref={workersHeading} tabIndex={-1}>
+                  Registered workers
+                </h3>
+                <button type="button" onClick={() => void load()} disabled={loading}>
+                  Refresh workers
+                </button>
                 {loading && <p role="status">Loading workers…</p>}
                 {listError && <p role="alert">Could not load workers. {listError}</p>}
                 {loaded && workers.length === 0 && !loading && !listError && <p>No workers found.</p>}

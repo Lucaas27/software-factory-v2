@@ -1,21 +1,21 @@
 "use client";
 
-import { useAgents, waitingForAgent } from "../settings/agents-card";
-import type { AgentConnection } from "../dashboard/api";
-import { NEW_PROJECT_ID } from "../../goals/new-project";
-import { AgentChange } from "./agent-change";
-import { Markdown, plainText } from "../ui/markdown";
 import { Archive, Clock, GitBranch, Link2, Pause, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { jobRef, type Job, type JobWaitsFor } from "../../jobs/model";
-import type { Repository } from "../../repositories/model";
+import { NEW_PROJECT_ID } from "../../goals/new-project";
+import { type Job, type JobWaitsFor, jobRef } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { stageOf, stages, type StageId } from "../work/stages";
-import { dropJobDependency, fixJobConflicts, setJobArchived, releaseJob, deleteJob } from "../dashboard/api";
+import type { Repository } from "../../repositories/model";
+import type { AgentConnection } from "../dashboard/api";
+import { deleteJob, dropJobDependency, fixJobConflicts, releaseJob, setJobArchived } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
+import { useAgents, waitingForAgent } from "../settings/agents-card";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle, SheetContent } from "../ui/dialog";
+import { Markdown, plainText } from "../ui/markdown";
+import { type StageId, stageOf, stages } from "../work/stages";
+import { AgentChange } from "./agent-change";
 import { JobNumber } from "./job-number";
 
 export const sideExits = ["failed", "stopped", "interrupted"] as const;
@@ -49,7 +49,9 @@ export function repositoryLabel(job: Job, repositories: Repository[]): string {
 
   return repository
     ? `${repository.owner}/${repository.name}`
-    : job.repositoryId === NEW_PROJECT_ID ? "New project" : "Unknown repository";
+    : job.repositoryId === NEW_PROJECT_ID
+      ? "New project"
+      : "Unknown repository";
 }
 
 export function ago(iso: string, now = Date.now()): string {
@@ -96,9 +98,14 @@ function ArchiveButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
           }
         }}
       >
-        <Archive />{job.archived ? "Restore" : "Archive"}
+        <Archive />
+        {job.archived ? "Restore" : "Archive"}
       </Button>
-      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      {error && (
+        <span role="alert" className="text-xs text-danger">
+          {error}
+        </span>
+      )}
     </span>
   );
 }
@@ -110,8 +117,8 @@ function FixConflicts({ job, onRefresh }: { job: Job; onRefresh: () => Promise<v
   return (
     <div className="flex flex-col gap-2 rounded-md border border-warning/40 bg-card p-3 text-sm">
       <span>
-        Pull request #{job.conflictingPullRequest} conflicts with the main branch. The agent can merge it in and resolve the
-        conflicts on the same pull request. The job then comes back to Review for you to check.
+        Pull request #{job.conflictingPullRequest} conflicts with the main branch. The agent can merge it in and resolve
+        the conflicts on the same pull request. The job then comes back to Review for you to check.
       </span>
       <span className="flex flex-wrap items-center gap-2">
         <Button
@@ -133,7 +140,11 @@ function FixConflicts({ job, onRefresh }: { job: Job; onRefresh: () => Promise<v
         >
           {pending ? "Queuing…" : "Fix conflicts"}
         </Button>
-        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+        {error && (
+          <span role="alert" className="text-xs text-danger">
+            {error}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -148,8 +159,8 @@ function StartWithout({ job, waiting, onRefresh }: { job: Job; waiting: JobWaits
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm">
       <span>
-        Pull request #{waiting.unmergedPullRequest} for job {jobRef(waiting)} was closed without being merged, so this job
-        will not start on its own.
+        Pull request #{waiting.unmergedPullRequest} for job {jobRef(waiting)} was closed without being merged, so this
+        job will not start on its own.
         {confirming && " Started now, it will not have that work."}
       </span>
       <span className="flex flex-wrap items-center gap-2">
@@ -179,9 +190,15 @@ function StartWithout({ job, waiting, onRefresh }: { job: Job; waiting: JobWaits
           {pending ? "Starting…" : confirming ? "Yes, start without it" : "Start without it"}
         </Button>
         {confirming && !pending && (
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Keep waiting</Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+            Keep waiting
+          </Button>
         )}
-        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+        {error && (
+          <span role="alert" className="text-xs text-danger">
+            {error}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -211,15 +228,24 @@ function DeleteButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<v
       {confirming ? (
         <>
           <span>Delete {jobRef(job)}? Jobs waiting for it are put on hold.</span>
-          <Button size="sm" variant="danger" disabled={pending} onClick={() => void remove()}>Delete</Button>
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>Keep</Button>
+          <Button size="sm" variant="danger" disabled={pending} onClick={() => void remove()}>
+            Delete
+          </Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
+            Keep
+          </Button>
         </>
       ) : (
         <Button size="sm" variant="ghost" aria-label={`Delete job ${jobRef(job)}`} onClick={() => setConfirming(true)}>
-          <Trash2 />Delete
+          <Trash2 />
+          Delete
         </Button>
       )}
-      {error && <span role="alert" className="text-danger">{error}</span>}
+      {error && (
+        <span role="alert" className="text-danger">
+          {error}
+        </span>
+      )}
     </span>
   );
 }
@@ -251,12 +277,23 @@ function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
       >
         {pending ? "Releasing…" : "Release"}
       </Button>
-      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      {error && (
+        <span role="alert" className="text-xs text-danger">
+          {error}
+        </span>
+      )}
     </span>
   );
 }
 
-export function JobCard({ job, repositories, showRepository, onOpen, onRefresh, agents = [] }: {
+export function JobCard({
+  job,
+  repositories,
+  showRepository,
+  onOpen,
+  onRefresh,
+  agents = [],
+}: {
   agents?: readonly AgentConnection[];
   job: Job;
   repositories: Repository[];
@@ -276,23 +313,30 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh, 
         onClick={() => onOpen(job)}
         className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
       >
-        <JobNumber number={job.number} />{job.title}
+        <JobNumber number={job.number} />
+        {job.title}
       </button>
       {job.description && (
         <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{plainText(job.description)}</p>
       )}
       {showRepository && (
         <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-          <GitBranch className="size-3" aria-hidden />{repositoryLabel(job, repositories)}
+          <GitBranch className="size-3" aria-hidden />
+          {repositoryLabel(job, repositories)}
         </span>
       )}
       {job.waitsFor && job.waitsFor.length > 0 && (
         <span className="flex items-center gap-1 text-xs text-warning">
           <Link2 className="size-3" aria-hidden />
-          Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
-            ? `${jobRef(waiting)} to be merged (PR #${waiting.unmergedPullRequest}`
-              + `${waiting.pullRequestClosed ? ", closed" : ""})`
-            : jobRef(waiting)).join(", ")}
+          Waits for{" "}
+          {job.waitsFor
+            .map((waiting) =>
+              waiting.unmergedPullRequest
+                ? `${jobRef(waiting)} to be merged (PR #${waiting.unmergedPullRequest}` +
+                  `${waiting.pullRequestClosed ? ", closed" : ""})`
+                : jobRef(waiting),
+            )
+            .join(", ")}
         </span>
       )}
       {waitingForAgent(job, agents) && <span className="text-xs text-warning">{waitingForAgent(job, agents)}</span>}
@@ -301,12 +345,16 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh, 
         <Badge>{agentNames[job.provider]}</Badge>
         {job.conflictingPullRequest && <Badge tone="warning">Has conflicts</Badge>}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <Clock className="size-3" aria-hidden />{ago(job.createdAt)}
+          <Clock className="size-3" aria-hidden />
+          {ago(job.createdAt)}
         </span>
       </div>
       {job.held && (
         <div className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1"><Pause className="size-3" aria-hidden />Held until you release it</span>
+          <span className="flex items-center gap-1">
+            <Pause className="size-3" aria-hidden />
+            Held until you release it
+          </span>
           <div className="flex flex-wrap items-center gap-2">
             <ReleaseButton job={job} onRefresh={onRefresh} />
             <DeleteButton job={job} onRefresh={onRefresh} />
@@ -317,7 +365,14 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh, 
   );
 }
 
-export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh, onArchiveDone }: {
+export function JobBoard({
+  jobs,
+  repositories,
+  showRepository,
+  onOpen,
+  onRefresh,
+  onArchiveDone,
+}: {
   jobs: Job[];
   repositories: Repository[];
   showRepository: boolean;
@@ -346,7 +401,14 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
                     {items.length}
                   </span>
                   {stage.id === "done" && items.length > 0 && onArchiveDone && (
-                    <Button size="icon" variant="outline" className="size-7" title="Archive all done jobs" aria-label="Archive all done jobs" onClick={onArchiveDone}>
+                    <Button
+                      size="icon"
+                      variant="outline"
+                      className="size-7"
+                      title="Archive all done jobs"
+                      aria-label="Archive all done jobs"
+                      onClick={onArchiveDone}
+                    >
                       <Archive />
                     </Button>
                   )}
@@ -377,7 +439,8 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
       {attention.length > 0 && (
         <section aria-label="Needs attention" className="flex flex-col gap-2">
           <h2 className="m-0 flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wide">
-            <span className="size-2 rounded-full bg-danger" aria-hidden />Needs attention
+            <span className="size-2 rounded-full bg-danger" aria-hidden />
+            Needs attention
             <span className="rounded-full bg-muted px-2 font-sans text-xs font-normal text-muted-foreground">
               {attention.length}
             </span>
@@ -401,7 +464,11 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
   );
 }
 
-export function JobList({ jobs, repositories, onOpen }: {
+export function JobList({
+  jobs,
+  repositories,
+  onOpen,
+}: {
   jobs: Job[];
   repositories: Repository[];
   onOpen: (job: Job) => void;
@@ -411,11 +478,21 @@ export function JobList({ jobs, repositories, onOpen }: {
       <table className="w-full border-collapse text-sm">
         <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
           <tr>
-            <th scope="col" className="px-3 py-2 font-medium">Job</th>
-            <th scope="col" className="px-3 py-2 font-medium">Repository</th>
-            <th scope="col" className="px-3 py-2 font-medium">Agent</th>
-            <th scope="col" className="px-3 py-2 font-medium">State</th>
-            <th scope="col" className="px-3 py-2 font-medium">Created</th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Job
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Repository
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Agent
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              State
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Created
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -427,12 +504,15 @@ export function JobList({ jobs, repositories, onOpen }: {
                   onClick={() => onOpen(job)}
                   className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
                 >
-                  <JobNumber number={job.number} />{job.title}
+                  <JobNumber number={job.number} />
+                  {job.title}
                 </button>
               </td>
               <td className="px-3 py-2 text-muted-foreground">{repositoryLabel(job, repositories)}</td>
               <td className="px-3 py-2">{agentNames[job.provider]}</td>
-              <td className="px-3 py-2"><StateBadge job={job} /></td>
+              <td className="px-3 py-2">
+                <StateBadge job={job} />
+              </td>
               <td className="px-3 py-2 text-muted-foreground">{ago(job.createdAt)}</td>
             </tr>
           ))}
@@ -443,7 +523,12 @@ export function JobList({ jobs, repositories, onOpen }: {
 }
 
 /** Everything about one job, in a panel that slides in from the right. */
-export function JobSheet({ job, repositories, onClose, onRefresh }: {
+export function JobSheet({
+  job,
+  repositories,
+  onClose,
+  onRefresh,
+}: {
   job: Job | null;
   repositories: Repository[];
   onClose: () => void;
@@ -461,7 +546,10 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               {job.model && <Badge>{job.model}</Badge>}
               {job.effort && <Badge>{job.effort} effort</Badge>}
             </div>
-            <DialogTitle className="text-lg"><JobNumber number={job.number} />{job.title}</DialogTitle>
+            <DialogTitle className="text-lg">
+              <JobNumber number={job.number} />
+              {job.title}
+            </DialogTitle>
             <DialogDescription>
               {repositoryLabel(job, repositories)} · created {ago(job.createdAt)}
             </DialogDescription>
@@ -470,18 +558,31 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
             <div className="flex items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
               <Pause className="size-4 text-muted-foreground" aria-hidden />
               Held: it will not run until you release it.
-              <span className="ml-auto"><ReleaseButton job={job} onRefresh={onRefresh} /></span>
+              <span className="ml-auto">
+                <ReleaseButton job={job} onRefresh={onRefresh} />
+              </span>
             </div>
           )}
-          {job.held && job.state === "queued" && <div className="text-sm"><DeleteButton job={job} onRefresh={onRefresh} /></div>}
-          {job.waitsFor?.filter((waiting) => waiting.pullRequestClosed).map((waiting) => (
-            <StartWithout key={waiting.id} job={job} waiting={waiting} onRefresh={onRefresh} />
-          ))}
+          {job.held && job.state === "queued" && (
+            <div className="text-sm">
+              <DeleteButton job={job} onRefresh={onRefresh} />
+            </div>
+          )}
+          {job.waitsFor
+            ?.filter((waiting) => waiting.pullRequestClosed)
+            .map((waiting) => (
+              <StartWithout key={waiting.id} job={job} waiting={waiting} onRefresh={onRefresh} />
+            ))}
           {job.waitsFor && job.waitsFor.length > 0 && (
             <p className="m-0 text-sm text-warning">
-              Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
-                ? `${jobRef(waiting)} (PR #${waiting.unmergedPullRequest} is not merged yet)`
-                : `${jobRef(waiting)} (${waiting.state})`).join(", ")}
+              Waits for{" "}
+              {job.waitsFor
+                .map((waiting) =>
+                  waiting.unmergedPullRequest
+                    ? `${jobRef(waiting)} (PR #${waiting.unmergedPullRequest} is not merged yet)`
+                    : `${jobRef(waiting)} (${waiting.state})`,
+                )
+                .join(", ")}
             </p>
           )}
           {job.description && (
@@ -493,7 +594,9 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
           )}
           <JobActions job={job} onRefresh={onRefresh} />
           {(job.archived || ["done", "failed", "stopped", "interrupted"].includes(job.state)) && (
-            <div><ArchiveButton job={job} onRefresh={onRefresh} /></div>
+            <div>
+              <ArchiveButton job={job} onRefresh={onRefresh} />
+            </div>
           )}
         </SheetContent>
       )}

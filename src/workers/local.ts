@@ -2,21 +2,21 @@ import { execFile, spawn } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { AgentSignIns } from "../agents/sign-in.ts";
 import { fileURLToPath } from "node:url";
 import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
-import { LimitStore } from "../storage/limits.ts";
 import type { AgentProvider } from "../agents/runner.ts";
+import { AgentSignIns } from "../agents/sign-in.ts";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
+import { LimitStore } from "../storage/limits.ts";
 import { SettingsStore } from "../storage/settings.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
 import { runLanes } from "./lanes.ts";
 import { localRepositories, scratchRepository } from "./local-repositories.ts";
-import { NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 const agentVariables: Record<AgentProvider, readonly string[]> = {
@@ -26,15 +26,18 @@ const agentVariables: Record<AgentProvider, readonly string[]> = {
 };
 /** Folders from FACTORY_AGENT_WRITABLE_DIRS (absolute paths separated by colons) that exist. */
 export function writableDirectories(value: string | undefined, log: (message: string) => void): string[] {
-  return (value ?? "").split(":").filter(Boolean).filter((path) => {
-    const usable = isAbsolute(path) && !/[\0\r\n]/.test(path) && existsSync(path);
+  return (value ?? "")
+    .split(":")
+    .filter(Boolean)
+    .filter((path) => {
+      const usable = isAbsolute(path) && !/[\0\r\n]/.test(path) && existsSync(path);
 
-    if (!usable) {
-      log(`Ignored ${path} in FACTORY_AGENT_WRITABLE_DIRS: it is not an existing absolute path.`);
-    }
+      if (!usable) {
+        log(`Ignored ${path} in FACTORY_AGENT_WRITABLE_DIRS: it is not an existing absolute path.`);
+      }
 
-    return usable;
-  });
+      return usable;
+    });
 }
 
 // The variable each agent reads the token saved in Settings from.
@@ -82,8 +85,9 @@ async function signedIn(provider: AgentProvider, executable: string, home: strin
   const command = loginCommands[provider];
 
   if (provider !== "claude") {
-    return (await new AgentSignIns({ homes: dirname(home), path: dirname(executable) + delimiter + path }).status(provider))
-      .signedIn;
+    return (
+      await new AgentSignIns({ homes: dirname(home), path: dirname(executable) + delimiter + path }).status(provider)
+    ).signedIn;
   }
 
   if (!command) {
@@ -253,7 +257,7 @@ export async function runLocalWorker(options: {
   const ready = async (provider: AgentProvider, executable: string | undefined): Promise<boolean> =>
     agentVariables[provider].some((name) => Boolean(environment[name])) ||
     tokenStore.read(savedTokens[provider]) !== undefined ||
-    (executable !== undefined && await signedIn(provider, executable, homes[provider], path));
+    (executable !== undefined && (await signedIn(provider, executable, homes[provider], path)));
 
   const readyNow = new Set<AgentProvider>();
 
@@ -264,9 +268,9 @@ export async function runLocalWorker(options: {
     if (executable && hasLogin) {
       readyNow.add(provider);
     } else {
-      missing.push(!executable
-        ? `${provider} is not installed`
-        : `${provider} is not signed in (sign in on the Settings page)`);
+      missing.push(
+        !executable ? `${provider} is not installed` : `${provider} is not signed in (sign in on the Settings page)`,
+      );
     }
 
     if (executable) {
@@ -289,16 +293,20 @@ export async function runLocalWorker(options: {
       while (!options.signal.aborted) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, options.recheckMs ?? 10_000);
-          options.signal.addEventListener("abort", () => {
-            clearTimeout(timer);
-            resolve();
-          }, { once: true });
+          options.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
         });
 
         for (const provider of providers) {
           const executable = await findExecutable(provider, path);
 
-          if (!options.signal.aborted && executable && await ready(provider, executable)) {
+          if (!options.signal.aborted && executable && (await ready(provider, executable))) {
             options.log(`${provider} is signed in now; starting the worker.`);
 
             return;
@@ -354,15 +362,16 @@ export async function runLocalWorker(options: {
 
     return {
       ...agentEnvironment(provider, homes[provider], path),
-      ...Object.fromEntries(agentVariables[provider].flatMap((name) =>
-        environment[name] ? [[name, environment[name]]] : [])),
+      ...Object.fromEntries(
+        agentVariables[provider].flatMap((name) => (environment[name] ? [[name, environment[name]]] : [])),
+      ),
       ...(token ? { [tokenVariables[provider]]: token } : {}),
     } as NodeJS.ProcessEnv;
   };
   const modelLists = { claude: listClaudeModels, codex: listCodexModels, copilot: listCopilotModels };
   // The lists the dashboard offers when creating a job. A failure keeps the previous list.
   const refreshModels = async (only?: AgentProvider) => {
-    for (const provider of only ? [only] : Object.keys(runners) as AgentProvider[]) {
+    for (const provider of only ? [only] : (Object.keys(runners) as AgentProvider[])) {
       const runner = runners[provider];
 
       if (!runner) {
@@ -442,34 +451,36 @@ export async function runLocalWorker(options: {
 
   const settings = new SettingsStore(options.databasePath);
   // One loop runs one job at a time; there is one loop for each job the settings allow at once.
-  const runJobs = () => runWorker(config, {
-    signal: options.signal,
-    publishTokens: tokens,
-    readyProviders: () => [...readyNow],
-    writableDirectories: writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log),
-    agentCredentials: () => {
-      const claude = tokenStore.read("claude_oauth");
-      const codex = tokenStore.read("codex_api_key");
-      const copilot = tokenStore.read("copilot_token");
+  const runJobs = () =>
+    runWorker(config, {
+      signal: options.signal,
+      publishTokens: tokens,
+      readyProviders: () => [...readyNow],
+      writableDirectories: writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log),
+      agentCredentials: () => {
+        const claude = tokenStore.read("claude_oauth");
+        const codex = tokenStore.read("codex_api_key");
+        const copilot = tokenStore.read("copilot_token");
 
-      return {
-        ...(claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {}),
-        ...(codex ? { codex: { CODEX_API_KEY: codex } } : {}),
-        ...(copilot ? { copilot: { COPILOT_GITHUB_TOKEN: copilot } } : {}),
-      };
-    },
-    resolveRepository: (target, repositoryId) => repositoryId === NEW_PROJECT_ID
-      ? scratchRepository(root, { PATH: path, HOME: homes.git })
-      : resolveTarget(target),
-    onResult(status, jobId) {
-      if (status !== "empty") {
-        options.log(`Job ${jobId} finished: ${status}.`);
-      }
-    },
-    onError(error, jobId) {
-      options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
-    },
-  });
+        return {
+          ...(claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {}),
+          ...(codex ? { codex: { CODEX_API_KEY: codex } } : {}),
+          ...(copilot ? { copilot: { COPILOT_GITHUB_TOKEN: copilot } } : {}),
+        };
+      },
+      resolveRepository: (target, repositoryId) =>
+        repositoryId === NEW_PROJECT_ID
+          ? scratchRepository(root, { PATH: path, HOME: homes.git })
+          : resolveTarget(target),
+      onResult(status, jobId) {
+        if (status !== "empty") {
+          options.log(`Job ${jobId} finished: ${status}.`);
+        }
+      },
+      onError(error, jobId) {
+        options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
+      },
+    });
 
   try {
     await runLanes({

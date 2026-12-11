@@ -5,14 +5,17 @@ import { openDatabase } from "../storage/database.ts";
 
 const ENROLLMENT_LIFETIME_MS = 10 * 60 * 1_000;
 const provider = z.enum(["claude", "codex", "copilot"]);
-const providers = z.array(provider)
+const providers = z
+  .array(provider)
   .min(1)
   .max(3)
   .refine((values) => new Set(values).size === values.length);
-export const enrollmentInput = z.object({
-  name: z.string().trim().min(1).max(100),
-  providers,
-}).strict();
+export const enrollmentInput = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    providers,
+  })
+  .strict();
 const enrollmentToken = z.string().regex(/^enroll_[A-Za-z0-9_-]{43}$/);
 const workerToken = z.string().regex(/^worker_[A-Za-z0-9_-]{43}$/);
 const workerRow = z.object({
@@ -71,10 +74,12 @@ export function authenticateWorker(db: DatabaseSync, input: unknown): WorkerIden
     return null;
   }
 
-  const row = db.prepare(`
+  const row = db
+    .prepare(`
     SELECT id, name, providers FROM workers
     WHERE credential_hash = ? AND revoked_at IS NULL
-  `).get(hash(parsed.data));
+  `)
+    .get(hash(parsed.data));
 
   return row ? identity(row) : null;
 }
@@ -100,14 +105,18 @@ export class WorkerCredentialStore {
     const expiresAt = this.transaction(() => {
       const now = this.clock();
       const expiresAt = now + ENROLLMENT_LIFETIME_MS;
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO workers (id, name, providers, created_at)
         VALUES (?, ?, ?, ?)
-      `).run(worker.id, worker.name, JSON.stringify(worker.providers), now);
-      this.db.prepare(`
+      `)
+        .run(worker.id, worker.name, JSON.stringify(worker.providers), now);
+      this.db
+        .prepare(`
         INSERT INTO worker_enrollments (token_hash, worker_id, expires_at)
         VALUES (?, ?, ?)
-      `).run(hash(token), worker.id, expiresAt);
+      `)
+        .run(hash(token), worker.id, expiresAt);
 
       return expiresAt;
     });
@@ -124,7 +133,8 @@ export class WorkerCredentialStore {
 
     return this.transaction(() => {
       const now = this.clock();
-      const row = this.db.prepare(`
+      const row = this.db
+        .prepare(`
         SELECT workers.id, workers.name, workers.providers
         FROM worker_enrollments
         JOIN workers ON workers.id = worker_enrollments.worker_id
@@ -133,7 +143,8 @@ export class WorkerCredentialStore {
           AND worker_enrollments.consumed_at IS NULL
           AND workers.revoked_at IS NULL
           AND workers.credential_hash IS NULL
-      `).get(hash(parsed.data), now);
+      `)
+        .get(hash(parsed.data), now);
 
       if (!row) {
         throw new EnrollmentRejectedError();
@@ -142,10 +153,8 @@ export class WorkerCredentialStore {
       const worker = identity(row);
       const credential = newToken("worker");
 
-      this.db.prepare("UPDATE workers SET credential_hash = ? WHERE id = ?")
-        .run(hash(credential), worker.id);
-      this.db.prepare("UPDATE worker_enrollments SET consumed_at = ? WHERE token_hash = ?")
-        .run(now, hash(parsed.data));
+      this.db.prepare("UPDATE workers SET credential_hash = ? WHERE id = ?").run(hash(credential), worker.id);
+      this.db.prepare("UPDATE worker_enrollments SET consumed_at = ? WHERE token_hash = ?").run(now, hash(parsed.data));
 
       return { worker, credential };
     });
@@ -159,35 +168,43 @@ export class WorkerCredentialStore {
     workers: WorkerSummary[];
     nextCursor: string | null;
   } {
-    const { limit, cursor } = z.object({
-      limit: z.number().int().min(1).max(100).default(50),
-      cursor: z.string().uuid().optional(),
-    }).strict().parse(input);
+    const { limit, cursor } = z
+      .object({
+        limit: z.number().int().min(1).max(100).default(50),
+        cursor: z.string().uuid().optional(),
+      })
+      .strict()
+      .parse(input);
     const now = this.clock();
-    const values = this.db.prepare(`
+    const values = this.db
+      .prepare(`
       SELECT workers.id, workers.name, workers.providers,
              workers.credential_hash IS NOT NULL AS has_credential,
              workers.revoked_at, worker_enrollments.expires_at
       FROM workers JOIN worker_enrollments ON worker_enrollments.worker_id = workers.id
       WHERE (? IS NULL OR workers.id > ?)
       ORDER BY workers.id LIMIT ?
-    `).all(cursor ?? null, cursor ?? null, limit + 1);
+    `)
+      .all(cursor ?? null, cursor ?? null, limit + 1);
     const workers = values.slice(0, limit).map((value): WorkerSummary => {
-      const row = workerRow.extend({
-        has_credential: z.number().int().min(0).max(1),
-        revoked_at: z.number().int().nullable(),
-        expires_at: z.number().int(),
-      }).parse(value);
+      const row = workerRow
+        .extend({
+          has_credential: z.number().int().min(0).max(1),
+          revoked_at: z.number().int().nullable(),
+          expires_at: z.number().int(),
+        })
+        .parse(value);
 
       return {
         ...identity(row),
-        status: row.revoked_at !== null
-          ? "revoked"
-          : row.has_credential === 1
-            ? "active"
-            : row.expires_at <= now
-              ? "expired"
-              : "pending",
+        status:
+          row.revoked_at !== null
+            ? "revoked"
+            : row.has_credential === 1
+              ? "active"
+              : row.expires_at <= now
+                ? "expired"
+                : "pending",
         enrollmentExpiresAt: row.expires_at,
       };
     });
@@ -201,10 +218,12 @@ export class WorkerCredentialStore {
   revoke(workerId: string): boolean {
     const id = z.string().uuid().parse(workerId);
     const now = this.clock();
-    const result = this.db.prepare(`
+    const result = this.db
+      .prepare(`
       UPDATE workers SET revoked_at = ?, credential_hash = NULL
       WHERE id = ? AND revoked_at IS NULL
-    `).run(now, id);
+    `)
+      .run(now, id);
 
     return result.changes === 1;
   }
@@ -214,7 +233,12 @@ export class WorkerCredentialStore {
   }
 
   private clock(): number {
-    return z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - ENROLLMENT_LIFETIME_MS).parse(this.now());
+    return z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER - ENROLLMENT_LIFETIME_MS)
+      .parse(this.now());
   }
 
   private transaction<T>(operation: () => T): T {

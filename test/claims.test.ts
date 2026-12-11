@@ -7,9 +7,9 @@ import { expect, test } from "vitest";
 import {
   ClaimRequestConflictError,
   ClaimStore,
+  type Lease,
   LeaseLostError,
   WorkerCapabilityMismatchError,
-  type Lease,
 } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
@@ -51,8 +51,9 @@ test("authenticated claims narrow registered capabilities without expanding them
     expect(codexLease.job.id).toBe(codex.id);
     expect(claims.claimForCredential(credential, requestId, ["codex"])).toEqual(codexLease);
     expect(() => claims.claimForCredential(credential, requestId, ["claude"])).toThrow(ClaimRequestConflictError);
-    expect(() => claims.claimForCredential(credential, randomUUID(), ["claude", "copilot"]))
-      .toThrow(WorkerCapabilityMismatchError);
+    expect(() => claims.claimForCredential(credential, randomUUID(), ["claude", "copilot"])).toThrow(
+      WorkerCapabilityMismatchError,
+    );
     expect(() => claims.claimForCredential(credential, randomUUID(), [])).toThrow();
     expect(() => claims.claimForCredential(credential, randomUUID(), ["claude", "claude"])).toThrow();
     expect(() => claims.claimForCredential("invalid", randomUUID(), ["claude"])).toThrow(WorkerAuthenticationError);
@@ -62,8 +63,7 @@ test("authenticated claims narrow registered capabilities without expanding them
     const defaultLease = claims.claimForCredential(credential, randomUUID())!;
     expect(defaultLease.job.id).toBe(claude.id);
     expect(workers.revoke(enrollment.worker.id)).toBe(true);
-    expect(() => claims.claimForCredential(credential, randomUUID(), ["claude"]))
-      .toThrow(WorkerAuthenticationError);
+    expect(() => claims.claimForCredential(credential, randomUUID(), ["claude"])).toThrow(WorkerAuthenticationError);
   } finally {
     settings.close();
     workers.close();
@@ -113,11 +113,12 @@ test("configured capacity can increase above the default, with an optional stric
   const claims = new ClaimStore(path);
   const limited = new ClaimStore(path, { maxConcurrent: 3 });
   const settings = new SettingsStore(path);
-  const next = (store: ClaimStore) => store.claimNext({
-    workerId: "worker",
-    requestId: randomUUID(),
-    providers: ["claude"],
-  });
+  const next = (store: ClaimStore) =>
+    store.claimNext({
+      workerId: "worker",
+      requestId: randomUUID(),
+      providers: ["claude"],
+    });
 
   try {
     for (let index = 0; index < 5; index++) {
@@ -329,8 +330,7 @@ test("expiry sweeps cap each transaction and continue remaining work in later ba
     expect(() => claims.recoverExpired(0)).toThrow();
     expect(() => claims.recoverExpired(101)).toThrow();
     expect(claims.recoverExpired(1)).toBe(1);
-    expect([jobs.get(first.job.id)?.state, jobs.get(second.job.id)?.state].sort())
-      .toEqual(["claimed", "interrupted"]);
+    expect([jobs.get(first.job.id)?.state, jobs.get(second.job.id)?.state].sort()).toEqual(["claimed", "interrupted"]);
     expect(claims.recoverExpired(1)).toBe(1);
     expect(claims.recoverExpired(1)).toBe(0);
   } finally {

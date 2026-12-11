@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
+import { createLocalJWKSet, type JSONWebKeySet, jwtVerify } from "jose";
 import { z } from "zod";
-import { isAllowedVerifiedIdentity, parseAuthConfig, type AuthConfig, type VerifiedIdentity } from "./config.ts";
+import { type AuthConfig, isAllowedVerifiedIdentity, parseAuthConfig, type VerifiedIdentity } from "./config.ts";
 
 type Provider = "github" | "oidc";
 type Fetch = typeof globalThis.fetch;
@@ -128,11 +128,14 @@ async function discover(fetcher: Fetch, config: NonNullable<AuthConfig["oidc"]>)
   const { issuer } = config;
   const discoveryUrl = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
   const result = discoverySchema.safeParse(await requestJson(fetcher, endpoint(discoveryUrl)));
-  if (!result.success || result.data.issuer !== issuer
-    || !result.data.response_types_supported.includes("code")
-    || !result.data.code_challenge_methods_supported.includes("S256")
-    || (result.data.token_endpoint_auth_methods_supported
-      && !result.data.token_endpoint_auth_methods_supported.includes("client_secret_basic"))) {
+  if (
+    !result.success ||
+    result.data.issuer !== issuer ||
+    !result.data.response_types_supported.includes("code") ||
+    !result.data.code_challenge_methods_supported.includes("S256") ||
+    (result.data.token_endpoint_auth_methods_supported &&
+      !result.data.token_endpoint_auth_methods_supported.includes("client_secret_basic"))
+  ) {
     throw new AuthenticationError();
   }
 
@@ -242,10 +245,17 @@ export class AuthProviders {
     }
     const transaction = this.transactions.get(input.state);
     this.transactions.delete(input.state);
-    if (!transaction || transaction.provider !== provider || transaction.expiresAt <= this.now()
-      || typeof input.browserBinding !== "string" || !opaqueValue.test(input.browserBinding)
-      || !timingSafeEqual(Buffer.from(transaction.binding), Buffer.from(input.browserBinding))
-      || typeof input.code !== "string" || input.code.length < 1 || input.code.length > 4096) {
+    if (
+      !transaction ||
+      transaction.provider !== provider ||
+      transaction.expiresAt <= this.now() ||
+      typeof input.browserBinding !== "string" ||
+      !opaqueValue.test(input.browserBinding) ||
+      !timingSafeEqual(Buffer.from(transaction.binding), Buffer.from(input.browserBinding)) ||
+      typeof input.code !== "string" ||
+      input.code.length < 1 ||
+      input.code.length > 4096
+    ) {
       throw new AuthenticationError();
     }
 
@@ -329,9 +339,9 @@ export class AuthProviders {
         body,
       }),
     );
-    const jwks = z.object({ keys: z.array(z.record(z.string(), z.unknown())).min(1).max(100) }).parse(
-      await requestJson(this.fetcher, metadata.jwksUri),
-    );
+    const jwks = z
+      .object({ keys: z.array(z.record(z.string(), z.unknown())).min(1).max(100) })
+      .parse(await requestJson(this.fetcher, metadata.jwksUri));
     const { payload } = await jwtVerify(token.id_token, createLocalJWKSet(jwks as JSONWebKeySet), {
       issuer: config.issuer,
       audience: config.clientId,
@@ -341,10 +351,14 @@ export class AuthProviders {
       clockTolerance: 30,
       currentDate: new Date(this.now()),
     });
-    if (payload.nonce !== transaction.nonce || typeof payload.sub !== "string"
-      || payload.sub.length < 1 || payload.sub.length > 255
-      || (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId)
-      || (payload.azp !== undefined && payload.azp !== config.clientId)) {
+    if (
+      payload.nonce !== transaction.nonce ||
+      typeof payload.sub !== "string" ||
+      payload.sub.length < 1 ||
+      payload.sub.length > 255 ||
+      (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId) ||
+      (payload.azp !== undefined && payload.azp !== config.clientId)
+    ) {
       throw new AuthenticationError();
     }
     return { provider: "oidc", issuer: config.issuer, subject: payload.sub };

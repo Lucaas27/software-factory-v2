@@ -3,16 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { ReleasePublishError } from "../src/releases/github.ts";
 import { releaseAutomatically, weeklyAfterMs } from "../src/releases/automatic.ts";
+import { ReleasePublishError } from "../src/releases/github.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
-import { SettingsStore } from "../src/storage/settings.ts";
-import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { AuditStore } from "../src/storage/audit.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { ReleaseStore } from "../src/storage/releases.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
+import { SettingsStore } from "../src/storage/settings.ts";
+import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const day = 24 * 60 * 60 * 1_000;
 const now = Date.parse("2026-12-11T12:00:00Z");
@@ -38,7 +38,10 @@ function setup(autoRelease = true) {
   const calls = { merged: 0 };
   let failWith: Error | null = null;
   const publisher = {
-    merged: async () => { calls.merged++; return true; },
+    merged: async () => {
+      calls.merged++;
+      return true;
+    },
     create: async (_owner: string, _name: string, input: { tag: string; notes: string }) => {
       if (failWith) {
         throw failWith;
@@ -52,13 +55,24 @@ function setup(autoRelease = true) {
   /** A finished job with a merged pull request, whose last event was `ageDays` ago. */
   const finished = (changeType: "feat" | "fix" | "chore", ageDays: number, state = "done", goalId?: string) => {
     const { job } = jobs.create({
-      repositoryId: repository.id, title: `${changeType} ${++number}`, description: "", provider: "claude", workerId: null,
+      repositoryId: repository.id,
+      title: `${changeType} ${++number}`,
+      description: "",
+      provider: "claude",
+      workerId: null,
       changeType,
     });
     db.prepare("UPDATE jobs SET state = ?, goal_id = ? WHERE id = ?").run(state, goalId ?? null, job.id);
-    db.prepare("UPDATE job_events SET created_at = ? WHERE job_id = ?").run(new Date(now - ageDays * day).toISOString(), job.id);
+    db.prepare("UPDATE job_events SET created_at = ? WHERE job_id = ?").run(
+      new Date(now - ageDays * day).toISOString(),
+      job.id,
+    );
     db.prepare(`INSERT INTO job_deliveries (job_id, generation, status, branch, pull_request_url, pull_request_number, detail,
-      created_at) VALUES (?, 1, 'merged', 'b', ?, ?, 'd', 0)`).run(job.id, `https://github.com/acme/app/pull/${number}`, number);
+      created_at) VALUES (?, 1, 'merged', 'b', ?, ?, 'd', 0)`).run(
+      job.id,
+      `https://github.com/acme/app/pull/${number}`,
+      number,
+    );
     return job;
   };
   const goal = (state = "approved") => {
@@ -67,14 +81,35 @@ function setup(autoRelease = true) {
       VALUES (?, ?, 'Goal', '', 'claude', ?, 0, 0)`).run(id, repository.id, state);
     return id;
   };
-  const run = (failures = new Map<string, number>()) => releaseAutomatically({
-    repositories, releases, audit, publisher, now, failures,
-  });
+  const run = (failures = new Map<string, number>()) =>
+    releaseAutomatically({
+      repositories,
+      releases,
+      audit,
+      publisher,
+      now,
+      failures,
+    });
 
   return {
-    repository, releases, audit, created, calls, finished, goal, run,
-    fail: (error: Error | null) => { failWith = error; },
-    close: () => { db.close(); repositories.close(); jobs.close(); releases.close(); audit.close(); },
+    repository,
+    releases,
+    audit,
+    created,
+    calls,
+    finished,
+    goal,
+    run,
+    fail: (error: Error | null) => {
+      failWith = error;
+    },
+    close: () => {
+      db.close();
+      repositories.close();
+      jobs.close();
+      releases.close();
+      audit.close();
+    },
   };
 }
 
@@ -99,7 +134,8 @@ test("a finished goal releases right away, once, and the history says the factor
   expect(f.created[0].tag).toBe("v1.0.0");
   expect(f.releases.last(f.repository.id)?.version).toBe("1.0.0");
   expect(f.audit.timeline({})[0]).toMatchObject({
-    actor: "factory", summary: "Released v1.0.0 of acme/app with 2 jobs after a finished goal",
+    actor: "factory",
+    summary: "Released v1.0.0 of acme/app with 2 jobs after a finished goal",
   });
   expect(await f.run()).toEqual([]);
   expect(f.created).toHaveLength(1);
@@ -149,10 +185,22 @@ test("a failed release is not retried until the back-off has passed", async () =
   expect(await f.run(failures)).toEqual([]);
 
   f.fail(null);
-  expect(await releaseAutomatically({
-    repositories: new RepositoryStore(path), releases: f.releases, audit: f.audit, failures, now: now + 7 * 60 * 60 * 1_000,
-    publisher: { merged: async () => true, create: async (_o, _n, input) => { f.created.push(input); return null; } },
-  })).toMatchObject([{ outcome: "released" }]);
+  expect(
+    await releaseAutomatically({
+      repositories: new RepositoryStore(path),
+      releases: f.releases,
+      audit: f.audit,
+      failures,
+      now: now + 7 * 60 * 60 * 1_000,
+      publisher: {
+        merged: async () => true,
+        create: async (_o, _n, input) => {
+          f.created.push(input);
+          return null;
+        },
+      },
+    }),
+  ).toMatchObject([{ outcome: "released" }]);
   f.close();
 });
 
@@ -160,9 +208,16 @@ test("without a publish token nothing is attempted", async () => {
   const f = setup();
   f.finished("feat", 30);
 
-  expect(await releaseAutomatically({
-    repositories: new RepositoryStore(path), releases: f.releases, audit: f.audit, publisher: null, now, failures: new Map(),
-  })).toEqual([]);
+  expect(
+    await releaseAutomatically({
+      repositories: new RepositoryStore(path),
+      releases: f.releases,
+      audit: f.audit,
+      publisher: null,
+      now,
+      failures: new Map(),
+    }),
+  ).toEqual([]);
   f.close();
 });
 
@@ -186,20 +241,35 @@ test("automatic releases are switched from the repository settings, and the chan
   const audit = new AuditStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers: new WorkerCredentialStore(path), settings: new SettingsStore(path), audit,
+    jobs,
+    repositories,
+    workers: new WorkerCredentialStore(path),
+    settings: new SettingsStore(path),
+    audit,
     isIdempotencyConflict: () => false,
   });
-  const put = (body: object) => admin("putRepository", new Request("https://f.example/api/v1/repositories/github/acme/app", {
-    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ defaultBranch: "main", ...body }),
-  }), { provider: "github", owner: "acme", name: "app" });
+  const put = (body: object) =>
+    admin(
+      "putRepository",
+      new Request("https://f.example/api/v1/repositories/github/acme/app", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ defaultBranch: "main", ...body }),
+      }),
+      { provider: "github", owner: "acme", name: "app" },
+    );
 
   expect((await put({ autoRelease: true })).status).toBe(200);
   await put({ autoRelease: true });
   expect(repositories.autoReleasing()).toHaveLength(1);
   await put({ autoRelease: false });
   expect(repositories.autoReleasing()).toHaveLength(0);
-  expect(audit.timeline({}).map((entry) => entry.summary).filter((text) => /automatic releases/.test(text)))
-    .toEqual(["Turned off automatic releases for acme/app", "Turned on automatic releases for acme/app"]);
+  expect(
+    audit
+      .timeline({})
+      .map((entry) => entry.summary)
+      .filter((text) => /automatic releases/.test(text)),
+  ).toEqual(["Turned off automatic releases for acme/app", "Turned on automatic releases for acme/app"]);
   repositories.close();
   jobs.close();
   audit.close();

@@ -3,9 +3,9 @@
 import { Bot, Cog, RefreshCw, User } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { auditTypes, type AuditType } from "../../audit-types";
+import { type AuditType, auditTypes } from "../../audit-types";
 import { cn } from "../../lib/cn";
-import { listAudit, type AuditEntry } from "../dashboard/api";
+import { type AuditEntry, listAudit } from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
@@ -45,9 +45,12 @@ export function AuditPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [filters, setFilters] = useState<{ repository: string; type: AuditType | ""; actor: ActorFilter; page: number }>(
-    { repository: repoId, type: "", actor: "all", page: 0 },
-  );
+  const [filters, setFilters] = useState<{
+    repository: string;
+    type: AuditType | "";
+    actor: ActorFilter;
+    page: number;
+  }>({ repository: repoId, type: "", actor: "all", page: 0 });
   // A new filter starts again from the newest entries.
   const narrow = (change: Partial<typeof filters>) => setFilters((current) => ({ ...current, page: 0, ...change }));
   const filtered = filters.repository !== "" || filters.type !== "" || filters.actor !== "all";
@@ -102,25 +105,32 @@ export function AuditPage() {
       <PageHeader
         title="Audit"
         description="Who did what, newest first: jobs created, picked up, approved, retried and merged, and every setting changed."
-        actions={(
+        actions={
           <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
-            <RefreshCw />Refresh
+            <RefreshCw />
+            Refresh
           </Button>
-        )}
+        }
       />
       <div className="mb-3 grid gap-3 sm:grid-cols-2">
         <Field label="Repository">
           <Select value={filters.repository} onChange={(event) => narrow({ repository: event.target.value })}>
             <option value="">All repositories</option>
             {repositories.items.map((repository) => (
-              <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+              <option key={repository.id} value={repository.id}>
+                {repository.owner}/{repository.name}
+              </option>
             ))}
           </Select>
         </Field>
         <Field label="Type">
           <Select value={filters.type} onChange={(event) => narrow({ type: event.target.value as AuditType | "" })}>
             <option value="">All types</option>
-            {Object.entries(auditTypes).map(([value, type]) => <option key={value} value={value}>{type.label}</option>)}
+            {Object.entries(auditTypes).map(([value, type]) => (
+              <option key={value} value={value}>
+                {type.label}
+              </option>
+            ))}
           </Select>
         </Field>
       </div>
@@ -137,7 +147,11 @@ export function AuditPage() {
           </Button>
         ))}
       </div>
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
       {!error && entries.length === 0 && !loading && (
         <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           {filtered
@@ -156,8 +170,13 @@ export function AuditPage() {
                 const repository = filters.repository ? null : repositoryName(entry.repositoryId);
 
                 return (
-                  <li key={entry.id} className="flex items-start gap-3 border-b border-border px-4 py-2.5 last:border-b-0">
-                    <span className={cn("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full", actor.tone)}>
+                  <li
+                    key={entry.id}
+                    className="flex items-start gap-3 border-b border-border px-4 py-2.5 last:border-b-0"
+                  >
+                    <span
+                      className={cn("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full", actor.tone)}
+                    >
                       <Icon className="size-3.5" aria-label={actor.label} />
                     </span>
                     <div className="flex min-w-0 flex-1 flex-col">
@@ -166,10 +185,13 @@ export function AuditPage() {
                           <Link href={`/work#job-${entry.jobId}`} className="text-foreground hover:text-primary">
                             {entry.summary}
                           </Link>
-                        ) : entry.summary}
+                        ) : (
+                          entry.summary
+                        )}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {actor.label}{repository ? ` · ${repository}` : ""}
+                        {actor.label}
+                        {repository ? ` · ${repository}` : ""}
                       </span>
                     </div>
                     <time
