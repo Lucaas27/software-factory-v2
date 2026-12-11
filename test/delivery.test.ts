@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -9,6 +9,7 @@ import { effectiveDeliveryMode } from "../src/delivery/policy.ts";
 import { deliverWork, unsafeConfigKeys } from "../src/delivery/publish.ts";
 import { PullRequestClient, remoteUrl } from "../src/delivery/providers.ts";
 import { deliveryReport } from "../src/delivery/report.ts";
+import { AuditStore } from "../src/storage/audit.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
@@ -301,5 +302,49 @@ test("claims carry the effective policy and repository, and a delivery report is
     for (const store of [repositories, settings, jobs, claims, workers]) {
       store.close();
     }
+  }
+});
+
+test("a job whose pull request was merged is done, not left waiting for a click, and the audit says who did it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-merged-done-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const jobs = new JobStore(path);
+  const claims = new ClaimStore(path);
+  const workers = new WorkerCredentialStore(path);
+  const audit = new AuditStore(path);
+
+  try {
+    const repository = repositories.create({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const finish = (status: "merged" | "pull_request_open") => {
+      const job = jobs.create({
+        repositoryId: repository.id, title: `Job ${status}`, description: "", provider: "claude", workerId: null,
+      }).job;
+      const lease = claims.claimForCredential(credential, randomUUID())!;
+      const reference = { attemptId: lease.attemptId, generation: lease.generation };
+      claims.reportForCredential(credential, reference, "working");
+      claims.reportForCredential(credential, reference, "verifying");
+      claims.reportForCredential(credential, reference, "ready", {
+        status, branch: "feat/x", headSha: "c".repeat(40),
+        pullRequestUrl: "https://github.com/acme/app/pull/9", pullRequestNumber: 9, detail: "d",
+      });
+
+      return jobs.get(job.id)!;
+    };
+
+    expect(finish("merged").state).toBe("done");
+    expect(finish("pull_request_open").state).toBe("ready");
+    const summaries = audit.timeline({ limit: 50 }).map((entry) => `${entry.actor}: ${entry.summary}`);
+
+    expect(summaries).toContain("worker: Done, its pull request was merged: Job merged");
+    expect(summaries.join("\n")).not.toContain("Approved: Job merged");
+  } finally {
+    audit.close();
+    workers.close();
+    claims.close();
+    jobs.close();
+    repositories.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -823,7 +823,8 @@ export class ClaimStore {
       );
     }
 
-    return moved;
+    // Merging was the review: nobody is left to approve it.
+    return state === "ready" && delivery?.status === "merged" ? this.moveJob(moved, "done", true) : moved;
   }
 
   /** Interrupt at most 100 expired attempts atomically; live leases are untouched. */
@@ -892,7 +893,7 @@ export class ClaimStore {
     return toJob(row);
   }
 
-  private moveJob(job: Job, next: JobState): Job {
+  private moveJob(job: Job, next: JobState, automatic = false): Job {
     if (!canTransition(job.state, next)) {
       throw new InvalidJobTransitionError(job.state, next);
     }
@@ -902,7 +903,10 @@ export class ClaimStore {
     this.db.prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, ?, 'state_changed', ?, ?)
-    `).run(job.id, version, JSON.stringify({ from: job.state, to: next }), new Date(this.clock()).toISOString());
+    `).run(
+      job.id, version, JSON.stringify({ from: job.state, to: next, ...(automatic ? { automatic: true } : {}) }),
+      new Date(this.clock()).toISOString(),
+    );
 
     return { ...job, state: next, version };
   }

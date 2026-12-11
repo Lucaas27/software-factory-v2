@@ -42,7 +42,10 @@ const stateLabels: Record<string, string> = {
 };
 
 /** Who made a state change, from the change itself: only people approve, retry, send back or stop queued work. */
-function describeChange(from: string, to: string): { actor: AuditActor; action: string; verb: string } {
+function describeChange(from: string, to: string, automatic = false): { actor: AuditActor; action: string; verb: string } {
+  if (from === "ready" && to === "done" && automatic) {
+    return { actor: "worker", action: "job.merged_done", verb: "Done, its pull request was merged" };
+  }
   if (from === "ready" && to === "done") {
     return { actor: "you", action: "job.approved", verb: "Approved" };
   }
@@ -147,7 +150,7 @@ export class AuditStore {
         planner: z.number().nullable(),
       }).parse(value);
       const at = Date.parse(row.created_at);
-      const change = z.object({ from: z.string(), to: z.string() }).nullable().catch(null)
+      const change = z.object({ from: z.string(), to: z.string(), automatic: z.boolean().optional() }).nullable().catch(null)
         .parse(JSON.parse(row.data));
       const described = row.type === "created" || !change
         ? { actor: "you" as const, action: "job.created", verb: "Created" }
@@ -157,7 +160,7 @@ export class AuditStore {
             ? { actor: "you" as const, action: "goal.replan", verb: "Asked the planner again" }
             : row.planner && change.to === "ready"
               ? { actor: "worker" as const, action: "goal.plan_ready", verb: "Plan written, waiting for your approval" }
-              : describeChange(change.from, change.to);
+              : describeChange(change.from, change.to, change.automatic);
 
       return {
         id: `event:${row.job_id}:${row.sequence}`,
