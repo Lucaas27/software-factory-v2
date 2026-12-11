@@ -10,6 +10,7 @@
     "dev": "node scripts/next.mjs dev",
     "build": "node scripts/next.mjs build",
     "start": "node scripts/next.mjs start",
+    "local": "node scripts/local.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

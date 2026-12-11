@@ -1,4 +1,5 @@
 import type { AuthConfig, VerifiedIdentity } from "../../auth/config.ts";
+import { isLocalRequest, loopbackHost, localIdentity, type LocalIdentity } from "./local.ts";
 
 type Provider = "github" | "oidc";
 interface Providers {
@@ -80,7 +81,11 @@ export class AuthHttp {
 
   hasTrustedOrigin(request: Request): boolean {
     const fetchSite = request.headers.get("sec-fetch-site");
-    return request.headers.get("origin") === this.origin && (!fetchSite || fetchSite === "same-origin");
+    // In local mode the page is served over plain http on this machine, so the origin is the Host it was reached on.
+    const origin = this.config.local && isLocalRequest(request.headers)
+      ? `http://${loopbackHost(request.headers)}`
+      : this.origin;
+    return request.headers.get("origin") === origin && (!fetchSite || fetchSite === "same-origin");
   }
 
   private allow(kind: "start" | "callback"): boolean {
@@ -204,7 +209,11 @@ export class AuthHttp {
     }
   }
 
-  authenticate(request: Request): VerifiedIdentity | null {
+  authenticate(request: Request): VerifiedIdentity | LocalIdentity | null {
+    if (this.config.local && isLocalRequest(request.headers)) {
+      return localIdentity;
+    }
+
     this.prune();
     return this.sessions.authenticate(this.config, readCookie(request, SESSION_COOKIE));
   }

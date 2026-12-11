@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { parseAuthConfig, type AuthConfig } from "../../auth/config.ts";
 
@@ -9,7 +10,8 @@ export interface ServerAuthConfig {
 }
 
 /**
- * Required: FACTORY_PUBLIC_ORIGIN, FACTORY_SESSION_SECRET and FACTORY_DATABASE_PATH.
+ * FACTORY_LOCAL_MODE=1 (with FACTORY_DATABASE_PATH only) skips sign-in for requests from this machine. Otherwise
+ * required: FACTORY_PUBLIC_ORIGIN, FACTORY_SESSION_SECRET and FACTORY_DATABASE_PATH.
  * GitHub uses FACTORY_GITHUB_CLIENT_ID, FACTORY_GITHUB_CLIENT_SECRET and FACTORY_GITHUB_ALLOWED_USER_ID.
  * OIDC uses FACTORY_OIDC_ISSUER, FACTORY_OIDC_CLIENT_ID, FACTORY_OIDC_CLIENT_SECRET and
  * FACTORY_OIDC_ALLOWED_SUBJECT. FACTORY_OIDC_ADDITIONAL_ENDPOINT_ORIGINS is an optional JSON array.
@@ -20,6 +22,19 @@ export function readServerAuthConfig(env: Environment): ServerAuthConfig {
   const databasePath = env.FACTORY_DATABASE_PATH;
   if (!databasePath || !isAbsolute(databasePath) || databasePath.length > 4096 || databasePath.includes("\0")) {
     throw new Error("Invalid authentication server configuration");
+  }
+
+  // Local mode needs only a database path. Sign-in is skipped for requests that come straight from this machine;
+  // the origin and secret below are placeholders that are never used for a cookie.
+  if (env.FACTORY_LOCAL_MODE === "1") {
+    return {
+      databasePath,
+      auth: parseAuthConfig({
+        local: true,
+        publicOrigin: "https://localhost",
+        sessionSecret: randomBytes(32).toString("base64url"),
+      }),
+    };
   }
 
   const githubKeys = [

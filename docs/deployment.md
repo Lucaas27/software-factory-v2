@@ -4,6 +4,15 @@
 image builds, real provider CLIs, end-to-end execution, HTTPS and deployment
 restore remain unverified. See [progress](progress.md) for the current status.
 
+## Local mode
+
+`FACTORY_LOCAL_MODE=1` (set by `npm run local`) needs only `FACTORY_DATABASE_PATH`. Requests that reach the server
+directly on `localhost`, `127.0.0.1` or `[::1]` are signed in as the local user, and writes need an `Origin` that
+matches that address. A request is not local when its Host is anything else, it carries `Forwarded`, `Via`,
+`X-Real-IP`, a Cloudflare header, an `X-Forwarded-For` with a non-loopback address, an `X-Forwarded-Host` that
+differs from Host, or `X-Forwarded-Proto: https`. Do not set it on a server reached through a proxy that rewrites
+Host to localhost and strips these headers.
+
 ## 1. Prepare
 
 Use one Linux host, Docker Compose and trusted repositories. The build uses
@@ -16,7 +25,8 @@ install scripts need a reviewed alternative.
 Copy `.env.example` to `.env`, restrict access (for example `chmod 600 .env`)
 and set:
 
-- `FACTORY_PUBLIC_ORIGIN`: the exact HTTPS origin, without a trailing slash.
+- `FACTORY_PUBLIC_ORIGIN`: the exact public origin, without a trailing slash. Use https: the reverse proxy
+  terminates TLS, the app itself accepts http or https.
   Point its public DNS name at the host; Caddy requires ports 80 and 443.
 - `FACTORY_SESSION_SECRET`: 32 random bytes encoded as base64url. With Node
   installed, generate it using:

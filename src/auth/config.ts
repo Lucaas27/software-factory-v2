@@ -1,10 +1,12 @@
 import { z } from "zod";
 
-function isHttpsUrl(value: string, originOnly: boolean): boolean {
+// TLS is the reverse proxy's concern for this app's own address, so its origin may be http or https.
+// Identity providers are external and stay https only.
+function isWebUrl(value: string, originOnly: boolean, protocols: string[]): boolean {
   try {
     const url = new URL(value);
 
-    return url.protocol === "https:"
+    return protocols.includes(url.protocol)
       && !url.username
       && !url.password
       && !url.hostname.includes("*")
@@ -14,6 +16,10 @@ function isHttpsUrl(value: string, originOnly: boolean): boolean {
   } catch {
     return false;
   }
+}
+
+function isHttpsUrl(value: string, originOnly: boolean): boolean {
+  return isWebUrl(value, originOnly, ["https:"]);
 }
 
 function isSessionSecret(value: string): boolean {
@@ -28,12 +34,14 @@ function isSessionSecret(value: string): boolean {
 const credential = z.string().min(1).max(4096).refine((value) => value.trim().length > 0);
 
 const authConfig = z.object({
-  publicOrigin: z.string().max(2048).refine((value) => isHttpsUrl(value, true), {
-    message: "Must be an HTTPS origin without a path, credentials, query or fragment",
+  publicOrigin: z.string().max(2048).refine((value) => isWebUrl(value, true, ["https:", "http:"]), {
+    message: "Must be an http or https origin without a path, credentials, query or fragment",
   }),
   sessionSecret: z.string().refine(isSessionSecret, {
     message: "Must be a base64url-encoded 32-byte secret",
   }),
+  // Local mode: no sign-in for requests that come straight from this machine (see src/server/auth/local.ts).
+  local: z.literal(true).optional(),
   github: z.object({
     clientId: credential,
     clientSecret: credential,
@@ -54,7 +62,7 @@ const authConfig = z.object({
     clientSecret: credential,
     allowedSubject: z.string().min(1).max(255),
   }).strict().optional(),
-}).strict().refine((value) => value.github !== undefined || value.oidc !== undefined, {
+}).strict().refine((value) => value.local === true || value.github !== undefined || value.oidc !== undefined, {
   message: "Configure at least one identity provider",
 });
 

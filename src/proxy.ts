@@ -6,9 +6,11 @@ export function proxy(request: NextRequest) {
   const nonce = randomBytes(16).toString("base64");
   const isDevelopment = process.env.NODE_ENV === "development";
   const origins = new Set(["https://github.com"]);
+  let local = false;
 
   try {
     const { auth } = readServerAuthConfig(process.env);
+    local = auth.local === true || !auth.publicOrigin.startsWith("https:");
 
     if (auth.oidc) {
       origins.add(new URL(auth.oidc.issuer).origin);
@@ -39,7 +41,8 @@ export function proxy(request: NextRequest) {
     "base-uri 'self'",
     `form-action 'self' ${[...origins].join(" ")}`,
     "frame-ancestors 'none'",
-    ...(!isDevelopment ? ["upgrade-insecure-requests"] : []),
+    // A plain http origin (local mode, or TLS handled further out) must not have its requests upgraded to https.
+    ...(!isDevelopment && !local ? ["upgrade-insecure-requests"] : []),
   ];
   const policy = directives.join("; ");
   const headers = new Headers(request.headers);

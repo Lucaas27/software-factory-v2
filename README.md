@@ -9,6 +9,21 @@ the internet.** A Linux worker flow has passed with a fake agent; real agent
 credentials, fresh Compose image builds, HTTPS and deployment restore remain
 unverified.
 
+## Run it on your machine
+
+```sh
+npm install --no-audit --ignore-scripts
+npm run local
+```
+
+Open http://localhost:3000. Local mode has no sign-in and needs no HTTPS or tunnel: the server listens on this
+machine only and treats a request that reaches it directly on `localhost` as yours. A request through a proxy or
+tunnel (any `Forwarded`, `Via`, `X-Real-IP` or Cloudflare header, or another Host) is refused. Data and the key for
+job variables live in `.factory-data/` (set `FACTORY_DATA_DIR` to move it, `PORT` to change the port).
+
+For a server other people can reach, leave local mode off and use sign-in. The app accepts http or https for its own
+address; HTTPS is the reverse proxy's job.
+
 ## How it works
 
 1. Sign in to the dashboard with an allowlisted GitHub or OIDC identity.
