@@ -17,9 +17,12 @@ force=""
 profile=""
 [ -f tunnel.env ] && profile="--profile tunnel"
 
-old=$(git rev-parse HEAD)
-git -c "safe.directory=$PWD" pull --ff-only -q
-new=$(git rev-parse HEAD)
+# The checkout may belong to another user (the one that owns the install), so name it as safe for these commands.
+g() { git -c "safe.directory=$PWD" "$@"; }
+
+old=$(g rev-parse HEAD)
+g pull --ff-only -q
+new=$(g rev-parse HEAD)
 
 # The commit the running worker was built from; the first run assumes it is the one before this update.
 marker=.worker-commit
@@ -27,8 +30,8 @@ base=$(cat "$marker" 2>/dev/null || echo "$old")
 
 # Paths only the dashboard uses. Anything else (the worker, agents, storage, scripts, dependencies, the image) means
 # the worker must restart too.
-web_only='^(src/(app|components|server)/|src/proxy\.ts$|docs/|test/|\.github/|.*\.md$|biome\.jsonc$|\.env\.example$|next-env\.d\.ts$|next\.config\.mjs$|postcss\.config\.mjs$|tsconfig)'
-worker_changes=$(git diff --name-only "$base" "$new" | grep -Ev "$web_only" || true)
+web_only='^(src/(app|components|server)/|src/proxy\.ts$|docs/|test/|\.github/|scripts/deploy\.sh$|.*\.md$|biome\.jsonc$|\.env\.example$|next-env\.d\.ts$|next\.config\.mjs$|postcss\.config\.mjs$|tsconfig)'
+worker_changes=$(g diff --name-only "$base" "$new" | grep -Ev "$web_only" || true)
 
 echo "Building $new..."
 docker compose build -q
