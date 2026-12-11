@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { deliveryReport } from "../../delivery/report";
 import { changeType, isJobBranch } from "../../delivery/conventional";
-import { jobState, type Job } from "../../jobs/model";
+import { deliveryReport } from "../../delivery/report";
+import { type Job, jobState } from "../../jobs/model";
 
 const jobSchema = z.object({
   id: z.string().uuid(),
@@ -28,18 +28,24 @@ export type JobHandoff = z.infer<typeof handoffSchema>;
 export class JobActionsApiError extends Error {
   readonly ambiguous: boolean;
 
-  constructor(public readonly status: number | null, public readonly code: string | null = null, detail?: string) {
-    super(code === "retry_limit" && detail
-      ? detail
-      : status === 401 || status === 403
-      ? "This request was not authorized. Sign in again and use the same site origin."
-      : status === 404
-        ? "This job or its handoff no longer exists. Refresh the job."
-        : status === 409
-          ? "This job changed or cannot be moved to that state. Refresh it before trying again."
-          : status === 400 || status === 415
-            ? "The request was rejected. Refresh the job and try a valid action."
-            : "The request could not be completed. Its outcome may be unknown; refresh the job before trying again.");
+  constructor(
+    public readonly status: number | null,
+    public readonly code: string | null = null,
+    detail?: string,
+  ) {
+    super(
+      code === "retry_limit" && detail
+        ? detail
+        : status === 401 || status === 403
+          ? "This request was not authorized. Sign in again and use the same site origin."
+          : status === 404
+            ? "This job or its handoff no longer exists. Refresh the job."
+            : status === 409
+              ? "This job changed or cannot be moved to that state. Refresh it before trying again."
+              : status === 400 || status === 415
+                ? "The request was rejected. Refresh the job and try a valid action."
+                : "The request could not be completed. Its outcome may be unknown; refresh the job before trying again.",
+    );
     this.name = "JobActionsApiError";
     this.ambiguous = status === null || status >= 500;
   }
@@ -62,7 +68,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     let detail: string | undefined;
 
     try {
-      const body = z.object({ error: z.object({ code: z.string(), message: z.string() }) })
+      const body = z
+        .object({ error: z.object({ code: z.string(), message: z.string() }) })
         .parse(await response.json());
       code = body.error.code;
       detail = body.error.message;
@@ -140,15 +147,19 @@ export async function getJobNotes(jobId: string): Promise<JobNote[]> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/notes`);
 
-    return z.object({
-      notes: z.array(z.object({
-        id: z.number().int(),
-        generation: z.number().int(),
-        source: z.enum(["worker", "agent"]),
-        text: z.string(),
-        createdAt: z.number().int(),
-      })),
-    }).parse(await response.json()).notes;
+    return z
+      .object({
+        notes: z.array(
+          z.object({
+            id: z.number().int(),
+            generation: z.number().int(),
+            source: z.enum(["worker", "agent"]),
+            text: z.string(),
+            createdAt: z.number().int(),
+          }),
+        ),
+      })
+      .parse(await response.json()).notes;
   } catch (error) {
     throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
   }
@@ -167,16 +178,20 @@ export async function getJobProofs(jobId: string): Promise<JobProof[]> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/proofs`);
 
-    return z.object({
-      proofs: z.array(z.object({
-        id: z.string().uuid(),
-        generation: z.number().int(),
-        name: z.string(),
-        kind: z.enum(["image", "text"]),
-        size: z.number().int(),
-        createdAt: z.number().int(),
-      })),
-    }).parse(await response.json()).proofs;
+    return z
+      .object({
+        proofs: z.array(
+          z.object({
+            id: z.string().uuid(),
+            generation: z.number().int(),
+            name: z.string(),
+            kind: z.enum(["image", "text"]),
+            size: z.number().int(),
+            createdAt: z.number().int(),
+          }),
+        ),
+      })
+      .parse(await response.json()).proofs;
   } catch (error) {
     throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
   }
@@ -194,13 +209,15 @@ export type JobQuestion = {
   answeredAt: number | null;
 };
 
-const questionSchema = z.object({
-  generation: z.number().int(),
-  question: z.string(),
-  askedAt: z.number().int(),
-  answer: z.string().nullable(),
-  answeredAt: z.number().int().nullable(),
-}).nullable();
+const questionSchema = z
+  .object({
+    generation: z.number().int(),
+    question: z.string(),
+    askedAt: z.number().int(),
+    answer: z.string().nullable(),
+    answeredAt: z.number().int().nullable(),
+  })
+  .nullable();
 
 export async function getJobQuestion(jobId: string): Promise<JobQuestion | null> {
   try {

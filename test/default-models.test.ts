@@ -35,18 +35,34 @@ function open(path: string) {
   const agentModels = new AgentModelStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, agentModels, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    agentModels,
+    isIdempotencyConflict: () => false,
   });
   const { credential } = workers.redeemEnrollment(
     workers.issueEnrollment({ name: "w", providers: ["claude", "codex"] }).token,
   );
-  const claimed = (provider: "claude" | "codex") => claims.claimForCredential(credential, randomUUID(), [provider])!.job;
-  const save = (body: object) => admin("setModelDefault", new Request("https://f.example/api/v1/models", {
-    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  }));
+  const claimed = (provider: "claude" | "codex") =>
+    claims.claimForCredential(credential, randomUUID(), [provider])!.job;
+  const save = (body: object) =>
+    admin(
+      "setModelDefault",
+      new Request("https://f.example/api/v1/models", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
 
   return {
-    jobs, admin, agentModels, claimed, save,
+    jobs,
+    admin,
+    agentModels,
+    claimed,
+    save,
     close: () => {
       agentModels.close();
       settings.close();
@@ -97,7 +113,9 @@ test("Codex is given the model and effort", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-codex-"));
   const record = join(dir, "args.json");
   const executable = join(dir, "codex");
-  writeFileSync(executable, `#!${process.execPath}
+  writeFileSync(
+    executable,
+    `#!${process.execPath}
 if (process.argv.includes("--help")) {
   console.log("--json --cd --approve-for-me --model --config resume");
 } else {
@@ -105,23 +123,42 @@ if (process.argv.includes("--help")) {
   console.log(JSON.stringify({ type: "thread.started", thread_id: "${randomUUID()}" }));
   console.log(JSON.stringify({ type: "turn.completed" }));
 }
-`);
+`,
+  );
   chmodSync(executable, 0o755);
 
   try {
-    const run = await startAgent({
-      provider: "codex", executable, cwd: dir, env: {} as NodeJS.ProcessEnv, timeoutMs: 20_000, maxOutputBytes: 10_000,
-      model: "gpt-6", effort: "low",
-    }, "Do it");
+    const run = await startAgent(
+      {
+        provider: "codex",
+        executable,
+        cwd: dir,
+        env: {} as NodeJS.ProcessEnv,
+        timeoutMs: 20_000,
+        maxOutputBytes: 10_000,
+        model: "gpt-6",
+        effort: "low",
+      },
+      "Do it",
+    );
     await run.completion;
 
-    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(
-      [
-        "exec", "--json", "-C", dir, "--approve-for-me", "-c", "sandbox_workspace_write.network_access=true",
-        "-c", "shell_environment_policy.exclude=[\"CODEX_API_KEY\",\"OPENAI_API_KEY\"]",
-        "--model", "gpt-6", "--config", "model_reasoning_effort=\"low\"", "-",
-      ],
-    );
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual([
+      "exec",
+      "--json",
+      "-C",
+      dir,
+      "--approve-for-me",
+      "-c",
+      "sandbox_workspace_write.network_access=true",
+      "-c",
+      'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+      "--model",
+      "gpt-6",
+      "--config",
+      'model_reasoning_effort="low"',
+      "-",
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

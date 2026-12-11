@@ -1,48 +1,47 @@
-import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { dependencyUnmet } from "./dependencies.ts";
-import { deliveryReport, type DeliveryReport } from "../delivery/report.ts";
-import { deliveryMode, effectiveDeliveryMode, type DeliveryMode } from "../delivery/policy.ts";
-import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
-import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
-import { open } from "../secrets/crypto.ts";
-import {
-  checkProof,
-  maxProofsPerAttempt,
-  maxProofsPerJob,
-  proofRetentionMs,
-  type ProofKind,
-} from "../proofs/model.ts";
-import { usageInput, type RunUsage } from "../usage/model.ts";
-import { repositoryChecks } from "../repositories/model.ts";
+import { type DeliveryMode, deliveryMode, effectiveDeliveryMode } from "../delivery/policy.ts";
+import { type DeliveryReport, deliveryReport } from "../delivery/report.ts";
 import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { goalIssue, goalPlan, type GoalIssue } from "../goals/plan.ts";
-import { agentLimits, type AgentLimits } from "../usage/limits.ts";
-import { pausedProviders, recordLimits } from "./limits.ts";
+import { type GoalIssue, goalIssue, goalPlan } from "../goals/plan.ts";
+import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { agentDecisions } from "../knowledge/decisions.ts";
-import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
+import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
+import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
+import { repositoryChecks } from "../repositories/model.ts";
+import { open } from "../secrets/crypto.ts";
+import { type AgentLimits, agentLimits } from "../usage/limits.ts";
+import { type RunUsage, usageInput } from "../usage/model.ts";
+import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
 import { openDatabase } from "./database.ts";
+import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
+import { dependencyUnmet } from "./dependencies.ts";
 import { toJob } from "./jobs.ts";
+import { pausedProviders, recordLimits } from "./limits.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 
 const provider = z.enum(["claude", "codex", "copilot"]);
-export const requestedProvidersSchema = z.array(provider)
+export const requestedProvidersSchema = z
+  .array(provider)
   .min(1)
   .max(3)
   .refine((values) => new Set(values).size === values.length);
-const claimInput = z.object({
-  workerId: z.string().trim().min(1).max(200),
-  requestId: z.string().uuid(),
-  providers: requestedProvidersSchema,
-}).strict();
-const leaseInput = z.object({
-  attemptId: z.string().uuid(),
-  generation: z.number().int().min(1),
-  workerId: z.string().trim().min(1).max(200),
-}).strict();
+const claimInput = z
+  .object({
+    workerId: z.string().trim().min(1).max(200),
+    requestId: z.string().uuid(),
+    providers: requestedProvidersSchema,
+  })
+  .strict();
+const leaseInput = z
+  .object({
+    attemptId: z.string().uuid(),
+    generation: z.number().int().min(1),
+    workerId: z.string().trim().min(1).max(200),
+  })
+  .strict();
 const workerLeaseInput = leaseInput.omit({ workerId: true });
 const attemptRow = z.object({
   id: z.string(),
@@ -111,8 +110,13 @@ export type Lease = {
   feedback: string | null;
   // Set when the job plans a goal: the worker runs it read-only and returns a plan instead of a change.
   plan: {
-    goalId: string; title: string; description: string; conversation: string; issues: GoalIssue[];
-    newProject: boolean; discussing: boolean;
+    goalId: string;
+    title: string;
+    description: string;
+    conversation: string;
+    issues: GoalIssue[];
+    newProject: boolean;
+    discussing: boolean;
     // One phase of a larger goal: plan its jobs, never split it again.
     phase: boolean;
   } | null;
@@ -120,10 +124,7 @@ export type Lease = {
   issues: { number: number; closes: boolean }[];
 };
 
-type ClaimOutcome =
-  | { kind: "lost" }
-  | { kind: "empty" }
-  | { kind: "claimed"; lease: Lease };
+type ClaimOutcome = { kind: "lost" } | { kind: "empty" } | { kind: "claimed"; lease: Lease };
 
 export class LeaseLostError extends Error {
   constructor() {
@@ -146,10 +147,12 @@ export class ClaimRequestConflictError extends Error {
   }
 }
 
-const notesInput = z.object({
-  worker: progressNotes.optional(),
-  agent: progressNotes.optional(),
-}).strict();
+const notesInput = z
+  .object({
+    worker: progressNotes.optional(),
+    agent: progressNotes.optional(),
+  })
+  .strict();
 
 export type ProgressNotesInput = z.input<typeof notesInput>;
 
@@ -167,10 +170,14 @@ export class ClaimStore {
     options: { now?: () => number; leaseMs?: number; maxConcurrent?: number; secretKey?: Buffer } = {},
   ) {
     this.secretKey = options.secretKey;
-    this.leaseMs = z.number().int().min(5_000).max(300_000).parse(options.leaseMs ?? 60_000);
-    this.maxConcurrent = options.maxConcurrent === undefined
-      ? undefined
-      : z.number().int().min(1).max(32).parse(options.maxConcurrent);
+    this.leaseMs = z
+      .number()
+      .int()
+      .min(5_000)
+      .max(300_000)
+      .parse(options.leaseMs ?? 60_000);
+    this.maxConcurrent =
+      options.maxConcurrent === undefined ? undefined : z.number().int().min(1).max(32).parse(options.maxConcurrent);
     this.now = options.now ?? Date.now;
     this.db = openDatabase(path);
   }
@@ -197,11 +204,14 @@ export class ClaimStore {
         throw new WorkerCapabilityMismatchError();
       }
 
-      return this.claimInside({
-        workerId: worker.id,
-        requestId: parsedRequestId,
-        providers: requestedProviders ?? worker.providers,
-      }, this.clock());
+      return this.claimInside(
+        {
+          workerId: worker.id,
+          requestId: parsedRequestId,
+          providers: requestedProviders ?? worker.providers,
+        },
+        this.clock(),
+      );
     });
 
     return this.claimResult(result);
@@ -211,10 +221,12 @@ export class ClaimStore {
     this.interruptExpired(now);
     const settings = readSettings(this.db);
 
-    const previous = this.db.prepare(`
+    const previous = this.db
+      .prepare(`
       SELECT id, job_id, generation, worker_id, state, lease_expires_at, delivery_mode
       FROM job_attempts WHERE worker_id = ? AND request_id = ?
-    `).get(request.workerId, request.requestId);
+    `)
+      .get(request.workerId, request.requestId);
 
     if (previous) {
       const attempt = claimReplayRow.parse(previous);
@@ -248,22 +260,24 @@ export class ClaimStore {
       };
     }
 
-    const { count } = z.object({ count: z.number().int() }).parse(
-      this.db.prepare(`SELECT COUNT(*) AS count FROM job_attempts WHERE state IN (${activeStates})`).get(),
-    );
+    const { count } = z
+      .object({ count: z.number().int() })
+      .parse(this.db.prepare(`SELECT COUNT(*) AS count FROM job_attempts WHERE state IN (${activeStates})`).get());
 
     const maxConcurrent = Math.min(settings.maxConcurrent, this.maxConcurrent ?? settings.maxConcurrent);
     // An agent that has hit its usage limit gets no work until it resets.
     const paused = pausedProviders(this.db, now);
-    const enabledProviders = request.providers.filter((value) => settings.enabledProviders.includes(value)
-      && !paused.has(value));
+    const enabledProviders = request.providers.filter(
+      (value) => settings.enabledProviders.includes(value) && !paused.has(value),
+    );
 
     if (count >= maxConcurrent || enabledProviders.length === 0) {
       return { kind: "empty" };
     }
 
     const marks = placeholders(enabledProviders);
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT * FROM jobs
       WHERE state = 'queued' AND held = 0 AND (worker_id IS NULL OR worker_id = ?)
         AND provider IN (${marks})
@@ -274,7 +288,8 @@ export class ClaimStore {
         ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
       ORDER BY created_at, rowid
       LIMIT 1
-    `).get(request.workerId, ...enabledProviders);
+    `)
+      .get(request.workerId, ...enabledProviders);
 
     if (!row) {
       return { kind: "empty" };
@@ -282,9 +297,11 @@ export class ClaimStore {
 
     const job = toJob(row);
     const { generation } = z.object({ generation: z.number().int().min(1) }).parse(
-      this.db.prepare(`
+      this.db
+        .prepare(`
         SELECT COALESCE(MAX(generation), 0) + 1 AS generation FROM job_attempts WHERE job_id = ?
-      `).get(job.id),
+      `)
+        .get(job.id),
     );
     const attemptId = randomUUID();
     const expiresAt = now + this.leaseMs;
@@ -293,13 +310,15 @@ export class ClaimStore {
       ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode, registered.repository.provider)
       : "manual";
 
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO job_attempts (
         id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at, updated_at,
         delivery_mode
       )
       VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?)
-    `).run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now, mode);
+    `)
+      .run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now, mode);
 
     return {
       kind: "claimed",
@@ -322,13 +341,19 @@ export class ClaimStore {
 
   /** Present when this attempt is to resolve the conflicts of the job's pull request, not to do the task again. */
   private conflictFor(jobId: string): Pick<Lease, "conflict"> {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT branch, pull_request_url AS pullRequestUrl, pull_request_number AS pullRequestNumber
       FROM conflict_fixes WHERE job_id = ?
-    `).get(jobId);
+    `)
+      .get(jobId);
 
     return row
-      ? { conflict: z.object({ branch: z.string(), pullRequestUrl: z.string(), pullRequestNumber: z.number().int() }).parse(row) }
+      ? {
+          conflict: z
+            .object({ branch: z.string(), pullRequestUrl: z.string(), pullRequestNumber: z.number().int() })
+            .parse(row),
+        }
       : {};
   }
 
@@ -355,10 +380,14 @@ export class ClaimStore {
 
   /** Whether the person wrote after this attempt started, so its answer cannot have taken that into account. */
   private hasUnreadMessage(goalId: string, attemptId: string): boolean {
-    return Boolean(this.db.prepare(`
+    return Boolean(
+      this.db
+        .prepare(`
       SELECT 1 FROM goal_messages WHERE goal_id = ? AND author = 'you'
         AND created_at >= (SELECT created_at FROM job_attempts WHERE id = ?)
-    `).get(goalId, attemptId));
+    `)
+        .get(goalId, attemptId),
+    );
   }
 
   private movePlannerOn(job: Job, states: readonly ("done" | "queued")[]): void {
@@ -366,44 +395,72 @@ export class ClaimStore {
 
     for (const [index, to] of states.entries()) {
       const version = job.version + index + 1;
-      this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND state = ?").run(to, version, job.id, from);
-      this.db.prepare(`
+      this.db
+        .prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND state = ?")
+        .run(to, version, job.id, from);
+      this.db
+        .prepare(`
         INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
-      `).run(job.id, version, JSON.stringify({ from, to }), new Date(this.clock()).toISOString());
+      `)
+        .run(job.id, version, JSON.stringify({ from, to }), new Date(this.clock()).toISOString());
       from = to;
     }
   }
 
   private planFor(jobId: string): Lease["plan"] {
-    const row = this.db.prepare("SELECT id, title, description, new_project, discussing, parent_goal_id FROM goals WHERE planner_job_id = ?").get(jobId);
+    const row = this.db
+      .prepare(
+        "SELECT id, title, description, new_project, discussing, parent_goal_id FROM goals WHERE planner_job_id = ?",
+      )
+      .get(jobId);
 
     if (!row) {
       return null;
     }
 
-    const goal = z.object({
-      id: z.string(), title: z.string(), description: z.string(), new_project: z.number(), discussing: z.number(),
-      parent_goal_id: z.string().nullable(),
-    }).parse(row);
-    const conversation = this.db.prepare(`
+    const goal = z
+      .object({
+        id: z.string(),
+        title: z.string(),
+        description: z.string(),
+        new_project: z.number(),
+        discussing: z.number(),
+        parent_goal_id: z.string().nullable(),
+      })
+      .parse(row);
+    const conversation = this.db
+      .prepare(`
       SELECT author, text FROM (SELECT id, author, text FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40)
       ORDER BY id
-    `).all(goal.id).map((value) => {
-      const message = z.object({ author: z.string(), text: z.string() }).parse(value);
-      return `${message.author === "you" ? "Person" : "You (planner)"}: ${message.text}`;
-    }).join("\n\n").slice(-24_000);
-    const issues = this.db.prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
-      .all(goal.id).map((value) => goalIssue.parse(value));
+    `)
+      .all(goal.id)
+      .map((value) => {
+        const message = z.object({ author: z.string(), text: z.string() }).parse(value);
+        return `${message.author === "you" ? "Person" : "You (planner)"}: ${message.text}`;
+      })
+      .join("\n\n")
+      .slice(-24_000);
+    const issues = this.db
+      .prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
+      .all(goal.id)
+      .map((value) => goalIssue.parse(value));
 
     return {
-      goalId: goal.id, title: goal.title, description: goal.description, conversation, issues,
-      newProject: goal.new_project === 1, discussing: goal.discussing === 1, phase: goal.parent_goal_id !== null,
+      goalId: goal.id,
+      title: goal.title,
+      description: goal.description,
+      conversation,
+      issues,
+      newProject: goal.new_project === 1,
+      discussing: goal.discussing === 1,
+      phase: goal.parent_goal_id !== null,
     };
   }
 
   private issuesFor(jobId: string): Lease["issues"] {
     // If the job that was to close an issue is gone, whichever job covers it closes it.
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT link.number,
         link.closes = 1 OR NOT EXISTS (
           SELECT 1 FROM job_issues other JOIN jobs ON jobs.id = other.job_id
@@ -411,23 +468,29 @@ export class ClaimStore {
         ) AS closes
       FROM job_issues link JOIN jobs mine ON mine.id = link.job_id
       WHERE link.job_id = ? ORDER BY link.number
-    `).all(jobId).map((value) => {
-      const row = z.object({ number: z.number().int(), closes: z.number() }).parse(value);
-      return { number: row.number, closes: row.closes === 1 };
-    });
+    `)
+      .all(jobId)
+      .map((value) => {
+        const row = z.object({ number: z.number().int(), closes: z.number() }).parse(value);
+        return { number: row.number, closes: row.closes === 1 };
+      });
   }
 
   private feedbackFor(jobId: string, generation: number): string | null {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT text FROM job_review_notes WHERE job_id = ? AND generation = ? AND kind = 'rework' ORDER BY id DESC LIMIT 1
-    `).get(jobId, generation - 1);
+    `)
+      .get(jobId, generation - 1);
 
     return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
 
   private environmentFor(jobId: string): Record<string, string> {
-    const rows = this.db.prepare("SELECT name, sealed FROM job_environment WHERE job_id = ? ORDER BY name")
-      .all(jobId).map((row) => z.object({ name: z.string(), sealed: z.string() }).parse(row));
+    const rows = this.db
+      .prepare("SELECT name, sealed FROM job_environment WHERE job_id = ? ORDER BY name")
+      .all(jobId)
+      .map((row) => z.object({ name: z.string(), sealed: z.string() }).parse(row));
 
     if (rows.length === 0) {
       return {};
@@ -441,9 +504,11 @@ export class ClaimStore {
   }
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT provider, owner, name, default_branch, delivery_mode, checks, playbook FROM repositories WHERE id = ?
-    `).get(id);
+    `)
+      .get(id);
 
     if (!row) {
       return null;
@@ -481,11 +546,13 @@ export class ClaimStore {
   private heartbeatInside(lease: z.output<typeof leaseInput>): number {
     const now = this.clock();
     const expiresAt = now + this.leaseMs;
-    const result = this.db.prepare(`
+    const result = this.db
+      .prepare(`
       UPDATE job_attempts SET lease_expires_at = ?, updated_at = ?
       WHERE id = ? AND worker_id = ? AND generation = ? AND lease_expires_at > ?
         AND state IN (${activeStates})
-    `).run(expiresAt, now, lease.attemptId, lease.workerId, lease.generation, now);
+    `)
+      .run(expiresAt, now, lease.attemptId, lease.workerId, lease.generation, now);
 
     if (result.changes !== 1) {
       throw new LeaseLostError();
@@ -527,22 +594,21 @@ export class ClaimStore {
     const now = this.clock();
 
     for (const line of lines) {
-      this.db.prepare(
-        "INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, ?, ?, ?, ?)",
-      ).run(attempt.job_id, attempt.generation, line.source, maskNote(line.text, secrets), now);
+      this.db
+        .prepare("INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(attempt.job_id, attempt.generation, line.source, maskNote(line.text, secrets), now);
     }
 
-    this.db.prepare(`
+    this.db
+      .prepare(`
       DELETE FROM job_notes WHERE job_id = ? AND id NOT IN (
         SELECT id FROM job_notes WHERE job_id = ? ORDER BY id DESC LIMIT ${maxNotesPerJob}
       )
-    `).run(attempt.job_id, attempt.job_id);
+    `)
+      .run(attempt.job_id, attempt.job_id);
   }
 
-  reportState(
-    input: z.input<typeof leaseInput>,
-    next: "working" | "waiting" | "verifying" | "ready" | "failed",
-  ): Job {
+  reportState(input: z.input<typeof leaseInput>, next: "working" | "waiting" | "verifying" | "ready" | "failed"): Job {
     const lease = leaseInput.parse(input);
     const state = z.enum(["working", "waiting", "verifying", "ready", "failed"]).parse(next);
     return this.transaction(() => this.reportStateInside(lease, state, this.clock()));
@@ -566,7 +632,9 @@ export class ClaimStore {
     const report = delivery === undefined ? undefined : deliveryReport.parse(delivery);
 
     if (question !== undefined && state !== "waiting") {
-      throw new z.ZodError([{ code: "custom", path: ["question"], message: "A question needs the waiting state", input }]);
+      throw new z.ZodError([
+        { code: "custom", path: ["question"], message: "A question needs the waiting state", input },
+      ]);
     }
 
     if (report && state !== "ready" && state !== "failed") {
@@ -602,9 +670,9 @@ export class ClaimStore {
       if (question !== undefined) {
         const attempt = this.activeAttempt(full, this.clock());
         const secrets = Object.values(this.environmentFor(attempt.job_id));
-        this.db.prepare(
-          "INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)",
-        ).run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
+        this.db
+          .prepare("INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)")
+          .run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
       }
 
       let decisionsKept = false;
@@ -623,34 +691,51 @@ export class ClaimStore {
         if (parsedPlan) {
           // A new project has no repository to record decisions against yet, so they are kept with its plan.
           decisionsKept = goal.new_project === 1 && job.repositoryId === NEW_PROJECT_ID;
-          this.db.prepare(`
+          this.db
+            .prepare(`
             INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at, decisions) VALUES (?, ?, ?, ?, ?, ?)
-          `).run(goal.id, job.id, lease.generation, JSON.stringify(parsedPlan), this.clock(),
-            decisionsKept && parsedDecisions?.length ? JSON.stringify(parsedDecisions) : null);
+          `)
+            .run(
+              goal.id,
+              job.id,
+              lease.generation,
+              JSON.stringify(parsedPlan),
+              this.clock(),
+              decisionsKept && parsedDecisions?.length ? JSON.stringify(parsedDecisions) : null,
+            );
         }
 
-        this.db.prepare(`
+        this.db
+          .prepare(`
           INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)
-        `).run(goal.id, parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply), this.clock());
+        `)
+          .run(goal.id, parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply), this.clock());
         // Neither needs a code review, so the planner job is done; or queued again for a message it has not read.
         this.movePlannerOn(job, unanswered ? ["done", "queued"] : ["done"]);
       }
 
       if (parsedDecisions?.length && !decisionsKept) {
         const secrets = Object.values(this.environmentFor(job.id));
-        recordAgentDecisions(this.db, job, parsedDecisions.map((decision) => ({
-          title: maskNote(decision.title, secrets).slice(0, 200),
-          context: maskNote(decision.context, secrets).slice(0, 2_000),
-          decision: maskNote(decision.decision, secrets).slice(0, 2_000),
-          consequences: maskNote(decision.consequences, secrets).slice(0, 2_000),
-        })), this.clock());
+        recordAgentDecisions(
+          this.db,
+          job,
+          parsedDecisions.map((decision) => ({
+            title: maskNote(decision.title, secrets).slice(0, 200),
+            context: maskNote(decision.context, secrets).slice(0, 2_000),
+            decision: maskNote(decision.decision, secrets).slice(0, 2_000),
+            consequences: maskNote(decision.consequences, secrets).slice(0, 2_000),
+          })),
+          this.clock(),
+        );
       }
 
-      if (review !== undefined && review.trim()) {
+      if (review?.trim()) {
         const secrets = Object.values(this.environmentFor(job.id));
-        this.db.prepare(
-          "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'unsure', ?, ?)",
-        ).run(job.id, lease.generation, maskNote(review.trim().slice(0, 4_000), secrets), this.clock());
+        this.db
+          .prepare(
+            "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'unsure', ?, ?)",
+          )
+          .run(job.id, lease.generation, maskNote(review.trim().slice(0, 4_000), secrets), this.clock());
       }
 
       return job;
@@ -674,32 +759,42 @@ export class ClaimStore {
       const now = this.clock();
       const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, now);
       const secrets = Object.values(this.environmentFor(attempt.job_id));
-      const content = proof.kind === "text"
-        ? Buffer.from(maskNote(new TextDecoder().decode(proof.bytes), secrets))
-        : Buffer.from(proof.bytes);
+      const content =
+        proof.kind === "text"
+          ? Buffer.from(maskNote(new TextDecoder().decode(proof.bytes), secrets))
+          : Buffer.from(proof.bytes);
       const id = randomUUID();
 
       this.db.prepare("DELETE FROM job_proofs WHERE created_at < ?").run(now - proofRetentionMs);
-      this.db.prepare("DELETE FROM job_proofs WHERE job_id = ? AND generation = ? AND name = ?")
+      this.db
+        .prepare("DELETE FROM job_proofs WHERE job_id = ? AND generation = ? AND name = ?")
         .run(attempt.job_id, attempt.generation, proof.name);
 
-      const count = z.object({ n: z.number() }).parse(this.db.prepare(
-        "SELECT COUNT(*) AS n FROM job_proofs WHERE job_id = ? AND generation = ?",
-      ).get(attempt.job_id, attempt.generation)).n;
+      const count = z
+        .object({ n: z.number() })
+        .parse(
+          this.db
+            .prepare("SELECT COUNT(*) AS n FROM job_proofs WHERE job_id = ? AND generation = ?")
+            .get(attempt.job_id, attempt.generation),
+        ).n;
 
       if (count >= maxProofsPerAttempt) {
         throw new ProofLimitError();
       }
 
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO job_proofs (id, job_id, generation, name, kind, type, size, content, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, attempt.job_id, attempt.generation, proof.name, proof.kind, type, content.byteLength, content, now);
-      this.db.prepare(`
+      `)
+        .run(id, attempt.job_id, attempt.generation, proof.name, proof.kind, type, content.byteLength, content, now);
+      this.db
+        .prepare(`
         DELETE FROM job_proofs WHERE job_id = ? AND id NOT IN (
           SELECT id FROM job_proofs WHERE job_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ${maxProofsPerJob}
         )
-      `).run(attempt.job_id, attempt.job_id);
+      `)
+        .run(attempt.job_id, attempt.job_id);
 
       return id;
     });
@@ -725,11 +820,18 @@ export class ClaimStore {
       }
 
       // The note goes in first: notes need the attempt to still be live.
-      this.addNotesInside({ ...lease, workerId: worker.id }, {
-        worker: ["The agent's usage limit was reached. The job is back in the queue and starts again when it resets."],
-      });
+      this.addNotesInside(
+        { ...lease, workerId: worker.id },
+        {
+          worker: [
+            "The agent's usage limit was reached. The job is back in the queue and starts again when it resets.",
+          ],
+        },
+      );
       this.moveJob(this.moveJob(job, "interrupted"), "queued");
-      this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?").run(now, attempt.id);
+      this.db
+        .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
+        .run(now, attempt.id);
     });
   }
 
@@ -741,29 +843,35 @@ export class ClaimStore {
     this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
       const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, this.clock());
-      const count = z.object({ n: z.number() }).parse(this.db.prepare(
-        "SELECT COUNT(*) AS n FROM job_usage WHERE job_id = ? AND generation = ?",
-      ).get(attempt.job_id, attempt.generation)).n;
+      const count = z
+        .object({ n: z.number() })
+        .parse(
+          this.db
+            .prepare("SELECT COUNT(*) AS n FROM job_usage WHERE job_id = ? AND generation = ?")
+            .get(attempt.job_id, attempt.generation),
+        ).n;
 
       if (count >= maxUsageRowsPerAttempt) {
         return;
       }
 
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO job_usage (id, job_id, generation, provider, input_tokens, output_tokens,
           cache_read_tokens, cache_write_tokens, cost_usd, created_at)
         SELECT ?, id, ?, provider, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ?
-      `).run(
-        randomUUID(),
-        attempt.generation,
-        values.inputTokens,
-        values.outputTokens,
-        values.cacheReadTokens,
-        values.cacheWriteTokens,
-        values.costUsd,
-        this.clock(),
-        attempt.job_id,
-      );
+      `)
+        .run(
+          randomUUID(),
+          attempt.generation,
+          values.inputTokens,
+          values.outputTokens,
+          values.cacheReadTokens,
+          values.cacheWriteTokens,
+          values.costUsd,
+          this.clock(),
+          attempt.job_id,
+        );
     });
   }
 
@@ -779,9 +887,11 @@ export class ClaimStore {
         return null;
       }
 
-      const row = this.db.prepare(`
+      const row = this.db
+        .prepare(`
         SELECT answer FROM job_questions WHERE job_id = ? AND generation = ? ORDER BY id DESC LIMIT 1
-      `).get(attempt.job_id, attempt.generation);
+      `)
+        .get(attempt.job_id, attempt.generation);
 
       return row ? z.object({ answer: z.string().nullable() }).parse(row).answer : null;
     });
@@ -809,22 +919,24 @@ export class ClaimStore {
     }
 
     if (delivery) {
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT OR REPLACE INTO job_deliveries (
           job_id, generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        attempt.job_id,
-        attempt.generation,
-        delivery.status,
-        delivery.branch,
-        delivery.headSha,
-        delivery.pullRequestUrl,
-        delivery.pullRequestNumber,
-        delivery.detail,
-        now,
-      );
+      `)
+        .run(
+          attempt.job_id,
+          attempt.generation,
+          delivery.status,
+          delivery.branch,
+          delivery.headSha,
+          delivery.pullRequestUrl,
+          delivery.pullRequestNumber,
+          delivery.detail,
+          now,
+        );
     }
 
     // Merging was the review: nobody is left to approve it.
@@ -842,11 +954,13 @@ export class ClaimStore {
   }
 
   private activeAttempt(lease: z.output<typeof leaseInput>, now: number): z.output<typeof attemptRow> {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT id, job_id, generation, worker_id, state, lease_expires_at FROM job_attempts
       WHERE id = ? AND worker_id = ? AND generation = ? AND lease_expires_at > ?
         AND state IN (${activeStates})
-    `).get(lease.attemptId, lease.workerId, lease.generation, now);
+    `)
+      .get(lease.attemptId, lease.workerId, lease.generation, now);
 
     if (!row) {
       throw new LeaseLostError();
@@ -866,11 +980,14 @@ export class ClaimStore {
   }
 
   private interruptExpired(now: number, limit = expirySweepLimit): number {
-    const expired = this.db.prepare(`
+    const expired = this.db
+      .prepare(`
       SELECT id, job_id, generation, worker_id, state, lease_expires_at FROM job_attempts
       WHERE lease_expires_at <= ? AND state IN (${activeStates})
       ORDER BY lease_expires_at, id LIMIT ?
-    `).all(now, limit).map((row) => attemptRow.parse(row));
+    `)
+      .all(now, limit)
+      .map((row) => attemptRow.parse(row));
 
     for (const attempt of expired) {
       const job = this.job(attempt.job_id);
@@ -880,7 +997,8 @@ export class ClaimStore {
       }
 
       this.moveJob(job, "interrupted");
-      this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
+      this.db
+        .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
         .run(now, attempt.id);
     }
 
@@ -904,19 +1022,28 @@ export class ClaimStore {
 
     const version = job.version + 1;
     this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ?").run(next, version, job.id);
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, ?, 'state_changed', ?, ?)
-    `).run(
-      job.id, version, JSON.stringify({ from: job.state, to: next, ...(automatic ? { automatic: true } : {}) }),
-      new Date(this.clock()).toISOString(),
-    );
+    `)
+      .run(
+        job.id,
+        version,
+        JSON.stringify({ from: job.state, to: next, ...(automatic ? { automatic: true } : {}) }),
+        new Date(this.clock()).toISOString(),
+      );
 
     return { ...job, state: next, version };
   }
 
   private clock(): number {
-    return z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - this.leaseMs).parse(this.now());
+    return z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER - this.leaseMs)
+      .parse(this.now());
   }
 
   private transaction<T>(operation: () => T): T {

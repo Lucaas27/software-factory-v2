@@ -3,18 +3,18 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
+import type { SupervisedCommandConfiguration } from "../src/agents/runner.ts";
 import {
   enrollWorker,
   parseWorkerBootstrapConfig,
   readWorkerBootstrapConfig,
-  runWorker,
   runQualityCheck,
   runVerifier,
+  runWorker,
   type WorkerBootstrapConfig,
 } from "../src/workers/bootstrap.ts";
 import type { WorkerExecutionOptions } from "../src/workers/execution.ts";
 import { WorkerExecutionError } from "../src/workers/execution.ts";
-import type { SupervisedCommandConfiguration } from "../src/agents/runner.ts";
 
 const credential = `worker_${"w".repeat(43)}`;
 const token = `enroll_${"e".repeat(43)}`;
@@ -34,9 +34,7 @@ const workspace = {
 const fixtureRoot = join(process.cwd(), "test", "fixtures");
 const directories: string[] = [];
 const providerEnvironmentNames = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"] as const;
-const originalProviderEnvironment = new Map(
-  providerEnvironmentNames.map((name) => [name, process.env[name]]),
-);
+const originalProviderEnvironment = new Map(providerEnvironmentNames.map((name) => [name, process.env[name]]));
 
 async function directory() {
   const path = await mkdtemp(join(fixtureRoot, "worker-bootstrap-"));
@@ -53,12 +51,14 @@ function config(root: string): WorkerBootstrapConfig {
     credentialFile: join(root, "credential"),
     poll: { minimumDelayMs: 100, maximumDelayMs: 800 },
     environment: { path: "/usr/bin:/bin", tempDirectory: root, lang: "C.UTF-8", timezone: "UTC" },
-    repositories: [{
-      repositoryId: job.repositoryId,
-      repositoryPath: join(root, "repository"),
-      workspaceRoot: join(root, "workspaces"),
-      baseCommit: "a".repeat(40),
-    }],
+    repositories: [
+      {
+        repositoryId: job.repositoryId,
+        repositoryPath: join(root, "repository"),
+        workspaceRoot: join(root, "workspaces"),
+        baseCommit: "a".repeat(40),
+      },
+    ],
     runners: {
       claude: {
         executable: "/usr/bin/claude",
@@ -120,12 +120,15 @@ test("reports malformed API URLs as config validation errors", async () => {
   const configPath = join(root, "invalid-config.json");
   await writeFile(configPath, JSON.stringify({ ...settings, apiUrl: "https://[" }));
 
-  expect(() => parseWorkerBootstrapConfig({
-    ...settings,
-    apiUrl: "https://[",
-  })).toThrow(/Must be a valid http or https origin/);
-  await expect(readWorkerBootstrapConfig(configPath))
-    .rejects.toThrow("Worker config validation failed at apiUrl: Invalid URL");
+  expect(() =>
+    parseWorkerBootstrapConfig({
+      ...settings,
+      apiUrl: "https://[",
+    }),
+  ).toThrow(/Must be a valid http or https origin/);
+  await expect(readWorkerBootstrapConfig(configPath)).rejects.toThrow(
+    "Worker config validation failed at apiUrl: Invalid URL",
+  );
 });
 
 test("refuses an existing credential file before consuming an enrollment", async () => {
@@ -137,10 +140,12 @@ test("refuses an existing credential file before consuming an enrollment", async
   await writeFile(settings.credentialFile, "original\n", { mode: 0o600 });
   const fetcher = vi.fn(async () => Response.json({ credential }));
 
-  await expect(enrollWorker(settings, {
-    stdin: Readable.from([`${token}\n`]),
-    fetch: fetcher as typeof fetch,
-  })).rejects.toThrow("Credential file already exists");
+  await expect(
+    enrollWorker(settings, {
+      stdin: Readable.from([`${token}\n`]),
+      fetch: fetcher as typeof fetch,
+    }),
+  ).rejects.toThrow("Credential file already exists");
 
   expect(fetcher).not.toHaveBeenCalled();
   expect(await readFile(settings.credentialFile, "utf8")).toBe("original\n");
@@ -157,10 +162,12 @@ test("keeps exclusive creation if the credential path appears during enrollment"
     return Response.json({ credential });
   });
 
-  await expect(enrollWorker(settings, {
-    stdin: Readable.from([`${token}\n`]),
-    fetch: fetcher as typeof fetch,
-  })).rejects.toThrow("one-time enrollment may already be consumed");
+  await expect(
+    enrollWorker(settings, {
+      stdin: Readable.from([`${token}\n`]),
+      fetch: fetcher as typeof fetch,
+    }),
+  ).rejects.toThrow("one-time enrollment may already be consumed");
 
   expect(fetcher).toHaveBeenCalledOnce();
   expect(await readFile(settings.credentialFile, "utf8")).toBe("raced\n");
@@ -172,12 +179,16 @@ test("never retries an enrollment with an ambiguous network outcome", async () =
   }
   const root = await directory();
   const settings = config(root);
-  const fetcher = vi.fn(async () => { throw new Error("connection lost"); });
+  const fetcher = vi.fn(async () => {
+    throw new Error("connection lost");
+  });
 
-  await expect(enrollWorker(settings, {
-    stdin: Readable.from([`${token}\n`]),
-    fetch: fetcher as typeof fetch,
-  })).rejects.toThrow("do not retry this token");
+  await expect(
+    enrollWorker(settings, {
+      stdin: Readable.from([`${token}\n`]),
+      fetch: fetcher as typeof fetch,
+    }),
+  ).rejects.toThrow("do not retry this token");
 
   expect(fetcher).toHaveBeenCalledOnce();
 });
@@ -254,7 +265,9 @@ test("the execution accepts the environment the worker builds for every agent", 
   await runWorker(settings, {
     signal: controller.signal,
     fetch: fetcher as typeof fetch,
-    wait: async () => { controller.abort(); },
+    wait: async () => {
+      controller.abort();
+    },
   });
 
   expect(claims).toEqual([["claude", "codex", "copilot"]]);
@@ -273,10 +286,12 @@ test("treats a verified cancellation as a clean shutdown", async () => {
     throw new WorkerExecutionError("Worker execution was cancelled");
   });
 
-  await expect(runWorker(settings, {
-    signal: controller.signal,
-    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-  })).resolves.toBeUndefined();
+  await expect(
+    runWorker(settings, {
+      signal: controller.signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    }),
+  ).resolves.toBeUndefined();
   expect(execute).toHaveBeenCalledOnce();
 });
 
@@ -289,7 +304,9 @@ test("waits for supervised verifier cleanup before a graceful shutdown returns",
   await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
   const controller = new AbortController();
   let cleaned = false;
-  const stop = vi.fn(async () => { cleaned = true; });
+  const stop = vi.fn(async () => {
+    cleaned = true;
+  });
   const startVerifier = async (_command: SupervisedCommandConfiguration, signal?: AbortSignal) => ({
     completion: new Promise<never>((_resolve, reject) => {
       signal?.addEventListener("abort", () => reject(new Error("Agent operation aborted")), { once: true });
@@ -299,7 +316,11 @@ test("waits for supervised verifier cleanup before a graceful shutdown returns",
   const execute = vi.fn(async (options: WorkerExecutionOptions) => {
     void options.verify({
       job: {
-        ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z",
+        ...job,
+        workerId: null,
+        state: "claimed",
+        version: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
       },
       workspace,
       signal: controller.signal,
@@ -309,12 +330,14 @@ test("waits for supervised verifier cleanup before a graceful shutdown returns",
   });
   const onShutdown = vi.fn(() => expect(cleaned).toBe(true));
 
-  await expect(runWorker(settings, {
-    signal: controller.signal,
-    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-    startVerifier: startVerifier as typeof import("../src/agents/runner.ts").startSupervisedCommand,
-    onShutdown,
-  })).resolves.toBeUndefined();
+  await expect(
+    runWorker(settings, {
+      signal: controller.signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      startVerifier: startVerifier as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+      onShutdown,
+    }),
+  ).resolves.toBeUndefined();
 
   expect(stop).toHaveBeenCalledOnce();
   expect(onShutdown).toHaveBeenCalledOnce();
@@ -333,16 +356,20 @@ test("reports a nonsecret execution reason with the claimed job ID", async () =>
     await options.fetch!("https://factory.example/api/v1/workers/claim");
     throw error;
   });
-  const fetcher = vi.fn(async () => Response.json({
-    lease: { job: { id: job.id } },
-  }));
+  const fetcher = vi.fn(async () =>
+    Response.json({
+      lease: { job: { id: job.id } },
+    }),
+  );
 
-  await expect(runWorker(settings, {
-    signal: new AbortController().signal,
-    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-    fetch: fetcher as typeof fetch,
-    onError,
-  })).rejects.toBe(error);
+  await expect(
+    runWorker(settings, {
+      signal: new AbortController().signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      fetch: fetcher as typeof fetch,
+      onError,
+    }),
+  ).rejects.toBe(error);
 
   expect(onError).toHaveBeenCalledWith(error, job.id);
   expect(fetcher).toHaveBeenCalledOnce();
@@ -363,11 +390,16 @@ test("starts the configured verifier with workspace context and no provider cred
       stop: vi.fn(async () => {}),
     };
   });
-  const result = await runVerifier(settings, {
-    job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
-    workspace,
-    signal: controller.signal,
-  }, controller.signal, start as typeof import("../src/agents/runner.ts").startSupervisedCommand);
+  const result = await runVerifier(
+    settings,
+    {
+      job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+      workspace,
+      signal: controller.signal,
+    },
+    controller.signal,
+    start as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+  );
 
   expect(result).toBe(true);
   expect(start).toHaveBeenCalledOnce();
@@ -390,11 +422,16 @@ test("uses a nonzero verifier result as a failed verification", async () => {
     completion: Promise.resolve({ code: 1, signal: null, stdout: "", stderr: "" }),
     stop: vi.fn(async () => {}),
   });
-  const result = await runVerifier(settings, {
-    job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
-    workspace,
-    signal: new AbortController().signal,
-  }, new AbortController().signal, start as unknown as typeof import("../src/agents/runner.ts").startSupervisedCommand);
+  const result = await runVerifier(
+    settings,
+    {
+      job: { ...job, workerId: null, state: "claimed", version: 1, createdAt: "2026-01-01T00:00:00.000Z" },
+      workspace,
+      signal: new AbortController().signal,
+    },
+    new AbortController().signal,
+    start as unknown as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+  );
 
   expect(result).toBe(false);
 });
@@ -442,7 +479,17 @@ test("agents get only an explicit environment: nothing ambient from the worker's
   const environment = options.runners!.claude!.env;
 
   const allowed = [
-    "CLAUDE_CONFIG_DIR", "HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "TEMP", "TERM", "TMP", "TMPDIR", "TZ",
+    "CLAUDE_CONFIG_DIR",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "NO_COLOR",
+    "PATH",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "TMPDIR",
+    "TZ",
   ];
 
   expect(Object.keys(environment).filter((name) => !allowed.includes(name))).toEqual([]);
@@ -472,10 +519,12 @@ test("the worker refuses to start when an agent HOME holds logins or a repositor
   });
   const execute = vi.fn();
 
-  await expect(runWorker(settings, {
-    signal: new AbortController().signal,
-    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-  })).rejects.toThrow(/The claude agent HOME contains \.ssh[\s\S]*credential\.helper/);
+  await expect(
+    runWorker(settings, {
+      signal: new AbortController().signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    }),
+  ).rejects.toThrow(/The claude agent HOME contains \.ssh[\s\S]*credential\.helper/);
   expect(execute).not.toHaveBeenCalled();
 });
 
@@ -494,12 +543,17 @@ test("runs a quality check with sh in the checkout, with job variables and no pr
       stop: vi.fn(async () => {}),
     };
   });
-  const result = await runQualityCheck(settings, {
-    command: "npm test",
-    workspace,
-    environment: { API_URL: "https://api.example" },
-    signal: controller.signal,
-  }, start as typeof import("../src/agents/runner.ts").startSupervisedCommand, credential);
+  const result = await runQualityCheck(
+    settings,
+    {
+      command: "npm test",
+      workspace,
+      environment: { API_URL: "https://api.example" },
+      signal: controller.signal,
+    },
+    start as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+    credential,
+  );
 
   expect(result).toEqual({ passed: false, output: "1 test failed\nboom" });
   expect(command).toMatchObject({
@@ -510,9 +564,17 @@ test("runs a quality check with sh in the checkout, with job variables and no pr
   });
   expect(command?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
 
-  const leaked = await runQualityCheck(settings, {
-    command: `echo ${credential}`, workspace, environment: {}, signal: controller.signal,
-  }, start as typeof import("../src/agents/runner.ts").startSupervisedCommand, credential);
+  const leaked = await runQualityCheck(
+    settings,
+    {
+      command: `echo ${credential}`,
+      workspace,
+      environment: {},
+      signal: controller.signal,
+    },
+    start as typeof import("../src/agents/runner.ts").startSupervisedCommand,
+    credential,
+  );
   expect(leaked.passed).toBe(false);
   expect(start).toHaveBeenCalledOnce();
 });

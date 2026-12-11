@@ -14,22 +14,27 @@ it("selects every issue not imported yet, and clears them again", () => {
 
   expect(selectAll(issues, true)).toEqual([1, 3]);
   expect(selectAll(issues, false)).toEqual([]);
-  expect(renderToStaticMarkup(<IssuePicker issues={issues} chosen={[]} pending={false} onChange={() => {}} />))
-    .toContain("Select all (2)");
+  expect(
+    renderToStaticMarkup(<IssuePicker issues={issues} chosen={[]} pending={false} onChange={() => {}} />),
+  ).toContain("Select all (2)");
 });
 
 it("imports more issues than one request takes", async () => {
   const sent: number[][] = [];
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-    const { issues } = JSON.parse(init.body as string) as { issues: number[] };
-    sent.push(issues);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const { issues } = JSON.parse(init.body as string) as { issues: number[] };
+      sent.push(issues);
 
-    return Response.json({ imported: issues.map((number) => ({ issue: number, jobId: "x" })), skipped: [] });
-  }));
+      return Response.json({ imported: issues.map((number) => ({ issue: number, jobId: "x" })), skipped: [] });
+    }),
+  );
   const repository = { provider: "github", owner: "acme", name: "app" } as Parameters<typeof importRepositoryIssues>[0];
   const numbers = Array.from({ length: 45 }, (_, index) => index + 1);
 
-  expect(await importRepositoryIssues(repository, { issues: numbers, provider: "claude", changeType: "feat" }))
-    .toEqual({ imported: 45, skipped: 0 });
+  expect(await importRepositoryIssues(repository, { issues: numbers, provider: "claude", changeType: "feat" })).toEqual(
+    { imported: 45, skipped: 0 },
+  );
   expect(sent.map((batch) => batch.length)).toEqual([20, 20, 5]);
 });

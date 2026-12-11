@@ -37,8 +37,9 @@ test("commit messages must be conventional and unattributed", () => {
   expect(commitMessageProblems("Added a thing")).toHaveLength(1);
   expect(commitMessageProblems("feat:no space")).toHaveLength(1);
   expect(commitMessageProblems("feat: ok\n\nCo-Authored-By: Claude <noreply@anthropic.com>")).toHaveLength(1);
-  expect(commitMessageProblems("feat: ok\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"))
-    .toHaveLength(1);
+  expect(
+    commitMessageProblems("feat: ok\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"),
+  ).toHaveLength(1);
   // A human co-author is allowed.
   expect(commitMessageProblems("feat: ok\n\nCo-authored-by: Dana <dana@example.com>")).toEqual([]);
 });

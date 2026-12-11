@@ -2,7 +2,12 @@ import type { ComponentProps } from "react";
 import { cn } from "../../lib/cn";
 
 /** An on/off button. Give it an accessible name with aria-label or aria-labelledby. */
-export function Switch({ checked, onCheckedChange, className, ...props }: Omit<ComponentProps<"button">, "onChange"> & {
+export function Switch({
+  checked,
+  onCheckedChange,
+  className,
+  ...props
+}: Omit<ComponentProps<"button">, "onChange"> & {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {

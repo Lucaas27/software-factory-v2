@@ -4,10 +4,10 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { test } from "vitest";
 import {
-  startAgent,
-  startSupervisedCommand,
   type AgentProvider,
   type RunnerConfiguration,
+  startAgent,
+  startSupervisedCommand,
 } from "../src/agents/runner.ts";
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -37,21 +37,46 @@ for (const provider of ["claude", "codex", "copilot"] as const) {
     assert.match(started.sessionId, /^[0-9a-f-]{36}$/);
     assert.equal(resumed.sessionId, sessionId);
     if (provider === "claude") {
-      assert.deepEqual(first.args, ["--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"]);
-      assert.deepEqual(second.args, ["--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--resume", sessionId]);
+      assert.deepEqual(first.args, [
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "auto",
+      ]);
+      assert.deepEqual(second.args, [
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "auto",
+        "--resume",
+        sessionId,
+      ]);
       assert.equal(first.input, prompt);
     } else if (provider === "codex") {
       const options = [
-        "exec", "--json", "-C", cwd, "--approve-for-me",
-        "-c", "sandbox_workspace_write.network_access=true",
-        "-c", 'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+        "exec",
+        "--json",
+        "-C",
+        cwd,
+        "--approve-for-me",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+        "-c",
+        'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
       ];
       assert.deepEqual(first.args, [...options, "-"]);
       assert.deepEqual(second.args, [...options, "resume", sessionId, "-"]);
       assert.equal(first.input, prompt);
     } else {
       const options = [
-        "--output-format=json", "--no-ask-user", "--allow-all-tools", "--assisted-approval",
+        "--output-format=json",
+        "--no-ask-user",
+        "--allow-all-tools",
+        "--assisted-approval",
         "--secret-env-vars=COPILOT_GITHUB_TOKEN",
       ];
       const usageFile = (args: string[]) => args.find((value) => value.startsWith("--usage-output-file="));
@@ -79,7 +104,8 @@ for (const provider of ["claude", "codex", "copilot"] as const) {
 posixTest("the folders a job writes to are opened to Codex and Copilot, and nothing else", async () => {
   const writable = ["/tmp/job.factory", "/tmp/repo/.git/objects"];
   const codex = await (await startAgent({ ...config("codex"), writableDirectories: writable }, "prompt")).completion;
-  const copilot = await (await startAgent({ ...config("copilot"), writableDirectories: writable }, "prompt")).completion;
+  const copilot = await (await startAgent({ ...config("copilot"), writableDirectories: writable }, "prompt"))
+    .completion;
   const codexArgs: string[] = JSON.parse(codex.stdout.split("\n")[0]!).args;
   const copilotArgs: string[] = JSON.parse(copilot.stdout.split("\n")[0]!).args;
 
@@ -112,7 +138,11 @@ posixTest("Copilot's token counts are read from its usage file", async () => {
   const result = await (await startAgent(config("copilot", "chatty"), "prompt")).completion;
 
   assert.deepEqual(result.usage, {
-    inputTokens: 60, outputTokens: 7, cacheReadTokens: 40, cacheWriteTokens: 5, costUsd: null,
+    inputTokens: 60,
+    outputTokens: 7,
+    cacheReadTokens: 40,
+    cacheWriteTokens: 5,
+    costUsd: null,
   });
 });
 
@@ -130,7 +160,10 @@ posixTest("Copilot reports an interrupted stdin write", async () => {
 for (const provider of ["claude", "codex"] as const) {
   posixTest(`${provider} rejects failed results and mismatched resumed sessions`, async () => {
     await assert.rejects((await startAgent(config(provider, "bad"), "prompt")).completion);
-    await assert.rejects((await startAgent(config(provider, "different"), "prompt", sessionId)).completion, /different session/);
+    await assert.rejects(
+      (await startAgent(config(provider, "different"), "prompt", sessionId)).completion,
+      /different session/,
+    );
   });
 }
 
@@ -147,12 +180,16 @@ posixTest("missing executable and invalid settings fail explicitly", async () =>
   await assert.rejects(startAgent(config("claude"), " "), /nonempty prompt/);
 });
 
-posixTest("owned process-group supervision and cancellation", async () => {
-  await promisify(execFile)(process.execPath, ["--test", resolve(cwd, "test/agents-process-tree.cjs")], {
-    cwd,
-    timeout: 30_000,
-  });
-}, 35_000);
+posixTest(
+  "owned process-group supervision and cancellation",
+  async () => {
+    await promisify(execFile)(process.execPath, ["--test", resolve(cwd, "test/agents-process-tree.cjs")], {
+      cwd,
+      timeout: 30_000,
+    });
+  },
+  35_000,
+);
 
 test.skipIf(process.platform !== "win32")("Windows refuses unsupervised agent execution", async () => {
   for (const provider of ["claude", "codex", "copilot"] as const) {

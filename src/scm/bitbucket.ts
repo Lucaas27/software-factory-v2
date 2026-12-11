@@ -6,12 +6,12 @@ import {
   parseInput,
   parseJson,
   parseTextFile,
+  type RepositoryReadOptions,
   refName,
   repositorySegment,
-  ScmReadError,
-  type RepositoryReadOptions,
   type ScmBranch,
   type ScmBranchPage,
+  ScmReadError,
   type ScmRepository,
   type ScmTextFile,
 } from "./common.ts";
@@ -19,30 +19,41 @@ import {
 const API_ROOT = "https://api.bitbucket.org/";
 const MAX_BRANCHES = 100;
 
-const repositoryInput = z.object({
-  workspace: repositorySegment,
-  repository: repositorySegment,
-}).strict();
+const repositoryInput = z
+  .object({
+    workspace: repositorySegment,
+    repository: repositorySegment,
+  })
+  .strict();
 
-const fileInput = repositoryInput.extend({
-  path: filePath,
-  ref: refName,
-}).strict();
+const fileInput = repositoryInput
+  .extend({
+    path: filePath,
+    ref: refName,
+  })
+  .strict();
 
 const repositoryResponse = z.object({
   slug: repositorySegment,
   workspace: z.object({ slug: repositorySegment }),
-  mainbranch: z.object({ name: z.string().min(1).max(255) }).nullable().optional(),
+  mainbranch: z
+    .object({ name: z.string().min(1).max(255) })
+    .nullable()
+    .optional(),
   is_private: z.boolean(),
 });
 
 const branchesResponse = z.object({
-  values: z.array(z.object({
-    name: z.string().min(1).max(255),
-    target: z.object({
-      hash: z.string().regex(/^[a-f0-9]{40,64}$/i),
-    }),
-  })).max(MAX_BRANCHES),
+  values: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(255),
+        target: z.object({
+          hash: z.string().regex(/^[a-f0-9]{40,64}$/i),
+        }),
+      }),
+    )
+    .max(MAX_BRANCHES),
   next: z.string().max(2048).nullable().optional(),
 });
 
@@ -53,12 +64,7 @@ export class BitbucketCloudRepositoryReader {
   constructor(options: RepositoryReadOptions) {
     const parsedToken = accessToken.safeParse(options.token);
     if (!parsedToken.success) {
-      throw new ScmReadError(
-        "bitbucket",
-        "getRepository",
-        "invalid_input",
-        "Invalid Bitbucket access token",
-      );
+      throw new ScmReadError("bitbucket", "getRepository", "invalid_input", "Invalid Bitbucket access token");
     }
 
     this.token = parsedToken.data;
@@ -74,8 +80,7 @@ export class BitbucketCloudRepositoryReader {
       provider: "bitbucket",
       operation: "getRepository",
       apiRoot: API_ROOT,
-      endpoint: `2.0/repositories/${encodeURIComponent(input.workspace)}`
-        + `/${encodeURIComponent(input.repository)}`,
+      endpoint: `2.0/repositories/${encodeURIComponent(input.workspace)}` + `/${encodeURIComponent(input.repository)}`,
       token: this.token,
       fetcher: this.fetcher,
       accept: "application/json",
@@ -83,8 +88,8 @@ export class BitbucketCloudRepositoryReader {
     const result = parseJson("bitbucket", "getRepository", body, repositoryResponse);
 
     if (
-      result.workspace.slug.toLowerCase() !== input.workspace.toLowerCase()
-      || result.slug.toLowerCase() !== input.repository.toLowerCase()
+      result.workspace.slug.toLowerCase() !== input.workspace.toLowerCase() ||
+      result.slug.toLowerCase() !== input.repository.toLowerCase()
     ) {
       throw new ScmReadError(
         "bitbucket",
@@ -111,8 +116,9 @@ export class BitbucketCloudRepositoryReader {
       provider: "bitbucket",
       operation: "listBranches",
       apiRoot: API_ROOT,
-      endpoint: `2.0/repositories/${encodeURIComponent(input.workspace)}`
-        + `/${encodeURIComponent(input.repository)}/refs/branches?pagelen=${MAX_BRANCHES}`,
+      endpoint:
+        `2.0/repositories/${encodeURIComponent(input.workspace)}` +
+        `/${encodeURIComponent(input.repository)}/refs/branches?pagelen=${MAX_BRANCHES}`,
       token: this.token,
       fetcher: this.fetcher,
       accept: "application/json",
@@ -129,12 +135,7 @@ export class BitbucketCloudRepositoryReader {
     };
   }
 
-  async readFile(
-    workspace: string,
-    repository: string,
-    path: string,
-    ref: string,
-  ): Promise<ScmTextFile> {
+  async readFile(workspace: string, repository: string, path: string, ref: string): Promise<ScmTextFile> {
     const input = parseInput("bitbucket", "readFile", fileInput, {
       workspace,
       repository,
@@ -142,9 +143,10 @@ export class BitbucketCloudRepositoryReader {
       ref,
     });
     const filePathSegments = input.path.split("/").map(encodeURIComponent).join("/");
-    const endpoint = `2.0/repositories/${encodeURIComponent(input.workspace)}`
-      + `/${encodeURIComponent(input.repository)}/src/${encodeURIComponent(input.ref)}`
-      + `/${filePathSegments}`;
+    const endpoint =
+      `2.0/repositories/${encodeURIComponent(input.workspace)}` +
+      `/${encodeURIComponent(input.repository)}/src/${encodeURIComponent(input.ref)}` +
+      `/${filePathSegments}`;
     const { body } = await boundedGet({
       provider: "bitbucket",
       operation: "readFile",

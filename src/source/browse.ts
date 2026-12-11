@@ -15,17 +15,22 @@ const maxBranches = 200;
 
 export type SourceTarget = { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string };
 export type SourceBranch = { name: string; ref: string; commit: string; kind: "default" | "job" | "remote" };
-export type SourceEntry = { name: string; path: string; type: "dir" | "file" | "link" | "submodule"; size: number | null };
+export type SourceEntry = {
+  name: string;
+  path: string;
+  type: "dir" | "file" | "link" | "submodule";
+  size: number | null;
+};
 export type SourceView =
   | { available: false; reason: string }
   | {
-    available: true;
-    branches: SourceBranch[];
-    branch: string;
-    path: string;
-    entries?: SourceEntry[];
-    file?: { path: string; size: number; binary: boolean; tooLarge: boolean; text: string | null };
-  };
+      available: true;
+      branches: SourceBranch[];
+      branch: string;
+      path: string;
+      entries?: SourceEntry[];
+      file?: { path: string; size: number; binary: boolean; tooLarge: boolean; text: string | null };
+    };
 
 export class SourcePathError extends Error {}
 
@@ -35,26 +40,25 @@ let emptyHome: Promise<string> | undefined;
 
 const defaultGit: Git = async (args, cwd) => {
   emptyHome ??= mkdtemp(join(tmpdir(), "factory-source-home-"));
-  const { stdout } = await run("git", [
-    "-c", "core.fsmonitor=false",
-    "-c", "core.hooksPath=/dev/null",
-    "-c", "protocol.allow=never",
-    ...args,
-  ], {
-    cwd,
-    encoding: "buffer",
-    maxBuffer: maxFileBytes * 4 + 1024 * 1024,
-    timeout: 15_000,
-    env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      HOME: await emptyHome,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_NO_REPLACE_OBJECTS: "1",
-      GIT_OPTIONAL_LOCKS: "0",
-    } as unknown as NodeJS.ProcessEnv,
-  });
+  const { stdout } = await run(
+    "git",
+    ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args],
+    {
+      cwd,
+      encoding: "buffer",
+      maxBuffer: maxFileBytes * 4 + 1024 * 1024,
+      timeout: 15_000,
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: await emptyHome,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        GIT_OPTIONAL_LOCKS: "0",
+      } as unknown as NodeJS.ProcessEnv,
+    },
+  );
 
   return stdout;
 };
@@ -67,8 +71,12 @@ export function cleanPath(value: string | null): string {
     return "";
   }
 
-  if (path.length > 1_000 || path.startsWith("/") || /[\u0000-\u001f\\]/.test(path)
-      || path.split("/").some((part) => part === "" || part === "." || part === "..")) {
+  if (
+    path.length > 1_000 ||
+    path.startsWith("/") ||
+    /[\u0000-\u001f\\]/.test(path) ||
+    path.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
     throw new SourcePathError("That path is not valid");
   }
 
@@ -93,10 +101,19 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
   }
 
   async function branches(path: string, target: SourceTarget): Promise<SourceBranch[]> {
-    const output = (await git([
-      "for-each-ref", "--format=%(refname)%00%(objectname)", `--count=${maxBranches * 2}`, "--sort=-committerdate",
-      "refs/heads/", "refs/remotes/origin/",
-    ], path)).toString("utf8");
+    const output = (
+      await git(
+        [
+          "for-each-ref",
+          "--format=%(refname)%00%(objectname)",
+          `--count=${maxBranches * 2}`,
+          "--sort=-committerdate",
+          "refs/heads/",
+          "refs/remotes/origin/",
+        ],
+        path,
+      )
+    ).toString("utf8");
     const found: SourceBranch[] = [];
 
     for (const line of output.split("\n")) {
@@ -116,8 +133,9 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
     }
 
     const defaults = found.filter((branch) => branch.kind === "default");
-    const rest = found.filter((branch) => branch.kind !== "default")
-      .sort((left, right) => left.kind === right.kind ? 0 : left.kind === "job" ? -1 : 1);
+    const rest = found
+      .filter((branch) => branch.kind !== "default")
+      .sort((left, right) => (left.kind === right.kind ? 0 : left.kind === "job" ? -1 : 1));
 
     return [...defaults, ...rest].slice(0, maxBranches);
   }
@@ -146,8 +164,10 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
       }
     }
 
-    return entries.sort((left, right) => (left.type === "dir" ? 0 : 1) - (right.type === "dir" ? 0 : 1)
-      || left.name.localeCompare(right.name));
+    return entries.sort(
+      (left, right) =>
+        (left.type === "dir" ? 0 : 1) - (right.type === "dir" ? 0 : 1) || left.name.localeCompare(right.name),
+    );
   }
 
   return {
@@ -186,10 +206,9 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
       // Ask for the parent folder, so the commit's own tree decides what the path is.
       const slash = inside.lastIndexOf("/");
       const parent = slash < 0 ? "" : inside.slice(0, slash);
-      const listing = parseTree(await git(
-        ["ls-tree", "-z", "--long", chosen.commit, "--", parent ? `${parent}/` : "."],
-        path,
-      ));
+      const listing = parseTree(
+        await git(["ls-tree", "-z", "--long", chosen.commit, "--", parent ? `${parent}/` : "."], path),
+      );
       const entry = listing.find((item) => item.path === inside);
 
       if (!entry) {

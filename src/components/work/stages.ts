@@ -12,8 +12,6 @@ export const stages = [
 
 export type StageId = (typeof stages)[number]["id"];
 
-const sideExits = ["failed", "stopped", "interrupted"];
-
 // Failed, stopped and interrupted jobs are not on the board: they have no stage.
 export function stageOf(job: Job): StageId | null {
   switch (job.state) {

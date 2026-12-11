@@ -1,27 +1,27 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { AgentSignIns } from "../../agents/sign-in.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
-import { parseSecretKey } from "../../secrets/crypto.ts";
-import { GitHubRepositoryReader } from "../../scm/index.ts";
-import { AgentModelStore } from "../../storage/agent-models.ts";
-import { LimitStore } from "../../storage/limits.ts";
-import { AuditStore } from "../../storage/audit.ts";
-import { GoalStore } from "../../storage/goals.ts";
-import { DecisionStore } from "../../storage/decisions.ts";
-import { sourceBrowser } from "../../source/browse.ts";
 import { githubReleases } from "../../releases/github.ts";
-import { ReleaseStore } from "../../storage/releases.ts";
+import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
+import { GitHubRepositoryReader } from "../../scm/index.ts";
+import { parseSecretKey } from "../../secrets/crypto.ts";
+import { sourceBrowser } from "../../source/browse.ts";
+import { AgentModelStore } from "../../storage/agent-models.ts";
+import { AuditStore } from "../../storage/audit.ts";
+import { DecisionStore } from "../../storage/decisions.ts";
+import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
+import { LimitStore } from "../../storage/limits.ts";
+import { StorageMaintenance } from "../../storage/maintenance.ts";
+import { ReleaseStore } from "../../storage/releases.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { TokenStore } from "../../storage/tokens.ts";
-import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
-import { AgentSignIns } from "../../agents/sign-in.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
-import { StorageMaintenance } from "../../storage/maintenance.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -88,7 +88,12 @@ function adminApi(): AdminApi {
       tokens: storedTokens,
       // Jobs run on this machine, in the folders under the Source page's directory.
       ...(process.env.FACTORY_BUILTIN_WORKER === "1" && process.env.FACTORY_SOURCE_DIR
-        ? { agents: new AgentSignIns({ homes: join(process.env.FACTORY_SOURCE_DIR, "home"), path: process.env.PATH ?? "" }) }
+        ? {
+            agents: new AgentSignIns({
+              homes: join(process.env.FACTORY_SOURCE_DIR, "home"),
+              path: process.env.PATH ?? "",
+            }),
+          }
         : {}),
       projects: {
         create: (repository) => {

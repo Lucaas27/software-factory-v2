@@ -34,7 +34,12 @@ function open(path: string) {
   const repository = repositories.ensure(input);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, goals, repositories, workers, settings, isIdempotencyConflict: () => false,
+    jobs,
+    goals,
+    repositories,
+    workers,
+    settings,
+    isIdempotencyConflict: () => false,
   });
   const base = { repositoryId: repository.id, description: "", provider: "claude" as const, workerId: null };
   const job = (title: string, state: string) => {
@@ -44,7 +49,14 @@ function open(path: string) {
   };
 
   return {
-    jobs, goals, repositories, repository, admin, db, job, base,
+    jobs,
+    goals,
+    repositories,
+    repository,
+    admin,
+    db,
+    job,
+    base,
     close: () => {
       db.close();
       settings.close();
@@ -62,7 +74,8 @@ test.each(["queued", "working", "ready"])("a repository with a %s job cannot be 
 
     expect(() => repositories.remove(repository.id)).toThrow(RepositoryBusyError);
     expect(repositories.list()).toHaveLength(1);
-  }));
+  }),
+);
 
 test("a removed repository leaves the lists, and its finished work is archived, not deleted", () =>
   withFactory(({ jobs, goals, repositories, repository, job, db }) => {
@@ -90,27 +103,30 @@ test("nothing new can run for a removed repository until it is added again", () 
 
     expect(() => jobs.create({ ...base, title: "New" })).toThrow(RepositoryRemovedError);
     expect(() => jobs.transition(failed.id, failed.version, "queued")).toThrow(RepositoryRemovedError);
-    expect(() => goals.create({ repositoryId: repository.id, title: "G", description: "", provider: "claude" }))
-      .toThrow(RepositoryRemovedError);
+    expect(() =>
+      goals.create({ repositoryId: repository.id, title: "G", description: "", provider: "claude" }),
+    ).toThrow(RepositoryRemovedError);
 
     const again = repositories.ensure({ ...input, defaultBranch: "develop" });
     expect(again).toMatchObject({ id: repository.id, defaultBranch: "develop", enabled: true });
     expect(() => jobs.create({ ...base, title: "New" })).not.toThrow();
   }));
 
-test("the API removes a repository, and says why when it cannot", () => withFactory(async ({ admin, job, db }) => {
-  const remove = () => admin(
-    "removeRepository",
-    new Request("https://f.example/api/v1/repositories/github/acme/app", { method: "DELETE" }),
-    { provider: "github", owner: "acme", name: "app" },
-  );
-  job("Waiting", "queued");
+test("the API removes a repository, and says why when it cannot", () =>
+  withFactory(async ({ admin, job, db }) => {
+    const remove = () =>
+      admin(
+        "removeRepository",
+        new Request("https://f.example/api/v1/repositories/github/acme/app", { method: "DELETE" }),
+        { provider: "github", owner: "acme", name: "app" },
+      );
+    job("Waiting", "queued");
 
-  const refused = await remove();
-  expect(refused.status).toBe(409);
-  expect(JSON.stringify(await refused.json())).toContain("1 unfinished job");
+    const refused = await remove();
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(await refused.json())).toContain("1 unfinished job");
 
-  db.prepare("UPDATE jobs SET state = 'done'").run();
-  expect((await remove()).status).toBe(204);
-  expect((await remove()).status).toBe(404);
-}));
+    db.prepare("UPDATE jobs SET state = 'done'").run();
+    expect((await remove()).status).toBe(204);
+    expect((await remove()).status).toBe(404);
+  }));

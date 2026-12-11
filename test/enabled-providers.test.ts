@@ -30,19 +30,29 @@ function open(path: string) {
   const goals = new GoalStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, goals, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    goals,
+    isIdempotencyConflict: () => false,
   });
   const send = (action: Parameters<typeof admin>[0], method: string, url: string, body: unknown, id?: string) =>
-    admin(action, new Request(`https://f.example${url}`, {
-      method,
-      headers: { "content-type": "application/json", "idempotency-key": randomUUID() },
-      body: JSON.stringify(body),
-    }), id ? { id } : undefined);
+    admin(
+      action,
+      new Request(`https://f.example${url}`, {
+        method,
+        headers: { "content-type": "application/json", "idempotency-key": randomUUID() },
+        body: JSON.stringify(body),
+      }),
+      id ? { id } : undefined,
+    );
   // Only Claude is switched on.
   settings.update({ version: settings.get().version, maxConcurrent: 2, enabledProviders: ["claude"] });
 
   return {
-    jobs, send,
+    jobs,
+    send,
     close: () => {
       goals.close();
       settings.close();
@@ -63,14 +73,27 @@ test("a switched-off agent is refused for new jobs, goals, imports and agent cha
     };
 
     await refused(await send("createJob", "POST", "/api/v1/jobs", { ...job, provider: "codex" }));
-    await refused(await send("createGoal", "POST", "/api/v1/goals", {
-      newProject: true, title: "G", description: "D", provider: "codex",
-    }));
+    await refused(
+      await send("createGoal", "POST", "/api/v1/goals", {
+        newProject: true,
+        title: "G",
+        description: "D",
+        provider: "codex",
+      }),
+    );
     const existing = jobs.create({ ...job, provider: "claude" }).job;
-    await refused(await send("setJobAgent", "PUT", `/api/v1/jobs/${existing.id}/agent`, { provider: "copilot" }, existing.id));
+    await refused(
+      await send("setJobAgent", "PUT", `/api/v1/jobs/${existing.id}/agent`, { provider: "copilot" }, existing.id),
+    );
     expect(jobs.get(existing.id)!.provider).toBe("claude");
 
-    const allowed = await send("setJobAgent", "PUT", `/api/v1/jobs/${existing.id}/agent`, { provider: "claude" }, existing.id);
+    const allowed = await send(
+      "setJobAgent",
+      "PUT",
+      `/api/v1/jobs/${existing.id}/agent`,
+      { provider: "claude" },
+      existing.id,
+    );
     expect(allowed.status).toBe(204);
   }));
 

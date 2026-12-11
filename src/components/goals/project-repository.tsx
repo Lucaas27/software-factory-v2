@@ -2,7 +2,11 @@ import type { ProjectRepository } from "../../goals/new-project";
 import { Field, Input } from "../ui/field";
 
 /** The first step of a new project's plan: the repository the factory creates on approval. */
-export function ProjectRepositoryCard({ repository, onChange, readOnly = false }: {
+export function ProjectRepositoryCard({
+  repository,
+  onChange,
+  readOnly = false,
+}: {
   repository: ProjectRepository;
   onChange: (repository: ProjectRepository) => void;
   readOnly?: boolean;

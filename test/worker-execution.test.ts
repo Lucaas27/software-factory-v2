@@ -1,14 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
-import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
+import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
 
 const credential = `worker_${"a".repeat(43)}`;
 const jobId = randomUUID();
 const attemptId = randomUUID();
 const job = {
-  id: jobId, repositoryId: "github:owner/repo", title: "Implement", description: "Changes",
-  provider: "claude" as const, workerId: null, changeType: "feat" as const, state: "claimed" as const, version: 1,
+  id: jobId,
+  repositoryId: "github:owner/repo",
+  title: "Implement",
+  description: "Changes",
+  provider: "claude" as const,
+  workerId: null,
+  changeType: "feat" as const,
+  state: "claimed" as const,
+  version: 1,
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 const workspace = { path: "/workspace/job", branch: "jobs/test", commit: "a".repeat(40) };
@@ -16,7 +23,10 @@ const workspace = { path: "/workspace/job", branch: "jobs/test", commit: "a".rep
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<T>((a, b) => { resolve = a; reject = b; });
+  const promise = new Promise<T>((a, b) => {
+    resolve = a;
+    reject = b;
+  });
   return { promise, resolve, reject };
 }
 
@@ -28,31 +38,63 @@ function fixture(leaseExtras: Record<string, unknown> = {}) {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     calls.push({ action, body });
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${credential}`);
-    if (action === "claim") return Response.json({ lease: { attemptId, generation: 3, expiresAt: serverNow + 9_000, job, ...leaseExtras }, serverNow });
+    if (action === "claim")
+      return Response.json({
+        lease: { attemptId, generation: 3, expiresAt: serverNow + 9_000, job, ...leaseExtras },
+        serverNow,
+      });
     if (action === "heartbeat") return Response.json({ expiresAt: serverNow + 9_000, serverNow });
     return Response.json({ job: { id: jobId, state: body.state } });
   });
   const completion = deferred<{ sessionId: string; stdout: string; stderr: string }>();
-  const stop = vi.fn(async () => { completion.reject(new Error("stopped")); });
-  const start = vi.fn(async (_config: RunnerConfiguration, _prompt: string, _signal: AbortSignal): Promise<AgentRun> => ({ completion: completion.promise, stop }));
+  const stop = vi.fn(async () => {
+    completion.reject(new Error("stopped"));
+  });
+  const start = vi.fn(
+    async (_config: RunnerConfiguration, _prompt: string, _signal: AbortSignal): Promise<AgentRun> => ({
+      completion: completion.promise,
+      stop,
+    }),
+  );
   const createWorkspace = vi.fn(async () => workspace);
   const verify = vi.fn(async () => true);
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential,
-    repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40) }]]),
+    repositories: new Map([
+      [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40) }],
+    ]),
     runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
     supportedProviders: ["claude"],
-    platform: "linux", fetch: handler as typeof fetch, start, createWorkspace, verify,
+    platform: "linux",
+    fetch: handler as typeof fetch,
+    start,
+    createWorkspace,
+    verify,
     clock: { now: () => performance.now(), setTimeout, clearTimeout },
-    safetyMarginMs: 1_000, httpTimeoutMs: 1_000,
+    safetyMarginMs: 1_000,
+    httpTimeoutMs: 1_000,
     listCommits: async () => [],
     inspectRepositoryConfig: async () => [],
   };
-  return { options, calls, handler, start, stop, completion, createWorkspace, verify, setServerNow: (value: number) => { serverNow = value; } };
+  return {
+    options,
+    calls,
+    handler,
+    start,
+    stop,
+    completion,
+    createWorkspace,
+    verify,
+    setServerNow: (value: number) => {
+      serverNow = value;
+    },
+  };
 }
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 test("runs and verifies in a generation-specific workspace while heartbeating", async () => {
   vi.useFakeTimers();
@@ -66,14 +108,21 @@ test("runs and verifies in a generation-specific workspace while heartbeating", 
     { repositoryPath: "/repo", workspaceRoot: "/workspace" },
     { jobId: `${jobId}-3`, branch: `feat/implement-${jobId.replace(/-/g, "").slice(0, 8)}-3`, commit: "a".repeat(40) },
   );
-  expect(f.start.mock.calls[0][0]).toMatchObject({ cwd: workspace.path, env: { PATH: "/bin", NODE_ENV: "production" } });
+  expect(f.start.mock.calls[0][0]).toMatchObject({
+    cwd: workspace.path,
+    env: { PATH: "/bin", NODE_ENV: "production" },
+  });
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await vi.waitFor(() => expect(f.options.verify).toHaveBeenCalled());
   await vi.advanceTimersByTimeAsync(3_000);
   expect(f.calls.some((call) => call.action === "heartbeat")).toBe(true);
   verification.resolve(true);
   await expect(result).resolves.toMatchObject({ status: "ready", jobId, workspace });
-  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "verifying", "ready"]);
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual([
+    "working",
+    "verifying",
+    "ready",
+  ]);
 });
 
 test("rejects unsafe configuration before claiming", async () => {
@@ -96,8 +145,9 @@ test("stops the owned process and never reports completion after heartbeat loss"
   vi.useFakeTimers();
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/heartbeat")
-    ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init)) as typeof fetch;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init),
+  ) as typeof fetch;
   const result = executeOneJob(f.options);
   const outcome = expect(result).rejects.toThrow("heartbeat");
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
@@ -111,8 +161,9 @@ test("stops the owned process and never reports completion after heartbeat loss"
 test("an ambiguous report is not retried or followed by another report", async () => {
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/report")
-    ? Promise.reject(new Error("connection reset")) : original(input, init)) as typeof fetch;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/report") ? Promise.reject(new Error("connection reset")) : original(input, init),
+  ) as typeof fetch;
   await expect(executeOneJob(f.options)).rejects.toThrow("Report working failed or was ambiguous");
   expect(f.options.fetch).toHaveBeenCalledTimes(2);
   expect(f.start).not.toHaveBeenCalled();
@@ -125,16 +176,28 @@ test("a negative verifier reports failed, never ready", async () => {
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await expect(result).resolves.toMatchObject({ status: "failed" });
-  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "verifying", "failed"]);
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual([
+    "working",
+    "verifying",
+    "failed",
+  ]);
 });
 
 test("the agent gets the commit rules, the commit hook and the author identity", async () => {
   vi.useFakeTimers();
   const f = fixture();
   f.options.commitIdentity = { name: "Dana", email: "dana@example.com" };
-  f.options.repositories = new Map([[job.repositoryId, {
-    repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40), hooksPath: "/workspace/.factory-hooks",
-  }]]);
+  f.options.repositories = new Map([
+    [
+      job.repositoryId,
+      {
+        repositoryPath: "/repo",
+        workspaceRoot: "/workspace",
+        baseCommit: "a".repeat(40),
+        hooksPath: "/workspace/.factory-hooks",
+      },
+    ],
+  ]);
   const result = executeOneJob(f.options);
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   const config = f.start.mock.calls[0][0];
@@ -166,13 +229,20 @@ test("commits that break the rules fail the job before verification", async () =
   await outcome;
 
   expect(f.verify).not.toHaveBeenCalled();
-  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working", "failed"]);
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual([
+    "working",
+    "failed",
+  ]);
 });
 
 const registered = { provider: "github", owner: "acme", name: "app", defaultBranch: "main" };
 const delivered = {
-  status: "pull_request_open" as const, branch: "feat/implement-x", headSha: null,
-  pullRequestUrl: "https://github.com/acme/app/pull/1", pullRequestNumber: 1, detail: "Pull request opened.",
+  status: "pull_request_open" as const,
+  branch: "feat/implement-x",
+  headSha: null,
+  pullRequestUrl: "https://github.com/acme/app/pull/1",
+  pullRequestNumber: 1,
+  detail: "Pull request opened.",
 };
 
 test("a verified job is delivered under the policy it was claimed with, and the report carries the result", async () => {
@@ -180,18 +250,31 @@ test("a verified job is delivered under the policy it was claimed with, and the 
   const deliver = vi.fn(async () => delivered);
   f.options.deliver = deliver;
   f.options.publish = { tokens: { github: "gh-token" } };
-  f.options.repositories = new Map([[job.repositoryId, {
-    repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40), hooksPath: "/workspace/.factory-hooks",
-  }]]);
+  f.options.repositories = new Map([
+    [
+      job.repositoryId,
+      {
+        repositoryPath: "/repo",
+        workspaceRoot: "/workspace",
+        baseCommit: "a".repeat(40),
+        hooksPath: "/workspace/.factory-hooks",
+      },
+    ],
+  ]);
   const result = executeOneJob(f.options);
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await expect(result).resolves.toMatchObject({ status: "ready" });
 
-  expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
-    mode: "open_pr", token: "gh-token", askpass: "/workspace/.factory-hooks/askpass", generation: 3,
-    target: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
-  }));
+  expect(deliver).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: "open_pr",
+      token: "gh-token",
+      askpass: "/workspace/.factory-hooks/askpass",
+      generation: 3,
+      target: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+    }),
+  );
   const reports = f.calls.filter((call) => call.action === "report");
   expect(reports.map((call) => call.body.state)).toEqual(["working", "verifying", "ready"]);
   expect(reports[2].body.delivery).toEqual(delivered);
@@ -225,7 +308,8 @@ test("manual policy, a failed verifier and a missing token never push; the work 
   await expect(third).resolves.toMatchObject({ status: "ready" });
   expect(noToken.options.deliver).not.toHaveBeenCalled();
   expect(noToken.calls.at(-1)!.body).toMatchObject({
-    state: "ready", delivery: { status: "failed", detail: expect.stringContaining("no publishing token") },
+    state: "ready",
+    delivery: { status: "failed", detail: expect.stringContaining("no publishing token") },
   });
 });
 
@@ -374,8 +458,9 @@ test("aborts pending startup on lease loss without reporting completion", async 
   vi.useFakeTimers();
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/heartbeat")
-    ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init)) as typeof fetch;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init),
+  ) as typeof fetch;
   const pending = deferred<AgentRun>();
   const start = vi.fn((_config, _prompt, signal: AbortSignal) => {
     signal.addEventListener("abort", () => pending.reject(new Error("startup aborted")));
@@ -407,8 +492,9 @@ test("a hung heartbeat times out and stops execution", async () => {
   vi.useFakeTimers();
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/heartbeat")
-    ? new Promise<Response>(() => {}) : original(input, init)) as typeof fetch;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? new Promise<Response>(() => {}) : original(input, init),
+  ) as typeof fetch;
   const result = executeOneJob(f.options);
   const outcome = expect(result).rejects.toThrow("heartbeat");
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
@@ -422,8 +508,9 @@ test("lease loss aborts verification and waits for verifier cleanup", async () =
   vi.useFakeTimers();
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/heartbeat")
-    ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init)) as typeof fetch;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init),
+  ) as typeof fetch;
   const verification = deferred<boolean>();
   let verifierSignal!: AbortSignal;
   f.options.verify = vi.fn(({ signal }) => {
@@ -431,7 +518,9 @@ test("lease loss aborts verification and waits for verifier cleanup", async () =
     return verification.promise;
   });
   let finished = false;
-  const result = executeOneJob(f.options).finally(() => { finished = true; });
+  const result = executeOneJob(f.options).finally(() => {
+    finished = true;
+  });
   const outcome = expect(result).rejects.toThrow("heartbeat");
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
@@ -441,17 +530,22 @@ test("lease loss aborts verification and waits for verifier cleanup", async () =
   expect(finished).toBe(false);
   verification.resolve(false);
   await outcome;
-  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state))
-    .toEqual(["working", "verifying"]);
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual([
+    "working",
+    "verifying",
+  ]);
 });
 
 test("failure to confirm process termination is surfaced and not reported as completed", async () => {
   vi.useFakeTimers();
   const f = fixture();
   const original = f.options.fetch!;
-  f.options.fetch = vi.fn((input, init) => String(input).endsWith("/heartbeat")
-    ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init)) as typeof fetch;
-  f.stop.mockImplementation(async () => { throw new Error("cannot stop process group"); });
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? Promise.resolve(new Response(null, { status: 409 })) : original(input, init),
+  ) as typeof fetch;
+  f.stop.mockImplementation(async () => {
+    throw new Error("cannot stop process group");
+  });
   const result = executeOneJob(f.options);
   const outcome = expect(result).rejects.toThrow("stop could not be verified");
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());

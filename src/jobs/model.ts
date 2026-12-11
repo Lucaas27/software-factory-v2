@@ -1,34 +1,39 @@
 import { z } from "zod";
 import { effortName, modelName } from "../agents/model-names.ts";
-import { changeType, defaultChangeType, type ChangeType } from "../delivery/conventional.ts";
+import { type ChangeType, changeType, defaultChangeType } from "../delivery/conventional.ts";
 
 export const maxDependencies = 10;
 
-const githubIssue = z.object({
-  provider: z.literal("github"),
-  id: z.string().trim().min(1).max(200),
-  url: z.string().url().max(2048),
-}).strict();
+const githubIssue = z
+  .object({
+    provider: z.literal("github"),
+    id: z.string().trim().min(1).max(200),
+    url: z.string().url().max(2048),
+  })
+  .strict();
 
-export const jobInput = z.object({
-  repositoryId: z.string().trim().min(1).max(200),
-  title: z.string().trim().min(1).max(300),
-  description: z.string().max(100_000),
-  provider: z.enum(["claude", "codex", "copilot"]),
-  workerId: z.string().trim().min(1).max(200).nullable(),
-  changeType: changeType.default(defaultChangeType),
-  // Jobs that must be done before a worker may claim this one.
-  dependsOn: z.array(z.string().uuid())
-    .max(maxDependencies)
-    .refine((ids) => new Set(ids).size === ids.length, "Each dependency may be listed once")
-    .default([]),
-  // Queued but not claimed until a person releases it. Imported issues start held.
-  held: z.boolean().default(false),
-  externalIssue: githubIssue.optional(),
-  // Left out, the agent uses its own default.
-  model: modelName.optional(),
-  effort: effortName.optional(),
-}).strict();
+export const jobInput = z
+  .object({
+    repositoryId: z.string().trim().min(1).max(200),
+    title: z.string().trim().min(1).max(300),
+    description: z.string().max(100_000),
+    provider: z.enum(["claude", "codex", "copilot"]),
+    workerId: z.string().trim().min(1).max(200).nullable(),
+    changeType: changeType.default(defaultChangeType),
+    // Jobs that must be done before a worker may claim this one.
+    dependsOn: z
+      .array(z.string().uuid())
+      .max(maxDependencies)
+      .refine((ids) => new Set(ids).size === ids.length, "Each dependency may be listed once")
+      .default([]),
+    // Queued but not claimed until a person releases it. Imported issues start held.
+    held: z.boolean().default(false),
+    externalIssue: githubIssue.optional(),
+    // Left out, the agent uses its own default.
+    model: modelName.optional(),
+    effort: effortName.optional(),
+  })
+  .strict();
 
 /** The agent a job or goal is given instead of the one it had. Left out, model and effort are the default. */
 export const agentChoice = jobInput.pick({ provider: true, model: true, effort: true }).strict();
@@ -123,16 +128,21 @@ export type JobEvent = {
   createdAt: string;
 };
 
-export const listJobsInput = z.object({
-  limit: z.number().int().min(1).max(100).default(50),
-  repositoryId: z.string().min(1).max(200).optional(),
-  // False lists current jobs, true the archived ones.
-  archived: z.boolean().default(false),
-  cursor: z.object({
-    createdAt: z.iso.datetime({ precision: 3 }),
-    id: z.string().uuid(),
-  }).strict().optional(),
-}).strict();
+export const listJobsInput = z
+  .object({
+    limit: z.number().int().min(1).max(100).default(50),
+    repositoryId: z.string().min(1).max(200).optional(),
+    // False lists current jobs, true the archived ones.
+    archived: z.boolean().default(false),
+    cursor: z
+      .object({
+        createdAt: z.iso.datetime({ precision: 3 }),
+        id: z.string().uuid(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
 export type ListJobsInput = z.input<typeof listJobsInput>;
 

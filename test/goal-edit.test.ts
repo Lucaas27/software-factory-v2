@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { moveJob, removeJob, toggleDependency } from "../src/goals/edit.ts";
-import { goalPlan, type GoalPlan } from "../src/goals/plan.ts";
+import { type GoalPlan, goalPlan } from "../src/goals/plan.ts";
 
 const plan: GoalPlan = goalPlan.parse({
   summary: "Three steps",
-  jobs: [
-    { title: "A" },
-    { title: "B", dependsOn: [0] },
-    { title: "C", dependsOn: [0, 1] },
-  ],
+  jobs: [{ title: "A" }, { title: "B", dependsOn: [0] }, { title: "C", dependsOn: [0, 1] }],
 });
 
 describe("plan edits", () => {

@@ -1,5 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
@@ -25,8 +25,9 @@ test("settings have persisted defaults and versioned updates across connections"
     expect(first.get()).toEqual(defaults);
     const updated = first.update({ version: 1, maxConcurrent: 32, enabledProviders: [] });
     expect(updated).toEqual({ ...defaults, version: 2, maxConcurrent: 32, enabledProviders: [] });
-    expect(() => second.update({ version: 1, maxConcurrent: 1, enabledProviders: ["claude"] }))
-      .toThrow(SettingsVersionConflictError);
+    expect(() => second.update({ version: 1, maxConcurrent: 1, enabledProviders: ["claude"] })).toThrow(
+      SettingsVersionConflictError,
+    );
     expect(second.get()).toEqual(updated);
     const resumed = second.update({ version: 2, maxConcurrent: 1, enabledProviders: ["codex"] });
     first.close();
@@ -44,7 +45,10 @@ test("simultaneous updates from the same version have exactly one winner", async
   const path = join(directory, "factory.sqlite");
   const store = new SettingsStore(path);
   const moduleUrl = new URL("../src/storage/settings.ts", import.meta.url).href;
-  const workers = [1, 3].map((maxConcurrent) => new Worker(`
+  const workers = [1, 3].map(
+    (maxConcurrent) =>
+      new Worker(
+        `
     const { parentPort, workerData } = require("node:worker_threads");
     (async () => {
       const { SettingsStore } = await import(workerData.moduleUrl);
@@ -63,7 +67,10 @@ test("simultaneous updates from the same version have exactly one winner", async
       });
       parentPort.postMessage("ready");
     })().catch((error) => { throw error; });
-  `, { eval: true, execArgv: [], workerData: { moduleUrl, path, maxConcurrent } }));
+  `,
+        { eval: true, execArgv: [], workerData: { moduleUrl, path, maxConcurrent } },
+      ),
+  );
 
   try {
     await Promise.all(workers.map((worker) => once(worker, "message")));

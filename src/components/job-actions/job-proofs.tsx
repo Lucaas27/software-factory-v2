@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getJobProofs, proofUrl, type JobProof } from "./api";
+import { getJobProofs, type JobProof, proofUrl } from "./api";
 
 /** Screenshots and command output the agent saved to show a change works. Loaded when opened. */
 export function JobProofs({ jobId }: { jobId: string }) {
@@ -45,7 +45,9 @@ export function JobProofs({ jobId }: { jobId: string }) {
         <ul className="job-proofs">
           {proofs.map((proof) => (
             <li key={proof.id}>
-              <a href={proofUrl(jobId, proof.id)} target="_blank" rel="noreferrer">{proof.name}</a>
+              <a href={proofUrl(jobId, proof.id)} target="_blank" rel="noreferrer">
+                {proof.name}
+              </a>
               {proof.kind === "image" ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={proofUrl(jobId, proof.id)} alt={proof.name} loading="lazy" />

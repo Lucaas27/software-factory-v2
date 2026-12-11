@@ -44,9 +44,7 @@ test("job pages cover every record without duplicates and validate cursors", () 
   const store = new JobStore(":memory:");
   onTestFinished(() => store.close());
   const jobs = new JobService(store);
-  const created = Array.from({ length: 5 }, (_, index) =>
-    jobs.create({ ...manual, title: `Job ${index}` }),
-  );
+  const created = Array.from({ length: 5 }, (_, index) => jobs.create({ ...manual, title: `Job ${index}` }));
 
   const first = jobs.list({ limit: 2 });
   assert.ok(first.nextCursor);

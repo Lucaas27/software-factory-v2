@@ -4,12 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "vitest";
-import {
-  ActiveJobAttemptConflictError,
-  JobStore,
-  JobVersionConflictError,
-} from "../src/storage/jobs.ts";
 import { InvalidJobTransitionError } from "../src/jobs/model.ts";
+import { ActiveJobAttemptConflictError, JobStore, JobVersionConflictError } from "../src/storage/jobs.ts";
 
 test("jobs persist independently of source-control issues and imports are idempotent", () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-jobs-"));
@@ -51,10 +47,7 @@ test("jobs persist independently of source-control issues and imports are idempo
     const claimed = store.transition(manual.job.id, manual.job.version, "claimed");
     assert.equal(claimed.version, 2);
 
-    assert.throws(
-      () => anotherConnection.transition(manual.job.id, manual.job.version, "claimed"),
-      /version conflict/,
-    );
+    assert.throws(() => anotherConnection.transition(manual.job.id, manual.job.version, "claimed"), /version conflict/);
     assert.throws(() => store.transition(manual.job.id, claimed.version, "done"), /Invalid job transition/);
     assert.deepEqual(
       store.events(manual.job.id, 1).map(({ sequence, data }) => ({ sequence, data })),
@@ -116,27 +109,22 @@ test("manual job transitions are owner-scoped, versioned and refuse active attem
   const store = new JobStore(path);
 
   try {
-    const makeJob = (title: string) => store.create({
-      repositoryId: "github:owner/repo",
-      title,
-      description: "",
-      provider: "claude",
-      workerId: null,
-    }).job;
+    const makeJob = (title: string) =>
+      store.create({
+        repositoryId: "github:owner/repo",
+        title,
+        description: "",
+        provider: "claude",
+        workerId: null,
+      }).job;
     const queued = makeJob("queued");
 
     assert.equal(store.latestAttempt(queued.id), null);
     const stopped = store.transitionManually(queued.id, queued.version, "stopped");
     assert.equal(stopped.state, "stopped");
     assert.equal(store.transitionManually(stopped.id, stopped.version, "queued").state, "queued");
-    assert.throws(
-      () => store.transitionManually(queued.id, queued.version, "stopped"),
-      JobVersionConflictError,
-    );
-    assert.throws(
-      () => store.transitionManually(queued.id, 3, "done"),
-      InvalidJobTransitionError,
-    );
+    assert.throws(() => store.transitionManually(queued.id, queued.version, "stopped"), JobVersionConflictError);
+    assert.throws(() => store.transitionManually(queued.id, 3, "done"), InvalidJobTransitionError);
 
     const ready = makeJob("ready");
     store.transition(ready.id, ready.version, "claimed");
@@ -174,10 +162,7 @@ test("manual job transitions are owner-scoped, versioned and refuse active attem
       db.close();
     }
 
-    assert.throws(
-      () => store.transitionManually(active.id, active.version, "stopped"),
-      ActiveJobAttemptConflictError,
-    );
+    assert.throws(() => store.transitionManually(active.id, active.version, "stopped"), ActiveJobAttemptConflictError);
     assert.deepEqual(store.latestAttempt(active.id), { workerId: "worker-id", generation: 1 });
     assert.equal(store.events(active.id).length, 1);
   } finally {

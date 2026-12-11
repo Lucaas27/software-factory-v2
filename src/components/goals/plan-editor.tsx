@@ -1,16 +1,20 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
-import type { GoalPlan, PlannedJob } from "../dashboard/api";
 import { moveJob, removeJob, toggleDependency, updateJob } from "../../goals/edit";
 import { cn } from "../../lib/cn";
+import type { GoalPlan, PlannedJob } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { Markdown } from "../ui/markdown";
 import { changeTypes } from "../work/new-job-dialog";
 
 /** The planner's jobs in order, editable before approval. "Waits for" chips toggle dependencies. */
-export function PlanEditor({ plan, onChange, readOnly }: {
+export function PlanEditor({
+  plan,
+  onChange,
+  readOnly,
+}: {
   plan: GoalPlan;
   onChange: (plan: GoalPlan) => void;
   readOnly: boolean;
@@ -19,13 +23,7 @@ export function PlanEditor({ plan, onChange, readOnly }: {
     <ol className="m-0 flex list-none flex-col gap-3 p-0">
       {plan.jobs.map((job, index) => (
         <li key={index} className="rounded-lg border border-border bg-card p-4">
-          <PlannedJobCard
-            job={job}
-            index={index}
-            plan={plan}
-            readOnly={readOnly}
-            onChange={onChange}
-          />
+          <PlannedJobCard job={job} index={index} plan={plan} readOnly={readOnly} onChange={onChange} />
         </li>
       ))}
     </ol>
@@ -33,15 +31,21 @@ export function PlanEditor({ plan, onChange, readOnly }: {
 }
 
 /** A plan that splits the goal: its phases in order, each becoming a goal of its own, editable before approval. */
-export function PhaseEditor({ plan, onChange, readOnly }: {
+export function PhaseEditor({
+  plan,
+  onChange,
+  readOnly,
+}: {
   plan: GoalPlan;
   onChange: (plan: GoalPlan) => void;
   readOnly: boolean;
 }) {
   const phases = plan.phases ?? [];
-  const set = (index: number, next: Partial<(typeof phases)[number]>) => onChange({
-    ...plan, phases: phases.map((phase, at) => at === index ? { ...phase, ...next } : phase),
-  });
+  const set = (index: number, next: Partial<(typeof phases)[number]>) =>
+    onChange({
+      ...plan,
+      phases: phases.map((phase, at) => (at === index ? { ...phase, ...next } : phase)),
+    });
 
   return (
     <div className="flex flex-col gap-3">
@@ -54,7 +58,9 @@ export function PhaseEditor({ plan, onChange, readOnly }: {
           <li key={index} className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
             {readOnly ? (
               <>
-                <h3 className="m-0 text-base font-medium">{index + 1}. {phase.title}</h3>
+                <h3 className="m-0 text-base font-medium">
+                  {index + 1}. {phase.title}
+                </h3>
                 <Markdown className="text-sm">{phase.description}</Markdown>
               </>
             ) : (
@@ -81,7 +87,13 @@ export function PhaseEditor({ plan, onChange, readOnly }: {
   );
 }
 
-function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
+function PlannedJobCard({
+  job,
+  index,
+  plan,
+  readOnly,
+  onChange,
+}: {
   job: PlannedJob;
   index: number;
   plan: GoalPlan;
@@ -148,7 +160,9 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
       {job.issues.length > 0 && (
         <p className="m-0 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
           {job.issues.map((number) => (
-            <span key={number} className="rounded-full bg-muted px-2 py-0.5 font-mono">Issue #{number}</span>
+            <span key={number} className="rounded-full bg-muted px-2 py-0.5 font-mono">
+              Issue #{number}
+            </span>
           ))}
         </p>
       )}
@@ -157,7 +171,9 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
           {job.description && <Markdown className="text-sm text-muted-foreground">{job.description}</Markdown>}
           {job.acceptanceCriteria.length > 0 && (
             <ul className="m-0 pl-5 text-sm">
-              {job.acceptanceCriteria.map((item, at) => <li key={at}>{item}</li>)}
+              {job.acceptanceCriteria.map((item, at) => (
+                <li key={at}>{item}</li>
+              ))}
             </ul>
           )}
         </>
@@ -174,26 +190,41 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
           <Field label="Kind of change">
             <Select
               value={job.changeType}
-              onChange={(event) => onChange(updateJob(plan, index, {
-                changeType: event.target.value as PlannedJob["changeType"],
-              }))}
+              onChange={(event) =>
+                onChange(
+                  updateJob(plan, index, {
+                    changeType: event.target.value as PlannedJob["changeType"],
+                  }),
+                )
+              }
             >
-              {changeTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {changeTypes.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </Select>
           </Field>
           <Field label="Done when" hint="One check per line." className="md:col-span-2">
             <Textarea
               value={job.acceptanceCriteria.join("\n")}
               rows={Math.max(2, job.acceptanceCriteria.length)}
-              onChange={(event) => onChange(updateJob(plan, index, {
-                acceptanceCriteria: event.target.value.split("\n").map((line) => line.trimStart()).filter(Boolean)
-                  .slice(0, 10),
-              }))}
+              onChange={(event) =>
+                onChange(
+                  updateJob(plan, index, {
+                    acceptanceCriteria: event.target.value
+                      .split("\n")
+                      .map((line) => line.trimStart())
+                      .filter(Boolean)
+                      .slice(0, 10),
+                  }),
+                )
+              }
             />
           </Field>
         </div>
       )}
-      {(others.length > 0 && (!readOnly || job.dependsOn.length > 0)) && (
+      {others.length > 0 && (!readOnly || job.dependsOn.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="text-muted-foreground">Waits for</span>
           {(readOnly ? others.filter(({ at }) => job.dependsOn.includes(at)) : others).map(({ title, at }) => {
@@ -210,7 +241,9 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
                 onClick={() => onChange(toggleDependency(plan, index, at))}
                 className={cn(
                   "min-w-8 cursor-pointer rounded-full border px-2 py-0.5 text-xs disabled:cursor-default",
-                  on ? "border-primary bg-primary/15 text-foreground" : "border-border bg-transparent text-muted-foreground",
+                  on
+                    ? "border-primary bg-primary/15 text-foreground"
+                    : "border-border bg-transparent text-muted-foreground",
                 )}
               >
                 {at + 1}

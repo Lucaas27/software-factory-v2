@@ -28,18 +28,23 @@ export function AssistantDrawer() {
         onClick={() => setOpen(true)}
         aria-label="Open the assistant"
       >
-        <Sparkles />Assistant
+        <Sparkles />
+        Assistant
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <SheetContent className="max-w-md">
           <DialogTitle className="m-0 flex items-center gap-2 font-mono text-lg">
-            <Sparkles className="size-5 text-primary" aria-hidden />Assistant
+            <Sparkles className="size-5 text-primary" aria-hidden />
+            Assistant
           </DialogTitle>
           <DialogDescription className="m-0 text-sm text-muted-foreground">
             Tell the planner what you want. It reads the repository, proposes jobs, and changes the plan when you reply.
             Nothing runs until you approve.
           </DialogDescription>
-          <Button onClick={() => setCreating(true)} className="self-start"><Target />New goal</Button>
+          <Button onClick={() => setCreating(true)} className="self-start">
+            <Target />
+            New goal
+          </Button>
           <DraftGoals onOpen={() => setOpen(false)} />
         </SheetContent>
       </Dialog>
@@ -64,8 +69,14 @@ function DraftGoals({ onOpen }: { onOpen: () => void }) {
 
   return (
     <section aria-labelledby="drafts-heading" className="flex flex-col gap-2">
-      <h3 id="drafts-heading" className="m-0 font-mono text-sm font-semibold text-muted-foreground">Being planned</h3>
-      {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+      <h3 id="drafts-heading" className="m-0 font-mono text-sm font-semibold text-muted-foreground">
+        Being planned
+      </h3>
+      {error && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {error}
+        </p>
+      )}
       {loaded && !error && drafts.length === 0 && (
         <p className="m-0 text-sm text-muted-foreground">No goals are being planned.</p>
       )}

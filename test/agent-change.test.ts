@@ -32,23 +32,45 @@ function open(path: string) {
   const goals = new GoalStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, goals, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    goals,
+    isIdempotencyConflict: () => false,
   });
   const { credential } = workers.redeemEnrollment(
     workers.issueEnrollment({ name: "w", providers: ["claude", "codex"] }).token,
   );
   const repository = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
-  const job = () => jobs.create({
-    repositoryId: repository.id, title: "Task", description: "", provider: "claude", workerId: null, model: "opus",
-  }).job;
+  const job = () =>
+    jobs.create({
+      repositoryId: repository.id,
+      title: "Task",
+      description: "",
+      provider: "claude",
+      workerId: null,
+      model: "opus",
+    }).job;
   const claim = () => claims.claimForCredential(credential, randomUUID(), ["claude", "codex"])!;
   const change = (action: "setJobAgent" | "setGoalAgent", id: string, body: object) =>
-    admin(action, new Request(`https://f.example/api/v1/x/${id}/agent`, {
-      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    }), { id });
+    admin(
+      action,
+      new Request(`https://f.example/api/v1/x/${id}/agent`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { id },
+    );
 
   return {
-    jobs, goals, repository, job, claim, change,
+    jobs,
+    goals,
+    repository,
+    job,
+    claim,
+    change,
     close: () => {
       goals.close();
       settings.close();

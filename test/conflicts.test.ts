@@ -28,9 +28,12 @@ function conflicted(change: "edit" | "delete" = "edit") {
   const workspaces = join(root, "workspaces");
   mkdirSync(repository);
   mkdirSync(workspaces);
-  const git = (...args: string[]) => execFileSync("git", args, {
-    cwd: repository, encoding: "utf8", env: { NODE_ENV: "test", PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null" },
-  }).trim();
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repository,
+      encoding: "utf8",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).trim();
   const commit = (message: string) => {
     git("add", "-A");
     git("-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", message);
@@ -102,7 +105,9 @@ test("a file changed on one side and deleted on the other is left to a person", 
   try {
     const workspace = branchWorkspace(repo);
 
-    expect(await startMerge(workspace, repo.base, identity)).toMatchObject({ unsupported: expect.stringContaining("a.txt") });
+    expect(await startMerge(workspace, repo.base, identity)).toMatchObject({
+      unsupported: expect.stringContaining("a.txt"),
+    });
   } finally {
     repo.remove();
   }
@@ -114,20 +119,40 @@ async function runFix(resolve: boolean) {
   const prompts: string[] = [];
   const reports: Record<string, unknown>[] = [];
   const deliver = vi.fn(async () => ({
-    status: "pull_request_open" as const, branch: "feat/x", headSha: "b".repeat(40),
-    pullRequestUrl: "https://github.com/acme/app/pull/7", pullRequestNumber: 7, detail: "Pushed.",
+    status: "pull_request_open" as const,
+    branch: "feat/x",
+    headSha: "b".repeat(40),
+    pullRequestUrl: "https://github.com/acme/app/pull/7",
+    pullRequestNumber: 7,
+    detail: "Pushed.",
   }));
   const job = {
-    repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
-    changeType: "feat" as const, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z",
+    repositoryId: "repo-1",
+    title: "T",
+    description: "",
+    provider: "claude" as const,
+    workerId: null,
+    changeType: "feat" as const,
+    id: jobId,
+    state: "claimed" as const,
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
   };
   const conflict = { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" };
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
-    repositories: new Map([[job.repositoryId, {
-      repositoryPath: repo.repository, workspaceRoot: repo.workspaces, baseCommit: repo.base, hooksPath: repo.root,
-    }]]),
+    repositories: new Map([
+      [
+        job.repositoryId,
+        {
+          repositoryPath: repo.repository,
+          workspaceRoot: repo.workspaces,
+          baseCommit: repo.base,
+          hooksPath: repo.root,
+        },
+      ],
+    ]),
     runner: { executable: "agent", env: { PATH: process.env.PATH! }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
     supportedProviders: ["claude"],
     platform: "linux",
@@ -140,16 +165,26 @@ async function runFix(resolve: boolean) {
       if (action === "claim") {
         return Response.json({
           lease: {
-            attemptId: randomUUID(), generation: 2, expiresAt: Date.now() + 10_000, job, conflict, deliveryMode: "auto_merge",
+            attemptId: randomUUID(),
+            generation: 2,
+            expiresAt: Date.now() + 10_000,
+            job,
+            conflict,
+            deliveryMode: "auto_merge",
             repository: {
-              provider: "github", owner: "acme", name: "app", defaultBranch: "main", knowledge: "## Note: Use pnpm",
+              provider: "github",
+              owner: "acme",
+              name: "app",
+              defaultBranch: "main",
+              knowledge: "## Note: Use pnpm",
             },
           },
           serverNow: Date.now(),
         });
       }
 
-      if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 10_000, answer: null, serverNow: Date.now() });
+      if (action === "heartbeat")
+        return Response.json({ expiresAt: Date.now() + 10_000, answer: null, serverNow: Date.now() });
       if (action === "report") reports.push(body);
       return Response.json({ job: { id: jobId, state: body.state } });
     }) as typeof fetch,
@@ -188,9 +223,11 @@ test("the worker has the agent resolve the merge and pushes it to the same pull 
   expect(prompts[0]).toContain("a.txt");
   expect(prompts[0]).toContain("## Note: Use pnpm");
   expect(merged).toBe("both\n");
-  expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
-    existing: { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" },
-  }));
+  expect(deliver).toHaveBeenCalledWith(
+    expect.objectContaining({
+      existing: { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" },
+    }),
+  );
   expect(reports.at(-1)).toMatchObject({ state: "ready", delivery: { pullRequestNumber: 7 } });
 });
 
@@ -236,21 +273,40 @@ function open(path: string) {
   const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    isIdempotencyConflict: () => false,
   });
   const delivered = (state: "ready" | "done") => {
-    const { job } = jobs.create({ repositoryId: app.id, title: "T", description: "", provider: "claude", workerId: null });
+    const { job } = jobs.create({
+      repositoryId: app.id,
+      title: "T",
+      description: "",
+      provider: "claude",
+      workerId: null,
+    });
     db.prepare("UPDATE jobs SET state = ? WHERE id = ?").run(state, job.id);
     db.prepare(`INSERT INTO job_deliveries (job_id, generation, status, branch, pull_request_url, pull_request_number, detail,
-      created_at) VALUES (?, 1, 'pull_request_open', 'feat/x', 'https://github.com/acme/app/pull/7', 7, 'd', 0)`).run(job.id);
+      created_at) VALUES (?, 1, 'pull_request_open', 'feat/x', 'https://github.com/acme/app/pull/7', 7, 'd', 0)`).run(
+      job.id,
+    );
     db.prepare(`INSERT INTO job_attempts (id, job_id, generation, worker_id, request_id, state, lease_expires_at, created_at,
-      updated_at, delivery_mode) SELECT ?, ?, 1, id, ?, 'ready', 0, 0, 0, 'open_pr' FROM workers LIMIT 1`)
-      .run(randomUUID(), job.id, randomUUID());
+      updated_at, delivery_mode) SELECT ?, ?, 1, id, ?, 'ready', 0, 0, 0, 'open_pr' FROM workers LIMIT 1`).run(
+      randomUUID(),
+      job.id,
+      randomUUID(),
+    );
     return jobs.get(job.id)!;
   };
 
   return {
-    jobs, claims, admin, delivered, credential,
+    jobs,
+    claims,
+    admin,
+    delivered,
+    credential,
     close: () => {
       db.close();
       settings.close();
@@ -265,10 +321,16 @@ function open(path: string) {
 test.each(["ready", "done"] as const)("a %s job whose pull request conflicts can be sent to have it fixed", (state) =>
   withFactory(async ({ jobs, claims, admin, delivered, credential }) => {
     const job = delivered(state);
-    const fix = () => admin("fixJobConflicts", new Request("https://f.example/api/v1/jobs/x/fix-conflicts", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ version: jobs.get(job.id)!.version }),
-    }), { id: job.id });
+    const fix = () =>
+      admin(
+        "fixJobConflicts",
+        new Request("https://f.example/api/v1/jobs/x/fix-conflicts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version: jobs.get(job.id)!.version }),
+        }),
+        { id: job.id },
+      );
 
     expect(() => jobs.fixConflicts(job.id, job.version)).toThrow(NoConflictError);
     await markMergedDependencies(jobs, { pullState: async () => "conflicting" }, { everything: true });
@@ -282,7 +344,9 @@ test.each(["ready", "done"] as const)("a %s job whose pull request conflicts can
 
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
     expect(lease.conflict).toEqual({
-      branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7",
+      branch: "feat/x",
+      pullRequestNumber: 7,
+      pullRequestUrl: "https://github.com/acme/app/pull/7",
     });
 
     const owned = { attemptId: lease.attemptId, generation: lease.generation, workerId: lease.workerId };
@@ -292,7 +356,8 @@ test.each(["ready", "done"] as const)("a %s job whose pull request conflicts can
     // The request is used up: sending the job back later is an ordinary rework.
     jobs.sendBack(job.id, jobs.get(job.id)!.version, "again");
     expect(claims.claimForCredential(credential, randomUUID(), ["claude"])!.conflict).toBeUndefined();
-  }));
+  }),
+);
 
 test("a resolved merge is pushed to the existing branch, with no new pull request and no automatic merge", async () => {
   const repo = conflicted();

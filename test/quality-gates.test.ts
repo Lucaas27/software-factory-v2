@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { AgentRun } from "../src/agents/runner.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
@@ -10,7 +11,6 @@ import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
-import type { AgentRun } from "../src/agents/runner.ts";
 
 test("repository checks are saved through the API, validated, and carried in the lease", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-gates-"));
@@ -22,27 +22,43 @@ test("repository checks are saved through the API, validated, and carried in the
   const settings = new SettingsStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    isIdempotencyConflict: () => false,
   });
-  const put = (body: object) => admin("putRepository", new Request("https://f.example/api/v1/repositories/github/acme/app", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ defaultBranch: "main", ...body }),
-  }), { provider: "github", owner: "acme", name: "app" });
+  const put = (body: object) =>
+    admin(
+      "putRepository",
+      new Request("https://f.example/api/v1/repositories/github/acme/app", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ defaultBranch: "main", ...body }),
+      }),
+      { provider: "github", owner: "acme", name: "app" },
+    );
 
   try {
     expect((await put({ checks: ["npm test\nrm -rf /"] })).status).toBe(400);
     expect((await put({ checks: Array.from({ length: 11 }, () => "true") })).status).toBe(400);
     const saved = await put({ checks: [" npm ci ", "npm test"] });
     expect(saved.status).toBe(200);
-    const { repository } = await saved.json() as { repository: { id: string; checks: string[] } };
+    const { repository } = (await saved.json()) as { repository: { id: string; checks: string[] } };
     expect(repository.checks).toEqual(["npm ci", "npm test"]);
     expect((await put({})).status).toBe(200);
     expect(repositories.get(repository.id)?.checks).toEqual(["npm ci", "npm test"]);
 
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     jobs.create({
-      repositoryId: repository.id, title: "T", description: "", provider: "claude", workerId: null, changeType: "feat",
+      repositoryId: repository.id,
+      title: "T",
+      description: "",
+      provider: "claude",
+      workerId: null,
+      changeType: "feat",
     });
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
     expect(lease.repository?.checks).toEqual(["npm ci", "npm test"]);
@@ -59,8 +75,16 @@ test("repository checks are saved through the API, validated, and carried in the
 function fixture(root: string, results: boolean[]) {
   const jobId = randomUUID();
   const job = {
-    repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
-    changeType: "feat" as const, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z",
+    repositoryId: "repo-1",
+    title: "T",
+    description: "",
+    provider: "claude" as const,
+    workerId: null,
+    changeType: "feat" as const,
+    id: jobId,
+    state: "claimed" as const,
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
   };
   const calls: { action: string; body: Record<string, unknown> }[] = [];
   const prompts: string[] = [];
@@ -74,20 +98,27 @@ function fixture(root: string, results: boolean[]) {
     if (action === "claim") {
       return Response.json({
         lease: {
-          attemptId: randomUUID(), generation: 1, expiresAt: Date.now() + 3_000, job, environment: { TOKEN_X: "v" },
+          attemptId: randomUUID(),
+          generation: 1,
+          expiresAt: Date.now() + 3_000,
+          job,
+          environment: { TOKEN_X: "v" },
           repository: { provider: "github", owner: "acme", name: "app", defaultBranch: "main", checks: ["npm test"] },
         },
         serverNow: Date.now(),
       });
     }
-    if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+    if (action === "heartbeat")
+      return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
     if (action === "proof") return Response.json({ id: randomUUID() });
     return Response.json({ job: { id: jobId, state: body.state } });
   });
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
-    repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
+    repositories: new Map([
+      [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }],
+    ]),
     runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
     supportedProviders: ["claude"],
     platform: "linux",

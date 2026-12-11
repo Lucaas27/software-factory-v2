@@ -1,19 +1,27 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import { installAskpass } from "../src/delivery/commit-hook.ts";
-import { deliverWork } from "../src/delivery/publish.ts";
 import { PullRequestClient } from "../src/delivery/providers.ts";
+import { deliverWork } from "../src/delivery/publish.ts";
 import { runGit } from "../src/workspaces/local.ts";
 
 const token = "secret-token-value";
 const sha = "c".repeat(40);
 const target = { provider: "github" as const, owner: "acme", name: "app" };
 const pull = { number: 7, headSha: sha, title: "feat: Add login" };
-const fast = { pollMs: 1, waitMs: 5, sleep: async () => {}, now: (() => { let time = 0; return () => time++; })() };
+const fast = {
+  pollMs: 1,
+  waitMs: 5,
+  sleep: async () => {},
+  now: (() => {
+    let time = 0;
+    return () => time++;
+  })(),
+};
 
 type State = {
   pull?: Record<string, unknown>;
@@ -43,7 +51,11 @@ function github(state: State) {
     }
 
     return Response.json({
-      state: "open", draft: false, mergeable_state: "clean", head: { sha }, ...state.pull,
+      state: "open",
+      draft: false,
+      mergeable_state: "clean",
+      head: { sha },
+      ...state.pull,
     });
   }) as unknown as typeof fetch;
 
@@ -62,7 +74,11 @@ test("merges with a squash, naming the exact head commit, once checks pass", asy
 test.each([
   ["a check failed", { runs: [{ status: "completed", conclusion: "failure" }] }, "A check failed"],
   ["a legacy status failed", { status: { state: "failure", total_count: 1 } }, "A check failed"],
-  ["a check was skipped by cancellation", { runs: [{ status: "completed", conclusion: "cancelled" }] }, "A check failed"],
+  [
+    "a check was skipped by cancellation",
+    { runs: [{ status: "completed", conclusion: "cancelled" }] },
+    "A check failed",
+  ],
   ["a review is required", { pull: { mergeable_state: "blocked" } }, "branch rule"],
   ["there are conflicts", { pull: { mergeable_state: "dirty" } }, "not ready to merge (dirty)"],
   ["the branch moved", { pull: { head: { sha: "d".repeat(40) } } }, "branch changed"],
@@ -97,14 +113,23 @@ test("waits while checks run and merges when they finish", async () => {
     if (path.includes("/check-runs")) {
       polls++;
       const done = polls > 2;
-      return Response.json({ total_count: 1, check_runs: [{ status: done ? "completed" : "queued", conclusion: done ? "success" : null }] });
+      return Response.json({
+        total_count: 1,
+        check_runs: [{ status: done ? "completed" : "queued", conclusion: done ? "success" : null }],
+      });
     }
     if (path.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
     return Response.json({ state: "open", draft: false, mergeable_state: "clean", head: { sha } });
   }) as unknown as typeof fetch;
   let time = 0;
-  const outcome = await new PullRequestClient(token, fetcher)
-    .mergeWhenChecksPass(target, pull, { pollMs: 10, waitMs: 1_000, sleep: async () => { time += 10; }, now: () => time });
+  const outcome = await new PullRequestClient(token, fetcher).mergeWhenChecksPass(target, pull, {
+    pollMs: 10,
+    waitMs: 1_000,
+    sleep: async () => {
+      time += 10;
+    },
+    now: () => time,
+  });
 
   expect(outcome).toEqual({ merged: true });
   expect(polls).toBe(3);
@@ -115,14 +140,26 @@ test("GitHub lags a moment behind the last check: a branch that reads unstable i
   const fetcher = vi.fn(async (url: URL) => {
     const path = url.pathname;
     if (path.endsWith("/merge")) return Response.json({});
-    if (path.includes("/check-runs")) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
+    if (path.includes("/check-runs"))
+      return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
     if (path.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
     reads++;
-    return Response.json({ state: "open", draft: false, mergeable_state: reads < 3 ? "unstable" : "clean", head: { sha } });
+    return Response.json({
+      state: "open",
+      draft: false,
+      mergeable_state: reads < 3 ? "unstable" : "clean",
+      head: { sha },
+    });
   }) as unknown as typeof fetch;
   let time = 0;
-  const outcome = await new PullRequestClient(token, fetcher)
-    .mergeWhenChecksPass(target, pull, { pollMs: 10, waitMs: 1_000, sleep: async () => { time += 10; }, now: () => time });
+  const outcome = await new PullRequestClient(token, fetcher).mergeWhenChecksPass(target, pull, {
+    pollMs: 10,
+    waitMs: 1_000,
+    sleep: async () => {
+      time += 10;
+    },
+    now: () => time,
+  });
 
   expect(outcome).toEqual({ merged: true });
   expect(reads).toBe(3);
@@ -130,7 +167,12 @@ test("GitHub lags a moment behind the last check: a branch that reads unstable i
 
 test("a branch that stays unstable is not merged, and says so", async () => {
   const { client, calls } = github({ pull: { mergeable_state: "unstable" } });
-  const outcome = await client.mergeWhenChecksPass(target, pull, { pollMs: 10, waitMs: 100_000, sleep: async () => {}, now: () => 0 });
+  const outcome = await client.mergeWhenChecksPass(target, pull, {
+    pollMs: 10,
+    waitMs: 100_000,
+    sleep: async () => {},
+    now: () => 0,
+  });
 
   expect((outcome as { reason: string }).reason).toContain("(unstable)");
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
@@ -145,15 +187,23 @@ test("a refused merge (the branch moved at the last moment) is reported, not thr
 });
 
 test("Bitbucket is never merged", async () => {
-  const outcome = await new PullRequestClient(token, vi.fn() as unknown as typeof fetch)
-    .mergeWhenChecksPass({ provider: "bitbucket", owner: "a", name: "b" }, pull, fast);
+  const outcome = await new PullRequestClient(token, vi.fn() as unknown as typeof fetch).mergeWhenChecksPass(
+    { provider: "bitbucket", owner: "a", name: "b" },
+    pull,
+    fast,
+  );
 
   expect(outcome).toMatchObject({ merged: false });
 });
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "factory-merge-"));
-  const env: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: process.env.PATH ?? "", HOME: root, GIT_CONFIG_NOSYSTEM: "1" };
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: "test",
+    PATH: process.env.PATH ?? "",
+    HOME: root,
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   git("config", "user.name", "T");
@@ -178,16 +228,27 @@ test("delivery in auto_merge mode opens the pull request, then merges it", async
     const head = plain("rev-parse", "HEAD");
     requests.push(`${init.method ?? "GET"} ${path}`);
     if (path.endsWith("/pulls") && init.method === "POST") {
-      return Response.json({ number: 3, html_url: "https://github.com/acme/app/pull/3", head: { sha: head } }, { status: 201 });
+      return Response.json(
+        { number: 3, html_url: "https://github.com/acme/app/pull/3", head: { sha: head } },
+        { status: 201 },
+      );
     }
     if (path.endsWith("/merge")) return Response.json({});
-    if (path.includes("/check-runs")) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
+    if (path.includes("/check-runs"))
+      return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
     if (path.endsWith("/status")) return Response.json({ state: "success", total_count: 0 });
     return Response.json({ state: "open", draft: false, mergeable_state: "clean", head: { sha: head } });
   }) as unknown as typeof fetch;
   const request = {
     job: { id: randomUUID(), title: "Add login", description: "", changeType: "feat" as const },
-    generation: 1, workspace, target: { ...target, defaultBranch: "main" }, token, askpass, git, fetcher, merge: fast,
+    generation: 1,
+    workspace,
+    target: { ...target, defaultBranch: "main" },
+    token,
+    askpass,
+    git,
+    fetcher,
+    merge: fast,
   };
 
   const merged = await deliverWork({ ...request, mode: "auto_merge" });

@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  BitbucketCloudRepositoryReader,
-  GitHubRepositoryReader,
-} from "../src/scm/index.ts";
+import { BitbucketCloudRepositoryReader, GitHubRepositoryReader } from "../src/scm/index.ts";
 
 type RequestCall = {
   url: URL;
@@ -38,12 +35,14 @@ function githubFile(content: string) {
 
 describe("GitHub repository reader", () => {
   it("uses only the fixed GitHub API host and makes bounded read requests", async () => {
-    const { fetcher, calls } = fakeFetch(jsonResponse({
-      name: "repo",
-      owner: { login: "octocat" },
-      default_branch: "main",
-      private: false,
-    }));
+    const { fetcher, calls } = fakeFetch(
+      jsonResponse({
+        name: "repo",
+        owner: { login: "octocat" },
+        default_branch: "main",
+        private: false,
+      }),
+    );
     const reader = new GitHubRepositoryReader({ token: "github-token", fetcher });
 
     await expect(reader.getRepository("octocat", "repo")).resolves.toEqual({
@@ -62,10 +61,16 @@ describe("GitHub repository reader", () => {
   });
 
   it("limits branch results to one page and returns text file content", async () => {
-    const branchResponse = jsonResponse([{
-      name: "main",
-      commit: { sha: "a".repeat(40) },
-    }], 200, { link: '<https://api.github.com/next>; rel="next"' });
+    const branchResponse = jsonResponse(
+      [
+        {
+          name: "main",
+          commit: { sha: "a".repeat(40) },
+        },
+      ],
+      200,
+      { link: '<https://api.github.com/next>; rel="next"' },
+    );
     const { fetcher: branchesFetch, calls: branchCalls } = fakeFetch(branchResponse);
     const branches = await new GitHubRepositoryReader({
       token: "token",
@@ -79,8 +84,12 @@ describe("GitHub repository reader", () => {
     });
 
     const { fetcher, calls } = fakeFetch(jsonResponse(githubFile("hello\nworld")));
-    const file = await new GitHubRepositoryReader({ token: "token", fetcher })
-      .readFile("octocat", "repo", "src/a b.txt", "feature/read-me");
+    const file = await new GitHubRepositoryReader({ token: "token", fetcher }).readFile(
+      "octocat",
+      "repo",
+      "src/a b.txt",
+      "feature/read-me",
+    );
 
     expect(calls[0].url.origin).toBe("https://api.github.com");
     expect(calls[0].url.pathname).toBe("/repos/octocat/repo/contents/src/a%20b.txt");
@@ -96,8 +105,10 @@ describe("GitHub repository reader", () => {
     const { fetcher, calls } = fakeFetch(jsonResponse({}));
     const reader = new GitHubRepositoryReader({ token: "token", fetcher });
 
-    await expect(reader.readFile("octocat", "repo", "../secret", "main"))
-      .rejects.toMatchObject({ name: "ScmReadError", code: "invalid_input" });
+    await expect(reader.readFile("octocat", "repo", "../secret", "main")).rejects.toMatchObject({
+      name: "ScmReadError",
+      code: "invalid_input",
+    });
     expect(calls).toHaveLength(0);
   });
 
@@ -106,75 +117,88 @@ describe("GitHub repository reader", () => {
       token: "token",
       fetcher: fakeFetch(new Response(null, { status: 404 })).fetcher,
     });
-    await expect(notFound.getRepository("octocat", "missing"))
-      .rejects.toMatchObject({ code: "not_found", status: 404 });
+    await expect(notFound.getRepository("octocat", "missing")).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
 
     const malformed = new GitHubRepositoryReader({
       token: "token",
       fetcher: fakeFetch(new Response("{", { status: 200 })).fetcher,
     });
-    await expect(malformed.getRepository("octocat", "repo"))
-      .rejects.toMatchObject({ code: "invalid_response" });
+    await expect(malformed.getRepository("octocat", "repo")).rejects.toMatchObject({ code: "invalid_response" });
 
     const oversized = new GitHubRepositoryReader({
       token: "token",
-      fetcher: fakeFetch(new Response("{}", {
-        status: 200,
-        headers: { "content-length": String(1024 * 1024 + 1) },
-      })).fetcher,
+      fetcher: fakeFetch(
+        new Response("{}", {
+          status: 200,
+          headers: { "content-length": String(1024 * 1024 + 1) },
+        }),
+      ).fetcher,
     });
-    await expect(oversized.getRepository("octocat", "repo"))
-      .rejects.toMatchObject({ code: "response_too_large" });
+    await expect(oversized.getRepository("octocat", "repo")).rejects.toMatchObject({ code: "response_too_large" });
 
     const oversizedStream = new GitHubRepositoryReader({
       token: "token",
-      fetcher: fakeFetch(new Response(new ReadableStream({
-        start(controller) {
-          controller.enqueue(new Uint8Array(1024 * 1024 + 1));
-          controller.close();
-        },
-      }))).fetcher,
+      fetcher: fakeFetch(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(1024 * 1024 + 1));
+              controller.close();
+            },
+          }),
+        ),
+      ).fetcher,
     });
-    await expect(oversizedStream.getRepository("octocat", "repo"))
-      .rejects.toMatchObject({ code: "response_too_large" });
+    await expect(oversizedStream.getRepository("octocat", "repo")).rejects.toMatchObject({
+      code: "response_too_large",
+    });
   });
 
   it("rejects unexpected repository identity and invalid file encoding", async () => {
     const wrongRepository = new GitHubRepositoryReader({
       token: "token",
-      fetcher: fakeFetch(jsonResponse({
-        name: "different",
-        owner: { login: "octocat" },
-        default_branch: "main",
-        private: false,
-      })).fetcher,
+      fetcher: fakeFetch(
+        jsonResponse({
+          name: "different",
+          owner: { login: "octocat" },
+          default_branch: "main",
+          private: false,
+        }),
+      ).fetcher,
     });
-    await expect(wrongRepository.getRepository("octocat", "repo"))
-      .rejects.toMatchObject({ code: "invalid_response" });
+    await expect(wrongRepository.getRepository("octocat", "repo")).rejects.toMatchObject({ code: "invalid_response" });
 
     const badEncoding = new GitHubRepositoryReader({
       token: "token",
-      fetcher: fakeFetch(jsonResponse({
-        type: "file",
-        encoding: "base64",
-        content: "not base64!",
-        size: 2,
-      })).fetcher,
+      fetcher: fakeFetch(
+        jsonResponse({
+          type: "file",
+          encoding: "base64",
+          content: "not base64!",
+          size: 2,
+        }),
+      ).fetcher,
     });
-    await expect(badEncoding.readFile("octocat", "repo", "file.txt", "main"))
-      .rejects.toMatchObject({ code: "invalid_response" });
+    await expect(badEncoding.readFile("octocat", "repo", "file.txt", "main")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
   });
 });
 
 describe("Bitbucket Cloud repository reader", () => {
   it("uses only the fixed Bitbucket API host and validates repository metadata", async () => {
-    const { fetcher, calls } = fakeFetch(jsonResponse({
-      name: "Example",
-      slug: "repo",
-      workspace: { slug: "team" },
-      mainbranch: { name: "main" },
-      is_private: true,
-    }));
+    const { fetcher, calls } = fakeFetch(
+      jsonResponse({
+        name: "Example",
+        slug: "repo",
+        workspace: { slug: "team" },
+        mainbranch: { name: "main" },
+        is_private: true,
+      }),
+    );
     const reader = new BitbucketCloudRepositoryReader({ token: "bb-token", fetcher });
 
     await expect(reader.getRepository("team", "repo")).resolves.toEqual({
@@ -207,12 +231,15 @@ describe("Bitbucket Cloud repository reader", () => {
     });
 
     const { fetcher, calls } = fakeFetch(new Response("hello\nworld"));
-    const file = await new BitbucketCloudRepositoryReader({ token: "token", fetcher })
-      .readFile("team", "repo", "src/a b.txt", "main");
+    const file = await new BitbucketCloudRepositoryReader({ token: "token", fetcher }).readFile(
+      "team",
+      "repo",
+      "src/a b.txt",
+      "main",
+    );
 
     expect(calls[0].url.origin).toBe("https://api.bitbucket.org");
-    expect(calls[0].url.pathname)
-      .toBe("/2.0/repositories/team/repo/src/main/src/a%20b.txt");
+    expect(calls[0].url.pathname).toBe("/2.0/repositories/team/repo/src/main/src/a%20b.txt");
     expect(file).toEqual({
       path: "src/a b.txt",
       ref: "main",
@@ -223,8 +250,7 @@ describe("Bitbucket Cloud repository reader", () => {
   it("rejects unsafe identifiers and reports network errors", async () => {
     const { fetcher, calls } = fakeFetch(jsonResponse({}));
     const reader = new BitbucketCloudRepositoryReader({ token: "token", fetcher });
-    await expect(reader.getRepository("team/other.example", "repo"))
-      .rejects.toMatchObject({ code: "invalid_input" });
+    await expect(reader.getRepository("team/other.example", "repo")).rejects.toMatchObject({ code: "invalid_input" });
     expect(calls).toHaveLength(0);
 
     const failingFetch: typeof fetch = async () => {
@@ -246,8 +272,9 @@ describe("Bitbucket Cloud repository reader", () => {
       token: "token",
       fetcher: fakeFetch(new Response(new Uint8Array([0xff, 0xfe]))).fetcher,
     });
-    await expect(reader.readFile("team", "repo", "file.txt", "main"))
-      .rejects.toMatchObject({ code: "invalid_response" });
+    await expect(reader.readFile("team", "repo", "file.txt", "main")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
   });
 
   it("reports timed out requests explicitly", async () => {
@@ -258,7 +285,6 @@ describe("Bitbucket Cloud repository reader", () => {
       token: "token",
       fetcher: timedOutFetch,
     });
-    await expect(reader.getRepository("team", "repo"))
-      .rejects.toMatchObject({ code: "timeout" });
+    await expect(reader.getRepository("team", "repo")).rejects.toMatchObject({ code: "timeout" });
   });
 });

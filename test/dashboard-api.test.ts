@@ -13,17 +13,22 @@ afterEach(() => {
 
 describe("dashboard API", () => {
   it("passes opaque cursors through URL encoding and reads each page", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      jobs: [],
-      nextCursor: "next",
-    })));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          jobs: [],
+          nextCursor: "next",
+        }),
+      ),
+    );
     vi.stubGlobal("fetch", fetchMock);
     await expect(listJobs("a+b/=")).resolves.toEqual({ items: [], nextCursor: "next" });
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/jobs?limit=100&cursor=a%2Bb%2F%3D");
   });
 
   it("rejects malformed or repeated pagination responses", async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ repositories: [], nextCursor: "same" })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ repositories: [{}], nextCursor: null })));
     vi.stubGlobal("fetch", fetchMock);
@@ -48,7 +53,8 @@ describe("dashboard API", () => {
       name: "name",
       defaultBranch: "main",
     };
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ jobs: [job], nextCursor: null })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ jobs: [{ ...job, version: 1 }], nextCursor: null })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ repositories: [repository], nextCursor: null })));
@@ -87,12 +93,14 @@ describe("dashboard API", () => {
   it("rejects invalid repository path segments without making a request", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    await expect(registerRepository({
-      provider: "github",
-      owner: "owner",
-      name: "..",
-      defaultBranch: "main",
-    })).rejects.toMatchObject({ status: 400 });
+    await expect(
+      registerRepository({
+        provider: "github",
+        owner: "owner",
+        name: "..",
+        defaultBranch: "main",
+      }),
+    ).rejects.toMatchObject({ status: 400 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

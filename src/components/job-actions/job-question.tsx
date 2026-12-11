@@ -1,7 +1,7 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
 import { useEffect, useState } from "react";
+import { Markdown } from "../ui/markdown";
 import { answerJobQuestion, getJobQuestion, type JobQuestion } from "./api";
 
 const refreshMs = 5_000;
@@ -72,7 +72,9 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
     <section aria-label="The agent has a question">
       <h3>The agent has a question</h3>
       <Markdown>{question.question}</Markdown>
-      {answered ? <p role="status">You answered: {question.answer}</p> : (
+      {answered ? (
+        <p role="status">You answered: {question.answer}</p>
+      ) : (
         <>
           <label>
             Your answer
@@ -85,7 +87,9 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
             />
           </label>
           <p>Do not type passwords or keys here. Use the job's environment variables for those.</p>
-          <button type="button" disabled={busy || !text.trim()} onClick={() => void send()}>Send answer</button>
+          <button type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
+            Send answer
+          </button>
         </>
       )}
       {message ? <p role="status">{message}</p> : null}

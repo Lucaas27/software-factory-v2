@@ -1,6 +1,6 @@
+import type { Repository } from "../repositories/model.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { ReleaseStore } from "../storage/releases.ts";
-import type { Repository } from "../repositories/model.ts";
 import { ReleaseConflictError } from "../storage/releases.ts";
 import { ReleasePublishError } from "./github.ts";
 import { NothingToReleaseError, publishRelease, type ReleaseHost } from "./publish.ts";
@@ -42,7 +42,10 @@ export async function releaseAutomatically(deps: Dependencies): Promise<Automati
   }
 
   for (const repository of deps.repositories.autoReleasing()) {
-    if (repository.provider !== "github" || now - (deps.failures.get(repository.id) ?? -Infinity) < retryAfterFailureMs) {
+    if (
+      repository.provider !== "github" ||
+      now - (deps.failures.get(repository.id) ?? -Infinity) < retryAfterFailureMs
+    ) {
       continue;
     }
 
@@ -50,7 +53,9 @@ export async function releaseAutomatically(deps: Dependencies): Promise<Automati
     const waiting = deps.releases.waitingSince(ids);
     const reason = deps.releases.finishedGoalAmong(ids)
       ? "goal"
-      : waiting !== null && now - waiting >= weeklyAfterMs ? "week" : null;
+      : waiting !== null && now - waiting >= weeklyAfterMs
+        ? "week"
+        : null;
 
     if (!reason) {
       continue;
@@ -58,13 +63,17 @@ export async function releaseAutomatically(deps: Dependencies): Promise<Automati
 
     try {
       const { release, jobs } = await publishRelease({
-        releases: deps.releases, host: deps.publisher, repository, now: new Date(now),
+        releases: deps.releases,
+        host: deps.publisher,
+        repository,
+        now: new Date(now),
       });
       deps.audit?.record({
         action: "release.automatic",
         actor: "factory",
-        summary: `Released v${release.version} of ${repository.owner}/${repository.name} with ${jobs} job`
-          + `${jobs === 1 ? "" : "s"} ${reason === "goal" ? "after a finished goal" : "after a week"}`,
+        summary:
+          `Released v${release.version} of ${repository.owner}/${repository.name} with ${jobs} job` +
+          `${jobs === 1 ? "" : "s"} ${reason === "goal" ? "after a finished goal" : "after a week"}`,
         repositoryId: repository.id,
       });
       results.push({ repositoryId: repository.id, outcome: "released", reason, version: release.version });
@@ -78,9 +87,10 @@ export async function releaseAutomatically(deps: Dependencies): Promise<Automati
         repositoryId: repository.id,
         outcome: "failed",
         reason,
-        error: error instanceof ReleasePublishError || error instanceof ReleaseConflictError
-          ? error.message
-          : "The release failed.",
+        error:
+          error instanceof ReleasePublishError || error instanceof ReleaseConflictError
+            ? error.message
+            : "The release failed.",
       });
     }
   }

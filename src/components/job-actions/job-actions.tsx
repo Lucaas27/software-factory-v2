@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { Job, JobState } from "../../jobs/model";
-import { getJob, getJobHandoff, JobActionsApiError, transitionJob, type JobHandoff } from "./api";
+import { getJob, getJobHandoff, JobActionsApiError, type JobHandoff, transitionJob } from "./api";
 import { JobEnvironment } from "./job-environment";
 import { JobProgress } from "./job-progress";
 import { JobProofs } from "./job-proofs";
@@ -27,7 +27,10 @@ function actionsFor(state: JobState): { label: string; state: JobState }[] {
     case "queued":
       return [{ label: "Stop job", state: "stopped" }];
     case "ready":
-      return [{ label: "Mark done", state: "done" }, { label: "Stop job", state: "stopped" }];
+      return [
+        { label: "Mark done", state: "done" },
+        { label: "Stop job", state: "stopped" },
+      ];
     case "failed":
     case "stopped":
       return [{ label: "Retry job", state: "queued" }];
@@ -64,7 +67,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
   const needsRefresh = blockedAttempt !== null && job.version <= blockedAttempt.job.version;
 
   function canSelect(state: JobState): boolean {
-    return !needsRefresh || blockedAttempt?.reconciled === true && state === blockedAttempt.state;
+    return !needsRefresh || (blockedAttempt?.reconciled === true && state === blockedAttempt.state);
   }
 
   async function loadHandoff() {
@@ -97,8 +100,10 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     try {
       const current = await getJob(job.id);
 
-      if (current.version < blockedAttempt.job.version
-        || current.version === blockedAttempt.job.version && current.state !== blockedAttempt.job.state) {
+      if (
+        current.version < blockedAttempt.job.version ||
+        (current.version === blockedAttempt.job.version && current.state !== blockedAttempt.job.state)
+      ) {
         throw new Error("The server returned an inconsistent job snapshot.");
       }
 
@@ -107,8 +112,10 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
 
       if (current.version === blockedAttempt.job.version) {
         setBlockedAttempt({ ...blockedAttempt, reconciled: true });
-        setMessage("The job version is unchanged. Only the same action can be retried with its original version. "
-          + "An earlier request may still finish; compare-and-set prevents applying it twice.");
+        setMessage(
+          "The job version is unchanged. Only the same action can be retried with its original version. " +
+            "An earlier request may still finish; compare-and-set prevents applying it twice.",
+        );
       } else {
         setMessage("Latest job state loaded.");
       }
@@ -181,8 +188,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
           <h3>Manual controls</h3>
           {job.state === "interrupted" && (
             <p>
-              Before retrying an interrupted job, verify that its previous worker has stopped; it may still be
-              running.
+              Before retrying an interrupted job, verify that its previous worker has stopped; it may still be running.
             </p>
           )}
           {availableActions.map((action) => (
@@ -228,11 +234,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       {retryLimit && (
         <div className="job-actions-confirmation" role="group" aria-label="Retry limit reached">
           <p>{retryLimit.replace(/\. Retry anyway to run it again\.$/, ".")} Running it again may cost more.</p>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void confirmAction("queued", true)}
-          >
+          <button type="button" disabled={busy} onClick={() => void confirmAction("queued", true)}>
             Retry anyway
           </button>
           <button type="button" disabled={busy} onClick={() => setRetryLimit(null)}>
@@ -247,10 +249,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
 
       <JobProofs jobId={job.id} />
 
-      <JobEnvironment
-        jobId={job.id}
-        locked={["claimed", "working", "waiting", "verifying"].includes(job.state)}
-      />
+      <JobEnvironment jobId={job.id} locked={["claimed", "working", "waiting", "verifying"].includes(job.state)} />
 
       <details
         className="job-actions-handoff"
@@ -265,9 +264,9 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       >
         <summary>Worker handoff</summary>
         <p>
-          The workspace and any uncommitted changes stay on the worker. Review and commit them there before
-          pushing. The branch shown is the expected name, not proof it exists; failed attempts may never create
-          a workspace or branch.
+          The workspace and any uncommitted changes stay on the worker. Review and commit them there before pushing. The
+          branch shown is the expected name, not proof it exists; failed attempts may never create a workspace or
+          branch.
         </p>
         {handoffError && <p role="alert">{handoffError}</p>}
         {handoffOpen && !handoffLoaded && !handoffError && <p role="status">Loading worker handoff…</p>}
@@ -279,7 +278,9 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
             <dt>Attempt generation</dt>
             <dd>{handoff.generation}</dd>
             <dt>Expected branch</dt>
-            <dd><code>{handoff.branch}</code></dd>
+            <dd>
+              <code>{handoff.branch}</code>
+            </dd>
             {handoff.delivery && (
               <>
                 <dt>Delivery</dt>
@@ -289,7 +290,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
                     <>
                       {" "}
                       <a href={handoff.delivery.pullRequestUrl} rel="noreferrer noopener" target="_blank">
-                        Open pull request{handoff.delivery.pullRequestNumber ? ` #${handoff.delivery.pullRequestNumber}` : ""}
+                        Open pull request
+                        {handoff.delivery.pullRequestNumber ? ` #${handoff.delivery.pullRequestNumber}` : ""}
                       </a>
                     </>
                   )}

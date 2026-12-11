@@ -6,7 +6,7 @@ const title = process.env.PR_TITLE ?? "";
 const problems = commitMessageProblems(title);
 
 if (!isConventionalHeader(title) || problems.length) {
-  console.error("The pull request title must be a Conventional Commit header, such as \"feat: add login\".");
+  console.error('The pull request title must be a Conventional Commit header, such as "feat: add login".');
 
   for (const problem of problems) {
     console.error(`- ${problem}`);

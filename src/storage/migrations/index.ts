@@ -1,4 +1,3 @@
-import type { Migration } from "./migration.ts";
 import { migration as m001 } from "./001-jobs.ts";
 import { migration as m002 } from "./002-auth-sessions.ts";
 import { migration as m003 } from "./003-job-attempts.ts";
@@ -42,6 +41,7 @@ import { migration as m040 } from "./040-codex-and-copilot-tokens.ts";
 import { migration as m041 } from "./041-auto-release.ts";
 import { migration as m042 } from "./042-goal-planner-agent.ts";
 import { migration as m043 } from "./043-goal-phases.ts";
+import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
 export const migrations: readonly Migration[] = [

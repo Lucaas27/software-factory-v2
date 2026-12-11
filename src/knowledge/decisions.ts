@@ -7,12 +7,14 @@ import { z } from "zod";
 export const maxDecisionsPerJob = 5;
 export const maxKnowledgeBytes = 24_576;
 
-export const agentDecision = z.object({
-  title: z.string().trim().min(1).max(200),
-  context: z.string().trim().max(2_000).default(""),
-  decision: z.string().trim().min(1).max(2_000),
-  consequences: z.string().trim().max(2_000).default(""),
-}).strict();
+export const agentDecision = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    context: z.string().trim().max(2_000).default(""),
+    decision: z.string().trim().min(1).max(2_000),
+    consequences: z.string().trim().max(2_000).default(""),
+  })
+  .strict();
 
 export const agentDecisions = z.array(agentDecision).max(maxDecisionsPerJob);
 
@@ -41,7 +43,9 @@ function block(entry: KnowledgeEntry): string {
     entry.context && `Context: ${entry.context}`,
     `Decision: ${entry.decision}`,
     entry.consequences && `Consequences: ${entry.consequences}`,
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /**
@@ -50,8 +54,9 @@ function block(entry: KnowledgeEntry): string {
  */
 export function knowledgeText(entries: readonly KnowledgeEntry[]): string {
   const encoder = new TextEncoder();
-  const header = "These decisions and notes were recorded for this repository by earlier jobs and by the person. "
-    + "Follow them unless the task says otherwise; if your work changes one, record a new decision.";
+  const header =
+    "These decisions and notes were recorded for this repository by earlier jobs and by the person. " +
+    "Follow them unless the task says otherwise; if your work changes one, record a new decision.";
   const parts: string[] = [];
   let size = encoder.encode(header).byteLength;
 
@@ -71,7 +76,12 @@ export function knowledgeText(entries: readonly KnowledgeEntry[]): string {
 }
 
 export function decisionSlug(title: string): string {
-  const slug = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60)
+  const slug = title
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
     .replace(/-+$/, "");
   return slug || "decision";
 }
@@ -80,23 +90,25 @@ export function decisionSlug(title: string): string {
 export function decisionFile(decision: AgentDecision, at: number, jobId: string): { name: string; content: string } {
   return {
     name: `${day(at)}-${decisionSlug(decision.title)}.md`,
-    content: [
-      `# ${decision.title}`,
-      `Recorded ${day(at)} by the software factory, job \`${jobId}\`.`,
-      "## Context",
-      decision.context || "Not given.",
-      "## Decision",
-      decision.decision,
-      "## Consequences",
-      decision.consequences || "Not given.",
-    ].join("\n\n") + "\n",
+    content:
+      [
+        `# ${decision.title}`,
+        `Recorded ${day(at)} by the software factory, job \`${jobId}\`.`,
+        "## Context",
+        decision.context || "Not given.",
+        "## Decision",
+        decision.decision,
+        "## Consequences",
+        decision.consequences || "Not given.",
+      ].join("\n\n") + "\n",
   };
 }
 
-export const decisionsPrompt = "Before you finish, record what later jobs in this repository should know: each choice "
-  + "you made that they should follow (a library, a pattern, a data format, a rule) and each convention you found that "
-  + "is not obvious from the code (how to build or test it, where things go). Write a JSON array to the file named in "
-  + `the FACTORY_DECISIONS_FILE environment variable, at most ${maxDecisionsPerJob} items, each `
-  + '{"title", "context", "decision", "consequences"} in plain words. Do not repeat an entry you were already given, '
-  + "summarise your work or include secrets. To change an earlier entry, use its exact title. Leave the file alone "
-  + "only when there is nothing to record.";
+export const decisionsPrompt =
+  "Before you finish, record what later jobs in this repository should know: each choice " +
+  "you made that they should follow (a library, a pattern, a data format, a rule) and each convention you found that " +
+  "is not obvious from the code (how to build or test it, where things go). Write a JSON array to the file named in " +
+  `the FACTORY_DECISIONS_FILE environment variable, at most ${maxDecisionsPerJob} items, each ` +
+  '{"title", "context", "decision", "consequences"} in plain words. Do not repeat an entry you were already given, ' +
+  "summarise your work or include secrets. To change an earlier entry, use its exact title. Leave the file alone " +
+  "only when there is nothing to record.";

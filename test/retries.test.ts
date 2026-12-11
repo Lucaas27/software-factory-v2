@@ -17,9 +17,15 @@ test("retries stop at the attempt limit until the owner chooses to retry anyway"
   const workers = new WorkerCredentialStore(path);
 
   try {
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     const job = jobs.create({
-      repositoryId: "r", title: "t", description: "", provider: "claude", workerId: null,
+      repositoryId: "r",
+      title: "t",
+      description: "",
+      provider: "claude",
+      workerId: null,
     }).job;
     settings.update({ version: 1, maxConcurrent: 2, enabledProviders: ["claude"], maxAttempts: 2 });
 
@@ -32,11 +38,9 @@ test("retries stop at the attempt limit until the owner chooses to retry anyway"
     fail();
     expect(jobs.transitionManually(job.id, current().version, "queued").state).toBe("queued");
     fail();
-    expect(() => jobs.transitionManually(job.id, current().version, "queued"))
-      .toThrow(new RetryLimitError(2, 2));
+    expect(() => jobs.transitionManually(job.id, current().version, "queued")).toThrow(new RetryLimitError(2, 2));
     expect(current().state).toBe("failed");
-    expect(jobs.transitionManually(job.id, current().version, "queued", { retryAnyway: true }).state)
-      .toBe("queued");
+    expect(jobs.transitionManually(job.id, current().version, "queued", { retryAnyway: true }).state).toBe("queued");
     // Stopping a queued job is not a retry and is never limited.
     expect(jobs.transitionManually(job.id, current().version, "stopped").state).toBe("stopped");
     expect(() => jobs.transitionManually(job.id, current().version, "queued")).toThrow(RetryLimitError);

@@ -3,12 +3,11 @@ import type { AuthConfig } from "../auth/config";
 export function SignIn({ auth }: { auth: AuthConfig }) {
   return (
     <main className="grid min-h-svh place-items-center bg-background p-6 text-foreground">
-      <section
-        className="w-full max-w-sm rounded-lg border border-border bg-card p-8"
-        aria-labelledby="login-title"
-      >
+      <section className="w-full max-w-sm rounded-lg border border-border bg-card p-8" aria-labelledby="login-title">
         <p className="m-0 font-mono text-xs tracking-widest text-muted-foreground">SOFTWARE FACTORY</p>
-        <h1 id="login-title" className="m-0 mt-2 font-mono text-2xl font-semibold">Sign in</h1>
+        <h1 id="login-title" className="m-0 mt-2 font-mono text-2xl font-semibold">
+          Sign in
+        </h1>
         <p className="m-0 mt-2 text-sm text-muted-foreground">Use an authorized account to access your factory.</p>
         <div className="mt-6 flex flex-col gap-2">
           {auth.github && (

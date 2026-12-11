@@ -55,7 +55,6 @@ const githubCheckRuns = z.object({
 const githubCombinedStatus = z.object({ state: z.string(), total_count: z.number().int() });
 const failedConclusions = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 const passedConclusions = new Set(["success", "neutral", "skipped"]);
-const bitbucketPage = z.object({ values: z.array(bitbucketPull).max(50) });
 
 export type MergeOutcome = { merged: true } | { merged: false; reason: string };
 
@@ -184,17 +183,21 @@ export class PullRequestClient {
       );
 
       if (
-        runs.check_runs.some((run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion))
-        || (["failure", "error"].includes(combined.state) && combined.total_count > 0)
+        runs.check_runs.some(
+          (run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion),
+        ) ||
+        (["failure", "error"].includes(combined.state) && combined.total_count > 0)
       ) {
         return { merged: false, reason: "A check failed, so the pull request was not merged." };
       }
 
       const total = runs.total_count + combined.total_count;
-      const running = runs.check_runs.some((run) => run.status !== "completed")
-        || (combined.total_count > 0 && combined.state === "pending");
-      const allPassed = runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion))
-        && runs.check_runs.length === runs.total_count;
+      const running =
+        runs.check_runs.some((run) => run.status !== "completed") ||
+        (combined.total_count > 0 && combined.state === "pending");
+      const allPassed =
+        runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
+        runs.check_runs.length === runs.total_count;
 
       if (total === 0) {
         lastWait = "No checks have reported yet";
@@ -226,9 +229,10 @@ export class PullRequestClient {
       } else {
         return {
           merged: false,
-          reason: state.mergeable_state === "blocked"
-            ? "Checks passed, but a branch rule (such as a required review) still blocks the merge."
-            : `Checks passed, but GitHub says the branch is not ready to merge (${state.mergeable_state}).`,
+          reason:
+            state.mergeable_state === "blocked"
+              ? "Checks passed, but a branch rule (such as a required review) still blocks the merge."
+              : `Checks passed, but GitHub says the branch is not ready to merge (${state.mergeable_state}).`,
         };
       }
 

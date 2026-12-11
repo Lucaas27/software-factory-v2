@@ -1,56 +1,51 @@
 import { randomUUID } from "node:crypto";
-import { performance } from "node:perf_hooks";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { startAgent, type AgentProvider, type AgentRun, type RunnerConfiguration } from "../agents/runner.ts";
+import { effortName, modelName } from "../agents/model-names.ts";
+import { type AgentProvider, type AgentRun, type RunnerConfiguration, startAgent } from "../agents/runner.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
 import { finishMerge, startMerge } from "../delivery/conflicts.ts";
-import { deliverWork } from "../delivery/publish.ts";
+import { branchName, type ChangeType, changeType, commitMessageProblems } from "../delivery/conventional.ts";
 import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
+import { deliverWork } from "../delivery/publish.ts";
 import type { DeliveryReport } from "../delivery/report.ts";
+import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
 import {
-  branchName,
-  changeType,
-  commitMessageProblems,
-  type ChangeType,
-} from "../delivery/conventional.ts";
-import { effortName, modelName } from "../agents/model-names.ts";
-import type { Job } from "../jobs/model.ts";
-import { readAgentNotes } from "../progress/notes.ts";
-import type { RunUsage } from "../usage/model.ts";
-import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
-import { jobEnvironmentMap } from "../secrets/env.ts";
-import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
-import { AgentLimitError, type AgentLimits } from "../usage/limits.ts";
-import {
+  type GoalPlan,
   goalIssue,
   goalPlan,
   maxGoalIssues,
   plannerPrompt,
   planProblem,
   unknownIssues,
-  type GoalPlan,
 } from "../goals/plan.ts";
-import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
+import type { Job } from "../jobs/model.ts";
 import {
+  type AgentDecision,
   agentDecisions,
   decisionFile,
   decisionsPrompt,
   maxKnowledgeBytes,
-  type AgentDecision,
 } from "../knowledge/decisions.ts";
-import { readRepositoryConfigProblems } from "./isolation.ts";
+import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
+import { readAgentNotes } from "../progress/notes.ts";
+import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
+import { jobEnvironmentMap } from "../secrets/env.ts";
+import { AgentLimitError, type AgentLimits } from "../usage/limits.ts";
+import type { RunUsage } from "../usage/model.ts";
 import {
   createLocalWorkspace,
   isWorkspaceUnchanged,
+  type LocalWorkspace,
   listWorkspaceCommits,
   runGit,
-  type LocalWorkspace,
   type WorkspaceCommit,
 } from "../workspaces/local.ts";
+import { readRepositoryConfigProblems } from "./isolation.ts";
 
 type Clock = {
   now(): number;
@@ -139,43 +134,63 @@ const jobSchema = z.object({
   createdAt: z.string(),
 });
 const claimSchema = z.object({
-  lease: z.object({
-    attemptId: uuid,
-    generation: z.number().int().positive().safe(),
-    expiresAt: z.number().int().safe(),
-    job: jobSchema,
-    environment: jobEnvironmentMap.default({}),
-    deliveryMode: deliveryModeSchema.default("manual"),
-    repository: z.object({
-      provider: z.enum(["github", "bitbucket"]),
-      owner: z.string().min(1),
-      name: z.string().min(1),
-      defaultBranch: z.string().min(1),
-      checks: z.array(z.string().min(1).max(500)).max(10).default([]),
-      playbook: z.string().max(maxRepositoryPlaybookLength).default(""),
-      knowledge: z.string().max(maxKnowledgeBytes * 2).default(""),
-    }).nullable().default(null),
-    feedback: z.string().nullable().default(null),
-    // Present when this attempt resolves the conflicts of an open pull request.
-    conflict: z.object({
-      branch: z.string().max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/).refine((value) => !value.includes("..")),
-      pullRequestUrl: z.string().url(),
-      pullRequestNumber: z.number().int().positive(),
-    }).nullable().default(null),
-    // Present when this job plans a goal instead of changing code.
-    plan: z.object({
-      goalId: uuid,
-      title: z.string().min(1),
-      description: z.string(),
-      conversation: z.string().default(""),
-      issues: z.array(goalIssue).max(maxGoalIssues).default([]),
-      newProject: z.boolean().default(false),
-      discussing: z.boolean().default(false),
-      phase: z.boolean().default(false),
-    }).nullable().default(null),
-    issues: z.array(z.object({ number: z.number().int().positive(), closes: z.boolean() })).max(maxGoalIssues)
-      .default([]),
-  }).nullable(),
+  lease: z
+    .object({
+      attemptId: uuid,
+      generation: z.number().int().positive().safe(),
+      expiresAt: z.number().int().safe(),
+      job: jobSchema,
+      environment: jobEnvironmentMap.default({}),
+      deliveryMode: deliveryModeSchema.default("manual"),
+      repository: z
+        .object({
+          provider: z.enum(["github", "bitbucket"]),
+          owner: z.string().min(1),
+          name: z.string().min(1),
+          defaultBranch: z.string().min(1),
+          checks: z.array(z.string().min(1).max(500)).max(10).default([]),
+          playbook: z.string().max(maxRepositoryPlaybookLength).default(""),
+          knowledge: z
+            .string()
+            .max(maxKnowledgeBytes * 2)
+            .default(""),
+        })
+        .nullable()
+        .default(null),
+      feedback: z.string().nullable().default(null),
+      // Present when this attempt resolves the conflicts of an open pull request.
+      conflict: z
+        .object({
+          branch: z
+            .string()
+            .max(200)
+            .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
+            .refine((value) => !value.includes("..")),
+          pullRequestUrl: z.string().url(),
+          pullRequestNumber: z.number().int().positive(),
+        })
+        .nullable()
+        .default(null),
+      // Present when this job plans a goal instead of changing code.
+      plan: z
+        .object({
+          goalId: uuid,
+          title: z.string().min(1),
+          description: z.string(),
+          conversation: z.string().default(""),
+          issues: z.array(goalIssue).max(maxGoalIssues).default([]),
+          newProject: z.boolean().default(false),
+          discussing: z.boolean().default(false),
+          phase: z.boolean().default(false),
+        })
+        .nullable()
+        .default(null),
+      issues: z
+        .array(z.object({ number: z.number().int().positive(), closes: z.boolean() }))
+        .max(maxGoalIssues)
+        .default([]),
+    })
+    .nullable(),
   serverNow: z.number().int().safe(),
 });
 const heartbeatSchema = z.object({
@@ -185,7 +200,16 @@ const heartbeatSchema = z.object({
 });
 const safePlatforms = new Set(["linux", "darwin", "freebsd", "openbsd", "netbsd", "sunos", "aix"]);
 const allowedEnvironment = new Set([
-  "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ",
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "TERM",
+  "NO_COLOR",
+  "TZ",
 ]);
 // Folders where an agent CLI keeps its own sign-in; paths, not secrets.
 const loginDirectoryVariables = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"]);
@@ -215,8 +239,8 @@ function checkFixPrompt(command: string, output: string): string {
     "The repository's quality checks ran after your work and one failed.",
     `Command: ${command}`,
     `Last part of its output:\n\n${output || "(no output)"}`,
-    "Fix the cause in the code, commit with Conventional Commit messages, and finish. Do not change, skip or "
-      + "weaken the checks or the tests.",
+    "Fix the cause in the code, commit with Conventional Commit messages, and finish. Do not change, skip or " +
+      "weaken the checks or the tests.",
   ].join("\n\n");
 }
 const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
@@ -303,9 +327,7 @@ async function loadPlaybook(
 ): Promise<string> {
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
-  const reference = vendored
-    ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file))
-    : "";
+  const reference = vendored ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file)) : "";
   const extra = await readLimited(join(workspacePath, ".factory", "playbook.md"));
 
   return [
@@ -314,7 +336,9 @@ async function loadPlaybook(
     fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
     knowledge.trim() && knowledgeSection(knowledge),
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function taskPrompt(
@@ -331,30 +355,37 @@ function taskPrompt(
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
-    progressFile && "Report progress as you go: append one short plain sentence per line to the file named in "
-      + "the FACTORY_PROGRESS_FILE environment variable after each meaningful step (what you are doing, what you "
-      + "found, what you finished). Anyone can read these lines later, so never write secrets.",
-    questionFile && "If you cannot go on without a decision only the person can make, write ONE clear question in "
-      + "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and "
-      + "finish. You will be resumed with the answer. Ask only when you truly need to, never for secrets, and "
-      + "never more than three times.",
-    proofDir && "Prove each change works: run it, curl it or open it in a browser, then save the evidence in the "
-      + "directory named in the FACTORY_PROOF_DIR environment variable. Save screenshots as .png or .jpg and "
-      + `command output as .txt (at most ${maxProofsPerAttempt} files, 1 MB per image, 64 KB per text file). `
-      + "The person sees these files. Never put secrets in them.",
-    reviewFile && "Before you finish, if anything is uncertain (something you could not check, a guess you made, a "
-      + "risk you see), write it in plain words to the file named in the FACTORY_REVIEW_FILE environment variable. "
-      + "The person who reviews your work reads it first. Leave the file alone when you are sure.",
+    progressFile &&
+      "Report progress as you go: append one short plain sentence per line to the file named in " +
+        "the FACTORY_PROGRESS_FILE environment variable after each meaningful step (what you are doing, what you " +
+        "found, what you finished). Anyone can read these lines later, so never write secrets.",
+    questionFile &&
+      "If you cannot go on without a decision only the person can make, write ONE clear question in " +
+        "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and " +
+        "finish. You will be resumed with the answer. Ask only when you truly need to, never for secrets, and " +
+        "never more than three times.",
+    proofDir &&
+      "Prove each change works: run it, curl it or open it in a browser, then save the evidence in the " +
+        "directory named in the FACTORY_PROOF_DIR environment variable. Save screenshots as .png or .jpg and " +
+        `command output as .txt (at most ${maxProofsPerAttempt} files, 1 MB per image, 64 KB per text file). ` +
+        "The person sees these files. Never put secrets in them.",
+    reviewFile &&
+      "Before you finish, if anything is uncertain (something you could not check, a guess you made, a " +
+        "risk you see), write it in plain words to the file named in the FACTORY_REVIEW_FILE environment variable. " +
+        "The person who reviews your work reads it first. Leave the file alone when you are sure.",
     decisionsFile && decisionsPrompt,
     "Work only in this workspace. Do not push or merge changes.",
-    `This is a "${type}" change. Commit your work with Conventional Commit messages, for example `
-      + `"${type}: short summary" (types: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert). `
-      + "Do not add co-author, \"generated by\" or session lines to commits.",
+    `This is a "${type}" change. Commit your work with Conventional Commit messages, for example ` +
+      `"${type}: short summary" (types: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert). ` +
+      'Do not add co-author, "generated by" or session lines to commits.',
     title,
     description,
-    feedback && `A person reviewed an earlier attempt at this task and sent it back with this feedback. `
-      + `Address it in this attempt:\n\n${feedback}`,
-  ].filter(Boolean).join("\n\n");
+    feedback &&
+      `A person reviewed an earlier attempt at this task and sent it back with this feedback. ` +
+        `Address it in this attempt:\n\n${feedback}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function conflictPrompt(
@@ -367,21 +398,23 @@ function conflictPrompt(
 ): string {
   return [
     knowledge.trim() && knowledgeSection(knowledge),
-    "Report progress as you go: append one short plain sentence per line to the file named in the "
-      + "FACTORY_PROGRESS_FILE environment variable. Anyone can read these lines later, so never write secrets.",
-    `The pull request for this task conflicts with ${defaultBranch}. A merge of ${defaultBranch} into the pull request's `
-      + "branch has been started in this workspace.",
+    "Report progress as you go: append one short plain sentence per line to the file named in the " +
+      "FACTORY_PROGRESS_FILE environment variable. Anyone can read these lines later, so never write secrets.",
+    `The pull request for this task conflicts with ${defaultBranch}. A merge of ${defaultBranch} into the pull request's ` +
+      "branch has been started in this workspace.",
     files.length
       ? `Resolve the conflicts in these files:\n${files.map((file) => `- ${file}`).join("\n")}`
       : "Git merged it without conflicts. Check that the result still works.",
-    "Keep what both sides intended. Never drop the other side's work just to make the markers go away. Change only what "
-      + "the merge needs, remove every conflict marker, and do not commit, abort, rebase or push: the factory commits "
-      + "the merge itself.",
-    "If you cannot resolve a conflict safely, leave its markers in place and say why in the file named in the "
-      + "FACTORY_REVIEW_FILE environment variable.",
+    "Keep what both sides intended. Never drop the other side's work just to make the markers go away. Change only what " +
+      "the merge needs, remove every conflict marker, and do not commit, abort, rebase or push: the factory commits " +
+      "the merge itself.",
+    "If you cannot resolve a conflict safely, leave its markers in place and say why in the file named in the " +
+      "FACTORY_REVIEW_FILE environment variable.",
     reviewFile && "Also write there anything about your resolution that a reviewer should check.",
     `The task of this pull request, for context:\n\n${title}\n\n${description}`,
-  ].filter(Boolean).join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function resumePrompt(answer: string): string {
@@ -395,8 +428,9 @@ async function commitProblems(
 ): Promise<string[]> {
   const commits = await list(workspace, exclude);
 
-  return commits.flatMap((commit) => commitMessageProblems(commit.message)
-    .map((problem) => `${commit.sha.slice(0, 8)}: ${problem}`));
+  return commits.flatMap((commit) =>
+    commitMessageProblems(commit.message).map((problem) => `${commit.sha.slice(0, 8)}: ${problem}`),
+  );
 }
 
 /**
@@ -404,12 +438,18 @@ async function commitProblems(
  * Git folder.
  */
 async function commitDirectories(workspace: LocalWorkspace): Promise<string[]> {
-  const [own, common] = (await runGit(workspace.path, [
-    "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
-  ])).split("\n");
+  const [own, common] = (
+    await runGit(workspace.path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])
+  ).split("\n");
   const candidates = [own, ...["objects", "refs", "logs"].map((name) => join(common!, name))];
-  const found = await Promise.all(candidates.map((path) =>
-    stat(path!).then((info) => info.isDirectory() ? path! : undefined, () => undefined)));
+  const found = await Promise.all(
+    candidates.map((path) =>
+      stat(path!).then(
+        (info) => (info.isDirectory() ? path! : undefined),
+        () => undefined,
+      ),
+    ),
+  );
 
   return found.filter((path) => path !== undefined);
 }
@@ -429,9 +469,9 @@ export class WorkerExecutionError extends Error {
  * A generic runner requires an explicit supportedProviders list; keyed runners define
  * the default claim subset. A supplied list may narrow the configured providers.
  */
-export async function executeOneJob(options: WorkerExecutionOptions): Promise<
-  { status: "empty" } | { status: "ready" | "failed" | "limited"; jobId: string; workspace: LocalWorkspace }
-> {
+export async function executeOneJob(
+  options: WorkerExecutionOptions,
+): Promise<{ status: "empty" } | { status: "ready" | "failed" | "limited"; jobId: string; workspace: LocalWorkspace }> {
   if (typeof options.verify !== "function") {
     throw new WorkerExecutionError("An explicit verifier is required");
   }
@@ -443,7 +483,14 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   }
 
   const url = new URL(options.apiUrl);
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
     throw new WorkerExecutionError("Worker API URL must be an http or https origin without credentials or query");
   }
   if (!/^worker_[A-Za-z0-9_-]{43}$/.test(options.credential)) {
@@ -452,22 +499,36 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
 
   const httpTimeout = options.httpTimeoutMs ?? 5_000;
   const margin = options.safetyMarginMs ?? 1_000;
-  if (!Number.isSafeInteger(httpTimeout) || httpTimeout < 1 || httpTimeout > 2_147_483_647 ||
-      !Number.isSafeInteger(margin) || margin < 1 || margin > 2_147_483_647) {
+  if (
+    !Number.isSafeInteger(httpTimeout) ||
+    httpTimeout < 1 ||
+    httpTimeout > 2_147_483_647 ||
+    !Number.isSafeInteger(margin) ||
+    margin < 1 ||
+    margin > 2_147_483_647
+  ) {
     throw new WorkerExecutionError("Invalid timeout or lease safety margin");
   }
 
   function prepareRunner(runner: RunnerOptions): Omit<RunnerOptions, "env"> & { env: NodeJS.ProcessEnv } {
-    if (!runner || typeof runner.executable !== "string" || !runner.env ||
-        [runner.executable, ...(runner.executableArguments ?? [])]
-          .some((value) => typeof value !== "string" || value.includes(options.credential))) {
+    if (
+      !runner ||
+      typeof runner.executable !== "string" ||
+      !runner.env ||
+      [runner.executable, ...(runner.executableArguments ?? [])].some(
+        (value) => typeof value !== "string" || value.includes(options.credential),
+      )
+    ) {
       throw new WorkerExecutionError("Invalid agent command or worker credential in command");
     }
 
     const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
     for (const [key, value] of Object.entries(runner.env)) {
-      if ((!allowedEnvironment.has(key) && !loginDirectoryVariables.has(key)) || typeof value !== "string" ||
-          value.includes(options.credential)) {
+      if (
+        (!allowedEnvironment.has(key) && !loginDirectoryVariables.has(key)) ||
+        typeof value !== "string" ||
+        value.includes(options.credential)
+      ) {
         throw new WorkerExecutionError("Agent environment contains a disallowed variable or credential");
       }
       if ((key === "HOME" || loginDirectoryVariables.has(key)) && (!isAbsolute(value) || /[\0\r\n]/.test(value))) {
@@ -495,10 +556,15 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   }
 
   const providerList = options.supportedProviders ?? [...runners.keys()];
-  if (!Array.isArray(providerList) || providerList.length < 1 || providerList.length > 3 ||
-      new Set(providerList).size !== providerList.length ||
-      providerList.some((provider) => !Object.hasOwn(providerVariables, provider) ||
-        (!runners.has(provider) && !defaultRunner))) {
+  if (
+    !Array.isArray(providerList) ||
+    providerList.length < 1 ||
+    providerList.length > 3 ||
+    new Set(providerList).size !== providerList.length ||
+    providerList.some(
+      (provider) => !Object.hasOwn(providerVariables, provider) || (!runners.has(provider) && !defaultRunner),
+    )
+  ) {
     throw new WorkerExecutionError("A nonempty supported provider list with configured runners is required");
   }
   const supportedProviders = [...providerList];
@@ -508,8 +574,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       throw new WorkerExecutionError("Invalid provider credential configuration");
     }
     for (const [key, value] of Object.entries(entries)) {
-      if (!providerVariables[provider as AgentProvider].has(key) || typeof value !== "string" ||
-          !value || value.includes(options.credential) || /[\0\r\n]/.test(value)) {
+      if (
+        !providerVariables[provider as AgentProvider].has(key) ||
+        typeof value !== "string" ||
+        !value ||
+        value.includes(options.credential) ||
+        /[\0\r\n]/.test(value)
+      ) {
         throw new WorkerExecutionError("Invalid or unscoped provider credential");
       }
     }
@@ -533,10 +604,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       }
     });
     const timeout = new Promise<never>((_, reject) => {
-      timer = clock.setTimeout(() => {
-        controller.abort();
-        reject(new WorkerExecutionError(`${action} request timed out`));
-      }, Math.max(1, Math.min(httpTimeout, limit)));
+      timer = clock.setTimeout(
+        () => {
+          controller.abort();
+          reject(new WorkerExecutionError(`${action} request timed out`));
+        },
+        Math.max(1, Math.min(httpTimeout, limit)),
+      );
     });
     try {
       return await Promise.race([
@@ -560,7 +634,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             throw new WorkerExecutionError(`${action} request failed (${response.status})`);
           }
 
-          return await response.json() as unknown;
+          return (await response.json()) as unknown;
         })(),
         timeout,
         cancelled,
@@ -628,8 +702,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   function updateDeadline(requestStart: number, expiresAt: number, serverNow: number) {
     const duration = expiresAt - serverNow;
     const next = requestStart + duration - margin;
-    if (!Number.isSafeInteger(duration) || duration <= margin || duration > 300_000 ||
-        !Number.isFinite(next) || next <= clock.now()) {
+    if (
+      !Number.isSafeInteger(duration) ||
+      duration <= margin ||
+      duration > 300_000 ||
+      !Number.isFinite(next) ||
+      next <= clock.now()
+    ) {
       throw new WorkerExecutionError("Lease has no safe remaining lifetime");
     }
     deadline = next;
@@ -647,34 +726,37 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       return;
     }
 
-    heartbeatTimer = clock.setTimeout(() => {
-      heartbeat = (async () => {
-        const requestStart = clock.now();
-        try {
-          if (requestStart >= deadline) {
-            throw new WorkerExecutionError("Lease safety deadline reached");
+    heartbeatTimer = clock.setTimeout(
+      () => {
+        heartbeat = (async () => {
+          const requestStart = clock.now();
+          try {
+            if (requestStart >= deadline) {
+              throw new WorkerExecutionError("Lease safety deadline reached");
+            }
+            // Reading the file never delays the heartbeat: what was read last time goes out now.
+            const notes = takeNotes();
+            void collectAgentNotes();
+            const response = heartbeatSchema.parse(
+              await post("heartbeat", notes ? { ...reference, notes } : reference, deadline - requestStart),
+            );
+            if (lostError || clock.now() >= deadline) {
+              throw new WorkerExecutionError("Heartbeat arrived after lease deadline");
+            }
+            updateDeadline(requestStart, response.expiresAt, response.serverNow);
+            if (response.answer !== null && answerWaiter) {
+              answerWaiter.resolve(response.answer);
+            }
+          } catch (error) {
+            lose(new WorkerExecutionError("Lease heartbeat failed or was ambiguous", { cause: error }));
           }
-          // Reading the file never delays the heartbeat: what was read last time goes out now.
-          const notes = takeNotes();
-          void collectAgentNotes();
-          const response = heartbeatSchema.parse(
-            await post("heartbeat", notes ? { ...reference, notes } : reference, deadline - requestStart),
-          );
-          if (lostError || clock.now() >= deadline) {
-            throw new WorkerExecutionError("Heartbeat arrived after lease deadline");
-          }
-          updateDeadline(requestStart, response.expiresAt, response.serverNow);
-          if (response.answer !== null && answerWaiter) {
-            answerWaiter.resolve(response.answer);
-          }
-        } catch (error) {
-          lose(new WorkerExecutionError("Lease heartbeat failed or was ambiguous", { cause: error }));
-        }
-      })().finally(() => {
-        heartbeat = undefined;
-        scheduleHeartbeat();
-      });
-    }, Math.max(1, Math.floor((deadline - clock.now()) / 3)));
+        })().finally(() => {
+          heartbeat = undefined;
+          scheduleHeartbeat();
+        });
+      },
+      Math.max(1, Math.floor((deadline - clock.now()) / 3)),
+    );
   }
 
   let proofDir: string | undefined;
@@ -901,9 +983,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       return;
     }
 
-    const secrets = [options.credential, ...Object.values(options.providerCredentials ?? {})
-      .flatMap((variables) => Object.values(variables ?? {}))];
-    let text = secrets.reduce((value, secret) => secret ? value.replaceAll(secret, "••••") : value, reply)
+    const secrets = [
+      options.credential,
+      ...Object.values(options.providerCredentials ?? {}).flatMap((variables) => Object.values(variables ?? {})),
+    ];
+    let text = secrets
+      .reduce((value, secret) => (secret ? value.replaceAll(secret, "••••") : value), reply)
       .replace(/\s+/g, " ")
       .trim();
 
@@ -982,8 +1067,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     // The latest run's output is kept as proof; a later round replaces it.
     try {
       const text = Buffer.from(lines.join("\n\n").slice(-Math.floor(maxTextBytes / 4)));
-      await post("proof", { ...reference, name: "checks.txt", kind: "text", data: text.toString("base64") },
-        deadline - clock.now());
+      await post(
+        "proof",
+        { ...reference, name: "checks.txt", kind: "text", data: text.toString("base64") },
+        deadline - clock.now(),
+      );
     } catch {
       say("Could not save the check output.");
     }
@@ -1011,21 +1099,23 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     try {
       await collectAgentNotes();
       const notes = takeNotes();
-      const response = await guard(post(
-        "report",
-        {
-          ...reference,
-          state,
-          ...(delivery ? { delivery } : {}),
-          ...(question ? { question } : {}),
-          ...(review ? { review } : {}),
-          ...(plan ? { plan } : {}),
-          ...(decisions?.length ? { decisions } : {}),
-          ...(reply ? { reply } : {}),
-          ...(notes ? { notes } : {}),
-        },
-        deadline - clock.now(),
-      ));
+      const response = await guard(
+        post(
+          "report",
+          {
+            ...reference,
+            state,
+            ...(delivery ? { delivery } : {}),
+            ...(question ? { question } : {}),
+            ...(review ? { review } : {}),
+            ...(plan ? { plan } : {}),
+            ...(decisions?.length ? { decisions } : {}),
+            ...(reply ? { reply } : {}),
+            ...(notes ? { notes } : {}),
+          },
+          deadline - clock.now(),
+        ),
+      );
       z.object({ job: z.object({ id: z.literal(lease.job.id), state: z.literal(state) }) }).parse(response);
       if (lostError || clock.now() >= deadline) {
         throw new WorkerExecutionError("Report arrived after lease deadline");
@@ -1094,7 +1184,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       job: { ...current.job, issues: current.issues },
       generation: current.generation,
       workspace,
-      target: { provider: target.provider, owner: target.owner, name: target.name, defaultBranch: target.defaultBranch },
+      target: {
+        provider: target.provider,
+        owner: target.owner,
+        name: target.name,
+        defaultBranch: target.defaultBranch,
+      },
       mode: current.deliveryMode,
       token,
       askpass: join(hooksPath, "askpass"),
@@ -1115,8 +1210,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         throw new WorkerExecutionError("Claim returned an unsupported job provider");
       }
 
-      const repository = options.repositories.get(lease.job.repositoryId)
-        ?? await guard(Promise.resolve(options.resolveRepository?.(lease.repository, lease.job.repositoryId)));
+      const repository =
+        options.repositories.get(lease.job.repositoryId) ??
+        (await guard(Promise.resolve(options.resolveRepository?.(lease.repository, lease.job.repositoryId))));
       resolvedRepository = repository;
       if (!repository) {
         throw new WorkerExecutionError("No trusted repository mapping for job");
@@ -1128,9 +1224,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (Object.values(lease.environment).some((value) => value.includes(options.credential))) {
         throw new WorkerExecutionError("Job environment contains the worker credential");
       }
-      const configProblems = await guard((options.inspectRepositoryConfig ?? readRepositoryConfigProblems)(
-        repository.repositoryPath,
-      ));
+      const configProblems = await guard(
+        (options.inspectRepositoryConfig ?? readRepositoryConfigProblems)(repository.repositoryPath),
+      );
       if (configProblems.length) {
         throw new WorkerExecutionError(
           `The repository's Git config sets ${configProblems.slice(0, 5).join(", ")}; the agent was not started`,
@@ -1140,23 +1236,34 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       const conflict = lease.conflict;
       // A conflict fix starts from the pull request's own branch, under a local name of its own.
       const startCommit = conflict
-        ? await guard(runGit(repository.repositoryPath, [
-          "rev-parse", "--verify", `refs/remotes/origin/${conflict.branch}^{commit}`,
-        ]).catch(() => {
-          throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
-        }))
+        ? await guard(
+            runGit(repository.repositoryPath, [
+              "rev-parse",
+              "--verify",
+              `refs/remotes/origin/${conflict.branch}^{commit}`,
+            ]).catch(() => {
+              throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
+            }),
+          )
         : repository.baseCommit;
-      workspace = await guard((options.createWorkspace ?? createLocalWorkspace)(
-        { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
-        {
-          jobId: name,
-          branch: conflict ? `${conflict.branch}-fix-${lease.generation}` : branchName(lease.job, lease.generation),
-          commit: startCommit,
-        },
-      ));
+      workspace = await guard(
+        (options.createWorkspace ?? createLocalWorkspace)(
+          { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
+          {
+            jobId: name,
+            branch: conflict ? `${conflict.branch}-fix-${lease.generation}` : branchName(lease.job, lease.generation),
+            commit: startCommit,
+          },
+        ),
+      );
       // The files the agent and the factory share have a folder of their own, so a sandbox can be opened to it alone.
       const factoryDirectory = `${workspace.path}.factory`;
-      await guard(mkdir(factoryDirectory, { recursive: true, mode: 0o700 }).then(() => {}, () => {}));
+      await guard(
+        mkdir(factoryDirectory, { recursive: true, mode: 0o700 }).then(
+          () => {},
+          () => {},
+        ),
+      );
       progressFile = join(factoryDirectory, "progress");
       questionFile = join(factoryDirectory, "question");
       reviewFile = join(factoryDirectory, "review");
@@ -1165,20 +1272,28 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       decisionsFile = join(factoryDirectory, "decisions.json");
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = join(factoryDirectory, "proof");
-      proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
+      proofDir = await guard(
+        mkdir(proofPath, { recursive: true }).then(
+          () => proofPath,
+          () => undefined,
+        ),
+      );
       say(`Started work on branch ${workspace.branch}.`);
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}\n${lease.feedback ?? ""}`.includes(options.credential)) {
         throw new WorkerExecutionError("Job prompt contains the worker credential");
       }
       // Claude screens each action itself. Codex and Copilot are also told which folders they may write to.
-      const writableDirectories = lease.job.provider === "claude" ? undefined : [
-        factoryDirectory,
-        // Tools keep their package caches in the agent's own home folder.
-        ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
-        ...await guard((options.gitDirectories ?? commitDirectories)(workspace)),
-        ...(options.extraWritableDirectories ?? []),
-      ];
+      const writableDirectories =
+        lease.job.provider === "claude"
+          ? undefined
+          : [
+              factoryDirectory,
+              // Tools keep their package caches in the agent's own home folder.
+              ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
+              ...(await guard((options.gitDirectories ?? commitDirectories)(workspace))),
+              ...(options.extraWritableDirectories ?? []),
+            ];
       const config: RunnerConfiguration = {
         ...selectedRunner,
         ...(writableDirectories ? { writableDirectories } : {}),
@@ -1200,14 +1315,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         ...(lease.job.model ? { model: lease.job.model } : {}),
         ...(lease.job.effort ? { effort: lease.job.effort } : {}),
       };
-      const start = options.start
-        ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
-      const playbook = await guard(loadPlaybook(
-        workspace.path,
-        lease.job.changeType,
-        lease.repository?.playbook,
-        lease.repository?.knowledge,
-      ));
+      const start =
+        options.start ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
+      const playbook = await guard(
+        loadPlaybook(workspace.path, lease.job.changeType, lease.repository?.playbook, lease.repository?.knowledge),
+      );
 
       async function runAgent(
         prompt: string,
@@ -1225,12 +1337,15 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           return start(config, prompt, controller.signal, sessionId);
         });
         // If startup races with loss, the runner must honor the signal before launching.
-        void starting.then((run) => {
-          activeRun = run;
-          if (lostError) {
-            stop();
-          }
-        }, () => {});
+        void starting.then(
+          (run) => {
+            activeRun = run;
+            if (lostError) {
+              stop();
+            }
+          },
+          () => {},
+        );
         let run: AgentRun;
         try {
           run = await guard(starting);
@@ -1252,9 +1367,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
               runFinished = true;
               activeRun = undefined;
             } catch (stopError) {
-              lose(new WorkerExecutionError("Agent process-tree termination could not be verified", {
-                cause: stopError,
-              }));
+              lose(
+                new WorkerExecutionError("Agent process-tree termination could not be verified", {
+                  cause: stopError,
+                }),
+              );
             }
           }
           throw error;
@@ -1290,41 +1407,52 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         say("Gave the agent the decisions and notes from the Reference page.");
       }
 
-      let outcome = await runAgent(conflict
-        ? conflictPrompt(
-          lease.job.title, lease.job.description, lease.repository!.defaultBranch, conflictFiles, reviewFile,
-          lease.repository?.knowledge,
-        )
-        : lease.plan?.discussing
-        ? [
-            "Report progress as you go: append one short plain sentence per line to the file named in the "
-              + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
-            discussionPrompt(lease.plan, lease.plan.conversation),
-          ].join("\n\n")
-        : lease.plan
-        ? [
-            playbook && `# Playbook\n\n${playbook}`,
-            "Report progress as you go: append one short plain sentence per line to the file named in the "
-              + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
-            "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
-              + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
-            plannerPrompt(
-              lease.plan, lease.plan.conversation, lease.plan.issues, lease.plan.newProject, lease.plan.phase,
-            ),
-            `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
-          ].filter(Boolean).join("\n\n")
-        : taskPrompt(
-          lease.job.changeType,
-          lease.job.title,
-          lease.job.description,
-          playbook,
-          progressFile,
-          questionFile,
-          proofDir ?? "",
-          reviewFile,
-          lease.feedback,
-          decisionsFile,
-        ),
+      let outcome = await runAgent(
+        conflict
+          ? conflictPrompt(
+              lease.job.title,
+              lease.job.description,
+              lease.repository!.defaultBranch,
+              conflictFiles,
+              reviewFile,
+              lease.repository?.knowledge,
+            )
+          : lease.plan?.discussing
+            ? [
+                "Report progress as you go: append one short plain sentence per line to the file named in the " +
+                  "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
+                discussionPrompt(lease.plan, lease.plan.conversation),
+              ].join("\n\n")
+            : lease.plan
+              ? [
+                  playbook && `# Playbook\n\n${playbook}`,
+                  "Report progress as you go: append one short plain sentence per line to the file named in the " +
+                    "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
+                  "If you cannot plan without a decision only the person can make, write ONE clear question to the file " +
+                    "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
+                  plannerPrompt(
+                    lease.plan,
+                    lease.plan.conversation,
+                    lease.plan.issues,
+                    lease.plan.newProject,
+                    lease.plan.phase,
+                  ),
+                  `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
+                ]
+                  .filter(Boolean)
+                  .join("\n\n")
+              : taskPrompt(
+                  lease.job.changeType,
+                  lease.job.title,
+                  lease.job.description,
+                  playbook,
+                  progressFile,
+                  questionFile,
+                  proofDir ?? "",
+                  reviewFile,
+                  lease.feedback,
+                  decisionsFile,
+                ),
       );
 
       // The agent may stop to ask a person something. Wait for the answer, then resume the same session.
@@ -1351,7 +1479,10 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         let reply = await guard(readAgentFile(replyFile, maxReply));
         if (!reply) {
           say("The reply file is missing or empty. Asking the planner to write it again.");
-          outcome = await runAgent("Write your reply to the person to FACTORY_REPLY_FILE, then finish.", outcome.sessionId);
+          outcome = await runAgent(
+            "Write your reply to the person to FACTORY_REPLY_FILE, then finish.",
+            outcome.sessionId,
+          );
           reply = await guard(readAgentFile(replyFile, maxReply));
         }
         await report("verifying");
@@ -1391,8 +1522,10 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             break;
           }
           say(`${problem} Asking the planner to write it again.`);
-          outcome = await runAgent(`${problem} Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON `
-            + "shape, and finish.", outcome.sessionId);
+          outcome = await runAgent(
+            `${problem} Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON ` + "shape, and finish.",
+            outcome.sessionId,
+          );
         }
         await report("verifying");
         if (plan) {
@@ -1409,9 +1542,15 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       // Commits that arrived with the default branch are not the agent's, so the commit rules do not apply to them.
       const merged = conflict ? repository.baseCommit : undefined;
       if (conflict) {
-        const unresolved = await guard(finishMerge(
-          workspace, repository.baseCommit, conflictFiles, lease.repository!.defaultBranch, options.commitIdentity,
-        ));
+        const unresolved = await guard(
+          finishMerge(
+            workspace,
+            repository.baseCommit,
+            conflictFiles,
+            lease.repository!.defaultBranch,
+            options.commitIdentity,
+          ),
+        );
         if (unresolved) {
           return await leaveAsItWas(unresolved, review);
         }
@@ -1458,7 +1597,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           say(`The check "${failed.command}" failed. Asking the agent to fix it.`);
           await report("working");
           outcome = await runAgent(checkFixPrompt(failed.command, failed.output), outcome.sessionId);
-          const fixProblems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace, merged));
+          const fixProblems = await guard(
+            commitProblems(options.listCommits ?? listWorkspaceCommits, workspace, merged),
+          );
           if (fixProblems.length) {
             throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${fixProblems.join(" ")}`);
           }
@@ -1471,8 +1612,10 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       const decisions = verified && !conflict ? await guard(readDecisions()) : [];
       if (decisions.length) {
         const written = await guard(writeDecisionFiles(workspace.path, decisions, lease.job.id, clock.now()));
-        say(`Recorded ${decisions.length} decision${decisions.length === 1 ? "" : "s"}`
-          + (written ? ` and added ${written} to .factory/decisions.` : "."));
+        say(
+          `Recorded ${decisions.length} decision${decisions.length === 1 ? "" : "s"}` +
+            (written ? ` and added ${written} to .factory/decisions.` : "."),
+        );
       }
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
@@ -1481,11 +1624,15 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (conflict && delivery?.status !== "pull_request_open") {
         return await leaveAsItWas(delivery?.detail ?? "The result could not be delivered.", review);
       }
-      const unchanged = !verified
-        && await guard((options.isUnchanged ?? isWorkspaceUnchanged)(workspace).catch(() => false));
-      say(verified
-        ? "The checks passed."
-        : unchanged ? "The agent changed nothing, so there is nothing to review." : "The checks did not pass.");
+      const unchanged =
+        !verified && (await guard((options.isUnchanged ?? isWorkspaceUnchanged)(workspace).catch(() => false)));
+      say(
+        verified
+          ? "The checks passed."
+          : unchanged
+            ? "The agent changed nothing, so there is nothing to review."
+            : "The checks did not pass.",
+      );
       if (delivery) {
         say(delivery.detail);
       }

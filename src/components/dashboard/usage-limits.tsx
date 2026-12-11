@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import type { ProviderLimits } from "../../storage/limits";
-import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { listLimits } from "./api";
 
 const providerNames: Record<string, string> = { claude: "Claude", codex: "Codex", copilot: "Copilot" };
@@ -15,13 +15,17 @@ function when(at: number, now: number): string {
   const date = new Date(at);
   const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-  return at - now < 20 * 60 * 60_000 ? time : `${date.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+  return at - now < 20 * 60 * 60_000
+    ? time
+    : `${date.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 }
 
 export function UsageLimitsView({ limits, now = Date.now() }: { limits: ProviderLimits[]; now?: number }) {
   return (
     <Card className="mt-8">
-      <CardHeader><CardTitle>Usage limits</CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle>Usage limits</CardTitle>
+      </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {limits.length === 0 && (
           <p className="m-0 text-sm text-muted-foreground">The figures appear after the next job runs.</p>
@@ -51,7 +55,10 @@ export function UsageLimitsView({ limits, now = Date.now() }: { limits: Provider
                     </span>
                     <span className="h-1.5 overflow-hidden rounded-full bg-muted">
                       <span
-                        className={cn("block h-full", percent >= 90 ? "bg-danger" : percent >= 70 ? "bg-warning" : "bg-primary")}
+                        className={cn(
+                          "block h-full",
+                          percent >= 90 ? "bg-danger" : percent >= 70 ? "bg-warning" : "bg-primary",
+                        )}
                         style={{ width: `${Math.min(percent, 100)}%` }}
                       />
                     </span>
@@ -83,7 +90,11 @@ export function UsageLimits() {
 
   const enabled = useEnabledProviders();
 
-  return limits && (
-    <UsageLimitsView limits={limits.filter((agent) => enabled === null || (enabled as string[]).includes(agent.provider))} />
+  return (
+    limits && (
+      <UsageLimitsView
+        limits={limits.filter((agent) => enabled === null || (enabled as string[]).includes(agent.provider))}
+      />
+    )
   );
 }

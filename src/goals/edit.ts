@@ -38,7 +38,13 @@ export function removeJob(plan: GoalPlan, index: number): GoalPlan {
     return plan;
   }
 
-  return { ...plan, jobs: remap(plan.jobs, plan.jobs.map((_, at) => at).filter((at) => at !== index)) };
+  return {
+    ...plan,
+    jobs: remap(
+      plan.jobs,
+      plan.jobs.map((_, at) => at).filter((at) => at !== index),
+    ),
+  };
 }
 
 export function toggleDependency(plan: GoalPlan, index: number, dependency: number): GoalPlan {
@@ -48,15 +54,19 @@ export function toggleDependency(plan: GoalPlan, index: number, dependency: numb
 
   return {
     ...plan,
-    jobs: plan.jobs.map((job, at) => at !== index ? job : {
-      ...job,
-      dependsOn: job.dependsOn.includes(dependency)
-        ? job.dependsOn.filter((value) => value !== dependency)
-        : [...job.dependsOn, dependency].sort((left, right) => left - right),
-    }),
+    jobs: plan.jobs.map((job, at) =>
+      at !== index
+        ? job
+        : {
+            ...job,
+            dependsOn: job.dependsOn.includes(dependency)
+              ? job.dependsOn.filter((value) => value !== dependency)
+              : [...job.dependsOn, dependency].sort((left, right) => left - right),
+          },
+    ),
   };
 }
 
 export function updateJob(plan: GoalPlan, index: number, change: Partial<Jobs[number]>): GoalPlan {
-  return { ...plan, jobs: plan.jobs.map((job, at) => at === index ? { ...job, ...change } : job) };
+  return { ...plan, jobs: plan.jobs.map((job, at) => (at === index ? { ...job, ...change } : job)) };
 }

@@ -171,11 +171,13 @@ test("replays durable events after the cursor, preferring Last-Event-ID, then st
   expect(first.events()[3]).toMatchObject({ sequence: 4, data: { from: "queued", to: "claimed" } });
   await first.reader.cancel();
 
-  const resumed = sse(await streams.open({
-    request: request(jobId, { after: "1", lastEventId: "3" }),
-    jobId,
-    revalidate: allow,
-  }));
+  const resumed = sse(
+    await streams.open({
+      request: request(jobId, { after: "1", lastEventId: "3" }),
+      jobId,
+      revalidate: allow,
+    }),
+  );
   await resumed.until(() => resumed.events().length === 1);
   expect(resumed.events()[0].sequence).toBe(4);
 
@@ -232,14 +234,16 @@ test("revalidates sessions periodically and ends revoked, failing or slow checks
     limits: { ...FAST, revalidateIntervalMs: 20, revalidateTimeoutMs: 50 },
     log: () => {},
   });
-  const revoked = sse(await streams.open({
-    request: request(jobId),
-    jobId,
-    revalidate: () => {
-      checks++;
-      return allowed;
-    },
-  }));
+  const revoked = sse(
+    await streams.open({
+      request: request(jobId),
+      jobId,
+      revalidate: () => {
+        checks++;
+        return allowed;
+      },
+    }),
+  );
   await revoked.until(() => revoked.events().length === 1);
   await eventually(() => checks >= 2);
   allowed = false;
@@ -248,27 +252,32 @@ test("revalidates sessions periodically and ends revoked, failing or slow checks
   expect(revoked.end()).toEqual({ reason: "unauthorized", retry: false });
   expect(streams.activeConnections()).toBe(0);
 
-  const throwing = sse(await streams.open({
-    request: request(jobId),
-    jobId,
-    revalidate: async () => {
-      throw new Error("session store secret detail");
-    },
-  }));
+  const throwing = sse(
+    await streams.open({
+      request: request(jobId),
+      jobId,
+      revalidate: async () => {
+        throw new Error("session store secret detail");
+      },
+    }),
+  );
   await throwing.until((frames) => frames.some((frame) => frame.event === "end"));
   expect(throwing.end()).toEqual({ reason: "unavailable", retry: true });
   expect(JSON.stringify(throwing.frames)).not.toContain("secret");
 
   let aborted = false;
-  const hanging = sse(await streams.open({
-    request: request(jobId),
-    jobId,
-    revalidate: (signal) => new Promise<boolean>(() => {
-      signal.addEventListener("abort", () => {
-        aborted = true;
-      });
+  const hanging = sse(
+    await streams.open({
+      request: request(jobId),
+      jobId,
+      revalidate: (signal) =>
+        new Promise<boolean>(() => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+          });
+        }),
     }),
-  }));
+  );
   await hanging.until((frames) => frames.some((frame) => frame.event === "end"));
   expect(hanging.end()).toEqual({ reason: "unavailable", retry: true });
   expect(aborted).toBe(true);
@@ -279,11 +288,12 @@ test("returns generic HTTP errors for invalid or unavailable inputs", async () =
   const jobId = createJob();
   const logged: unknown[] = [];
   const streams = createJobEventStreams({ jobs: store, limits: FAST, log: (...args) => logged.push(args) });
-  const open = (value: string, options: Parameters<typeof request>[1] = {}) => streams.open({
-    request: request(value, options),
-    jobId: value,
-    revalidate: allow,
-  });
+  const open = (value: string, options: Parameters<typeof request>[1] = {}) =>
+    streams.open({
+      request: request(value, options),
+      jobId: value,
+      revalidate: allow,
+    });
 
   expect((await open("not-a-uuid")).status).toBe(404);
   expect((await open(randomUUID())).status).toBe(404);
@@ -323,11 +333,13 @@ test("enforces connection limits and releases slots on disconnect and cancel", a
     limits: { ...FAST, maxConnections: 2, maxConnectionsPerJob: 1 },
   });
   const disconnect = new AbortController();
-  const a = sse(await streams.open({
-    request: request(jobA, { signal: disconnect.signal }),
-    jobId: jobA,
-    revalidate: allow,
-  }));
+  const a = sse(
+    await streams.open({
+      request: request(jobA, { signal: disconnect.signal }),
+      jobId: jobA,
+      revalidate: allow,
+    }),
+  );
   await a.until(() => a.events().length === 1);
 
   const sameJob = await streams.open({ request: request(jobA), jobId: jobA, revalidate: allow });
@@ -385,11 +397,13 @@ test("applies backpressure, drops stalled consumers, sends keepalives and bounds
 
   const quietId = createJob();
   const quiet = createJobEventStreams({ jobs: store, limits: { ...FAST, keepaliveMs: 20, maxConnectionMs: 150 } });
-  const reader = sse(await quiet.open({
-    request: request(quietId, { after: "1" }),
-    jobId: quietId,
-    revalidate: allow,
-  }));
+  const reader = sse(
+    await quiet.open({
+      request: request(quietId, { after: "1" }),
+      jobId: quietId,
+      revalidate: allow,
+    }),
+  );
   await reader.until((frames) => frames.some((frame) => frame.comment === "keepalive"));
   await reader.until((frames) => frames.some((frame) => frame.event === "end"));
   expect(reader.end()).toEqual({ reason: "lifetime", retry: true });

@@ -79,44 +79,45 @@ export type ScmTextFile = {
   content: string;
 };
 
-const tokenSchema = z.string()
+const tokenSchema = z
+  .string()
   .min(1)
   .max(4096)
   .refine((value) => value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value));
 
-const repositorySegmentSchema = z.string()
+const repositorySegmentSchema = z
+  .string()
   .min(1)
   .max(100)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)
   .refine((value) => value !== "." && value !== "..");
 
-const refSchema = z.string()
+const refSchema = z
+  .string()
   .min(1)
   .max(255)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
-  .refine((value) =>
-    !value.includes("..")
-    && !value.includes("//")
-    && !value.endsWith("/")
-    && !value.endsWith(".lock")
-    && !value.includes("@{"));
+  .refine(
+    (value) =>
+      !value.includes("..") &&
+      !value.includes("//") &&
+      !value.endsWith("/") &&
+      !value.endsWith(".lock") &&
+      !value.includes("@{"),
+  );
 
-const filePathSchema = z.string()
+const filePathSchema = z
+  .string()
   .min(1)
   .max(1024)
   .refine((value) => !value.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value))
-  .refine((value) => value.split("/").every((segment) =>
-    segment.length > 0
-    && segment.length <= 255
-    && segment !== "."
-    && segment !== ".."));
+  .refine((value) =>
+    value
+      .split("/")
+      .every((segment) => segment.length > 0 && segment.length <= 255 && segment !== "." && segment !== ".."),
+  );
 
-export function parseInput<T>(
-  provider: ScmProvider,
-  operation: ScmOperation,
-  schema: z.ZodType<T>,
-  input: unknown,
-): T {
+export function parseInput<T>(provider: ScmProvider, operation: ScmOperation, schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
 
   if (!result.success) {
@@ -162,8 +163,8 @@ export async function boundedGet(options: RequestOptions): Promise<BoundedRespon
       },
     });
   } catch (error) {
-    const timedOut = signal.aborted
-      || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+    const timedOut =
+      signal.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
     const code = timedOut ? "timeout" : "network_error";
     const message = timedOut ? "Repository request timed out" : "Repository request failed";
     throw new ScmReadError(options.provider, options.operation, code, message);
@@ -172,13 +173,14 @@ export async function boundedGet(options: RequestOptions): Promise<BoundedRespon
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
 
-    const code: ScmReadErrorCode = response.status === 404
-      ? "not_found"
-      : response.status === 401
-        ? "unauthorized"
-        : response.status === 429
-          ? "rate_limited"
-          : "http_error";
+    const code: ScmReadErrorCode =
+      response.status === 404
+        ? "not_found"
+        : response.status === 401
+          ? "unauthorized"
+          : response.status === 429
+            ? "rate_limited"
+            : "http_error";
     throw new ScmReadError(
       options.provider,
       options.operation,
@@ -232,8 +234,8 @@ export async function boundedGet(options: RequestOptions): Promise<BoundedRespon
       throw error;
     }
 
-    const timedOut = signal.aborted
-      || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+    const timedOut =
+      signal.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
     throw new ScmReadError(
       options.provider,
       options.operation,
@@ -265,12 +267,7 @@ export function parseJson<T>(
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
   } catch {
-    throw new ScmReadError(
-      provider,
-      operation,
-      "invalid_response",
-      "Repository API returned invalid JSON",
-    );
+    throw new ScmReadError(provider, operation, "invalid_response", "Repository API returned invalid JSON");
   }
 
   const result = schema.safeParse(value);
@@ -300,11 +297,6 @@ export function parseTextFile(
       content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     };
   } catch {
-    throw new ScmReadError(
-      provider,
-      operation,
-      "invalid_response",
-      "Repository file is not valid UTF-8 text",
-    );
+    throw new ScmReadError(provider, operation, "invalid_response", "Repository file is not valid UTF-8 text");
   }
 }

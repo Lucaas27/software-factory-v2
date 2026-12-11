@@ -1,17 +1,49 @@
 import { z } from "zod";
 
 const reservedPrefixes = [
-  "FACTORY_", "GIT_", "SSH_", "LD_", "DYLD_", "NODE_", "NPM_", "ANTHROPIC_", "OPENAI_", "CODEX_", "COPILOT_",
-  "CLAUDE_", "GITHUB_", "GH_", "BASH_",
+  "FACTORY_",
+  "GIT_",
+  "SSH_",
+  "LD_",
+  "DYLD_",
+  "NODE_",
+  "NPM_",
+  "ANTHROPIC_",
+  "OPENAI_",
+  "CODEX_",
+  "COPILOT_",
+  "CLAUDE_",
+  "GITHUB_",
+  "GH_",
+  "BASH_",
 ] as const;
 const reservedNames = new Set([
-  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TMPDIR", "TMP", "TEMP", "TERM", "LANG", "LC_ALL",
-  "TZ", "IFS", "ENV", "CDPATH", "PS4", "NO_COLOR", "CI",
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "PWD",
+  "OLDPWD",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "TERM",
+  "LANG",
+  "LC_ALL",
+  "TZ",
+  "IFS",
+  "ENV",
+  "CDPATH",
+  "PS4",
+  "NO_COLOR",
+  "CI",
 ]);
 
 export const maxJobEnvironmentVariables = 20;
 
-export const environmentName = z.string()
+export const environmentName = z
+  .string()
   .min(1)
   .max(64)
   .regex(/^[A-Z][A-Z0-9_]*$/, "Use capital letters, digits and underscores, starting with a letter")
@@ -20,23 +52,32 @@ export const environmentName = z.string()
     "This name is used by the factory or the agent tools and cannot be set per job",
   );
 
-export const environmentValue = z.string()
+export const environmentValue = z
+  .string()
   .min(1)
   .max(4096)
   .refine((value) => !value.includes("\0"), "Values cannot contain NUL characters");
 
-export const jobEnvironmentInput = z.array(z.object({
-  name: environmentName,
-  value: environmentValue,
-}).strict()).max(maxJobEnvironmentVariables).refine(
-  (entries) => new Set(entries.map((entry) => entry.name)).size === entries.length,
-  "Each name can be set once",
-);
+export const jobEnvironmentInput = z
+  .array(
+    z
+      .object({
+        name: environmentName,
+        value: environmentValue,
+      })
+      .strict(),
+  )
+  .max(maxJobEnvironmentVariables)
+  .refine(
+    (entries) => new Set(entries.map((entry) => entry.name)).size === entries.length,
+    "Each name can be set once",
+  );
 
 export type JobEnvironmentInput = z.infer<typeof jobEnvironmentInput>;
 
 /** What a worker receives: a plain map. The worker validates it again with the same rules. */
-export const jobEnvironmentMap = z.record(environmentName, environmentValue)
+export const jobEnvironmentMap = z
+  .record(environmentName, environmentValue)
   .refine((value) => Object.keys(value).length <= maxJobEnvironmentVariables);
 
 /** Replaces every occurrence of a secret value with a marker, longest first. Short values are ignored. */

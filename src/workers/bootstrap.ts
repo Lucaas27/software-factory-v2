@@ -1,17 +1,17 @@
 import { constants } from "node:fs";
 import { access, lstat, mkdir, open, readFile, stat } from "node:fs/promises";
-import type { Readable } from "node:stream";
 import { dirname, isAbsolute, join } from "node:path";
-import { z, ZodError } from "zod";
-import {
-  startSupervisedCommand,
-  type SupervisedCommandConfiguration,
-  type SupervisedCommand,
-} from "../agents/runner.ts";
+import type { Readable } from "node:stream";
+import { ZodError, z } from "zod";
 import type { AgentProvider } from "../agents/runner.ts";
+import {
+  type SupervisedCommand,
+  type SupervisedCommandConfiguration,
+  startSupervisedCommand,
+} from "../agents/runner.ts";
 import { installCommitHooks } from "../delivery/commit-hook.ts";
-import { homeProblems, readRepositoryConfigProblems } from "./isolation.ts";
 import { executeOneJob, WorkerExecutionError, type WorkerExecutionOptions } from "./execution.ts";
+import { homeProblems, readRepositoryConfigProblems } from "./isolation.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 const providerCredentials: Record<AgentProvider, readonly string[]> = {
@@ -30,114 +30,151 @@ const workerCredential = /^worker_[A-Za-z0-9_-]{43}$/;
 const enrollmentToken = /^enroll_[A-Za-z0-9_-]{43}$/;
 const maxHttpTimeout = 2_147_483_647;
 
-const commandSchema = z.object({
-  executable: z.string().min(1),
-  args: z.array(z.string()).default([]),
-  home: z.string().min(1),
-  timeoutMs: z.number().int().min(1).max(maxHttpTimeout),
-  maxOutputBytes: z.number().int().min(1).max(maxHttpTimeout),
-}).strict();
-const bootstrapConfigSchema = z.object({
-  apiUrl: z.string().url(),
-  credentialFile: z.string().min(1),
-  poll: z.object({
-    minimumDelayMs: z.number().int().min(50).max(60_000).default(1_000),
-    maximumDelayMs: z.number().int().min(50).max(300_000).default(30_000),
-  }).strict().default({ minimumDelayMs: 1_000, maximumDelayMs: 30_000 }),
-  environment: z.object({
-    path: z.string().min(1),
-    tempDirectory: z.string().min(1).optional(),
-    lang: z.string().min(1).optional(),
-    timezone: z.string().min(1).optional(),
-  }).strict(),
-  repositories: z.array(z.object({
-    repositoryId: z.string().min(1),
-    repositoryPath: z.string().min(1),
-    workspaceRoot: z.string().min(1),
-    baseCommit: z.string().regex(commit),
-  }).strict()).min(1),
-  runners: z.partialRecord(z.enum(providers), commandSchema).refine((value) => Object.keys(value).length > 0),
-  verification: z.object({
+const commandSchema = z
+  .object({
     executable: z.string().min(1),
     args: z.array(z.string()).default([]),
     home: z.string().min(1),
     timeoutMs: z.number().int().min(1).max(maxHttpTimeout),
     maxOutputBytes: z.number().int().min(1).max(maxHttpTimeout),
-  }).strict(),
-  // Author and committer for commits the agent makes. Use an address that is not tied to an AI tool.
-  commitIdentity: z.object({
-    name: z.string().trim().min(1).max(200).regex(/^[^\0\r\n<>]+$/),
-    email: z.string().trim().min(3).max(200).regex(/^[^\s\0<>]+@[^\s\0<>]+$/),
-  }).strict().optional(),
-  httpTimeoutMs: z.number().int().min(100).max(maxHttpTimeout).default(5_000),
-  safetyMarginMs: z.number().int().min(1).max(maxHttpTimeout).default(1_000),
-}).strict().superRefine((value, context) => {
-  let origin: URL;
-  try {
-    origin = new URL(value.apiUrl);
-  } catch {
-    context.addIssue({
-      code: "custom",
-      path: ["apiUrl"],
-      message: "Must be a valid http or https origin",
-    });
-    return;
-  }
-  if (!["https:", "http:"].includes(origin.protocol) || origin.username || origin.password ||
-      origin.pathname !== "/" || origin.search || origin.hash) {
-    context.addIssue({ code: "custom", path: ["apiUrl"], message: "Must be an http or https origin" });
-  }
-  for (const [label, path] of [
-    ["credentialFile", value.credentialFile],
-    ...value.repositories.flatMap((repository, index) => [
-      [`repositories.${index}.repositoryPath`, repository.repositoryPath],
-      [`repositories.${index}.workspaceRoot`, repository.workspaceRoot],
-    ]),
-    ...Object.entries(value.runners).map(([provider, runner]) => [`runners.${provider}.home`, runner.home]),
-    ["verification.home", value.verification.home],
-    ...(value.environment.tempDirectory
-      ? [["environment.tempDirectory", value.environment.tempDirectory] as [string, string]]
-      : []),
-  ] as [string, string][]) {
-    if (!isAbsolute(path) || /[\0\r\n]/.test(path)) {
+  })
+  .strict();
+const bootstrapConfigSchema = z
+  .object({
+    apiUrl: z.string().url(),
+    credentialFile: z.string().min(1),
+    poll: z
+      .object({
+        minimumDelayMs: z.number().int().min(50).max(60_000).default(1_000),
+        maximumDelayMs: z.number().int().min(50).max(300_000).default(30_000),
+      })
+      .strict()
+      .default({ minimumDelayMs: 1_000, maximumDelayMs: 30_000 }),
+    environment: z
+      .object({
+        path: z.string().min(1),
+        tempDirectory: z.string().min(1).optional(),
+        lang: z.string().min(1).optional(),
+        timezone: z.string().min(1).optional(),
+      })
+      .strict(),
+    repositories: z
+      .array(
+        z
+          .object({
+            repositoryId: z.string().min(1),
+            repositoryPath: z.string().min(1),
+            workspaceRoot: z.string().min(1),
+            baseCommit: z.string().regex(commit),
+          })
+          .strict(),
+      )
+      .min(1),
+    runners: z.partialRecord(z.enum(providers), commandSchema).refine((value) => Object.keys(value).length > 0),
+    verification: z
+      .object({
+        executable: z.string().min(1),
+        args: z.array(z.string()).default([]),
+        home: z.string().min(1),
+        timeoutMs: z.number().int().min(1).max(maxHttpTimeout),
+        maxOutputBytes: z.number().int().min(1).max(maxHttpTimeout),
+      })
+      .strict(),
+    // Author and committer for commits the agent makes. Use an address that is not tied to an AI tool.
+    commitIdentity: z
+      .object({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .regex(/^[^\0\r\n<>]+$/),
+        email: z
+          .string()
+          .trim()
+          .min(3)
+          .max(200)
+          .regex(/^[^\s\0<>]+@[^\s\0<>]+$/),
+      })
+      .strict()
+      .optional(),
+    httpTimeoutMs: z.number().int().min(100).max(maxHttpTimeout).default(5_000),
+    safetyMarginMs: z.number().int().min(1).max(maxHttpTimeout).default(1_000),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    let origin: URL;
+    try {
+      origin = new URL(value.apiUrl);
+    } catch {
       context.addIssue({
         code: "custom",
-        path: [label],
-        message: "Must be an absolute path without control characters",
+        path: ["apiUrl"],
+        message: "Must be a valid http or https origin",
+      });
+      return;
+    }
+    if (
+      !["https:", "http:"].includes(origin.protocol) ||
+      origin.username ||
+      origin.password ||
+      origin.pathname !== "/" ||
+      origin.search ||
+      origin.hash
+    ) {
+      context.addIssue({ code: "custom", path: ["apiUrl"], message: "Must be an http or https origin" });
+    }
+    for (const [label, path] of [
+      ["credentialFile", value.credentialFile],
+      ...value.repositories.flatMap((repository, index) => [
+        [`repositories.${index}.repositoryPath`, repository.repositoryPath],
+        [`repositories.${index}.workspaceRoot`, repository.workspaceRoot],
+      ]),
+      ...Object.entries(value.runners).map(([provider, runner]) => [`runners.${provider}.home`, runner.home]),
+      ["verification.home", value.verification.home],
+      ...(value.environment.tempDirectory
+        ? [["environment.tempDirectory", value.environment.tempDirectory] as [string, string]]
+        : []),
+    ] as [string, string][]) {
+      if (!isAbsolute(path) || /[\0\r\n]/.test(path)) {
+        context.addIssue({
+          code: "custom",
+          path: [label],
+          message: "Must be an absolute path without control characters",
+        });
+      }
+    }
+    if (value.poll.maximumDelayMs < value.poll.minimumDelayMs) {
+      context.addIssue({ code: "custom", path: ["poll"], message: "Maximum poll delay must be at least the minimum" });
+    }
+    if (new Set(value.repositories.map((repository) => repository.repositoryId)).size !== value.repositories.length) {
+      context.addIssue({ code: "custom", path: ["repositories"], message: "Repository IDs must be unique" });
+    }
+    const homes = [...Object.values(value.runners).map((runner) => runner.home), value.verification.home];
+    if (new Set(homes).size !== homes.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["runners"],
+        message: "Each provider must have a separate HOME directory",
       });
     }
-  }
-  if (value.poll.maximumDelayMs < value.poll.minimumDelayMs) {
-    context.addIssue({ code: "custom", path: ["poll"], message: "Maximum poll delay must be at least the minimum" });
-  }
-  if (new Set(value.repositories.map((repository) => repository.repositoryId)).size !== value.repositories.length) {
-    context.addIssue({ code: "custom", path: ["repositories"], message: "Repository IDs must be unique" });
-  }
-  const homes = [...Object.values(value.runners).map((runner) => runner.home), value.verification.home];
-  if (new Set(homes).size !== homes.length) {
-    context.addIssue({
-      code: "custom",
-      path: ["runners"],
-      message: "Each provider must have a separate HOME directory",
-    });
-  }
-  const commandValues = [
-    value.environment.path,
-    value.environment.tempDirectory,
-    value.environment.lang,
-    value.environment.timezone,
-    ...Object.values(value.runners).flatMap((runner) => [runner.executable, ...runner.args]),
-    value.verification.executable,
-    ...value.verification.args,
-  ];
-  if (commandValues.some((entry) => entry !== undefined && /[\0\r\n]/.test(entry))) {
-    context.addIssue({
-      code: "custom",
-      path: ["environment"],
-      message: "Commands and environment values cannot contain control characters",
-    });
-  }
-});
+    const commandValues = [
+      value.environment.path,
+      value.environment.tempDirectory,
+      value.environment.lang,
+      value.environment.timezone,
+      ...Object.values(value.runners).flatMap((runner) => [runner.executable, ...runner.args]),
+      value.verification.executable,
+      ...value.verification.args,
+    ];
+    if (commandValues.some((entry) => entry !== undefined && /[\0\r\n]/.test(entry))) {
+      context.addIssue({
+        code: "custom",
+        path: ["environment"],
+        message: "Commands and environment values cannot contain control characters",
+      });
+    }
+  });
 
 export type WorkerBootstrapConfig = z.infer<typeof bootstrapConfigSchema>;
 
@@ -191,8 +228,14 @@ function assertApiUrl(apiUrl: string): URL {
   } catch {
     throw new WorkerBootstrapError("Worker API URL is invalid");
   }
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
-      url.pathname !== "/" || url.search || url.hash) {
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
     throw new WorkerBootstrapError("Worker API URL must be an http or https origin without credentials or query");
   }
   return url;
@@ -252,14 +295,21 @@ async function readEnrollmentToken(input: Readable): Promise<string> {
 async function createCredentialFile(path: string, credential: string): Promise<void> {
   let handle;
   try {
-    handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL |
-      (constants.O_NOFOLLOW ?? 0), 0o600);
+    handle = await open(
+      path,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
     await handle.chmod(0o600);
     await handle.writeFile(`${credential}\n`, { encoding: "utf8" });
     await handle.sync();
     const info = await handle.stat();
-    if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 ||
-        (typeof process.getuid === "function" && info.uid !== process.getuid())) {
+    if (
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      (info.mode & 0o777) !== 0o600 ||
+      (typeof process.getuid === "function" && info.uid !== process.getuid())
+    ) {
       throw new WorkerBootstrapError("Credential file permissions or ownership are unsafe");
     }
   } catch (error) {
@@ -307,7 +357,7 @@ export async function enrollWorker(
     if (!response.ok) {
       throw new WorkerBootstrapError(`Enrollment was rejected (${response.status}); issue a new token if needed`);
     }
-    body = await Promise.race([response.json(), timeout]) as unknown;
+    body = (await Promise.race([response.json(), timeout])) as unknown;
   } catch (error) {
     if (error instanceof WorkerBootstrapError) {
       throw error;
@@ -318,7 +368,10 @@ export async function enrollWorker(
   } finally {
     clearTimeout(timer!);
   }
-  const parsed = z.object({ credential: z.string().regex(workerCredential) }).passthrough().safeParse(body);
+  const parsed = z
+    .object({ credential: z.string().regex(workerCredential) })
+    .passthrough()
+    .safeParse(body);
   if (!parsed.success) {
     throw new WorkerBootstrapError("Enrollment response did not contain a valid credential; do not retry this token");
   }
@@ -413,8 +466,11 @@ function assertNoSecretArguments(
   const secrets = [
     credential,
     ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) => credentialVariables(provider)
-      .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
+    ...providers.flatMap((provider) =>
+      credentialVariables(provider)
+        .map((name) => process.env[name])
+        .filter((value): value is string => Boolean(value)),
+    ),
   ];
   const commands = [
     ...Object.values(runnerOptions ?? {}).flatMap((runner) => [
@@ -454,27 +510,32 @@ export async function runVerifier(
   resolvedBaseCommits: ReadonlyMap<string, string> = new Map(),
 ): Promise<boolean> {
   const resolvedBase = resolvedBaseCommits.get(input.job.repositoryId);
-  const mapping = config.repositories.find((repository) => repository.repositoryId === input.job.repositoryId)
-    ?? (resolvedBase ? { repositoryId: input.job.repositoryId, baseCommit: resolvedBase } : undefined);
+  const mapping =
+    config.repositories.find((repository) => repository.repositoryId === input.job.repositoryId) ??
+    (resolvedBase ? { repositoryId: input.job.repositoryId, baseCommit: resolvedBase } : undefined);
   if (!mapping) {
     throw new WorkerBootstrapError("No trusted repository mapping for verification");
   }
   const environment = safeEnvironment(config, config.verification.home);
-  const args = config.verification.args.map((arg) => substituteVerificationArgument(arg, {
-    workspace: input.workspace.path,
-    repositoryId: mapping.repositoryId,
-    jobId: input.job.id,
-    provider: input.job.provider,
-    baseCommit: mapping.baseCommit,
-  }));
+  const args = config.verification.args.map((arg) =>
+    substituteVerificationArgument(arg, {
+      workspace: input.workspace.path,
+      repositoryId: mapping.repositoryId,
+      jobId: input.job.id,
+      provider: input.job.provider,
+      baseCommit: mapping.baseCommit,
+    }),
+  );
   const secrets = [
     ...(credential ? [credential] : []),
     ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) => credentialVariables(provider)
-      .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
+    ...providers.flatMap((provider) =>
+      credentialVariables(provider)
+        .map((name) => process.env[name])
+        .filter((value): value is string => Boolean(value)),
+    ),
   ];
-  if ([...args, ...Object.values(environment)]
-    .some((value) => secrets.some((secret) => value.includes(secret)))) {
+  if ([...args, ...Object.values(environment)].some((value) => secrets.some((secret) => value.includes(secret)))) {
     throw new WorkerBootstrapError("Verification command contains a credential");
   }
   const command: SupervisedCommandConfiguration = {
@@ -537,22 +598,28 @@ export async function runQualityCheck(
   const secrets = [
     ...(credential ? [credential] : []),
     ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) => credentialVariables(provider)
-      .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
+    ...providers.flatMap((provider) =>
+      credentialVariables(provider)
+        .map((name) => process.env[name])
+        .filter((value): value is string => Boolean(value)),
+    ),
   ];
   if (secrets.some((secret) => input.command.includes(secret))) {
     return { passed: false, output: "The check command contains a credential, so it was not run." };
   }
   let run: SupervisedCommand | undefined;
   try {
-    run = await start({
-      executable: "/bin/sh",
-      args: ["-c", input.command],
-      cwd: input.workspace.path,
-      env: environment as unknown as NodeJS.ProcessEnv,
-      timeoutMs: checkTimeoutMs,
-      maxOutputBytes: checkOutputBytes,
-    }, input.signal);
+    run = await start(
+      {
+        executable: "/bin/sh",
+        args: ["-c", input.command],
+        cwd: input.workspace.path,
+        env: environment as unknown as NodeJS.ProcessEnv,
+        timeoutMs: checkTimeoutMs,
+        maxOutputBytes: checkOutputBytes,
+      },
+      input.signal,
+    );
     const result = await run.completion;
     const output = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ""}`.trim();
     return { passed: result.code === 0 && result.signal === null, output };
@@ -577,8 +644,12 @@ async function readCredential(path: string): Promise<string> {
   try {
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const info = await handle.stat();
-    if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 ||
-        (typeof process.getuid === "function" && info.uid !== process.getuid())) {
+    if (
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      (info.mode & 0o777) !== 0o600 ||
+      (typeof process.getuid === "function" && info.uid !== process.getuid())
+    ) {
       throw new WorkerBootstrapError("Credential file must be a regular file owned by this user with mode 0600");
     }
     data = await handle.readFile("utf8");
@@ -616,21 +687,31 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
 /** Refuses to start when an agent could reach the account's own logins or a repository holds credentials. */
 async function assertIsolated(config: WorkerBootstrapConfig): Promise<void> {
   const problems = [
-    ...(await Promise.all([
-      ...Object.entries(config.runners).map(([provider, runner]) => homeProblems(`The ${provider} agent`, runner.home)),
-      homeProblems("The verifier", config.verification.home),
-    ])).flat(),
-    ...(await Promise.all(config.repositories.map(async (repository) => {
-      try {
-        const keys = await readRepositoryConfigProblems(repository.repositoryPath);
+    ...(
+      await Promise.all([
+        ...Object.entries(config.runners).map(([provider, runner]) =>
+          homeProblems(`The ${provider} agent`, runner.home),
+        ),
+        homeProblems("The verifier", config.verification.home),
+      ])
+    ).flat(),
+    ...(
+      await Promise.all(
+        config.repositories.map(async (repository) => {
+          try {
+            const keys = await readRepositoryConfigProblems(repository.repositoryPath);
 
-        return keys.length
-          ? [`Repository ${repository.repositoryId} has Git config that carries credentials or redirects pushes: ${keys.slice(0, 5).join(", ")}.`]
-          : [];
-      } catch {
-        return [`Repository ${repository.repositoryId} could not be inspected; check its path.`];
-      }
-    }))).flat(),
+            return keys.length
+              ? [
+                  `Repository ${repository.repositoryId} has Git config that carries credentials or redirects pushes: ${keys.slice(0, 5).join(", ")}.`,
+                ]
+              : [];
+          } catch {
+            return [`Repository ${repository.repositoryId} could not be inspected; check its path.`];
+          }
+        }),
+      )
+    ).flat(),
   ];
 
   if (problems.length) {
@@ -674,22 +755,26 @@ export async function runWorker(
     }
   }
 
-  const repositories = new Map(await Promise.all(config.repositories.map(
-    async ({ repositoryId, ...repository }) => [
-      repositoryId,
-      { ...repository, hooksPath: await installCommitHooks(repository.workspaceRoot) },
-    ] as const,
-  )));
-  const runners = Object.fromEntries(Object.entries(config.runners).map(([provider, runner]) => [
-    provider,
-    {
-      executable: runner.executable,
-      executableArguments: runner.args,
-      timeoutMs: runner.timeoutMs,
-      maxOutputBytes: runner.maxOutputBytes,
-      env: safeEnvironment(config, runner.home, provider as AgentProvider),
-    },
-  ])) as WorkerExecutionOptions["runners"];
+  const repositories = new Map(
+    await Promise.all(
+      config.repositories.map(
+        async ({ repositoryId, ...repository }) =>
+          [repositoryId, { ...repository, hooksPath: await installCommitHooks(repository.workspaceRoot) }] as const,
+      ),
+    ),
+  );
+  const runners = Object.fromEntries(
+    Object.entries(config.runners).map(([provider, runner]) => [
+      provider,
+      {
+        executable: runner.executable,
+        executableArguments: runner.args,
+        timeoutMs: runner.timeoutMs,
+        maxOutputBytes: runner.maxOutputBytes,
+        env: safeEnvironment(config, runner.home, provider as AgentProvider),
+      },
+    ]),
+  ) as WorkerExecutionOptions["runners"];
   assertNoSecretArguments(config, credential, runners);
   // Read for each job, so a login saved in Settings is used without a restart.
   const providerAuth = () => {
@@ -706,27 +791,24 @@ export async function runWorker(
   const resolvedBaseCommits = new Map<string, string>();
   const resolveRepository: WorkerExecutionOptions["resolveRepository"] = options.resolveRepository
     ? async (target, repositoryId) => {
-      const repository = await options.resolveRepository!(target, repositoryId);
+        const repository = await options.resolveRepository!(target, repositoryId);
 
-      if (repository) {
-        resolvedBaseCommits.set(repositoryId, repository.baseCommit);
+        if (repository) {
+          resolvedBaseCommits.set(repositoryId, repository.baseCommit);
+        }
+
+        return repository;
       }
-
-      return repository;
-    }
     : undefined;
   let activeJobId: string | undefined;
   const trackClaim: typeof fetch = async (input, init) => {
     const response = await fetcher(input, init);
-    const requestUrl = typeof input === "string" || input instanceof URL
-      ? String(input)
-      : input.url;
+    const requestUrl = typeof input === "string" || input instanceof URL ? String(input) : input.url;
     if (response.ok && new URL(requestUrl).pathname.endsWith("/claim")) {
       try {
-        const body = await response.clone().json() as { lease?: { job?: { id?: unknown } } | null };
+        const body = (await response.clone().json()) as { lease?: { job?: { id?: unknown } } | null };
         const id = body.lease?.job?.id;
-        if (typeof id === "string" &&
-            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        if (typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
           activeJobId = id;
         } else {
           activeJobId = undefined;
@@ -743,7 +825,9 @@ export async function runWorker(
     let activeVerification: Promise<boolean> | undefined;
     activeJobId = undefined;
     const ready = options.readyProviders
-      ? Object.keys(config.runners).filter((name) => options.readyProviders!().includes(name as AgentProvider)) as AgentProvider[]
+      ? (Object.keys(config.runners).filter((name) =>
+          options.readyProviders!().includes(name as AgentProvider),
+        ) as AgentProvider[])
       : undefined;
 
     if (ready?.length === 0) {
@@ -781,16 +865,19 @@ export async function runWorker(
         fetch: trackClaim,
       });
     } catch (error) {
-      const expectedShutdown = options.signal.aborted && error instanceof WorkerExecutionError &&
+      const expectedShutdown =
+        options.signal.aborted &&
+        error instanceof WorkerExecutionError &&
         (error.message === "Worker execution was cancelled" ||
           /^(?:claim|heartbeat|report) request cancelled$/.test(error.message));
       if (expectedShutdown) {
         try {
           await activeVerification;
         } catch (cleanupError) {
-          const failure = cleanupError instanceof Error
-            ? cleanupError
-            : new WorkerBootstrapError("Verifier cleanup could not be confirmed");
+          const failure =
+            cleanupError instanceof Error
+              ? cleanupError
+              : new WorkerBootstrapError("Verifier cleanup could not be confirmed");
           options.onError?.(failure, activeJobId);
           throw failure;
         }
@@ -825,4 +912,3 @@ export async function runWorkerFromConfigFile(
   const config = await readWorkerBootstrapConfig(configPath);
   return runWorker(config, options);
 }
-

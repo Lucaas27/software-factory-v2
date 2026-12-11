@@ -1,16 +1,16 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
-import { BookOpen, FolderGit2, Lock } from "lucide-react";
+import { type BookOpen, FolderGit2, Lock } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import type { Repository } from "../../repositories/model";
-import { listPlaybooks, setRepositoryPlaybook, type PlaybookDocument } from "../dashboard/api";
+import { listPlaybooks, type PlaybookDocument, setRepositoryPlaybook } from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
+import { Markdown } from "../ui/markdown";
 
 const maxLength = 20_000;
 
@@ -41,9 +41,12 @@ function RepositoryPlaybook({ repository, onSaved }: { repository: Repository; o
   return (
     <div className="flex flex-col gap-3">
       <p className="m-0 text-sm text-muted-foreground">
-        Every job in <span className="font-mono text-foreground">{repository.owner}/{repository.name}</span> reads
-        these instructions after the factory playbook. Use them for this project&apos;s conventions: how to run it,
-        where things live, what to avoid. A <span className="font-mono">.factory/playbook.md</span> file in the
+        Every job in{" "}
+        <span className="font-mono text-foreground">
+          {repository.owner}/{repository.name}
+        </span>{" "}
+        reads these instructions after the factory playbook. Use them for this project&apos;s conventions: how to run
+        it, where things live, what to avoid. A <span className="font-mono">.factory/playbook.md</span> file in the
         repository is read after this.
       </p>
       <Textarea
@@ -53,18 +56,27 @@ function RepositoryPlaybook({ repository, onSaved }: { repository: Repository; o
         disabled={pending}
         onChange={(event) => setText(event.target.value)}
         className="min-h-[24rem] font-mono text-xs leading-relaxed"
-        placeholder={"## How to run it\n\nnpm ci, then npm run dev on port 3000.\n\n## Rules\n\n- Keep components in src/components."}
+        placeholder={
+          "## How to run it\n\nnpm ci, then npm run dev on port 3000.\n\n## Rules\n\n- Keep components in src/components."
+        }
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button disabled={pending || text === saved} onClick={() => void save()}>
           {pending ? "Saving…" : "Save playbook"}
         </Button>
         {text !== saved && (
-          <Button variant="ghost" disabled={pending} onClick={() => setText(saved)}>Discard changes</Button>
+          <Button variant="ghost" disabled={pending} onClick={() => setText(saved)}>
+            Discard changes
+          </Button>
         )}
-        <span className="text-xs text-muted-foreground">{text.length.toLocaleString()} / {maxLength.toLocaleString()}</span>
+        <span className="text-xs text-muted-foreground">
+          {text.length.toLocaleString()} / {maxLength.toLocaleString()}
+        </span>
         {message && (
-          <span role={message.error ? "alert" : "status"} className={message.error ? "text-sm text-danger" : "text-sm text-muted-foreground"}>
+          <span
+            role={message.error ? "alert" : "status"}
+            className={message.error ? "text-sm text-danger" : "text-sm text-muted-foreground"}
+          >
             {message.text}
           </span>
         )}
@@ -127,7 +139,11 @@ export function PlaybooksPage() {
         title="Playbooks"
         description="What agents read before they start: the factory's rules, a reference for features and fixes, and your instructions for each repository."
       />
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
       <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
         <nav aria-label="Playbooks" className="flex flex-col gap-4">
           <div>
@@ -144,20 +160,24 @@ export function PlaybooksPage() {
               <p className="m-0 px-3 text-xs text-muted-foreground">Add a repository to write its playbook.</p>
             )}
             <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {repositories.items.map((entry) => item(
-                `repository:${entry.id}`,
-                `${entry.owner}/${entry.name}`,
-                entry.playbook ? `${entry.playbook.length.toLocaleString()} characters` : "No instructions yet",
-                FolderGit2,
-                entry.playbook ? "custom" : undefined,
-              ))}
+              {repositories.items.map((entry) =>
+                item(
+                  `repository:${entry.id}`,
+                  `${entry.owner}/${entry.name}`,
+                  entry.playbook ? `${entry.playbook.length.toLocaleString()} characters` : "No instructions yet",
+                  FolderGit2,
+                  entry.playbook ? "custom" : undefined,
+                ),
+              )}
             </ul>
           </div>
         </nav>
         <section className="min-w-0 rounded-lg border border-border bg-card p-4" aria-live="polite">
           {repository ? (
             <>
-              <h2 className="m-0 mb-3 font-mono text-base">{repository.owner}/{repository.name}</h2>
+              <h2 className="m-0 mb-3 font-mono text-base">
+                {repository.owner}/{repository.name}
+              </h2>
               <RepositoryPlaybook repository={repository} onSaved={() => void repositories.refresh()} />
             </>
           ) : document ? (

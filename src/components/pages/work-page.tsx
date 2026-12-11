@@ -7,9 +7,9 @@ import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
 import { archiveDoneJobs } from "../dashboard/api";
 import { ImportIssuesDialog } from "../dashboard/import-issues";
-import { ReleaseDialog } from "../releases/release-dialog";
-import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
+import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
+import { ReleaseDialog } from "../releases/release-dialog";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
@@ -38,7 +38,12 @@ export function WorkPage() {
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<"" | Job["provider"]>("");
   const enabledProviders = useEnabledProviders();
-  const live = useLiveJobs(jobs.items, !jobs.accessDenied, () => void jobs.refresh(), () => jobs.invalidate());
+  const live = useLiveJobs(
+    jobs.items,
+    !jobs.accessDenied,
+    () => void jobs.refresh(),
+    () => jobs.invalidate(),
+  );
   const refresh = () => jobs.refresh();
   const archiveDone = async () => {
     setArchiveError(null);
@@ -68,10 +73,13 @@ export function WorkPage() {
   const shown = useMemo(() => {
     const words = query.trim().toLowerCase();
 
-    return jobs.items.filter((job) => (!agent || job.provider === agent)
-      && (!words || `#${job.number} ${job.title} ${job.description}`.toLowerCase().includes(words)));
+    return jobs.items.filter(
+      (job) =>
+        (!agent || job.provider === agent) &&
+        (!words || `#${job.number} ${job.title} ${job.description}`.toLowerCase().includes(words)),
+    );
   }, [jobs.items, query, agent]);
-  const openJob = openId ? jobs.items.find((job) => job.id === openId) ?? null : null;
+  const openJob = openId ? (jobs.items.find((job) => job.id === openId) ?? null) : null;
 
   return (
     <>
@@ -80,23 +88,34 @@ export function WorkPage() {
         description={`${selected ? `${selected.owner}/${selected.name}` : "All repositories"} · ${
           live.state === "live" ? "live updates" : "refreshing every minute"
         }`}
-        actions={(
+        actions={
           <>
             <Button variant="outline" size="sm" disabled={jobs.loading} onClick={() => void refresh()}>
-              <RefreshCw />Refresh
+              <RefreshCw />
+              Refresh
             </Button>
             {selected?.provider === "github" && (
               <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
-                <Download />Import issues
+                <Download />
+                Import issues
               </Button>
             )}
             {selected && (
-              <Button variant="outline" size="sm" onClick={() => setReleasing(true)}><Rocket />Release</Button>
+              <Button variant="outline" size="sm" onClick={() => setReleasing(true)}>
+                <Rocket />
+                Release
+              </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => setPlanning(true)}><Target />New goal</Button>
-            <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>
+            <Button variant="outline" size="sm" onClick={() => setPlanning(true)}>
+              <Target />
+              New goal
+            </Button>
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <Plus />
+              New job
+            </Button>
           </>
-        )}
+        }
       />
       <ActiveGoals
         goals={goals.goals}
@@ -107,7 +126,11 @@ export function WorkPage() {
           void refresh();
         }}
       />
-      {archiveError && <p role="alert" className="m-0 mb-3 text-sm text-danger">{archiveError}</p>}
+      {archiveError && (
+        <p role="alert" className="m-0 mb-3 text-sm text-danger">
+          {archiveError}
+        </p>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">
           <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
@@ -135,7 +158,8 @@ export function WorkPage() {
           aria-pressed={archived}
           onClick={() => setArchived(!archived)}
         >
-          <Archive />{archived ? "Back to current" : "Show archived"}
+          <Archive />
+          {archived ? "Back to current" : "Show archived"}
         </Button>
         {!archived && (
           <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Layout">
@@ -146,30 +170,44 @@ export function WorkPage() {
                 aria-pressed={view === option}
                 onClick={() => setView(option)}
                 className={cn(
-                  "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs "
-                    + "text-muted-foreground [&_svg]:size-3.5",
+                  "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs " +
+                    "text-muted-foreground [&_svg]:size-3.5",
                   view === option && "bg-muted text-foreground",
                 )}
               >
-                {option === "board" ? <LayoutGrid /> : <List />}{option === "board" ? "Board" : "List"}
+                {option === "board" ? <LayoutGrid /> : <List />}
+                {option === "board" ? "Board" : "List"}
               </button>
             ))}
           </div>
         )}
       </div>
-      {!jobs.loaded && jobs.loading && <p className="text-sm text-muted-foreground" role="status">Loading jobs…</p>}
+      {!jobs.loaded && jobs.loading && (
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading jobs…
+        </p>
+      )}
       {jobs.error && (
         <div role="alert" className="mb-4 flex items-center gap-3 rounded-md border border-danger/40 p-3 text-sm">
           Could not load jobs. {jobs.error}
-          <Button size="sm" variant="outline" disabled={jobs.loading} onClick={() => void refresh()}>Retry</Button>
+          <Button size="sm" variant="outline" disabled={jobs.loading} onClick={() => void refresh()}>
+            Retry
+          </Button>
         </div>
       )}
       {jobs.loaded && (
         <>
           {jobs.items.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-10 text-center">
-              <p className="m-0 text-sm text-muted-foreground">{archived ? "Nothing is archived." : "No current jobs."}</p>
-              {!archived && <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>}
+              <p className="m-0 text-sm text-muted-foreground">
+                {archived ? "Nothing is archived." : "No current jobs."}
+              </p>
+              {!archived && (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  <Plus />
+                  New job
+                </Button>
+              )}
             </div>
           ) : view === "board" && !archived ? (
             <JobBoard
@@ -194,9 +232,7 @@ export function WorkPage() {
           </div>
         </>
       )}
-      {selected && (
-        <ReleaseDialog repository={selected} open={releasing} onOpenChange={setReleasing} />
-      )}
+      {selected && <ReleaseDialog repository={selected} open={releasing} onOpenChange={setReleasing} />}
       <NewGoalDialog
         open={planning}
         onOpenChange={setPlanning}

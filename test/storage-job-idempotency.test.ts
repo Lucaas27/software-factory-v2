@@ -7,8 +7,8 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { test, vi } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
-import { currentVersion } from "../src/storage/migrations/index.ts";
 import { IdempotencyConflictError, JobStore } from "../src/storage/jobs.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 
 const input = {
   repositoryId: " repo ",
@@ -35,14 +35,20 @@ test("replays the normalized creation snapshot across restart and rejects mismat
     const updated = store.transition(first.job.id, 1, "claimed");
     store.close();
     store = new JobStore(path);
-    assert.deepEqual(store.createIdempotent({ ...input, repositoryId: "repo", title: "Job", workerId: "worker" }, key), {
-      job: first.job,
-      created: false,
-    });
+    assert.deepEqual(
+      store.createIdempotent({ ...input, repositoryId: "repo", title: "Job", workerId: "worker" }, key),
+      {
+        job: first.job,
+        created: false,
+      },
+    );
     assert.deepEqual(store.get(first.job.id), updated);
     for (const change of [
-      { repositoryId: "another" }, { title: "another" }, { description: "body" },
-      { provider: "codex" as const }, { workerId: null },
+      { repositoryId: "another" },
+      { title: "another" },
+      { description: "body" },
+      { provider: "codex" as const },
+      { workerId: null },
     ]) {
       assert.throws(() => store.createIdempotent({ ...input, ...change }, key), IdempotencyConflictError);
     }

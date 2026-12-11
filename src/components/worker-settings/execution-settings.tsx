@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Field, Input, Select } from "../ui/field";
-import { getSettings, providers, saveSettings, SettingsApiError, type Provider, type Settings } from "./api";
+import { getSettings, type Provider, providers, type Settings, SettingsApiError, saveSettings } from "./api";
 import { providerLabels } from "./provider-fields";
 
 export function ExecutionSettings() {
@@ -34,7 +34,9 @@ export function ExecutionSettings() {
       setMaxConcurrent(String(current.maxConcurrent));
       setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
-      setDelivery(current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual");
+      setDelivery(
+        current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual",
+      );
       setConflict(false);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load settings.");
@@ -85,18 +87,18 @@ export function ExecutionSettings() {
       setMaxConcurrent(String(current.maxConcurrent));
       setMaxAttempts(String(current.maxAttempts));
       setSelected(current.enabledProviders);
-      setDelivery(current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual");
+      setDelivery(
+        current.deliveryMode === "open_pr" || current.deliveryMode === "auto_merge" ? current.deliveryMode : "manual",
+      );
       setMessage("Execution settings saved.");
     } catch (error) {
       if (error instanceof SettingsApiError && error.status === 409) {
         setConflict(true);
-        setMessage(
-          "Settings changed elsewhere. Reload settings before saving again; reloading discards your edits.",
-        );
+        setMessage("Settings changed elsewhere. Reload settings before saving again; reloading discards your edits.");
       } else {
         setMessage(
-          `${error instanceof Error ? error.message : "Could not save settings."} `
-          + "The outcome may be unknown. Reload settings to check before trying again.",
+          `${error instanceof Error ? error.message : "Could not save settings."} ` +
+            "The outcome may be unknown. Reload settings to check before trying again.",
         );
         setConflict(true);
       }
@@ -118,7 +120,11 @@ export function ExecutionSettings() {
           </p>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          {loading && <p role="status" className="m-0 text-sm text-muted-foreground">Loading execution settings…</p>}
+          {loading && (
+            <p role="status" className="m-0 text-sm text-muted-foreground">
+              Loading execution settings…
+            </p>
+          )}
           {!settings && <p className="m-0 text-xs text-muted-foreground">Choose no providers to pause new claims.</p>}
           {settings && (
             <form onSubmit={submit} className="flex flex-col gap-4">
@@ -168,9 +174,13 @@ export function ExecutionSettings() {
                         type="checkbox"
                         className="size-4"
                         checked={selected.includes(provider)}
-                        onChange={(event) => setSelected(event.target.checked
-                          ? [...selected, provider]
-                          : selected.filter((item) => item !== provider))}
+                        onChange={(event) =>
+                          setSelected(
+                            event.target.checked
+                              ? [...selected, provider]
+                              : selected.filter((item) => item !== provider),
+                          )
+                        }
                       />
                       {providerLabels[provider]}
                     </label>
@@ -187,7 +197,9 @@ export function ExecutionSettings() {
           )}
           {!loading && (!settings || conflict) && (
             <div>
-              <Button variant="outline" size="sm" onClick={() => void reload()}>Reload execution settings</Button>
+              <Button variant="outline" size="sm" onClick={() => void reload()}>
+                Reload execution settings
+              </Button>
             </div>
           )}
           {message && (

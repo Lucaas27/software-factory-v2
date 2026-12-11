@@ -7,9 +7,8 @@ export const migration: Migration = {
   up(db: DatabaseSync): void {
     // Delivery policy: widen the settings check, add a per-repository override, record the policy that
     // applied to each attempt and store what an attempt delivered. Each step tolerates an existing column.
-    const hasColumn = (table: string, column: string) => Boolean(
-      db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column),
-    );
+    const hasColumn = (table: string, column: string) =>
+      Boolean(db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column));
 
     db.exec(`
       CREATE TABLE execution_settings_v10 (

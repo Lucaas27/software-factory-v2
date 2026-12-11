@@ -1,4 +1,4 @@
-import { providers, type Provider } from "./api";
+import { type Provider, providers } from "./api";
 
 export const providerLabels: Record<Provider, string> = {
   claude: "Claude Code",
@@ -25,9 +25,9 @@ export function ProviderFields({
           <input
             type="checkbox"
             checked={value.includes(provider)}
-            onChange={(event) => onChange(event.target.checked
-              ? [...value, provider]
-              : value.filter((item) => item !== provider))}
+            onChange={(event) =>
+              onChange(event.target.checked ? [...value, provider] : value.filter((item) => item !== provider))
+            }
           />
           {providerLabels[provider]}
         </label>

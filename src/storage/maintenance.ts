@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { archivableStates } from "./jobs.ts";
 import { openDatabase } from "./database.ts";
+import { archivableStates } from "./jobs.ts";
 import { literals } from "./sql.ts";
 
 /** How long a job put away (archived) keeps its progress notes, review notes and questions. */

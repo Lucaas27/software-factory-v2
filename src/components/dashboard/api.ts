@@ -1,5 +1,5 @@
-import type { AuditType } from "../../audit-types";
 import type { AgentModel, ModelDefault } from "../../agents/model-names";
+import type { AuditType } from "../../audit-types";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
@@ -33,15 +33,20 @@ export type NewRepository = {
 };
 
 export class DashboardApiError extends Error {
-  constructor(public readonly status: number | null, detail?: string, public readonly code?: string) {
+  constructor(
+    public readonly status: number | null,
+    detail?: string,
+    public readonly code?: string,
+  ) {
     super(
-      detail ?? (status === 401 || status === 403
-        ? "Your session cannot access this operation. Sign in again or check your access."
-        : status === 400 || status === 422
-          ? "The request was rejected. Check the entered values."
-          : status === 409
-            ? "The request conflicts with an existing record or previous request."
-            : "The request could not be completed. Please try again."),
+      detail ??
+        (status === 401 || status === 403
+          ? "Your session cannot access this operation. Sign in again or check your access."
+          : status === 400 || status === 422
+            ? "The request was rejected. Check the entered values."
+            : status === 409
+              ? "The request conflicts with an existing record or previous request."
+              : "The request could not be completed. Please try again."),
     );
     this.name = "DashboardApiError";
   }
@@ -64,12 +69,12 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
     let code: string | undefined;
 
     try {
-      const body = await response.json() as { error?: { code?: unknown; message?: unknown } };
+      const body = (await response.json()) as { error?: { code?: unknown; message?: unknown } };
 
       // Only messages written for people are shown; others keep the generic text for the status.
       if (
-        typeof body.error?.code === "string"
-        && [
+        typeof body.error?.code === "string" &&
+        [
           "secrets_not_configured",
           "github_not_configured",
           "github_unauthorized",
@@ -95,8 +100,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "nothing_to_release",
           "release_failed",
           "release_conflict",
-        ].includes(body.error.code)
-        && typeof body.error.message === "string"
+        ].includes(body.error.code) &&
+        typeof body.error.message === "string"
       ) {
         detail = body.error.message;
         code = body.error.code;
@@ -115,47 +120,62 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isJob(value: unknown): value is Job {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.repositoryId === "string"
-    && typeof value.title === "string"
-    && typeof value.description === "string"
-    && typeof value.provider === "string"
-    && ["claude", "codex", "copilot"].includes(value.provider)
-    && (value.workerId === null || typeof value.workerId === "string")
-    && Number.isSafeInteger(value.version)
-    && (value.version as number) >= 0
-    && typeof value.state === "string"
-    && ["queued", "claimed", "working", "waiting", "verifying", "ready", "done", "failed", "stopped", "interrupted"]
-      .includes(value.state)
-    && typeof value.createdAt === "string"
-    && !Number.isNaN(Date.parse(value.createdAt));
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.repositoryId === "string" &&
+    typeof value.title === "string" &&
+    typeof value.description === "string" &&
+    typeof value.provider === "string" &&
+    ["claude", "codex", "copilot"].includes(value.provider) &&
+    (value.workerId === null || typeof value.workerId === "string") &&
+    Number.isSafeInteger(value.version) &&
+    (value.version as number) >= 0 &&
+    typeof value.state === "string" &&
+    [
+      "queued",
+      "claimed",
+      "working",
+      "waiting",
+      "verifying",
+      "ready",
+      "done",
+      "failed",
+      "stopped",
+      "interrupted",
+    ].includes(value.state) &&
+    typeof value.createdAt === "string" &&
+    !Number.isNaN(Date.parse(value.createdAt))
+  );
 }
 
 function isRepository(value: unknown): value is Repository {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.provider === "string"
-    && ["github", "bitbucket"].includes(value.provider)
-    && typeof value.owner === "string"
-    && typeof value.name === "string"
-    && typeof value.defaultBranch === "string"
-    && typeof value.createdAt === "string"
-    && !Number.isNaN(Date.parse(value.createdAt))
-    && (value.deliveryMode === undefined || value.deliveryMode === null
-      || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.provider === "string" &&
+    ["github", "bitbucket"].includes(value.provider) &&
+    typeof value.owner === "string" &&
+    typeof value.name === "string" &&
+    typeof value.defaultBranch === "string" &&
+    typeof value.createdAt === "string" &&
+    !Number.isNaN(Date.parse(value.createdAt)) &&
+    (value.deliveryMode === undefined ||
+      value.deliveryMode === null ||
+      ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string))
+  );
 }
 
 export async function getModelDefaults(): Promise<{
   models: Partial<Record<"claude" | "codex" | "copilot", AgentModel[]>>;
   defaults: Record<string, ModelDefault>;
 }> {
-  const body = await (await request("/api/v1/models")).json().catch(() => null) as unknown;
+  const body = (await (await request("/api/v1/models")).json().catch(() => null)) as unknown;
   const lists = isRecord(body) && isRecord(body.models) ? body.models : {};
 
   return {
     models: Object.fromEntries(Object.entries(lists).filter(([, list]) => Array.isArray(list))),
-    defaults: isRecord(body) && isRecord(body.defaults) ? body.defaults as Record<string, ModelDefault> : {},
+    defaults: isRecord(body) && isRecord(body.defaults) ? (body.defaults as Record<string, ModelDefault>) : {},
   };
 }
 
@@ -169,8 +189,8 @@ export async function saveModelDefault(provider: "claude" | "codex" | "copilot",
 
 export async function setRepositoryChecks(repository: Repository, checks: string[]): Promise<void> {
   await request(
-    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
-      + `/${encodeURIComponent(repository.name)}`,
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+      `/${encodeURIComponent(repository.name)}`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -184,8 +204,8 @@ export async function setRepositoryDelivery(
   mode: "inherit" | "manual" | "open_pr" | "auto_merge",
 ): Promise<void> {
   await request(
-    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
-      + `/${encodeURIComponent(repository.name)}`,
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+      `/${encodeURIComponent(repository.name)}`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -213,11 +233,11 @@ async function list<T>(
     throw new DashboardApiError(null);
   }
   if (
-    !isRecord(body)
-    || !Array.isArray(body[key])
-    || !body[key].every(validate)
-    || !(body.nextCursor === null || typeof body.nextCursor === "string" && body.nextCursor.length > 0)
-    || body.nextCursor === cursor
+    !isRecord(body) ||
+    !Array.isArray(body[key]) ||
+    !body[key].every(validate) ||
+    !(body.nextCursor === null || (typeof body.nextCursor === "string" && body.nextCursor.length > 0)) ||
+    body.nextCursor === cursor
   ) {
     throw new DashboardApiError(null);
   }
@@ -256,8 +276,10 @@ export function listRepositories(cursor?: string): Promise<Page<Repository>> {
 }
 
 function repositoryPath(repository: Pick<Repository, "provider" | "owner" | "name">): string {
-  return `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
-    + `/${encodeURIComponent(repository.name)}`;
+  return (
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+    `/${encodeURIComponent(repository.name)}`
+  );
 }
 
 export async function removeRepository(repository: Pick<Repository, "provider" | "owner" | "name">): Promise<void> {
@@ -265,7 +287,7 @@ export async function removeRepository(repository: Pick<Repository, "provider" |
 
   if (!response.ok) {
     // The server's reason matters here: it says how many jobs are still unfinished.
-    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
     throw new DashboardApiError(response.status, body?.error?.message);
   }
 }
@@ -301,14 +323,17 @@ export async function listRepositoryIssues(
   const body: unknown = await response.json().catch(() => null);
 
   if (
-    !isRecord(body)
-    || !Array.isArray(body.issues)
-    || typeof body.truncated !== "boolean"
-    || !body.issues.every((issue) => isRecord(issue)
-      && Number.isSafeInteger(issue.number)
-      && typeof issue.title === "string"
-      && typeof issue.url === "string"
-      && (issue.jobId === null || typeof issue.jobId === "string"))
+    !isRecord(body) ||
+    !Array.isArray(body.issues) ||
+    typeof body.truncated !== "boolean" ||
+    !body.issues.every(
+      (issue) =>
+        isRecord(issue) &&
+        Number.isSafeInteger(issue.number) &&
+        typeof issue.title === "string" &&
+        typeof issue.url === "string" &&
+        (issue.jobId === null || typeof issue.jobId === "string"),
+    )
   ) {
     throw new DashboardApiError(null);
   }
@@ -367,10 +392,10 @@ export async function createJob(job: NewJob, key: string): Promise<void> {
 export async function registerRepository(repository: NewRepository): Promise<void> {
   const { provider, owner, name, defaultBranch, deliveryMode } = repository;
   if (
-    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(owner)
-    || !/^[A-Za-z0-9._-]{1,100}$/.test(name)
-    || name === "."
-    || name === ".."
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(owner) ||
+    !/^[A-Za-z0-9._-]{1,100}$/.test(name) ||
+    name === "." ||
+    name === ".."
   ) {
     throw new DashboardApiError(400);
   }
@@ -411,11 +436,19 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
   const total = isRecord(body) && isRecord(body.total) ? body.total : null;
 
   if (
-    !isRecord(body)
-    || !total
-    || ![body.days, total.runs, total.inputTokens, total.outputTokens, total.cacheReadTokens,
-      total.cacheWriteTokens, total.costUsd, total.costKnownRuns].every((value) => typeof value === "number")
-    || !Array.isArray(body.byDay)
+    !isRecord(body) ||
+    !total ||
+    ![
+      body.days,
+      total.runs,
+      total.inputTokens,
+      total.outputTokens,
+      total.cacheReadTokens,
+      total.cacheWriteTokens,
+      total.costUsd,
+      total.costKnownRuns,
+    ].every((value) => typeof value === "number") ||
+    !Array.isArray(body.byDay)
   ) {
     throw new DashboardApiError(null);
   }
@@ -423,7 +456,14 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
   return body as UsageSummary;
 }
 
-export type TokenName = "claude_oauth" | "codex_api_key" | "copilot_token" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish";
+export type TokenName =
+  | "claude_oauth"
+  | "codex_api_key"
+  | "copilot_token"
+  | "github_account"
+  | "github_read"
+  | "github_publish"
+  | "bitbucket_publish";
 export type TokenStatus = {
   name: TokenName;
   variable: string;
@@ -433,18 +473,30 @@ export type TokenStatus = {
 };
 
 function isTokenStatus(value: unknown): value is TokenStatus {
-  return isRecord(value)
-    && typeof value.name === "string"
-    && ["claude_oauth", "codex_api_key", "copilot_token", "github_account", "github_read", "github_publish", "bitbucket_publish"]
-      .includes(value.name)
-    && typeof value.variable === "string"
-    && (value.source === null || value.source === "environment" || value.source === "settings" || value.source === "sign-in")
-    && (value.hint === null || typeof value.hint === "string")
-    && (value.updatedAt === null || Number.isSafeInteger(value.updatedAt));
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    [
+      "claude_oauth",
+      "codex_api_key",
+      "copilot_token",
+      "github_account",
+      "github_read",
+      "github_publish",
+      "bitbucket_publish",
+    ].includes(value.name) &&
+    typeof value.variable === "string" &&
+    (value.source === null ||
+      value.source === "environment" ||
+      value.source === "settings" ||
+      value.source === "sign-in") &&
+    (value.hint === null || typeof value.hint === "string") &&
+    (value.updatedAt === null || Number.isSafeInteger(value.updatedAt))
+  );
 }
 
 export async function listLimits(): Promise<import("../../storage/limits").ProviderLimits[]> {
-  const body = await (await request("/api/v1/limits")).json() as { limits?: unknown };
+  const body = (await (await request("/api/v1/limits")).json()) as { limits?: unknown };
 
   if (!Array.isArray(body.limits)) {
     throw new DashboardApiError(null, "The server sent limits in an unexpected shape.");
@@ -464,7 +516,7 @@ export type AgentConnection = {
 };
 
 export async function listAgents(): Promise<AgentConnection[]> {
-  const body = await (await request("/api/v1/agents")).json() as { agents?: unknown };
+  const body = (await (await request("/api/v1/agents")).json()) as { agents?: unknown };
 
   if (!Array.isArray(body.agents)) {
     throw new DashboardApiError(null, "The server sent agents in an unexpected shape.");
@@ -486,7 +538,7 @@ export async function signOutAgent(provider: AgentConnection["provider"]): Promi
 }
 
 export async function listTokens(): Promise<TokenStatus[]> {
-  const body = await (await request("/api/v1/settings/tokens")).json() as { tokens?: unknown };
+  const body = (await (await request("/api/v1/settings/tokens")).json()) as { tokens?: unknown };
 
   if (!Array.isArray(body.tokens) || !body.tokens.every(isTokenStatus)) {
     throw new DashboardApiError(null, "The server sent tokens in an unexpected shape.");
@@ -521,23 +573,26 @@ export type JobReview = {
 };
 
 function isReviewReason(value: unknown): value is ReviewReason {
-  return isRecord(value)
-    && typeof value.kind === "string"
-    && (value.tone === "attention" || value.tone === "info")
-    && typeof value.title === "string"
-    && (value.detail === null || typeof value.detail === "string");
+  return (
+    isRecord(value) &&
+    typeof value.kind === "string" &&
+    (value.tone === "attention" || value.tone === "info") &&
+    typeof value.title === "string" &&
+    (value.detail === null || typeof value.detail === "string")
+  );
 }
 
 export async function getJobReview(id: string): Promise<JobReview> {
   const response = await request(`/api/v1/jobs/${encodeURIComponent(id)}/review`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
   const review = isRecord(body) ? body.review : null;
 
   if (
-    !isRecord(review)
-    || typeof review.generation !== "number"
-    || !Array.isArray(review.reasons) || !review.reasons.every(isReviewReason)
-    || !Array.isArray(review.feedback)
+    !isRecord(review) ||
+    typeof review.generation !== "number" ||
+    !Array.isArray(review.reasons) ||
+    !review.reasons.every(isReviewReason) ||
+    !Array.isArray(review.feedback)
   ) {
     throw new DashboardApiError(null, "The review details could not be read.");
   }
@@ -564,14 +619,16 @@ export type AuditEntry = {
 };
 
 function isAuditEntry(value: unknown): value is AuditEntry {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.at === "number"
-    && (value.actor === "you" || value.actor === "worker" || value.actor === "factory")
-    && typeof value.action === "string"
-    && typeof value.summary === "string"
-    && (value.jobId === null || typeof value.jobId === "string")
-    && (value.repositoryId === null || typeof value.repositoryId === "string");
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.at === "number" &&
+    (value.actor === "you" || value.actor === "worker" || value.actor === "factory") &&
+    typeof value.action === "string" &&
+    typeof value.summary === "string" &&
+    (value.jobId === null || typeof value.jobId === "string") &&
+    (value.repositoryId === null || typeof value.repositoryId === "string")
+  );
 }
 
 export async function listAudit(options: {
@@ -592,10 +649,14 @@ export async function listAudit(options: {
   }
 
   const response = await request(`/api/v1/audit?${query}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
 
-  if (!isRecord(body) || !Array.isArray(body.entries) || !body.entries.every(isAuditEntry)
-      || typeof body.total !== "number") {
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.entries) ||
+    !body.entries.every(isAuditEntry) ||
+    typeof body.total !== "number"
+  ) {
     throw new DashboardApiError(null, "The audit timeline could not be read.");
   }
 
@@ -612,12 +673,21 @@ export type PlaybookDocument = {
 
 export async function listPlaybooks(): Promise<PlaybookDocument[]> {
   const response = await request("/api/v1/playbooks");
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
   const playbooks = isRecord(body) ? body.playbooks : null;
 
-  if (!Array.isArray(playbooks) || !playbooks.every((entry) => isRecord(entry)
-    && typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.appliesTo === "string"
-    && typeof entry.content === "string" && (entry.source === null || typeof entry.source === "string"))) {
+  if (
+    !Array.isArray(playbooks) ||
+    !playbooks.every(
+      (entry) =>
+        isRecord(entry) &&
+        typeof entry.id === "string" &&
+        typeof entry.title === "string" &&
+        typeof entry.appliesTo === "string" &&
+        typeof entry.content === "string" &&
+        (entry.source === null || typeof entry.source === "string"),
+    )
+  ) {
     throw new DashboardApiError(null, "The playbooks could not be read.");
   }
 
@@ -626,8 +696,8 @@ export async function listPlaybooks(): Promise<PlaybookDocument[]> {
 
 export async function setRepositoryPlaybook(repository: Repository, playbook: string): Promise<void> {
   await request(
-    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
-      + `/${encodeURIComponent(repository.name)}`,
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+      `/${encodeURIComponent(repository.name)}`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -649,24 +719,33 @@ export type GoalDetail = {
   jobs?: GoalJob[];
   issues?: import("../../storage/goals").GoalIssueSummary[];
   // The phases of a goal that was split, in order.
-  children?: { id: string; title: string; phase?: number; progress: GoalSummary["progress"];
-    jobs: { total: number; done: number } }[];
+  children?: {
+    id: string;
+    title: string;
+    phase?: number;
+    progress: GoalSummary["progress"];
+    jobs: { total: number; done: number };
+  }[];
 };
 
 function isGoalSummary(value: unknown): value is GoalSummary {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.repositoryId === "string"
-    && typeof value.title === "string"
-    && typeof value.progress === "string"
-    && isRecord(value.jobs);
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.repositoryId === "string" &&
+    typeof value.title === "string" &&
+    typeof value.progress === "string" &&
+    isRecord(value.jobs)
+  );
 }
 
 function isGoalDetail(value: unknown): value is GoalDetail {
-  return isRecord(value)
-    && isGoalSummary(value.goal)
-    && (value.plan === null || isRecord(value.plan))
-    && Array.isArray(value.messages);
+  return (
+    isRecord(value) &&
+    isGoalSummary(value.goal) &&
+    (value.plan === null || isRecord(value.plan)) &&
+    Array.isArray(value.messages)
+  );
 }
 
 export function readGoalDetail(value: unknown): GoalDetail | null {
@@ -680,7 +759,7 @@ export async function listGoals(repositoryId?: string, archived = false): Promis
   }).toString();
   const query = search ? `?${search}` : "";
   const response = await request(`/api/v1/goals${query}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
   const goals = isRecord(body) ? body.goals : null;
 
   if (!Array.isArray(goals) || !goals.every(isGoalSummary)) {
@@ -692,7 +771,7 @@ export async function listGoals(repositoryId?: string, archived = false): Promis
 
 export async function getGoal(id: string): Promise<GoalDetail> {
   const response = await request(`/api/v1/goals/${encodeURIComponent(id)}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isGoalDetail(body)) {
     throw new DashboardApiError(null, "The goal could not be read.");
@@ -701,23 +780,25 @@ export async function getGoal(id: string): Promise<GoalDetail> {
   return body;
 }
 
-export async function createGoal(goal: ({ repositoryId: string } | { newProject: true }) & {
-  title: string;
-  description: string;
-  provider: "claude" | "codex" | "copilot";
-  model?: string;
-  effort?: string;
-  // A different agent to plan with; left out, the agent above plans too.
-  planner?: { provider: "claude" | "codex" | "copilot"; model?: string; effort?: string };
-  // Open GitHub issues for the planner to refine into jobs.
-  issues?: number[];
-}): Promise<GoalSummary> {
+export async function createGoal(
+  goal: ({ repositoryId: string } | { newProject: true }) & {
+    title: string;
+    description: string;
+    provider: "claude" | "codex" | "copilot";
+    model?: string;
+    effort?: string;
+    // A different agent to plan with; left out, the agent above plans too.
+    planner?: { provider: "claude" | "codex" | "copilot"; model?: string; effort?: string };
+    // Open GitHub issues for the planner to refine into jobs.
+    issues?: number[];
+  },
+): Promise<GoalSummary> {
   const response = await request("/api/v1/goals", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(goal),
   });
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isRecord(body) || !isGoalSummary(body.goal)) {
     throw new DashboardApiError(null, "The goal was saved but could not be read back. Reload the page.");
@@ -749,12 +830,14 @@ export async function approveGoalPlan(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ plan, held }),
   });
-  const body = await response.json().catch(() => null) as unknown;
-  const strings = (value: unknown) => Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
-    : [];
+  const body = (await response.json().catch(() => null)) as unknown;
+  const strings = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-  return { jobIds: strings(isRecord(body) ? body.jobIds : null), goalIds: strings(isRecord(body) ? body.goalIds : null) };
+  return {
+    jobIds: strings(isRecord(body) ? body.jobIds : null),
+    goalIds: strings(isRecord(body) ? body.goalIds : null),
+  };
 }
 
 export async function startGoalPhase(id: string): Promise<void> {
@@ -772,18 +855,21 @@ export async function cancelGoal(id: string): Promise<void> {
 export type ReferenceEntry = import("../../storage/decisions").Decision;
 
 function isReferenceEntry(value: unknown): value is ReferenceEntry {
-  return isRecord(value)
-    && typeof value.id === "number"
-    && typeof value.repositoryId === "string"
-    && (value.kind === "decision" || value.kind === "note")
-    && (value.author === "agent" || value.author === "you")
-    && typeof value.title === "string"
-    && typeof value.decision === "string"
-    && typeof value.createdAt === "number";
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.repositoryId === "string" &&
+    (value.kind === "decision" || value.kind === "note") &&
+    (value.author === "agent" || value.author === "you") &&
+    typeof value.title === "string" &&
+    typeof value.decision === "string" &&
+    typeof value.createdAt === "number"
+  );
 }
 
-export async function listReference(options: { repositoryId?: string; archived?: boolean } = {}):
-  Promise<ReferenceEntry[]> {
+export async function listReference(
+  options: { repositoryId?: string; archived?: boolean } = {},
+): Promise<ReferenceEntry[]> {
   const search = new URLSearchParams();
 
   if (options.repositoryId) {
@@ -795,7 +881,7 @@ export async function listReference(options: { repositoryId?: string; archived?:
   }
 
   const response = await request(`/api/v1/decisions${search.size ? `?${search}` : ""}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
   const entries = isRecord(body) ? body.decisions : null;
 
   if (!Array.isArray(entries) || !entries.every(isReferenceEntry)) {
@@ -841,8 +927,10 @@ export async function getSource(repositoryId: string, branch?: string, path?: st
     search.set("path", path);
   }
 
-  const response = await request(`/api/v1/source/${encodeURIComponent(repositoryId)}${search.size ? `?${search}` : ""}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const response = await request(
+    `/api/v1/source/${encodeURIComponent(repositoryId)}${search.size ? `?${search}` : ""}`,
+  );
+  const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isRecord(body) || typeof body.available !== "boolean") {
     throw new DashboardApiError(null, "The source could not be read.");
@@ -862,7 +950,7 @@ export type ReleaseOverview = {
 
 export async function getReleases(repositoryId: string): Promise<ReleaseOverview> {
   const response = await request(`/api/v1/releases/${encodeURIComponent(repositoryId)}`);
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isRecord(body) || !Array.isArray(body.candidates) || !Array.isArray(body.history)) {
     throw new DashboardApiError(null, "The releases could not be read.");
@@ -877,7 +965,7 @@ export async function publishRelease(repositoryId: string, major: boolean): Prom
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(major ? { major: true } : {}),
   });
-  const body = await response.json().catch(() => null) as unknown;
+  const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isRecord(body) || !isRecord(body.release)) {
     throw new DashboardApiError(null, "The release was published but could not be read back. Reload the page.");
@@ -903,9 +991,12 @@ export async function setGoalPlanner(
   id: string,
   choice: { provider: string; model?: string; effort?: string } | null,
 ): Promise<void> {
-  await request(`/api/v1/goals/${encodeURIComponent(id)}/planner`, choice
-    ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice) }
-    : { method: "DELETE" });
+  await request(
+    `/api/v1/goals/${encodeURIComponent(id)}/planner`,
+    choice
+      ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice) }
+      : { method: "DELETE" },
+  );
 }
 
 export type StorageSize = { bytes: number; freeBytes: number };

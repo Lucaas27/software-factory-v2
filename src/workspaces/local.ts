@@ -84,13 +84,18 @@ function contains(parent: string, child: string): boolean {
 }
 
 function validateRequest(request: CreateWorkspaceRequest): void {
-  if (typeof request.jobId !== "string" ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(request.jobId) ||
-      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(request.jobId)) {
+  if (
+    typeof request.jobId !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(request.jobId) ||
+    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(request.jobId)
+  ) {
     throw new Error("Invalid job ID");
   }
-  if (typeof request.branch !== "string" || request.branch.length > 200 ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(request.branch)) {
+  if (
+    typeof request.branch !== "string" ||
+    request.branch.length > 200 ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(request.branch)
+  ) {
     throw new Error("Invalid branch name");
   }
   if (typeof request.commit !== "string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(request.commit)) {
@@ -114,8 +119,12 @@ export async function createLocalWorkspace(
     resolve(repository, await git(repository, ["rev-parse", "--git-common-dir"])),
     "Git common directory",
   );
-  if (contains(repository, root) || contains(root, repository) ||
-      contains(commonDirectory, root) || contains(root, commonDirectory)) {
+  if (
+    contains(repository, root) ||
+    contains(root, repository) ||
+    contains(commonDirectory, root) ||
+    contains(root, commonDirectory)
+  ) {
     throw new Error("Workspace root must be separate from the repository and Git metadata");
   }
 
@@ -125,7 +134,7 @@ export async function createLocalWorkspace(
   if (request.commit.length !== expectedLength) {
     throw new Error("Commit ID does not match the repository object format");
   }
-  if (await git(repository, ["cat-file", "-t", request.commit]) !== "commit") {
+  if ((await git(repository, ["cat-file", "-t", request.commit])) !== "commit") {
     throw new Error("Object is not a commit");
   }
 
@@ -167,9 +176,13 @@ export async function listWorkspaceCommits(workspace: LocalWorkspace, exclude?: 
     ...(exclude ? [`^${exclude}`] : []),
   ]);
 
-  return output.split("\x1e").map((entry) => entry.replace(/^\n/, "")).filter((entry) => entry.trim()).map((entry) => {
-    const [sha, ...message] = entry.split("\x1f");
+  return output
+    .split("\x1e")
+    .map((entry) => entry.replace(/^\n/, ""))
+    .filter((entry) => entry.trim())
+    .map((entry) => {
+      const [sha, ...message] = entry.split("\x1f");
 
-    return { sha: sha.trim(), message: message.join("\x1f").trimEnd() };
-  });
+      return { sha: sha.trim(), message: message.join("\x1f").trimEnd() };
+    });
 }

@@ -86,4 +86,3 @@ main().catch((error) => {
   console.error(`Worker: ${message}`);
   process.exitCode = 1;
 });
-

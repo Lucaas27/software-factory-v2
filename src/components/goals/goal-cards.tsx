@@ -2,32 +2,25 @@
 
 import { Target } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { Repository } from "../../repositories/model";
-import { maxGoalIssues } from "../../goals/plan";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { NEW_PROJECT_ID } from "../../goals/new-project";
+import { maxGoalIssues } from "../../goals/plan";
+import type { Repository } from "../../repositories/model";
 import {
   createGoal,
+  type GoalSummary,
   listGoals,
   listRepositoryIssues,
-  type GoalSummary,
   type RepositoryIssue,
   setGoalArchived,
 } from "../dashboard/api";
 import { IssuePicker } from "../dashboard/import-issues";
-import { ModelFields } from "../work/model-fields";
-import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { ModelFields } from "../work/model-fields";
+import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 
 export const progressWords: Record<GoalSummary["progress"], string> = {
   waiting: "Waiting for the phase before",
@@ -43,12 +36,14 @@ export const progressWords: Record<GoalSummary["progress"], string> = {
 
 export function progressTone(progress: GoalSummary["progress"]) {
   return progress === "plan_ready" || progress === "needs_review" || progress === "discussing"
-    ? "warning" as const
+    ? ("warning" as const)
     : progress === "plan_failed"
-      ? "danger" as const
+      ? ("danger" as const)
       : progress === "done"
-        ? "success" as const
-        : progress === "cancelled" ? "default" as const : "info" as const;
+        ? ("success" as const)
+        : progress === "cancelled"
+          ? ("default" as const)
+          : ("info" as const);
 }
 
 export function goalHref(goal: Pick<GoalSummary, "id">): string {
@@ -82,7 +77,9 @@ export function useGoals(repositoryId: string, archived = false) {
 
 /** How far a goal is: its jobs, or for a goal that was split, its phases. */
 export function goalCount(goal: GoalSummary): { done: number; total: number; unit: "jobs" | "phases" } {
-  return goal.phases ? { ...goal.phases, unit: "phases" } : { done: goal.jobs.done, total: goal.jobs.total, unit: "jobs" };
+  return goal.phases
+    ? { ...goal.phases, unit: "phases" }
+    : { done: goal.jobs.done, total: goal.jobs.total, unit: "jobs" };
 }
 
 export function GoalProgressBar({ goal }: { goal: GoalSummary }) {
@@ -133,13 +130,22 @@ export function ArchiveGoalButton({ goal, onChanged }: { goal: GoalSummary; onCh
       >
         {goal.archived ? "Restore" : "Archive"}
       </Button>
-      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      {error && (
+        <span role="alert" className="text-xs text-danger">
+          {error}
+        </span>
+      )}
     </span>
   );
 }
 
 /** "Active goals" on the Work page: one card per goal that is not finished, with its progress. */
-export function ActiveGoals({ goals, repositories, archived = false, onChanged }: {
+export function ActiveGoals({
+  goals,
+  repositories,
+  archived = false,
+  onChanged,
+}: {
   goals: GoalSummary[];
   repositories: Repository[];
   archived?: boolean;
@@ -176,26 +182,30 @@ export function ActiveGoals({ goals, repositories, archived = false, onChanged }
 
           return (
             <div key={goal.id} className="flex flex-col items-start gap-1">
-            <Link
-              href={goalHref(goal)}
-              className={"flex w-full flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground "
-                + "no-underline hover:border-primary/60"}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-2 font-medium">
-                  <Target className="size-4 shrink-0 text-primary" aria-hidden />
-                  <span className="truncate">{goal.title}</span>
+              <Link
+                href={goalHref(goal)}
+                className={
+                  "flex w-full flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground " +
+                  "no-underline hover:border-primary/60"
+                }
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2 font-medium">
+                    <Target className="size-4 shrink-0 text-primary" aria-hidden />
+                    <span className="truncate">{goal.title}</span>
+                  </span>
+                  <Badge tone={progressTone(goal.progress)}>{progressWords[goal.progress]}</Badge>
+                </div>
+                <GoalProgressBar goal={goal} />
+                <span className="text-xs text-muted-foreground">
+                  {goal.state === "draft"
+                    ? goal.discussing
+                      ? "Being talked through"
+                      : "No jobs yet: the plan needs your approval"
+                    : `${goalCount(goal).done} of ${goalCount(goal).total} ${goalCount(goal).unit} done`}
+                  {repository ? ` · ${repository.owner}/${repository.name}` : goal.newProject ? " · New project" : ""}
                 </span>
-                <Badge tone={progressTone(goal.progress)}>{progressWords[goal.progress]}</Badge>
-              </div>
-              <GoalProgressBar goal={goal} />
-              <span className="text-xs text-muted-foreground">
-                {goal.state === "draft"
-                  ? goal.discussing ? "Being talked through" : "No jobs yet: the plan needs your approval"
-                  : `${goalCount(goal).done} of ${goalCount(goal).total} ${goalCount(goal).unit} done`}
-                {repository ? ` · ${repository.owner}/${repository.name}` : goal.newProject ? " · New project" : ""}
-              </span>
-            </Link>
+              </Link>
               {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
             </div>
           );
@@ -267,20 +277,21 @@ export function NewGoalDialog({
     try {
       const goal = await createGoal({
         ...(newProject ? { newProject: true as const } : { repositoryId }),
-        title: String(form.get("title") ?? "").trim()
-          || `Plan ${chosen.length} GitHub issue${chosen.length === 1 ? "" : "s"}`,
+        title:
+          String(form.get("title") ?? "").trim() ||
+          `Plan ${chosen.length} GitHub issue${chosen.length === 1 ? "" : "s"}`,
         description: String(form.get("description") ?? "").trim(),
         provider: String(form.get("provider") ?? "claude") as "claude" | "codex" | "copilot",
         ...(form.get("model") ? { model: String(form.get("model")) } : {}),
         ...(form.get("effort") ? { effort: String(form.get("effort")) } : {}),
         ...(ownPlanner
           ? {
-            planner: {
-              provider: plannerProvider as "claude" | "codex" | "copilot",
-              ...(form.get("plannermodel") ? { model: String(form.get("plannermodel")) } : {}),
-              ...(form.get("plannereffort") ? { effort: String(form.get("plannereffort")) } : {}),
-            },
-          }
+              planner: {
+                provider: plannerProvider as "claude" | "codex" | "copilot",
+                ...(form.get("plannermodel") ? { model: String(form.get("plannermodel")) } : {}),
+                ...(form.get("plannereffort") ? { effort: String(form.get("plannereffort")) } : {}),
+              },
+            }
           : {}),
         ...(chosen.length ? { issues: chosen } : {}),
       });
@@ -300,10 +311,10 @@ export function NewGoalDialog({
           <DialogTitle>New goal</DialogTitle>
           <DialogDescription>
             {newProject
-              ? "Describe your idea. You talk it through with an agent, then ask it for a plan. No repository is "
-                + "created and nothing is built until you approve."
-              : "Describe what you want. An agent reads the repository and proposes a list of jobs. Nothing is built "
-                + "until you approve the plan."}
+              ? "Describe your idea. You talk it through with an agent, then ask it for a plan. No repository is " +
+                "created and nothing is built until you approve."
+              : "Describe what you want. An agent reads the repository and proposes a list of jobs. Nothing is built " +
+                "until you approve the plan."}
           </DialogDescription>
         </DialogHeader>
         <form id="new-goal" className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
@@ -319,10 +330,14 @@ export function NewGoalDialog({
                 setChosen([]);
               }}
             >
-              <option value="" disabled>Choose a repository</option>
+              <option value="" disabled>
+                Choose a repository
+              </option>
               <option value={NEW_PROJECT_ID}>New project (no repository yet)</option>
               {repositories.map((repository) => (
-                <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+                <option key={repository.id} value={repository.id}>
+                  {repository.owner}/{repository.name}
+                </option>
               ))}
             </Select>
           </Field>
@@ -389,17 +404,27 @@ export function NewGoalDialog({
           {ownPlanner && (
             <>
               <Field label="Planner agent">
-                <Select value={plannerProvider} disabled={pending} onChange={(event) => setPlannerProvider(event.target.value)}>
+                <Select
+                  value={plannerProvider}
+                  disabled={pending}
+                  onChange={(event) => setPlannerProvider(event.target.value)}
+                >
                   <ProviderOptions options={providerOptions} />
                 </Select>
               </Field>
               <ModelFields key={plannerProvider} provider={plannerProvider} prefix="planner" disabled={pending} />
             </>
           )}
-          {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
+          {message && (
+            <p role="alert" className="m-0 text-sm text-danger">
+              {message}
+            </p>
+          )}
         </form>
         <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
           <Button type="submit" form="new-goal" disabled={pending || (!newProject && repositories.length === 0)}>
             {pending ? "Saving…" : newProject ? "Start talking" : "Start planning"}
           </Button>

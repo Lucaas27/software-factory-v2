@@ -87,7 +87,11 @@ export function repositoryConfigProblems(listing: string): string[] {
     const key = newline === -1 ? entry : entry.slice(0, newline);
     const value = newline === -1 ? "" : entry.slice(newline + 1);
 
-    if (credentialedRemote.test(key) && /^(?:https?:\/\/[^/@\s]+@|[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]*@)/i.test(value) && !keys.includes(key)) {
+    if (
+      credentialedRemote.test(key) &&
+      /^(?:https?:\/\/[^/@\s]+@|[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]*@)/i.test(value) &&
+      !keys.includes(key)
+    ) {
       keys.push(key);
     }
   }

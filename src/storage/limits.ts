@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { agentLimits, limitWindow, type AgentLimits, type LimitWindow } from "../usage/limits.ts";
+import { type AgentLimits, agentLimits, type LimitWindow, limitWindow } from "../usage/limits.ts";
 import { openDatabase } from "./database.ts";
 
 // How long an agent waits before trying again when it does not say when its limit resets.
@@ -21,7 +21,9 @@ export type ProviderLimits = {
 export function recordLimits(db: DatabaseSync, provider: string, input: AgentLimits, now: number, clear = false): void {
   const limits = agentLimits.parse(input);
   const pausedUntil = limits.reached
-    ? limits.resetsAt !== null && limits.resetsAt > now ? limits.resetsAt : now + retryMs
+    ? limits.resetsAt !== null && limits.resetsAt > now
+      ? limits.resetsAt
+      : now + retryMs
     : null;
 
   db.prepare(`
@@ -34,8 +36,12 @@ export function recordLimits(db: DatabaseSync, provider: string, input: AgentLim
 }
 
 export function pausedProviders(db: DatabaseSync, now: number): Set<string> {
-  return new Set(db.prepare("SELECT provider FROM agent_limits WHERE paused_until > ?").all(now)
-    .map((row) => z.object({ provider: z.string() }).parse(row).provider));
+  return new Set(
+    db
+      .prepare("SELECT provider FROM agent_limits WHERE paused_until > ?")
+      .all(now)
+      .map((row) => z.object({ provider: z.string() }).parse(row).provider),
+  );
 }
 
 export class LimitStore {
@@ -53,11 +59,18 @@ export class LimitStore {
   }
 
   list(): ProviderLimits[] {
-    return this.db.prepare("SELECT provider, windows, paused_until, updated_at FROM agent_limits ORDER BY provider")
-      .all().map((value) => {
-        const row = z.object({
-          provider: z.string(), windows: z.string(), paused_until: z.number().nullable(), updated_at: z.number(),
-        }).parse(value);
+    return this.db
+      .prepare("SELECT provider, windows, paused_until, updated_at FROM agent_limits ORDER BY provider")
+      .all()
+      .map((value) => {
+        const row = z
+          .object({
+            provider: z.string(),
+            windows: z.string(),
+            paused_until: z.number().nullable(),
+            updated_at: z.number(),
+          })
+          .parse(value);
 
         return {
           provider: row.provider,

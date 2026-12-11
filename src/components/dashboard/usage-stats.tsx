@@ -41,11 +41,12 @@ export function UsageStats({ repositoryId, refreshKey }: { repositoryId: string;
   }, [days, repositoryId, refreshKey]);
 
   const total = summary?.total;
-  const costNote = !total || total.runs === 0
-    ? "No agent runs yet"
-    : total.costKnownRuns === total.runs
-      ? `${total.runs} runs`
-      : `${total.costKnownRuns} of ${total.runs} runs reported a cost`;
+  const costNote =
+    !total || total.runs === 0
+      ? "No agent runs yet"
+      : total.costKnownRuns === total.runs
+        ? `${total.runs} runs`
+        : `${total.costKnownRuns} of ${total.runs} runs reported a cost`;
   const cards = [
     { label: "Total spend", value: total ? `$${total.costUsd.toFixed(2)}` : "…", note: costNote },
     { label: "Input tokens", value: total ? formatTokens(total.inputTokens) : "…", note: "Sent to the agent" },
@@ -60,7 +61,9 @@ export function UsageStats({ repositoryId, refreshKey }: { repositoryId: string;
   return (
     <section aria-labelledby="usage-heading" className="mt-8">
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h2 id="usage-heading" className="m-0 font-mono text-base font-semibold">Token usage</h2>
+        <h2 id="usage-heading" className="m-0 font-mono text-base font-semibold">
+          Token usage
+        </h2>
         <div className="ml-auto inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Period">
           {([7, 30, 90] as const).map((option) => (
             <button
@@ -78,11 +81,17 @@ export function UsageStats({ repositoryId, refreshKey }: { repositoryId: string;
           ))}
         </div>
       </div>
-      {failed && <p className="m-0 mb-3 text-sm text-danger" role="status">Usage could not be loaded.</p>}
+      {failed && (
+        <p className="m-0 mb-3 text-sm text-danger" role="status">
+          Usage could not be loaded.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {cards.map((card) => (
           <Card key={card.label}>
-            <CardHeader><CardTitle className="font-sans text-xs font-normal text-muted-foreground">{card.label}</CardTitle></CardHeader>
+            <CardHeader>
+              <CardTitle className="font-sans text-xs font-normal text-muted-foreground">{card.label}</CardTitle>
+            </CardHeader>
             <CardContent>
               <p className="m-0 font-mono text-2xl font-semibold">{card.value}</p>
               <p className="m-0 mt-1 text-xs text-muted-foreground">{card.note}</p>
@@ -95,13 +104,21 @@ export function UsageStats({ repositoryId, refreshKey }: { repositoryId: string;
   );
 }
 
-type DayRow = { day: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+type DayRow = {
+  day: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+};
 
 // Tokens per day as plain bars: no chart library, one bar per day in the period.
 function UsageChart({ byDay, days }: { byDay: DayRow[]; days: Days }) {
   const today = new Date();
   const series = Array.from({ length: days }, (_, index) => {
-    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (days - 1 - index)));
+    const date = new Date(
+      Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (days - 1 - index)),
+    );
     const key = date.toISOString().slice(0, 10);
     const row = byDay.find((item) => item.day === key);
 
@@ -111,7 +128,9 @@ function UsageChart({ byDay, days }: { byDay: DayRow[]; days: Days }) {
 
   return (
     <Card className="mt-3">
-      <CardHeader><CardTitle>Tokens per day</CardTitle></CardHeader>
+      <CardHeader>
+        <CardTitle>Tokens per day</CardTitle>
+      </CardHeader>
       <CardContent>
         {/* SVG attributes, not inline styles: the page's content security policy blocks style attributes. */}
         <svg

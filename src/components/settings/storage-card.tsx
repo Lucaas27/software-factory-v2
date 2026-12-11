@@ -17,8 +17,9 @@ export function StorageView({ size }: { size: StorageSize }) {
   return (
     <p className="m-0 text-sm text-muted-foreground">
       The database is {formatBytes(size.bytes)}
-      {size.freeBytes > 0 && ` (${formatBytes(size.freeBytes)} of it free to reuse)`}. Notes, review notes and questions of
-      jobs archived more than 90 days ago are removed automatically, and the file is compacted when much of it is free.
+      {size.freeBytes > 0 && ` (${formatBytes(size.freeBytes)} of it free to reuse)`}. Notes, review notes and questions
+      of jobs archived more than 90 days ago are removed automatically, and the file is compacted when much of it is
+      free.
     </p>
   );
 }
@@ -37,9 +38,14 @@ export function StorageCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><Database className="size-4" aria-hidden />Storage</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <Database className="size-4" aria-hidden />
+          Storage
+        </CardTitle>
       </CardHeader>
-      <CardContent><StorageView size={size} /></CardContent>
+      <CardContent>
+        <StorageView size={size} />
+      </CardContent>
     </Card>
   );
 }

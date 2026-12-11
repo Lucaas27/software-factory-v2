@@ -47,16 +47,17 @@ test("the account's real home, a missing directory and known login files are ref
 });
 
 test("repository config that carries credentials is named without its values", () => {
-  const listing = [
-    "core.bare\nfalse",
-    "remote.origin.url\nhttps://x-access-token@github.com/a/b.git",
-    "remote.backup.url\nssh://deploy:hunter2@host/repo",
-    "remote.safe.url\nhttps://github.com/a/b.git",
-    "remote.ssh.url\nssh://git@github.com/a/b.git",
-    "remote.scp.url\ngit@github.com:a/b.git",
-    "credential.helper\nstore",
-    "user.name\nA",
-  ].join("\0") + "\0";
+  const listing =
+    [
+      "core.bare\nfalse",
+      "remote.origin.url\nhttps://x-access-token@github.com/a/b.git",
+      "remote.backup.url\nssh://deploy:hunter2@host/repo",
+      "remote.safe.url\nhttps://github.com/a/b.git",
+      "remote.ssh.url\nssh://git@github.com/a/b.git",
+      "remote.scp.url\ngit@github.com:a/b.git",
+      "credential.helper\nstore",
+      "user.name\nA",
+    ].join("\0") + "\0";
   const problems = repositoryConfigProblems(listing);
 
   expect(problems.sort()).toEqual(["credential.helper", "remote.backup.url", "remote.origin.url"]);

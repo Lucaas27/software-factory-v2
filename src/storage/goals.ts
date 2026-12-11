@@ -2,26 +2,27 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { recordAgentDecisions } from "./decisions.ts";
-import { goalPlan, type GoalPlan, maxIssueBody, unknownIssues, type GoalIssue } from "../goals/plan.ts";
-import { agentChoice, jobInput, jobState, type JobState } from "../jobs/model.ts";
+import { type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
+import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
-import { archivableStates, JobNotArchivableError } from "./jobs.ts";
-import { literals } from "./sql.ts";
-import { deleteHeldJob } from "./jobs.ts";
+import { recordAgentDecisions } from "./decisions.ts";
+import { archivableStates, deleteHeldJob, JobNotArchivableError } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
+import { literals } from "./sql.ts";
 
-export const goalInput = z.object({
-  repositoryId: z.string().uuid(),
-  title: z.string().trim().min(1).max(300),
-  description: z.string().trim().max(20_000).default(""),
-  provider: jobInput.shape.provider,
-  // Used by the planner and by every job of the approved plan.
-  model: jobInput.shape.model,
-  effort: jobInput.shape.effort,
-  // A different agent to plan with. Left out, the planner is the agent above.
-  planner: agentChoice.optional(),
-}).strict();
+export const goalInput = z
+  .object({
+    repositoryId: z.string().uuid(),
+    title: z.string().trim().min(1).max(300),
+    description: z.string().trim().max(20_000).default(""),
+    provider: jobInput.shape.provider,
+    // Used by the planner and by every job of the approved plan.
+    model: jobInput.shape.model,
+    effort: jobInput.shape.effort,
+    // A different agent to plan with. Left out, the planner is the agent above.
+    planner: agentChoice.optional(),
+  })
+  .strict();
 
 export type GoalState = "draft" | "approved" | "cancelled";
 
@@ -52,7 +53,16 @@ export type Goal = {
 export type StoredPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
 
 // Progress is derived from the goal and its jobs, never stored.
-export type GoalProgress = "waiting" | "discussing" | "planning" | "plan_ready" | "plan_failed" | "running" | "needs_review" | "done" | "cancelled";
+export type GoalProgress =
+  | "waiting"
+  | "discussing"
+  | "planning"
+  | "plan_ready"
+  | "plan_failed"
+  | "running"
+  | "needs_review"
+  | "done"
+  | "cancelled";
 
 export type GoalSummary = Goal & {
   // Set on a phase: the goal that was split, and which phase this is.
@@ -74,7 +84,14 @@ export type GoalDetail = {
 };
 
 // One job the approved plan created, in plan order, with the jobs it waits for.
-export type GoalJob = { id: string; number: number; title: string; state: JobState; held: boolean; dependsOn: string[] };
+export type GoalJob = {
+  id: string;
+  number: number;
+  title: string;
+  state: JobState;
+  held: boolean;
+  dependsOn: string[];
+};
 
 export type GoalIssueSummary = { number: number; title: string; url: string; replaces?: number };
 
@@ -144,12 +161,12 @@ function toGoal(value: unknown): Goal {
     ...(row.effort ? { effort: row.effort } : {}),
     ...(row.planner_provider
       ? {
-        planner: {
-          provider: row.planner_provider,
-          ...(row.planner_model ? { model: row.planner_model } : {}),
-          ...(row.planner_effort ? { effort: row.planner_effort } : {}),
-        },
-      }
+          planner: {
+            provider: row.planner_provider,
+            ...(row.planner_model ? { model: row.planner_model } : {}),
+            ...(row.planner_effort ? { effort: row.planner_effort } : {}),
+          },
+        }
       : {}),
     state: row.state,
     plannerJobId: row.planner_job_id,
@@ -177,20 +194,35 @@ export class GoalStore {
     return this.transaction(() => {
       const id = randomUUID();
       const plannerJobId = this.insertPlannerJob(data, now);
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
           model, effort, planner_provider, planner_model, planner_effort)
         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now,
-        data.model ?? null, data.effort ?? null,
-        data.planner?.provider ?? null, data.planner?.model ?? null, data.planner?.effort ?? null);
+      `)
+        .run(
+          id,
+          data.repositoryId,
+          data.title,
+          data.description,
+          data.provider,
+          plannerJobId,
+          now,
+          now,
+          data.model ?? null,
+          data.effort ?? null,
+          data.planner?.provider ?? null,
+          data.planner?.model ?? null,
+          data.planner?.effort ?? null,
+        );
 
       if (data.repositoryId === NEW_PROJECT_ID) {
         this.db.prepare("UPDATE goals SET new_project = 1, discussing = 1 WHERE id = ?").run(id);
       }
 
       for (const issue of issues) {
-        this.db.prepare("INSERT INTO goal_issues (goal_id, number, title, url, body) VALUES (?, ?, ?, ?, ?)")
+        this.db
+          .prepare("INSERT INTO goal_issues (goal_id, number, title, url, body) VALUES (?, ?, ?, ?, ?)")
           .run(id, issue.number, issue.title, issue.url, issue.body.slice(0, maxIssueBody));
       }
 
@@ -222,12 +254,14 @@ export class GoalStore {
       }
 
       const values = [choice.provider, choice.model ?? null, choice.effort ?? null] as const;
-      this.db.prepare("UPDATE goals SET provider = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?")
+      this.db
+        .prepare("UPDATE goals SET provider = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?")
         .run(...values, now, goalId);
 
       // A planner that was chosen separately stays as it is.
       if (goal.plannerJobId && !goal.planner) {
-        this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+        this.db
+          .prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
           .run(...values, goal.plannerJobId);
       }
     });
@@ -256,13 +290,16 @@ export class GoalStore {
         throw new GoalStateError("The planner is working; change it when it has finished");
       }
 
-      this.db.prepare(`
+      this.db
+        .prepare(`
         UPDATE goals SET planner_provider = ?, planner_model = ?, planner_effort = ?, updated_at = ? WHERE id = ?
-      `).run(choice?.provider ?? null, choice?.model ?? null, choice?.effort ?? null, now, goalId);
+      `)
+        .run(choice?.provider ?? null, choice?.model ?? null, choice?.effort ?? null, now, goalId);
 
       if (goal.plannerJobId) {
         const used = choice ?? goal;
-        this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+        this.db
+          .prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
           .run(used.provider, used.model ?? null, used.effort ?? null, goal.plannerJobId);
       }
     });
@@ -280,17 +317,25 @@ export class GoalStore {
   }
 
   latestPlan(goalId: string): StoredPlan | null {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT id, job_id, generation, plan, created_at FROM goal_plans WHERE goal_id = ? ORDER BY id DESC LIMIT 1
-    `).get(goalId);
+    `)
+      .get(goalId);
 
     if (!row) {
       return null;
     }
 
-    const value = z.object({
-      id: z.number().int(), job_id: z.string(), generation: z.number().int(), plan: z.string(), created_at: z.number(),
-    }).parse(row);
+    const value = z
+      .object({
+        id: z.number().int(),
+        job_id: z.string(),
+        generation: z.number().int(),
+        plan: z.string(),
+        created_at: z.number(),
+      })
+      .parse(row);
     return {
       id: value.id,
       jobId: value.job_id,
@@ -302,10 +347,12 @@ export class GoalStore {
 
   list(input: { repositoryId?: string; archived?: boolean } = {}): GoalSummary[] {
     const repositoryId = input.repositoryId === undefined ? undefined : z.string().uuid().parse(input.repositoryId);
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT * FROM goals WHERE archived = ? ${repositoryId ? "AND repository_id = ?" : ""}
       ORDER BY created_at DESC LIMIT 200
-    `).all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []));
+    `)
+      .all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []));
 
     return rows.map((row) => this.summarize(toGoal(row)));
   }
@@ -325,10 +372,12 @@ export class GoalStore {
 
       const value = archived ? 1 : 0;
       this.db.prepare("UPDATE goals SET archived = ? WHERE id = ?").run(value, id);
-      this.db.prepare(`
+      this.db
+        .prepare(`
         UPDATE jobs SET archived = ? WHERE (goal_id = ? OR id = ?)
           ${archived ? `AND state IN (${literals(archivableStates)})` : ""}
-      `).run(value, id, goal.plannerJobId);
+      `)
+        .run(value, id, goal.plannerJobId);
     });
   }
 
@@ -342,7 +391,9 @@ export class GoalStore {
       ? this.db.prepare("SELECT state FROM jobs WHERE id = ?").get(goal.plannerJobId)
       : undefined;
     const plannerState = plannerRow ? jobState.parse(z.object({ state: z.string() }).parse(plannerRow).state) : null;
-    const states = this.db.prepare("SELECT state FROM jobs WHERE goal_id = ?").all(goal.id)
+    const states = this.db
+      .prepare("SELECT state FROM jobs WHERE goal_id = ?")
+      .all(goal.id)
       .map((row) => z.object({ state: z.string() }).parse(row).state);
     const jobs = {
       total: states.length,
@@ -352,32 +403,49 @@ export class GoalStore {
     };
     const hasPlan = Boolean(this.db.prepare("SELECT 1 FROM goal_plans WHERE goal_id = ? LIMIT 1").get(goal.id));
     const children = this.childrenOf(goal.id);
-    const waiting = goal.state === "draft" && Boolean(goal.parentId && goal.plannerJobId
-      && this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND held = 1 AND state = 'queued'").get(goal.plannerJobId));
+    const waiting =
+      goal.state === "draft" &&
+      Boolean(
+        goal.parentId &&
+          goal.plannerJobId &&
+          this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND held = 1 AND state = 'queued'").get(goal.plannerJobId),
+      );
     const failed = Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
-    const progress: GoalProgress = goal.state === "cancelled"
-      ? "cancelled"
-      : waiting
-        ? "waiting"
-      : children.length > 0 && goal.state === "approved"
-        ? children.every((child) => child.progress === "done")
-          ? "done"
-          : children.some((child) => child.progress === "needs_review" || child.progress === "plan_ready")
-            ? "needs_review"
-            : "running"
-      : goal.state === "draft" && goal.discussing
-        ? plannerState === "done" ? "discussing" : failed ? "plan_failed" : "planning"
-      : goal.state === "approved"
-        ? jobs.total > 0 && jobs.done === jobs.total ? "done" : jobs.ready > 0 ? "needs_review" : "running"
-        : (plannerState === "ready" || plannerState === "done") && hasPlan
-          ? "plan_ready"
-          : failed
-            ? "plan_failed"
-            : "planning";
+    const progress: GoalProgress =
+      goal.state === "cancelled"
+        ? "cancelled"
+        : waiting
+          ? "waiting"
+          : children.length > 0 && goal.state === "approved"
+            ? children.every((child) => child.progress === "done")
+              ? "done"
+              : children.some((child) => child.progress === "needs_review" || child.progress === "plan_ready")
+                ? "needs_review"
+                : "running"
+            : goal.state === "draft" && goal.discussing
+              ? plannerState === "done"
+                ? "discussing"
+                : failed
+                  ? "plan_failed"
+                  : "planning"
+              : goal.state === "approved"
+                ? jobs.total > 0 && jobs.done === jobs.total
+                  ? "done"
+                  : jobs.ready > 0
+                    ? "needs_review"
+                    : "running"
+                : (plannerState === "ready" || plannerState === "done") && hasPlan
+                  ? "plan_ready"
+                  : failed
+                    ? "plan_failed"
+                    : "planning";
 
     const parent = goal.parentId ? this.get(goal.parentId) : null;
     const siblings = goal.parentId
-      ? Number((this.db.prepare("SELECT count(*) c FROM goals WHERE parent_goal_id = ?").get(goal.parentId) as { c: number }).c)
+      ? Number(
+          (this.db.prepare("SELECT count(*) c FROM goals WHERE parent_goal_id = ?").get(goal.parentId) as { c: number })
+            .c,
+        )
       : 0;
 
     return {
@@ -396,28 +464,41 @@ export class GoalStore {
   detail(goalId: string): GoalDetail | null {
     const goal = this.summary(goalId);
 
-    return goal && {
-      goal,
-      plan: this.latestPlan(goalId),
-      messages: this.messages(goalId),
-      jobs: this.jobsOf(goalId),
-      issues: this.issuesOf(goalId),
-      children: this.phasesOf(goalId),
-    };
+    return (
+      goal && {
+        goal,
+        plan: this.latestPlan(goalId),
+        messages: this.messages(goalId),
+        jobs: this.jobsOf(goalId),
+        issues: this.issuesOf(goalId),
+        children: this.phasesOf(goalId),
+      }
+    );
   }
 
   /** The phases a split goal was made into, as the goal page lists them. */
-  phasesOf(goalId: string): { id: string; title: string; phase: number | undefined; progress: GoalProgress;
-    jobs: { total: number; done: number } }[] {
+  phasesOf(goalId: string): {
+    id: string;
+    title: string;
+    phase: number | undefined;
+    progress: GoalProgress;
+    jobs: { total: number; done: number };
+  }[] {
     return this.childrenOf(goalId).map((child) => ({
-      id: child.id, title: child.title, phase: child.phase, progress: child.progress, jobs: child.jobs,
+      id: child.id,
+      title: child.title,
+      phase: child.phase,
+      progress: child.progress,
+      jobs: child.jobs,
     }));
   }
 
   /** The phases a split goal was made into, in order. */
   childrenOf(goalId: string): GoalSummary[] {
-    return this.db.prepare("SELECT * FROM goals WHERE parent_goal_id = ? ORDER BY phase, created_at")
-      .all(goalId).map((row) => this.summarize(toGoal(row)));
+    return this.db
+      .prepare("SELECT * FROM goals WHERE parent_goal_id = ? ORDER BY phase, created_at")
+      .all(goalId)
+      .map((row) => this.summarize(toGoal(row)));
   }
 
   /**
@@ -425,7 +506,8 @@ export class GoalStore {
    * plan would replace, because it is on hold and has never run.
    */
   issuesOf(goalId: string): GoalIssueSummary[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT given.number, given.title, given.url,
         (SELECT jobs.number FROM external_issues link
           JOIN jobs ON jobs.id = link.job_id AND jobs.state = 'queued' AND jobs.held = 1
@@ -435,46 +517,74 @@ export class GoalStore {
             AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)) AS replaces
       FROM goal_issues given JOIN goals ON goals.id = given.goal_id
       WHERE given.goal_id = ? ORDER BY given.number
-    `).all(goalId).map((value) => {
-      const row = z.object({
-        number: z.number().int(), title: z.string(), url: z.string(), replaces: z.number().int().nullable(),
-      }).parse(value);
-      return {
-        number: row.number, title: row.title, url: row.url, ...(row.replaces === null ? {} : { replaces: row.replaces }),
-      };
-    });
+    `)
+      .all(goalId)
+      .map((value) => {
+        const row = z
+          .object({
+            number: z.number().int(),
+            title: z.string(),
+            url: z.string(),
+            replaces: z.number().int().nullable(),
+          })
+          .parse(value);
+        return {
+          number: row.number,
+          title: row.title,
+          url: row.url,
+          ...(row.replaces === null ? {} : { replaces: row.replaces }),
+        };
+      });
   }
 
   jobsOf(goalId: string): GoalJob[] {
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT id, number, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, rowid LIMIT 50
-    `).all(goalId);
+    `)
+      .all(goalId);
     const waits = this.db.prepare("SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY rowid");
 
     return rows.map((value) => {
-      const row = z.object({
-        id: z.string(), number: z.number().int(), title: z.string(), state: z.string(), held: z.number(),
-      }).parse(value);
+      const row = z
+        .object({
+          id: z.string(),
+          number: z.number().int(),
+          title: z.string(),
+          state: z.string(),
+          held: z.number(),
+        })
+        .parse(value);
       return {
         id: row.id,
         number: row.number,
         title: row.title,
         state: jobState.parse(row.state),
         held: row.held === 1,
-        dependsOn: waits.all(row.id).map((item) => z.object({ depends_on_job_id: z.string() }).parse(item).depends_on_job_id),
+        dependsOn: waits
+          .all(row.id)
+          .map((item) => z.object({ depends_on_job_id: z.string() }).parse(item).depends_on_job_id),
       };
     });
   }
 
   messages(goalId: string, after = 0): GoalMessage[] {
-    return this.db.prepare(`
+    return this.db
+      .prepare(`
       SELECT id, author, text, created_at FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
-    `).all(goalId, after).map((value) => {
-      const row = z.object({
-        id: z.number().int(), author: z.enum(["you", "planner"]), text: z.string(), created_at: z.number().int(),
-      }).parse(value);
-      return { id: row.id, author: row.author, text: row.text, createdAt: row.created_at };
-    });
+    `)
+      .all(goalId, after)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.number().int(),
+            author: z.enum(["you", "planner"]),
+            text: z.string(),
+            created_at: z.number().int(),
+          })
+          .parse(value);
+        return { id: row.id, author: row.author, text: row.text, createdAt: row.created_at };
+      });
   }
 
   /**
@@ -495,13 +605,18 @@ export class GoalStore {
         throw new GoalStateError("The plan was already approved or the goal was cancelled");
       }
 
-      const id = Number(this.db.prepare(`
+      const id = Number(
+        this.db
+          .prepare(`
         INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'you', ?, ?)
-      `).run(goalId, body, now).lastInsertRowid);
+      `)
+          .run(goalId, body, now).lastInsertRowid,
+      );
       let replanning = false;
 
       if (goal.plannerJobId) {
-        const job = z.object({ state: z.string(), version: z.number().int() })
+        const job = z
+          .object({ state: z.string(), version: z.number().int() })
           .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(goal.plannerJobId));
 
         if (["ready", "failed", "stopped", "interrupted", "done"].includes(job.state)) {
@@ -583,9 +698,11 @@ export class GoalStore {
       }
 
       this.db.prepare("UPDATE jobs SET repository_id = ? WHERE id = ?").run(repositoryId, goal.plannerJobId);
-      const row = this.db.prepare(`
+      const row = this.db
+        .prepare(`
         SELECT decisions FROM goal_plans WHERE goal_id = ? AND decisions IS NOT NULL ORDER BY id DESC LIMIT 1
-      `).get(goalId);
+      `)
+        .get(goalId);
 
       if (row) {
         const { decisions } = z.object({ decisions: z.string() }).parse(row);
@@ -636,26 +753,32 @@ export class GoalStore {
             ? `Acceptance criteria:\n${job.acceptanceCriteria.map((item) => `- ${item}`).join("\n")}`
             : "",
           `Part of the goal "${goal.title}" (job ${index + 1} of ${plan.jobs.length}).`,
-        ].filter(Boolean).join("\n\n");
-        this.insertJob({
-          id: ids[index],
-          repositoryId: goal.repositoryId,
-          title: job.title,
-          description,
-          provider: goal.provider,
-          model: goal.model,
-          effort: goal.effort,
-          changeType: job.changeType,
-          held: options.held === true,
-          goalId: goal.id,
-        }, now + index);
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        this.insertJob(
+          {
+            id: ids[index],
+            repositoryId: goal.repositoryId,
+            title: job.title,
+            description,
+            provider: goal.provider,
+            model: goal.model,
+            effort: goal.effort,
+            changeType: job.changeType,
+            held: options.held === true,
+            goalId: goal.id,
+          },
+          now + index,
+        );
       });
       plan.jobs.forEach((job, index) => {
         // In a new project nothing can start before the job that sets it up.
         const dependsOn = goal.newProject && index > 0 && job.dependsOn.length === 0 ? [0] : job.dependsOn;
 
         for (const dependency of dependsOn) {
-          this.db.prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+          this.db
+            .prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
             .run(ids[index], ids[dependency]);
         }
       });
@@ -696,23 +819,50 @@ export class GoalStore {
         const id = randomUUID();
         const description = [
           phase.description,
-          `This is phase ${index + 1} of ${phases.length} of the goal "${goal.title}". Plan only this phase; the others `
-            + "are planned after it is finished.",
+          `This is phase ${index + 1} of ${phases.length} of the goal "${goal.title}". Plan only this phase; the others ` +
+            "are planned after it is finished.",
           `The phases:\n${outline}`,
           goal.description && `The whole goal:\n${goal.description}`,
-        ].filter(Boolean).join("\n\n");
-        const plannerJobId = this.insertPlannerJob({
-          repositoryId: goal.repositoryId, title: phase.title, description, provider: goal.provider, model: goal.model,
-          effort: goal.effort, planner: goal.planner,
-        }, now + index, index > 0);
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        const plannerJobId = this.insertPlannerJob(
+          {
+            repositoryId: goal.repositoryId,
+            title: phase.title,
+            description,
+            provider: goal.provider,
+            model: goal.model,
+            effort: goal.effort,
+            planner: goal.planner,
+          },
+          now + index,
+          index > 0,
+        );
 
-        this.db.prepare(`
+        this.db
+          .prepare(`
           INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at,
             updated_at, model, effort, planner_provider, planner_model, planner_effort, parent_goal_id, phase)
           VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, goal.repositoryId, phase.title.slice(0, 300), description, goal.provider, plannerJobId, now + index,
-          now + index, goal.model ?? null, goal.effort ?? null, goal.planner?.provider ?? null,
-          goal.planner?.model ?? null, goal.planner?.effort ?? null, goalId, index + 1);
+        `)
+          .run(
+            id,
+            goal.repositoryId,
+            phase.title.slice(0, 300),
+            description,
+            goal.provider,
+            plannerJobId,
+            now + index,
+            now + index,
+            goal.model ?? null,
+            goal.effort ?? null,
+            goal.planner?.provider ?? null,
+            goal.planner?.model ?? null,
+            goal.planner?.effort ?? null,
+            goalId,
+            index + 1,
+          );
         return id;
       });
 
@@ -723,17 +873,28 @@ export class GoalStore {
 
   /** Plans the phases whose turn has come: the one before them is finished. Returns the goals started. */
   startReadyPhases(now = Date.now()): string[] {
-    const waiting = this.db.prepare(`
+    const waiting = this.db
+      .prepare(`
       SELECT g.id, g.planner_job_id, g.parent_goal_id, g.phase FROM goals g
       JOIN jobs p ON p.id = g.planner_job_id AND p.held = 1 AND p.state = 'queued'
       WHERE g.parent_goal_id IS NOT NULL AND g.state = 'draft'
-    `).all().map((row) => z.object({
-      id: z.string(), planner_job_id: z.string(), parent_goal_id: z.string(), phase: z.number().int(),
-    }).parse(row));
+    `)
+      .all()
+      .map((row) =>
+        z
+          .object({
+            id: z.string(),
+            planner_job_id: z.string(),
+            parent_goal_id: z.string(),
+            phase: z.number().int(),
+          })
+          .parse(row),
+      );
     const started: string[] = [];
 
     for (const phase of waiting) {
-      const before = this.db.prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND phase = ?")
+      const before = this.db
+        .prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND phase = ?")
         .get(phase.parent_goal_id, phase.phase - 1);
 
       if (before && this.isFinished(z.object({ id: z.string() }).parse(before).id)) {
@@ -755,10 +916,12 @@ export class GoalStore {
         throw new GoalNotFoundError();
       }
 
-      const released = goal.state === "draft" && goal.plannerJobId
-        ? this.db.prepare("UPDATE jobs SET held = 0 WHERE id = ? AND held = 1 AND state = 'queued'")
-          .run(goal.plannerJobId).changes > 0
-        : false;
+      const released =
+        goal.state === "draft" && goal.plannerJobId
+          ? this.db
+              .prepare("UPDATE jobs SET held = 0 WHERE id = ? AND held = 1 AND state = 'queued'")
+              .run(goal.plannerJobId).changes > 0
+          : false;
 
       if (!released) {
         throw new GoalStateError("This goal is not a phase that is waiting");
@@ -770,10 +933,12 @@ export class GoalStore {
 
   /** An approved goal whose jobs are all done. */
   private isFinished(goalId: string): boolean {
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT (SELECT state FROM goals WHERE id = ?) state, count(*) total, sum(state = 'done') done
       FROM jobs WHERE goal_id = ?
-    `).get(goalId, goalId) as { state: string | null; total: number; done: number | null };
+    `)
+      .get(goalId, goalId) as { state: string | null; total: number; done: number | null };
 
     return row.state === "approved" && row.total > 0 && Number(row.done ?? 0) === Number(row.total);
   }
@@ -793,7 +958,7 @@ export class GoalStore {
 
     for (const index of buildOrder(plan)) {
       for (const number of new Set(plan.jobs[index].issues)) {
-        covering.set(number, [...covering.get(number) ?? [], index]);
+        covering.set(number, [...(covering.get(number) ?? []), index]);
       }
     }
 
@@ -804,19 +969,23 @@ export class GoalStore {
 
       for (const index of indexes) {
         if (index !== closer) {
-          this.db.prepare("INSERT OR IGNORE INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+          this.db
+            .prepare("INSERT OR IGNORE INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
             .run(ids[closer], ids[index]);
         }
 
-        this.db.prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, ?)")
+        this.db
+          .prepare("INSERT INTO job_issues (job_id, number, closes) VALUES (?, ?, ?)")
           .run(ids[index], number, index === closer ? 1 : 0);
       }
 
       // An issue whose earlier job has already started stays pointing at that job.
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT OR IGNORE INTO external_issues (repository_id, provider, external_id, url, job_id)
         VALUES (?, 'github', ?, ?, ?)
-      `).run(repositoryId, String(number), urls.get(number)!, ids[closer]);
+      `)
+        .run(repositoryId, String(number), urls.get(number)!, ids[closer]);
     }
   }
 
@@ -824,19 +993,23 @@ export class GoalStore {
     const planned = new Set(numbers);
 
     for (const number of numbers) {
-      const row = this.db.prepare(`
+      const row = this.db
+        .prepare(`
         SELECT jobs.id, jobs.number FROM external_issues link JOIN jobs ON jobs.id = link.job_id
         WHERE link.repository_id = ? AND link.provider = 'github' AND link.external_id = ?
           AND jobs.state = 'queued' AND jobs.held = 1
           AND NOT EXISTS (SELECT 1 FROM job_attempts WHERE job_id = jobs.id)
-      `).get(repositoryId, String(number));
+      `)
+        .get(repositoryId, String(number));
 
       if (!row) {
         continue;
       }
 
       const job = z.object({ id: z.string(), number: z.number().int() }).parse(row);
-      const covers = this.db.prepare("SELECT number FROM job_issues WHERE job_id = ?").all(job.id)
+      const covers = this.db
+        .prepare("SELECT number FROM job_issues WHERE job_id = ?")
+        .all(job.id)
         .map((value) => z.object({ number: z.number().int() }).parse(value).number);
 
       // A job that also covers an issue left out of this plan stays.
@@ -861,7 +1034,8 @@ export class GoalStore {
       }
 
       if (goal.plannerJobId) {
-        const job = z.object({ state: z.string(), version: z.number().int() })
+        const job = z
+          .object({ state: z.string(), version: z.number().int() })
           .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(goal.plannerJobId));
 
         if (job.state === "queued") {
@@ -875,7 +1049,8 @@ export class GoalStore {
   }
 
   private plannerJob(id: string): { state: string; version: number } {
-    return z.object({ state: z.string(), version: z.number().int() })
+    return z
+      .object({ state: z.string(), version: z.number().int() })
       .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(id));
   }
 
@@ -884,59 +1059,89 @@ export class GoalStore {
   }
 
   private moveJob(id: string, from: string, version: number, to: string, now: number): void {
-    const changed = this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND version = ? AND state = ?")
+    const changed = this.db
+      .prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND version = ? AND state = ?")
       .run(to, version + 1, id, version, from);
 
     if (Number(changed.changes) !== 1) {
       throw new GoalStateError("The planner job changed at the same time; try again");
     }
 
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
-    `).run(id, version + 1, JSON.stringify({ from, to }), new Date(now).toISOString());
+    `)
+      .run(id, version + 1, JSON.stringify({ from, to }), new Date(now).toISOString());
   }
 
-  private insertPlannerJob(goal: Pick<z.output<typeof goalInput>,
-    "repositoryId" | "title" | "description" | "provider" | "model" | "effort" | "planner">, now: number, held = false): string {
+  private insertPlannerJob(
+    goal: Pick<
+      z.output<typeof goalInput>,
+      "repositoryId" | "title" | "description" | "provider" | "model" | "effort" | "planner"
+    >,
+    now: number,
+    held = false,
+  ): string {
     const id = randomUUID();
-    this.insertJob({
-      id,
-      repositoryId: goal.repositoryId,
-      title: `Plan: ${goal.title}`.slice(0, 300),
-      description: goal.description,
-      // The planner's own choice when there is one, else the agent that will build the jobs.
-      provider: goal.planner?.provider ?? goal.provider,
-      model: goal.planner ? goal.planner.model : goal.model,
-      effort: goal.planner ? goal.planner.effort : goal.effort,
-      changeType: "chore",
-      held,
-      goalId: null,
-    }, now);
+    this.insertJob(
+      {
+        id,
+        repositoryId: goal.repositoryId,
+        title: `Plan: ${goal.title}`.slice(0, 300),
+        description: goal.description,
+        // The planner's own choice when there is one, else the agent that will build the jobs.
+        provider: goal.planner?.provider ?? goal.provider,
+        model: goal.planner ? goal.planner.model : goal.model,
+        effort: goal.planner ? goal.planner.effort : goal.effort,
+        changeType: "chore",
+        held,
+        goalId: null,
+      },
+      now,
+    );
     return id;
   }
 
-  private insertJob(job: {
-    id: string;
-    repositoryId: string;
-    title: string;
-    description: string;
-    provider: string;
-    model?: string;
-    effort?: string;
-    changeType: string;
-    held: boolean;
-    goalId: string | null;
-  }, now: number): void {
+  private insertJob(
+    job: {
+      id: string;
+      repositoryId: string;
+      title: string;
+      description: string;
+      provider: string;
+      model?: string;
+      effort?: string;
+      changeType: string;
+      held: boolean;
+      goalId: string | null;
+    },
+    now: number,
+  ): void {
     const createdAt = new Date(now).toISOString();
-    this.db.prepare(`
+    this.db
+      .prepare(`
       INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, change_type, state, version,
         created_at, held, goal_id, model, effort)
       VALUES (?, ?, ?, ?, ?, NULL, ?, 'queued', 1, ?, ?, ?, ?, ?)
-    `).run(job.id, job.repositoryId, job.title.slice(0, 300), job.description, job.provider, job.changeType, createdAt,
-      job.held ? 1 : 0, job.goalId, job.model ?? null, job.effort ?? null);
-    this.db.prepare(`
+    `)
+      .run(
+        job.id,
+        job.repositoryId,
+        job.title.slice(0, 300),
+        job.description,
+        job.provider,
+        job.changeType,
+        createdAt,
+        job.held ? 1 : 0,
+        job.goalId,
+        job.model ?? null,
+        job.effort ?? null,
+      );
+    this.db
+      .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, 1, 'created', 'null', ?)
-    `).run(job.id, createdAt);
+    `)
+      .run(job.id, createdAt);
   }
 
   private transaction<T>(operation: () => T): T {

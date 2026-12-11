@@ -18,7 +18,9 @@ test("the built-in worker asks for as many jobs at once as Settings allows, and 
   let waiting = 0;
   const server = createServer((request, response) => {
     waiting += 1;
-    response.on("close", () => { waiting -= 1; });
+    response.on("close", () => {
+      waiting -= 1;
+    });
     request.resume();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -2,47 +2,73 @@ import { z } from "zod";
 import type { DeliveryMode } from "../delivery/policy.ts";
 import { maxRepositoryPlaybookLength } from "../playbook/catalog.ts";
 
-const owner = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
-const name = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._-]+$/)
+const owner = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9._-]+$/)
   .refine((value) => value !== "." && value !== "..");
 
-const branch = z.string().min(1).max(255)
-  .refine((value) =>
-    !/[\u0000-\u0020\u007f~^:?*[\]\\]/.test(value)
-    && !value.startsWith("-")
-    && !value.includes("..")
-    && !value.includes("@{")
-    && value !== "@"
-    && value.split("/").every((part) =>
-      part.length > 0
-      && !part.startsWith(".")
-      && !part.endsWith(".")
-      && !part.endsWith(".lock")),
-  "Invalid Git branch name");
+const branch = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (value) =>
+      !/[\u0000-\u0020\u007f~^:?*[\]\\]/.test(value) &&
+      !value.startsWith("-") &&
+      !value.includes("..") &&
+      !value.includes("@{") &&
+      value !== "@" &&
+      value
+        .split("/")
+        .every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock")),
+    "Invalid Git branch name",
+  );
 
-export const repositoryInput = z.object({
-  provider: z.enum(["github", "bitbucket"]),
-  owner,
-  name,
-  defaultBranch: branch,
-}).strict();
+export const repositoryInput = z
+  .object({
+    provider: z.enum(["github", "bitbucket"]),
+    owner,
+    name,
+    defaultBranch: branch,
+  })
+  .strict();
 
 export const repositoryId = z.string().uuid();
 
-export const repositoryPlaybook = z.string().max(maxRepositoryPlaybookLength)
+export const repositoryPlaybook = z
+  .string()
+  .max(maxRepositoryPlaybookLength)
   .refine((value) => !value.includes("\u0000"), "No NUL characters");
 
 // Shell commands a worker runs in the job's checkout after the agent finishes, for example "npm ci && npm test".
-export const repositoryChecks = z.array(
-  z.string().trim().min(1).max(500).refine((value) => !/[\u0000\r\n]/.test(value), "One line per command"),
-).max(10);
+export const repositoryChecks = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .refine((value) => !/[\u0000\r\n]/.test(value), "One line per command"),
+  )
+  .max(10);
 
 export type RepositoryInput = z.input<typeof repositoryInput>;
 
-export const listRepositoriesInput = z.object({
-  limit: z.number().int().min(1).max(100).default(50),
-  cursor: repositoryId.toLowerCase().optional(),
-}).strict();
+export const listRepositoriesInput = z
+  .object({
+    limit: z.number().int().min(1).max(100).default(50),
+    cursor: repositoryId.toLowerCase().optional(),
+  })
+  .strict();
 
 export type ListRepositoriesInput = z.input<typeof listRepositoriesInput>;
 

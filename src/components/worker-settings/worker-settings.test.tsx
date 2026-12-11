@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enrollWorker, getSettings, listWorkers, revokeWorker, saveSettings, SettingsApiError } from "./api";
-import { WorkerSettings } from "./worker-settings";
+import { enrollWorker, getSettings, listWorkers, revokeWorker, SettingsApiError, saveSettings } from "./api";
 import { EnrollmentToken, WorkerRow } from "./worker-display";
+import { WorkerSettings } from "./worker-settings";
 
 const worker = {
   id: "worker 1",
@@ -25,7 +25,8 @@ afterEach(() => {
 
 describe("worker settings API", () => {
   it("requests cursor pages without caching and rejects malformed or repeated cursors", async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(Response.json({ workers: [worker], nextCursor: "a+b" }))
       .mockResolvedValueOnce(Response.json({ workers: [], nextCursor: "a+b" }))
       .mockResolvedValueOnce(Response.json({ workers: [worker], nextCursor: "" }));
@@ -45,7 +46,8 @@ describe("worker settings API", () => {
   });
 
   it("enrolls and revokes through same-origin requests without retaining the token", async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(Response.json({ worker, token: "secret", expiresAt: 456 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
 
@@ -60,7 +62,8 @@ describe("worker settings API", () => {
   });
 
   it("preserves settings version and an empty provider selection, and surfaces conflicts", async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(Response.json({ settings }))
       .mockResolvedValueOnce(Response.json({ settings: { ...settings, version: 2, enabledProviders: [] } }))
       .mockResolvedValueOnce(new Response(null, { status: 409 }));
@@ -68,20 +71,24 @@ describe("worker settings API", () => {
     vi.stubGlobal("fetch", fetch);
 
     expect(await getSettings()).toEqual(settings);
-    expect(await saveSettings({ version: 1, maxConcurrent: 32, enabledProviders: [] }))
-      .toMatchObject({ version: 2, enabledProviders: [] });
+    expect(await saveSettings({ version: 1, maxConcurrent: 32, enabledProviders: [] })).toMatchObject({
+      version: 2,
+      enabledProviders: [],
+    });
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
       version: 1,
       maxConcurrent: 32,
       enabledProviders: [],
     });
-    await expect(saveSettings({ version: 1, maxConcurrent: 1, enabledProviders: [] }))
-      .rejects.toMatchObject({ status: 409 });
+    await expect(saveSettings({ version: 1, maxConcurrent: 1, enabledProviders: [] })).rejects.toMatchObject({
+      status: 409,
+    });
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("rejects failed, redirected, or invalid responses without exposing server content", async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce(new Response("secret", { status: 403 }))
       .mockRejectedValueOnce(new Error("secret"))
       .mockResolvedValueOnce(Response.json({ settings: { ...settings, deliveryMode: "automatic" } }));

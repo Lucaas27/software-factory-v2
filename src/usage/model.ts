@@ -12,13 +12,15 @@ export type RunUsage = {
 export const maxTokensPerRun = 1_000_000_000;
 const count = z.number().int().min(0).max(maxTokensPerRun);
 
-export const usageInput = z.object({
-  inputTokens: count,
-  outputTokens: count,
-  cacheReadTokens: count,
-  cacheWriteTokens: count,
-  costUsd: z.number().min(0).max(100_000).nullable(),
-}).strict();
+export const usageInput = z
+  .object({
+    inputTokens: count,
+    outputTokens: count,
+    cacheReadTokens: count,
+    cacheWriteTokens: count,
+    costUsd: z.number().min(0).max(100_000).nullable(),
+  })
+  .strict();
 
 function whole(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -46,7 +48,7 @@ function parseLines(stdout: string): unknown[] {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : undefined;
 }
 

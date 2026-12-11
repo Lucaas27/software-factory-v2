@@ -26,12 +26,13 @@ test("sends a frame when the goal changes and ends when it is gone", async () =>
 
 test("refuses unknown goals, bad ids and too many streams, and stops when the session ends", async () => {
   const streams = createGoalStreams({
-    source: { snapshot: (goalId) => goalId === id ? "{}" : null },
+    source: { snapshot: (goalId) => (goalId === id ? "{}" : null) },
     limits: { pollIntervalMs: 1, revalidateIntervalMs: 1, maxConnections: 1 },
   });
   expect(streams.open(new Request("https://f.example/s"), "nope", () => true).status).toBe(404);
-  expect(streams.open(new Request("https://f.example/s"), "22222222-2222-4222-8222-222222222222", () => true).status)
-    .toBe(404);
+  expect(
+    streams.open(new Request("https://f.example/s"), "22222222-2222-4222-8222-222222222222", () => true).status,
+  ).toBe(404);
 
   let allowed = true;
   const first = streams.open(new Request("https://f.example/s"), id, () => allowed);

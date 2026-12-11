@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
-import { localRepositories, type Git } from "../src/workers/local-repositories.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
+import { type Git, localRepositories } from "../src/workers/local-repositories.ts";
 
 const sha = "a".repeat(40);
 const target = { provider: "github" as const, owner: "octo", name: "hello", defaultBranch: "main" };
@@ -45,12 +45,14 @@ test("a repository is cloned the first time, fetched afterwards, and starts from
     const first = await resolve(target);
     expect(first).toMatchObject({ baseCommit: sha });
     expect(first!.repositoryPath).toBe(join(root, "repos", "github", "octo", "hello"));
-    expect(calls.some((call) => call.args[0] === "clone"
-      && call.args.at(-2) === "https://github.com/octo/hello.git")).toBe(true);
+    expect(
+      calls.some((call) => call.args[0] === "clone" && call.args.at(-2) === "https://github.com/octo/hello.git"),
+    ).toBe(true);
     // The token reaches Git only through the askpass helper's environment, never an argument.
     expect(JSON.stringify(calls.map((call) => call.args))).not.toContain("tok-123");
-    expect(calls.every((call) => call.env.FACTORY_PUSH_TOKEN === "tok-123"
-      && call.env.GIT_ASKPASS?.endsWith("/askpass"))).toBe(true);
+    expect(
+      calls.every((call) => call.env.FACTORY_PUSH_TOKEN === "tok-123" && call.env.GIT_ASKPASS?.endsWith("/askpass")),
+    ).toBe(true);
     expect(calls.every((call) => call.env.GIT_TERMINAL_PROMPT === "0")).toBe(true);
 
     calls.length = 0;
@@ -95,7 +97,7 @@ test("a failed download says what to check, and an unknown branch is reported", 
     throw new Error("network down https://github.com/octo/hello.git");
   };
   const first = fixture(failing);
-  const second = fixture(async (args) => args.includes("--verify") ? "not-a-commit" : "");
+  const second = fixture(async (args) => (args.includes("--verify") ? "not-a-commit" : ""));
 
   try {
     const error = await first.resolve(target).catch((caught: Error) => caught);
@@ -116,8 +118,15 @@ test("the worker uses resolveRepository for a repository that is not in its list
     const jobId = randomUUID();
     const attemptId = randomUUID();
     const job = {
-      repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
-      changeType: "feat" as const, id: jobId, state: "claimed" as const, version: 1,
+      repositoryId: "repo-1",
+      title: "T",
+      description: "",
+      provider: "claude" as const,
+      workerId: null,
+      changeType: "feat" as const,
+      id: jobId,
+      state: "claimed" as const,
+      version: 1,
       createdAt: "2026-01-01T00:00:00.000Z",
     };
     const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -129,11 +138,14 @@ test("the worker uses resolveRepository for a repository that is not in its list
           serverNow: Date.now(),
         });
       }
-      if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+      if (action === "heartbeat")
+        return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
       return Response.json({ job: { id: jobId, state: body.state } });
     });
     const resolveRepository = vi.fn(async () => ({
-      repositoryPath: "/repo", workspaceRoot: root, baseCommit: sha,
+      repositoryPath: "/repo",
+      workspaceRoot: root,
+      baseCommit: sha,
     }));
     const createWorkspace = vi.fn(async () => ({ path: join(root, "job"), branch: "feat/x", commit: sha }));
     const options: WorkerExecutionOptions = {
@@ -145,10 +157,12 @@ test("the worker uses resolveRepository for a repository that is not in its list
       supportedProviders: ["claude"],
       platform: "linux",
       fetch: fetchStub as typeof fetch,
-      start: vi.fn(async (_config: RunnerConfiguration): Promise<AgentRun> => ({
-        completion: Promise.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" }),
-        stop: async () => {},
-      })),
+      start: vi.fn(
+        async (_config: RunnerConfiguration): Promise<AgentRun> => ({
+          completion: Promise.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" }),
+          stop: async () => {},
+        }),
+      ),
       createWorkspace,
       verify: async () => true,
       listCommits: async () => [],
@@ -202,8 +216,9 @@ test("signing Codex in for the factory uses its own folder and none of your envi
     expect(seen.env.CODEX_HOME).toBe(join(home, ".codex"));
     expect(JSON.stringify(seen.env)).not.toContain("zzqq-secret-2");
     expect(seen.env.OPENAI_API_KEY).toBeUndefined();
-    await expect(signInLocalAgent({ dataDir: root, databasePath: join(root, "factory.sqlite"), provider: "copilot" }))
-      .rejects.toThrow(/not "copilot"/);
+    await expect(
+      signInLocalAgent({ dataDir: root, databasePath: join(root, "factory.sqlite"), provider: "copilot" }),
+    ).rejects.toThrow(/not "copilot"/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -277,8 +292,9 @@ test("extra folders for Codex and Copilot come from the environment, and only ex
   const { writableDirectories } = await import("../src/workers/local.ts");
   const logged: string[] = [];
 
-  expect(writableDirectories(`${process.cwd()}:relative/path:/no/such/folder::`, (line) => logged.push(line)))
-    .toEqual([process.cwd()]);
+  expect(writableDirectories(`${process.cwd()}:relative/path:/no/such/folder::`, (line) => logged.push(line))).toEqual([
+    process.cwd(),
+  ]);
   expect(logged).toHaveLength(2);
   expect(writableDirectories(undefined, () => {})).toEqual([]);
 });

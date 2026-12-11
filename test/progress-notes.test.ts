@@ -1,17 +1,16 @@
-import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { maskNote, readAgentNotes } from "../src/progress/notes.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
-import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
-import { randomBytes } from "node:crypto";
 
 test("only complete lines become agent notes, and secrets are masked", () => {
   expect(readAgentNotes("one\ntwo")).toEqual({ notes: ["one"], consumed: 4 });
@@ -30,20 +29,35 @@ test("notes arrive with heartbeats and reports, are masked, capped, and need a l
   const api = createWorkerApi({ claims, workers });
 
   try {
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     const { job } = jobs.createIdempotent(
-      { repositoryId: "github:o/r", title: "T", description: "", provider: "claude", workerId: null, changeType: "feat" },
+      {
+        repositoryId: "github:o/r",
+        title: "T",
+        description: "",
+        provider: "claude",
+        workerId: null,
+        changeType: "feat",
+      },
       randomUUID(),
       [{ name: "API_TOKEN", value: "hunter2-secret" }],
     );
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
-    const post = (action: "heartbeat" | "report", body: object) => api(action, new Request("https://f.example", {
-      method: "POST",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-      body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
-    }));
+    const post = (action: "heartbeat" | "report", body: object) =>
+      api(
+        action,
+        new Request("https://f.example", {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+          body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
+        }),
+      );
 
-    expect((await post("heartbeat", { notes: { worker: ["Started."], agent: ["Used hunter2-secret here."] } })).status).toBe(200);
+    expect(
+      (await post("heartbeat", { notes: { worker: ["Started."], agent: ["Used hunter2-secret here."] } })).status,
+    ).toBe(200);
     expect((await post("report", { state: "working", notes: { worker: ["Working."] } })).status).toBe(200);
     expect((await post("heartbeat", { notes: { worker: Array(11).fill("x") } })).status).toBe(400);
 
@@ -61,11 +75,18 @@ test("notes arrive with heartbeats and reports, are masked, capped, and need a l
     expect(jobs.notes(job.id, 1_000)).toHaveLength(300);
     expect(jobs.notes(job.id, 5).map((note) => note.text)).toEqual(["n34-5", "n34-6", "n34-7", "n34-8", "n34-9"]);
 
-    const stale = await api("heartbeat", new Request("https://f.example", {
-      method: "POST",
-      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-      body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation + 1, notes: { worker: ["no"] } }),
-    }));
+    const stale = await api(
+      "heartbeat",
+      new Request("https://f.example", {
+        method: "POST",
+        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          attemptId: lease.attemptId,
+          generation: lease.generation + 1,
+          notes: { worker: ["no"] },
+        }),
+      }),
+    );
     expect(stale.status).toBe(409);
   } finally {
     workers.close();
@@ -79,8 +100,15 @@ function workerFixture(root: string, provider: "claude" | "codex" | "copilot" = 
   const jobId = randomUUID();
   const attemptId = randomUUID();
   const job = {
-    id: jobId, repositoryId: "github:owner/repo", title: "Implement", description: "Changes",
-    provider, workerId: null, changeType: "feat" as const, state: "claimed" as const, version: 1,
+    id: jobId,
+    repositoryId: "github:owner/repo",
+    title: "Implement",
+    description: "Changes",
+    provider,
+    workerId: null,
+    changeType: "feat" as const,
+    state: "claimed" as const,
+    version: 1,
     createdAt: "2026-01-01T00:00:00.000Z",
   };
   const workspace = { path: join(root, "job"), branch: "feat/x", commit: "a".repeat(40) };
@@ -111,8 +139,15 @@ function workerFixture(root: string, provider: "claude" | "codex" | "copilot" = 
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
-    repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
-    runner: { executable: "agent", env: { PATH: "/bin", HOME: "/home/agent" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
+    repositories: new Map([
+      [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }],
+    ]),
+    runner: {
+      executable: "agent",
+      env: { PATH: "/bin", HOME: "/home/agent" },
+      timeoutMs: 60_000,
+      maxOutputBytes: 10_000,
+    },
     supportedProviders: [provider],
     platform: "linux",
     fetch: fetchStub as typeof fetch,
@@ -178,8 +213,8 @@ test("a progress file replaced by a link is ignored", async () => {
 test("committing in a real worktree needs only these parts of the repository's Git folder", async () => {
   const root = mkdtempSync(join(tmpdir(), "factory-gitdirs-"));
   const repository = join(root, "repo");
-  const git = (...args: string[]) => execFileSync("git", ["-C", repository, "-c", "user.name=t",
-    "-c", "user.email=t@example.com", ...args]);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repository, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
 
   try {
     mkdirSync(repository);
@@ -198,7 +233,9 @@ test("committing in a real worktree needs only these parts of the repository's G
 
     const gitFolder = join(realpathSync(repository), ".git");
     expect(writable.filter((path) => path.startsWith(gitFolder))).toEqual([
-      join(gitFolder, "worktrees", "job"), join(gitFolder, "objects"), join(gitFolder, "refs"),
+      join(gitFolder, "worktrees", "job"),
+      join(gitFolder, "objects"),
+      join(gitFolder, "refs"),
       join(gitFolder, "logs"),
     ]);
   } finally {
@@ -223,7 +260,11 @@ for (const provider of ["codex", "copilot"] as const) {
       await executeOneJob(f.options);
 
       expect(seen!.writableDirectories).toEqual([
-        join(root, "job.factory"), "/home/agent", "/repo/.git/worktrees/job", "/repo/.git/objects", "/opt/sdk/bin/cache",
+        join(root, "job.factory"),
+        "/home/agent",
+        "/repo/.git/worktrees/job",
+        "/repo/.git/objects",
+        "/opt/sdk/bin/cache",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -244,15 +285,22 @@ for (const provider of ["codex", "copilot"] as const) {
       ];
       f.options.runCheck = vi.fn(async () => ({ passed: runs > 1, output: "boom" }));
       f.checks.push("npm test");
-      f.options.start = vi.fn(async (): Promise<AgentRun> => ({
-        completion: Promise.resolve({ sessionId, stdout: "", stderr: "", usage: totals[runs++], reply: "All done." }),
-        stop: async () => {},
-      }));
+      f.options.start = vi.fn(
+        async (): Promise<AgentRun> => ({
+          completion: Promise.resolve({ sessionId, stdout: "", stderr: "", usage: totals[runs++], reply: "All done." }),
+          stop: async () => {},
+        }),
+      );
       await executeOneJob(f.options);
 
-      expect(f.calls.filter((call) => call.action === "usage").map((call) => [
-        call.body.inputTokens, call.body.outputTokens, call.body.cacheReadTokens,
-      ])).toEqual([[100, 10, 40], [50, 15, 50]]);
+      expect(
+        f.calls
+          .filter((call) => call.action === "usage")
+          .map((call) => [call.body.inputTokens, call.body.outputTokens, call.body.cacheReadTokens]),
+      ).toEqual([
+        [100, 10, 40],
+        [50, 15, 50],
+      ]);
       expect(JSON.stringify(f.calls)).toContain("The agent said: All done.");
     } finally {
       rmSync(root, { recursive: true, force: true });

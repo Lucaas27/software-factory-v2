@@ -55,8 +55,12 @@ try {
   }
 
   launcher = spawn(process.execPath, [join(scripts, "local.mjs")], { cwd: root, env });
-  launcher.stdout.on("data", (chunk) => { output += chunk; });
-  launcher.stderr.on("data", (chunk) => { output += chunk; });
+  launcher.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  launcher.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
   launcher.on("exit", (code) => {
     if (code !== null && code !== 0) {
       fail(`The launcher exited with code ${code}.`);
@@ -121,8 +125,12 @@ try {
       FACTORY_GITHUB_ALLOWED_USER_ID: "1",
     },
   });
-  launcher.stdout.on("data", (chunk) => { output += chunk; });
-  launcher.stderr.on("data", (chunk) => { output += chunk; });
+  launcher.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  launcher.stderr.on("data", (chunk) => {
+    output += chunk;
+  });
 
   let status = 0;
 
@@ -147,8 +155,10 @@ try {
     fail("With --sign-in, the worker did not start cleanly.");
   }
 
-  console.log("Local mode smoke test passed: scripts parse, login refuses unknown agents, dashboard and worker start, "
-    + "and --sign-in requires a session.");
+  console.log(
+    "Local mode smoke test passed: scripts parse, login refuses unknown agents, dashboard and worker start, " +
+      "and --sign-in requires a session.",
+  );
   await stopLauncher();
   rmSync(dataDir, { recursive: true, force: true });
 } catch (error) {

@@ -48,8 +48,11 @@ test("a job keeps its model and effort, and the worker's lease carries them", ()
     const { credential } = workers.redeemEnrollment(
       workers.issueEnrollment({ name: "worker", providers: ["claude"] }).token,
     );
-    expect(claims.claimForCredential(credential, randomUUID(), ["claude"])?.job)
-      .toMatchObject({ id: created.id, model: "opus", effort: "high" });
+    expect(claims.claimForCredential(credential, randomUUID(), ["claude"])?.job).toMatchObject({
+      id: created.id,
+      model: "opus",
+      effort: "high",
+    });
   } finally {
     claims.close();
     workers.close();
@@ -76,7 +79,11 @@ test("a goal's choice applies to its planner job and to the jobs of its plan", (
 
   try {
     const goal = goals.create({
-      repositoryId: randomUUID(), title: "Goal", provider: "claude", model: "fable", effort: "max",
+      repositoryId: randomUUID(),
+      title: "Goal",
+      provider: "claude",
+      model: "fable",
+      effort: "max",
     });
     expect(jobs.get(goal.plannerJobId!)).toMatchObject({ model: "fable", effort: "max" });
   } finally {
@@ -136,7 +143,13 @@ test("Codex's models and effort levels come from its app server", async () => {
   const models = await listCodexModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 3_000 });
 
   expect(models).toEqual([
-    { value: "default", label: "Default", description: "GPT A · Everyday", efforts: ["low", "high"], defaultEffort: "low" },
+    {
+      value: "default",
+      label: "Default",
+      description: "GPT A · Everyday",
+      efforts: ["low", "high"],
+      defaultEffort: "low",
+    },
     { value: "gpt-b", label: "GPT B", description: "Deep", efforts: ["high"], defaultEffort: "high" },
     { value: "gpt-a", label: "GPT A", description: "Everyday", efforts: ["low", "high"], defaultEffort: "low" },
   ]);
@@ -176,8 +189,9 @@ test("Copilot's models come from its own help, without signing in", async () => 
 test("a Claude that answers nothing is reported, not waited for", async () => {
   const executable = fakeClaude("setInterval(() => {}, 1000);");
 
-  await expect(listClaudeModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 500 }))
-    .rejects.toThrow("did not list its models in time");
+  await expect(
+    listClaudeModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 500 }),
+  ).rejects.toThrow("did not list its models in time");
 });
 
 test("the chosen model and effort are passed to Claude", async () => {
@@ -190,12 +204,31 @@ test("the chosen model and effort are passed to Claude", async () => {
       console.log(JSON.stringify({ session_id: "${randomUUID()}", result: "done", is_error: false }));
     }
   `);
-  const run = await startAgent({
-    provider: "claude", executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 20_000, maxOutputBytes: 10_000,
-    model: "opus", effort: "high",
-  }, "Do it");
+  const run = await startAgent(
+    {
+      provider: "claude",
+      executable,
+      cwd: directory,
+      env: {} as NodeJS.ProcessEnv,
+      timeoutMs: 20_000,
+      maxOutputBytes: 10_000,
+      model: "opus",
+      effort: "high",
+    },
+    "Do it",
+  );
   await run.completion;
 
-  expect(JSON.parse(readFileSync(record, "utf8")))
-    .toEqual(["--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--model", "opus", "--effort", "high"]);
+  expect(JSON.parse(readFileSync(record, "utf8"))).toEqual([
+    "--print",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "auto",
+    "--model",
+    "opus",
+    "--effort",
+    "high",
+  ]);
 });

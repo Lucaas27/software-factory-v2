@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { parseAuthConfig, type AuthConfig } from "../../auth/config.ts";
+import { type AuthConfig, parseAuthConfig } from "../../auth/config.ts";
 
 type Environment = Record<string, string | undefined>;
 
@@ -63,18 +63,22 @@ export function readServerAuthConfig(env: Environment): ServerAuthConfig {
     auth: parseAuthConfig({
       publicOrigin: env.FACTORY_PUBLIC_ORIGIN,
       sessionSecret: env.FACTORY_SESSION_SECRET,
-      github: githubKeys.some((value) => value !== undefined) ? {
-        clientId: githubKeys[0],
-        clientSecret: githubKeys[1],
-        allowedUserId: githubKeys[2],
-      } : undefined,
-      oidc: oidcKeys.some((value) => value !== undefined) ? {
-        issuer: oidcKeys[0],
-        clientId: oidcKeys[1],
-        clientSecret: oidcKeys[2],
-        allowedSubject: oidcKeys[3],
-        additionalEndpointOrigins,
-      } : undefined,
+      github: githubKeys.some((value) => value !== undefined)
+        ? {
+            clientId: githubKeys[0],
+            clientSecret: githubKeys[1],
+            allowedUserId: githubKeys[2],
+          }
+        : undefined,
+      oidc: oidcKeys.some((value) => value !== undefined)
+        ? {
+            issuer: oidcKeys[0],
+            clientId: oidcKeys[1],
+            clientSecret: oidcKeys[2],
+            allowedSubject: oidcKeys[3],
+            additionalEndpointOrigins,
+          }
+        : undefined,
     }),
   };
 }

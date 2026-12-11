@@ -33,15 +33,26 @@ function setup() {
   const { credential } = stores.workers.redeemEnrollment(
     stores.workers.issueEnrollment({ name: "w", providers: ["claude", "codex"] }).token,
   );
-  const create = (provider: "claude" | "codex", title: string) => stores.jobs.create({
-    repositoryId: "repo", title, description: "", provider, workerId: null,
-  }).job;
+  const create = (provider: "claude" | "codex", title: string) =>
+    stores.jobs.create({
+      repositoryId: "repo",
+      title,
+      description: "",
+      provider,
+      workerId: null,
+    }).job;
   const claim = () => stores.claims.claimForCredential(credential, randomUUID(), ["claude", "codex"]);
   const ref = ({ attemptId, generation }: { attemptId: string; generation: number }) => ({ attemptId, generation });
 
   return {
-    ...stores, credential, create, claim, ref,
-    advance(ms: number) { now += ms; },
+    ...stores,
+    credential,
+    create,
+    claim,
+    ref,
+    advance(ms: number) {
+      now += ms;
+    },
     close() {
       Object.values(stores).forEach((store) => store.close());
       rmSync(dir, { recursive: true, force: true });
@@ -50,7 +61,9 @@ function setup() {
 }
 
 const reached = (resetsAt: number | null) => ({
-  reached: true, resetsAt, windows: [{ window: "five_hour" as const, used: 1, resetsAt }],
+  reached: true,
+  resetsAt,
+  windows: [{ window: "five_hour" as const, used: 1, resetsAt }],
 });
 
 test("a job stopped by the limit goes back to the queue, and that agent waits until it resets", () => {
@@ -97,13 +110,19 @@ test("an ordinary report records usage and pauses nothing", () => {
     f.create("claude", "First");
     const lease = f.claim()!;
     f.claims.reportLimitsForCredential(f.credential, f.ref(lease), {
-      reached: false, resetsAt: null, windows: [{ window: "seven_day", used: 0.07, resetsAt: start + minute }],
+      reached: false,
+      resetsAt: null,
+      windows: [{ window: "seven_day", used: 0.07, resetsAt: start + minute }],
     });
 
-    expect(f.limits.list()).toEqual([{
-      provider: "claude", updatedAt: start, pausedUntil: null,
-      windows: [{ window: "seven_day", used: 0.07, resetsAt: start + minute }],
-    }]);
+    expect(f.limits.list()).toEqual([
+      {
+        provider: "claude",
+        updatedAt: start,
+        pausedUntil: null,
+        windows: [{ window: "seven_day", used: 0.07, resetsAt: start + minute }],
+      },
+    ]);
     expect(f.jobs.get(lease.job.id)?.state).toBe("claimed");
   } finally {
     f.close();
@@ -114,7 +133,11 @@ test("the dashboard can read each agent's limits", async () => {
   const f = setup();
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs: f.jobs, workers: f.workers, repositories: f.repositories, settings: f.settings, limits: f.limits,
+    jobs: f.jobs,
+    workers: f.workers,
+    repositories: f.repositories,
+    settings: f.settings,
+    limits: f.limits,
     isIdempotencyConflict: () => false,
   });
 
@@ -131,8 +154,16 @@ test("the worker hands a limited job back instead of failing it", async () => {
   const root = mkdtempSync(join(tmpdir(), "factory-limit-worker-"));
   const jobId = randomUUID();
   const job = {
-    repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
-    changeType: "feat" as const, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z",
+    repositoryId: "repo-1",
+    title: "T",
+    description: "",
+    provider: "claude" as const,
+    workerId: null,
+    changeType: "feat" as const,
+    id: jobId,
+    state: "claimed" as const,
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
   };
   const calls: { action: string; body: Record<string, unknown> }[] = [];
   const options: WorkerExecutionOptions = {
@@ -147,9 +178,13 @@ test("the worker hands a limited job back instead of failing it", async () => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       calls.push({ action, body });
       if (action === "claim") {
-        return Response.json({ lease: { attemptId: randomUUID(), generation: 1, expiresAt: Date.now() + 3_000, job }, serverNow: Date.now() });
+        return Response.json({
+          lease: { attemptId: randomUUID(), generation: 1, expiresAt: Date.now() + 3_000, job },
+          serverNow: Date.now(),
+        });
       }
-      if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+      if (action === "heartbeat")
+        return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
       if (action === "limits") return Response.json({ ok: true });
       return Response.json({ job: { id: jobId, state: body.state } });
     }) as typeof fetch,

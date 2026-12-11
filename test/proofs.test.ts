@@ -3,15 +3,19 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
-import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 
 const jobInput = {
-  repositoryId: "github:o/r", title: "T", description: "", provider: "claude" as const, workerId: null,
+  repositoryId: "github:o/r",
+  title: "T",
+  description: "",
+  provider: "claude" as const,
+  workerId: null,
   changeType: "feat" as const,
 };
 const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("data")]);
@@ -25,18 +29,27 @@ test("proof files are validated, stored per job, replaced by name, capped, and n
   const api = createWorkerApi({ claims, workers });
 
   try {
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     const { job } = jobs.create(jobInput);
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
     const upload = async (name: string, kind: string, bytes: Buffer, token = credential) => {
-      const response = await api("proof", new Request("https://f.example", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          attemptId: lease.attemptId, generation: lease.generation, name, kind, data: bytes.toString("base64"),
+      const response = await api(
+        "proof",
+        new Request("https://f.example", {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            attemptId: lease.attemptId,
+            generation: lease.generation,
+            name,
+            kind,
+            data: bytes.toString("base64"),
+          }),
         }),
-      }));
-      return { status: response.status, body: await response.json() as Record<string, any> };
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
     };
 
     expect((await upload("shot.png", "image", png)).status).toBe(200);
@@ -99,7 +112,14 @@ function workerFixture(
 ) {
   const jobId = randomUUID();
   const attemptId = randomUUID();
-  const job = { ...jobInput, changeType, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z" };
+  const job = {
+    ...jobInput,
+    changeType,
+    id: jobId,
+    state: "claimed" as const,
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
   const calls: { action: string; body: Record<string, any> }[] = [];
   const prompts: string[] = [];
   const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -107,16 +127,22 @@ function workerFixture(
     const body = JSON.parse(String(init?.body));
     calls.push({ action, body });
     if (action === "claim") {
-      return Response.json({ lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job }, serverNow: Date.now() });
+      return Response.json({
+        lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job },
+        serverNow: Date.now(),
+      });
     }
-    if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+    if (action === "heartbeat")
+      return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
     if (action === "proof") return Response.json({ id: randomUUID() });
     return Response.json({ job: { id: jobId, state: body.state } });
   });
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
-    repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
+    repositories: new Map([
+      [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }],
+    ]),
     runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
     supportedProviders: ["claude"],
     platform: "linux",

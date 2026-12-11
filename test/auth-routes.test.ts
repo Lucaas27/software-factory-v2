@@ -12,8 +12,8 @@ vi.mock("../src/server/auth/singleton.ts", () => ({
   authUnavailable: () => new Response("Authentication unavailable", { status: 503 }),
 }));
 
-import { POST as login } from "../src/app/auth/login/[provider]/route.ts";
 import { GET as callback } from "../src/app/auth/callback/[provider]/route.ts";
+import { POST as login } from "../src/app/auth/login/[provider]/route.ts";
 import { POST as logout } from "../src/app/auth/logout/route.ts";
 
 beforeEach(() => {

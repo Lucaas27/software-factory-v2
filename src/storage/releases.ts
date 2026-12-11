@@ -4,12 +4,20 @@ import { changeType } from "../delivery/conventional.ts";
 import type { ReleaseItem } from "../releases/plan.ts";
 import { openDatabase } from "./database.ts";
 
-export type Release = { id: number; repositoryId: string; version: string; notes: string; url: string | null; createdAt: number };
+export type Release = {
+  id: number;
+  repositoryId: string;
+  version: string;
+  notes: string;
+  url: string | null;
+  createdAt: number;
+};
 // A finished job with a pull request that no release has included yet. `merged` is true when the factory merged it;
 // otherwise the pull request is checked with the host before it is released.
 export type ReleaseCandidate = ReleaseItem & { merged: boolean };
 
 import { placeholders } from "./sql.ts";
+
 const releaseRow = z.object({
   id: z.number(),
   repository_id: z.string(),
@@ -30,7 +38,14 @@ const candidateRow = z.object({
 
 function toRelease(value: unknown): Release {
   const row = releaseRow.parse(value);
-  return { id: row.id, repositoryId: row.repository_id, version: row.version, notes: row.notes, url: row.url, createdAt: row.created_at };
+  return {
+    id: row.id,
+    repositoryId: row.repository_id,
+    version: row.version,
+    notes: row.notes,
+    url: row.url,
+    createdAt: row.created_at,
+  };
 }
 
 export class ReleaseConflictError extends Error {}
@@ -43,7 +58,8 @@ export class ReleaseStore {
   }
 
   candidates(repositoryId: string): ReleaseCandidate[] {
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(`
       SELECT j.id, j.title, j.change_type, d.status, d.pull_request_url, d.pull_request_number
       FROM jobs j
       JOIN job_deliveries d ON d.job_id = j.id
@@ -53,7 +69,8 @@ export class ReleaseStore {
         AND NOT EXISTS (SELECT 1 FROM release_jobs r WHERE r.job_id = j.id)
       ORDER BY j.created_at, j.rowid
       LIMIT 500
-    `).all(z.string().uuid().parse(repositoryId));
+    `)
+      .all(z.string().uuid().parse(repositoryId));
 
     return rows.map((value) => {
       const row = candidateRow.parse(value);
@@ -74,12 +91,14 @@ export class ReleaseStore {
       return null;
     }
 
-    const row = this.db.prepare(`
+    const row = this.db
+      .prepare(`
       SELECT MIN(last) at FROM (
         SELECT COALESCE((SELECT MAX(created_at) FROM job_events WHERE job_id = j.id), j.created_at) last
         FROM jobs j WHERE j.id IN (${placeholders(jobIds)})
       )
-    `).get(...jobIds) as { at: string | null };
+    `)
+      .get(...jobIds) as { at: string | null };
 
     return row.at ? Date.parse(row.at) : null;
   }
@@ -90,31 +109,41 @@ export class ReleaseStore {
       return false;
     }
 
-    return Boolean(this.db.prepare(`
+    return Boolean(
+      this.db
+        .prepare(`
       SELECT 1 FROM jobs j JOIN goals g ON g.id = j.goal_id
       WHERE j.id IN (${placeholders(jobIds)}) AND g.state = 'approved'
         AND NOT EXISTS (SELECT 1 FROM jobs other WHERE other.goal_id = g.id AND other.state <> 'done')
       LIMIT 1
-    `).get(...jobIds));
+    `)
+        .get(...jobIds),
+    );
   }
 
   history(repositoryId: string, limit = 20): Release[] {
-    return this.db.prepare("SELECT * FROM releases WHERE repository_id = ? ORDER BY id DESC LIMIT ?")
-      .all(z.string().uuid().parse(repositoryId), limit).map(toRelease);
+    return this.db
+      .prepare("SELECT * FROM releases WHERE repository_id = ? ORDER BY id DESC LIMIT ?")
+      .all(z.string().uuid().parse(repositoryId), limit)
+      .map(toRelease);
   }
 
   last(repositoryId: string): Release | null {
     return this.history(repositoryId, 1)[0] ?? null;
   }
 
-  record(input: { repositoryId: string; version: string; notes: string; url: string | null; jobIds: string[] }, now = Date.now()):
-    Release {
+  record(
+    input: { repositoryId: string; version: string; notes: string; url: string | null; jobIds: string[] },
+    now = Date.now(),
+  ): Release {
     this.db.exec("BEGIN IMMEDIATE");
 
     try {
-      const result = this.db.prepare(`
+      const result = this.db
+        .prepare(`
         INSERT INTO releases (repository_id, version, notes, url, created_at) VALUES (?, ?, ?, ?, ?)
-      `).run(input.repositoryId, input.version, input.notes, input.url, now);
+      `)
+        .run(input.repositoryId, input.version, input.notes, input.url, now);
       const id = Number(result.lastInsertRowid);
       const link = this.db.prepare("INSERT INTO release_jobs (job_id, release_id) VALUES (?, ?)");
 

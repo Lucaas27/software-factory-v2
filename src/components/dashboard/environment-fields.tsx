@@ -22,12 +22,14 @@ export function EnvironmentFields({
     <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" disabled={disabled}>
       <legend className="mb-1 p-0 text-sm font-medium">Environment variables (optional)</legend>
       <p className="m-0 text-xs text-muted-foreground">
-        Only for this job's agent. They are stored encrypted, hidden in the dashboard and masked in the job
-        history. They can be replaced but never shown again.
+        Only for this job's agent. They are stored encrypted, hidden in the dashboard and masked in the job history.
+        They can be replaced but never shown again.
       </p>
       {rows.map((row, index) => (
         <div key={index} className="flex items-center gap-2">
-          <label htmlFor={`${id}-name-${index}`} className="sr-only">Name</label>
+          <label htmlFor={`${id}-name-${index}`} className="sr-only">
+            Name
+          </label>
           <Input
             id={`${id}-name-${index}`}
             value={row.name}
@@ -35,11 +37,15 @@ export function EnvironmentFields({
             autoComplete="off"
             maxLength={64}
             className="font-mono text-xs"
-            onChange={(event) => onChange(rows.map((item, at) => at === index
-              ? { ...item, name: event.target.value.toUpperCase() }
-              : item))}
+            onChange={(event) =>
+              onChange(
+                rows.map((item, at) => (at === index ? { ...item, name: event.target.value.toUpperCase() } : item)),
+              )
+            }
           />
-          <label htmlFor={`${id}-value-${index}`} className="sr-only">Value</label>
+          <label htmlFor={`${id}-value-${index}`} className="sr-only">
+            Value
+          </label>
           <Input
             id={`${id}-value-${index}`}
             type="password"
@@ -47,9 +53,9 @@ export function EnvironmentFields({
             placeholder="Value"
             autoComplete="off"
             maxLength={4096}
-            onChange={(event) => onChange(rows.map((item, at) => at === index
-              ? { ...item, value: event.target.value }
-              : item))}
+            onChange={(event) =>
+              onChange(rows.map((item, at) => (at === index ? { ...item, value: event.target.value } : item)))
+            }
           />
           <Button
             type="button"
@@ -70,7 +76,8 @@ export function EnvironmentFields({
           className="self-start"
           onClick={() => onChange([...rows, { name: "", value: "" }])}
         >
-          <Plus />Add a variable
+          <Plus />
+          Add a variable
         </Button>
       )}
     </fieldset>

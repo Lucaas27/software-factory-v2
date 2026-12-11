@@ -1,7 +1,7 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
 import { useEffect, useState } from "react";
+import { Markdown } from "../ui/markdown";
 import { getJobNotes, type JobNote } from "./api";
 
 const refreshMs = 4_000;
@@ -61,8 +61,7 @@ export function JobProgress({ jobId, live }: { jobId: string; live: boolean }) {
             <li key={note.id}>
               <time dateTime={new Date(note.createdAt).toISOString()}>
                 {new Date(note.createdAt).toLocaleTimeString()}
-              </time>
-              {" "}
+              </time>{" "}
               <strong>{note.source === "agent" ? "Agent" : "Factory"}</strong>
               {note.generation > 1 ? ` (attempt ${note.generation})` : ""}
               {": "}

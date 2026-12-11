@@ -4,9 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
-import {
-  detailRetentionMs, StorageMaintenance,
-} from "../src/storage/maintenance.ts";
+import { detailRetentionMs, StorageMaintenance } from "../src/storage/maintenance.ts";
 
 const day = 24 * 60 * 60 * 1_000;
 let dir = "";
@@ -24,14 +22,20 @@ function seed(state: string, archived: boolean, ageDays: number, now: number): s
   const id = randomUUID();
   const at = new Date(now - ageDays * day).toISOString();
 
-  db.prepare("INSERT INTO jobs (id, repository_id, title, description, provider, state, version, created_at, archived) "
-    + "VALUES (?, 'repo', 't', '', 'claude', ?, 1, ?, ?)").run(id, state, at, archived ? 1 : 0);
-  db.prepare("INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, 1, 'created', '{}', ?)")
-    .run(id, at);
-  db.prepare("INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, 1, 'agent', 'x', 1)")
-    .run(id);
-  db.prepare("INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, 1, 'unsure', 'x', 1)")
-    .run(id);
+  db.prepare(
+    "INSERT INTO jobs (id, repository_id, title, description, provider, state, version, created_at, archived) " +
+      "VALUES (?, 'repo', 't', '', 'claude', ?, 1, ?, ?)",
+  ).run(id, state, at, archived ? 1 : 0);
+  db.prepare("INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, 1, 'created', '{}', ?)").run(
+    id,
+    at,
+  );
+  db.prepare("INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, 1, 'agent', 'x', 1)").run(
+    id,
+  );
+  db.prepare(
+    "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, 1, 'unsure', 'x', 1)",
+  ).run(id);
   db.prepare("INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, 1, 'q', 1)").run(id);
   db.close();
   return id;
@@ -39,11 +43,20 @@ function seed(state: string, archived: boolean, ageDays: number, now: number): s
 
 function counts(id: string): { jobs: number; events: number; notes: number; review: number; questions: number } {
   const db = openDatabase(path);
-  const one = (table: string) => Number((db.prepare(`SELECT count(*) c FROM ${table} WHERE ${table === "jobs" ? "id" : "job_id"} = ?`)
-    .get(id) as { c: number }).c);
+  const one = (table: string) =>
+    Number(
+      (
+        db.prepare(`SELECT count(*) c FROM ${table} WHERE ${table === "jobs" ? "id" : "job_id"} = ?`).get(id) as {
+          c: number;
+        }
+      ).c,
+    );
   const result = {
-    jobs: one("jobs"), events: one("job_events"), notes: one("job_notes"),
-    review: one("job_review_notes"), questions: one("job_questions"),
+    jobs: one("jobs"),
+    events: one("job_events"),
+    notes: one("job_notes"),
+    review: one("job_review_notes"),
+    questions: one("job_questions"),
   };
   db.close();
   return result;
@@ -116,13 +129,17 @@ test("the dashboard can read how big the database is", async () => {
   const maintenance = new StorageMaintenance(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, workers: new WorkerCredentialStore(path), repositories: new RepositoryStore(path),
-    settings: new SettingsStore(path), storageSize: () => maintenance.size(), isIdempotencyConflict: () => false,
+    jobs,
+    workers: new WorkerCredentialStore(path),
+    repositories: new RepositoryStore(path),
+    settings: new SettingsStore(path),
+    storageSize: () => maintenance.size(),
+    isIdempotencyConflict: () => false,
   });
 
   maintenance.checkpoint();
   const response = await admin("getStorage", new Request("https://f.example/api/v1/storage"));
-  const body = await response.json() as { bytes: number; freeBytes: number };
+  const body = (await response.json()) as { bytes: number; freeBytes: number };
 
   expect(response.status).toBe(200);
   expect(body.bytes).toBe(statSync(path).size);

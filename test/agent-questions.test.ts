@@ -3,15 +3,19 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore, NoOpenQuestionError } from "../src/storage/jobs.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
-import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 
 const jobInput = {
-  repositoryId: "github:o/r", title: "T", description: "", provider: "claude" as const, workerId: null,
+  repositoryId: "github:o/r",
+  title: "T",
+  description: "",
+  provider: "claude" as const,
+  workerId: null,
   changeType: "feat" as const,
 };
 
@@ -24,16 +28,21 @@ test("a question moves the job to waiting, an answer is delivered once with a he
   const api = createWorkerApi({ claims, workers });
 
   try {
-    const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
     const { job } = jobs.create(jobInput);
     const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
     const post = async (action: "heartbeat" | "report", body: object) => {
-      const response = await api(action, new Request("https://f.example", {
-        method: "POST",
-        headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-        body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
-      }));
-      return { status: response.status, body: await response.json() as Record<string, unknown> };
+      const response = await api(
+        action,
+        new Request("https://f.example", {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+          body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
+        }),
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
 
     expect(() => jobs.answer(job.id, "x")).toThrow(NoOpenQuestionError);
@@ -71,7 +80,10 @@ function workerFixture(root: string, script: (config: RunnerConfiguration, promp
     const body = JSON.parse(String(init?.body));
     calls.push({ action, body });
     if (action === "claim") {
-      return Response.json({ lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job }, serverNow: Date.now() });
+      return Response.json({
+        lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job },
+        serverNow: Date.now(),
+      });
     }
     if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer, serverNow: Date.now() });
     if (body.question) answer = "Use the second option.";
@@ -79,16 +91,28 @@ function workerFixture(root: string, script: (config: RunnerConfiguration, promp
   });
   const sessions: (string | undefined)[] = [];
   const prompts: string[] = [];
-  const start = vi.fn(async (config: RunnerConfiguration, prompt: string, _signal: AbortSignal, sessionId?: string): Promise<AgentRun> => {
-    sessions.push(sessionId);
-    prompts.push(prompt);
-    script(config, prompt, sessions.length);
-    return { completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }), stop: async () => {} };
-  });
+  const start = vi.fn(
+    async (
+      config: RunnerConfiguration,
+      prompt: string,
+      _signal: AbortSignal,
+      sessionId?: string,
+    ): Promise<AgentRun> => {
+      sessions.push(sessionId);
+      prompts.push(prompt);
+      script(config, prompt, sessions.length);
+      return {
+        completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
+        stop: async () => {},
+      };
+    },
+  );
   const options: WorkerExecutionOptions = {
     apiUrl: "https://factory.example",
     credential: `worker_${"a".repeat(43)}`,
-    repositories: new Map([[job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }]]),
+    repositories: new Map([
+      [job.repositoryId, { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40) }],
+    ]),
     runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
     supportedProviders: ["claude"],
     platform: "linux",

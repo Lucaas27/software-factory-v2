@@ -8,8 +8,9 @@ test("placeholders gives one mark per value and an empty list for none", () => {
 
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE t (id TEXT); INSERT INTO t VALUES ('a'), ('b'), ('c')");
-  expect(db.prepare(`SELECT id FROM t WHERE id IN (${placeholders(["a", "c"])}) ORDER BY id`).all(...["a", "c"]))
-    .toEqual([{ id: "a" }, { id: "c" }]);
+  expect(
+    db.prepare(`SELECT id FROM t WHERE id IN (${placeholders(["a", "c"])}) ORDER BY id`).all(...["a", "c"]),
+  ).toEqual([{ id: "a" }, { id: "c" }]);
   expect(db.prepare(`SELECT id FROM t WHERE id IN (${placeholders([])})`).all()).toEqual([]);
 });
 

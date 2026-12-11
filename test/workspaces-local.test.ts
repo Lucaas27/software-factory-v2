@@ -13,7 +13,11 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null" },
+    env: {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    },
   }).trim();
 }
 
@@ -66,7 +70,10 @@ test("rejects unsafe IDs, branches, and revision expressions before creating any
 
 test("rejects non-commit objects and object IDs of the wrong format", async () => {
   const blob = git(config.repositoryPath, "rev-parse", "HEAD:tracked.txt");
-  await assert.rejects(createLocalWorkspace(config, { jobId: "one", branch: "jobs/one", commit: blob }), /not a commit/);
+  await assert.rejects(
+    createLocalWorkspace(config, { jobId: "one", branch: "jobs/one", commit: blob }),
+    /not a commit/,
+  );
   await assert.rejects(
     createLocalWorkspace(config, { jobId: "one", branch: "jobs/one", commit: "a".repeat(64) }),
     /object format/,
@@ -76,13 +83,22 @@ test("rejects non-commit objects and object IDs of the wrong format", async () =
 test("preserves existing destinations and branches, including failed reservations", async () => {
   await mkdir(join(config.workspaceRoot, "existing"));
   await writeFile(join(config.workspaceRoot, "existing", "keep.txt"), "keep");
-  await assert.rejects(createLocalWorkspace(config, { jobId: "existing", branch: "jobs/new", commit }), /already exists/);
+  await assert.rejects(
+    createLocalWorkspace(config, { jobId: "existing", branch: "jobs/new", commit }),
+    /already exists/,
+  );
   assert.equal(await readFile(join(config.workspaceRoot, "existing", "keep.txt"), "utf8"), "keep");
 
   git(config.repositoryPath, "branch", "jobs/existing");
-  await assert.rejects(createLocalWorkspace(config, { jobId: "reserved", branch: "jobs/existing", commit }), /Git worktree failed/);
+  await assert.rejects(
+    createLocalWorkspace(config, { jobId: "reserved", branch: "jobs/existing", commit }),
+    /Git worktree failed/,
+  );
   await writeFile(join(config.workspaceRoot, "reserved", "keep.txt"), "keep");
-  await assert.rejects(createLocalWorkspace(config, { jobId: "reserved", branch: "jobs/other", commit }), /already exists/);
+  await assert.rejects(
+    createLocalWorkspace(config, { jobId: "reserved", branch: "jobs/other", commit }),
+    /already exists/,
+  );
   assert.equal(await readFile(join(config.workspaceRoot, "reserved", "keep.txt"), "utf8"), "keep");
   assert.equal(git(config.repositoryPath, "rev-parse", "refs/heads/jobs/existing"), commit);
 });

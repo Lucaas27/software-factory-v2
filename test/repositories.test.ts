@@ -5,11 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, test } from "vitest";
-import {
-  RepositoryConflictError,
-  repositoryInput,
-  type ListRepositoriesInput,
-} from "../src/repositories/model.ts";
+import { type ListRepositoriesInput, RepositoryConflictError, repositoryInput } from "../src/repositories/model.ts";
 import { RepositoryService } from "../src/repositories/service.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { currentVersion } from "../src/storage/migrations/index.ts";
@@ -72,12 +68,14 @@ test("uniqueness is case-insensitive, provider-scoped and safe across connection
 
   try {
     const original = first.create(github);
-    expect(() => second.create({
-      ...github,
-      owner: "factory-team",
-      name: "control_plane",
-      defaultBranch: "different",
-    })).toThrow(RepositoryConflictError);
+    expect(() =>
+      second.create({
+        ...github,
+        owner: "factory-team",
+        name: "control_plane",
+        defaultBranch: "different",
+      }),
+    ).toThrow(RepositoryConflictError);
     expect(second.get(original.id)).toEqual(original);
     expect(second.create({ ...github, provider: "bitbucket" }).id).not.toBe(original.id);
     expect(second.create({ ...github, owner: "Another-Team" }).id).not.toBe(original.id);
@@ -86,10 +84,14 @@ test("uniqueness is case-insensitive, provider-scoped and safe across connection
     const inspector = new DatabaseSync(path);
 
     try {
-      expect(() => inspector.prepare(`
+      expect(() =>
+        inspector
+          .prepare(`
         INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
         VALUES (?, 'github', 'FACTORY-TEAM', 'CONTROL_PLANE', 'main', ?)
-      `).run(randomUUID(), new Date().toISOString())).toThrow(/UNIQUE/);
+      `)
+          .run(randomUUID(), new Date().toISOString()),
+      ).toThrow(/UNIQUE/);
     } finally {
       inspector.close();
     }
@@ -111,8 +113,24 @@ test("repository validation rejects URLs, credentials, paths and malformed Git b
     { ...github, token: "secret" },
     { ...github, path: "C:\\work\\repo" },
     { ...github, id: randomUUID() },
-    ...["", " ", "-main", "HEAD:main", "a..b", "a//b", "/main", "a/", ".main", "a.lock/b",
-      "a.", "a\\b", "a@{b", "a\nb", "@", "a[b"].map((defaultBranch) => ({ ...github, defaultBranch })),
+    ...[
+      "",
+      " ",
+      "-main",
+      "HEAD:main",
+      "a..b",
+      "a//b",
+      "/main",
+      "a/",
+      ".main",
+      "a.lock/b",
+      "a.",
+      "a\\b",
+      "a@{b",
+      "a\nb",
+      "@",
+      "a[b",
+    ].map((defaultBranch) => ({ ...github, defaultBranch })),
   ];
   const store = new RepositoryStore(":memory:");
   const service = new RepositoryService(store);
@@ -127,12 +145,14 @@ test("repository validation rejects URLs, credentials, paths and malformed Git b
     }
 
     expect(store.list()).toEqual([]);
-    expect(service.create({
-      ...github,
-      owner: " Factory-Team ",
-      name: " Control_Plane ",
-      defaultBranch: "feature/é-123",
-    })).toMatchObject({ ...github, defaultBranch: "feature/é-123" });
+    expect(
+      service.create({
+        ...github,
+        owner: " Factory-Team ",
+        name: " Control_Plane ",
+        defaultBranch: "feature/é-123",
+      }),
+    ).toMatchObject({ ...github, defaultBranch: "feature/é-123" });
   } finally {
     store.close();
   }
@@ -147,11 +167,13 @@ test("ensure replays the original record but rejects a different branch without 
     const service = new RepositoryService(store);
     const original = service.ensure(github);
     expect(service.ensure(github)).toEqual(original);
-    expect(service.ensure({
-      ...github,
-      owner: "factory-team",
-      name: "control_plane",
-    })).toEqual(original);
+    expect(
+      service.ensure({
+        ...github,
+        owner: "factory-team",
+        name: "control_plane",
+      }),
+    ).toEqual(original);
     expect(() => service.ensure({ ...github, defaultBranch: "Main" })).toThrow(RepositoryConflictError);
     expect(() => service.create(github)).toThrow(RepositoryConflictError);
     expect(service.get(original.id)).toEqual(original);
@@ -175,7 +197,10 @@ test.each([
   const path = join(directory, "factory.sqlite");
   const store = new RepositoryStore(path);
   const moduleUrl = new URL("../src/storage/repositories.ts", import.meta.url).href;
-  const workers = [first, second].map((defaultBranch) => new Worker(`
+  const workers = [first, second].map(
+    (defaultBranch) =>
+      new Worker(
+        `
     const { parentPort, workerData } = require("node:worker_threads");
     (async () => {
       const { RepositoryStore } = await import(workerData.moduleUrl);
@@ -192,7 +217,10 @@ test.each([
       });
       parentPort.postMessage("ready");
     })().catch((error) => { throw error; });
-  `, { eval: true, execArgv: [], workerData: { moduleUrl, path, input: { ...github, defaultBranch } } }));
+  `,
+        { eval: true, execArgv: [], workerData: { moduleUrl, path, input: { ...github, defaultBranch } } },
+      ),
+  );
 
   try {
     await Promise.all(workers.map((worker) => once(worker, "message")));
@@ -203,7 +231,7 @@ test.each([
     }
 
     const results = (await Promise.all(pending)).map(([result]) => result);
-    const repositories = results.flatMap((result) => result.repository ? [result.repository] : []);
+    const repositories = results.flatMap((result) => (result.repository ? [result.repository] : []));
     expect(store.list()).toHaveLength(1);
 
     if (first === second) {
@@ -247,9 +275,16 @@ test("listPage validates bounds, defaults to 50 and caps each page at 100", () =
     expect(store.list()).toHaveLength(103);
 
     const invalid = [
-      { limit: 0 }, { limit: -1 }, { limit: 101 }, { limit: 1.5 },
-      { limit: "10" }, { limit: Number.NaN }, { cursor: "" }, { cursor: "not-a-uuid" },
-      { cursor: null }, { extra: true },
+      { limit: 0 },
+      { limit: -1 },
+      { limit: 101 },
+      { limit: 1.5 },
+      { limit: "10" },
+      { limit: Number.NaN },
+      { cursor: "" },
+      { cursor: "not-a-uuid" },
+      { cursor: null },
+      { extra: true },
     ];
 
     for (const input of invalid) {
@@ -267,10 +302,13 @@ test("UUID cursors remain stable across inserts before and after the current pag
   const store = new RepositoryStore(path);
   const writer = new DatabaseSync(path);
   const id = (value: number) => `abcdef00-0000-4000-8000-${value.toString().padStart(12, "0")}`;
-  const insert = (value: number) => writer.prepare(`
+  const insert = (value: number) =>
+    writer
+      .prepare(`
     INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
     VALUES (?, 'github', 'owner', ?, 'main', ?)
-  `).run(id(value), `repo-${value}`, new Date().toISOString());
+  `)
+      .run(id(value), `repo-${value}`, new Date().toISOString());
 
   try {
     [2, 4, 6].forEach(insert);
@@ -286,8 +324,9 @@ test("UUID cursors remain stable across inserts before and after the current pag
     expect(final.repositories.map((repository) => repository.id)).toEqual([id(7)]);
     expect(final.nextCursor).toBeNull();
     expect(store.listPage({ limit: 2, cursor: id(7) })).toEqual({ repositories: [], nextCursor: null });
-    expect(store.listPage({ limit: 100 }).repositories.map((repository) => repository.id))
-      .toEqual([1, 2, 3, 4, 5, 6, 7].map(id));
+    expect(store.listPage({ limit: 100 }).repositories.map((repository) => repository.id)).toEqual(
+      [1, 2, 3, 4, 5, 6, 7].map(id),
+    );
     expect(store.listPage({ limit: 2, cursor: id(5) }).nextCursor).toBeNull();
   } finally {
     writer.close();
@@ -300,8 +339,14 @@ test("v5 migration preserves every existing record and does not invent repositor
   const directory = mkdtempSync(join(process.cwd(), ".repositories-test-"));
   const path = join(directory, "factory.sqlite");
   const tables = [
-    "jobs", "external_issues", "job_events", "auth_sessions", "auth_configuration",
-    "job_attempts", "workers", "worker_enrollments",
+    "jobs",
+    "external_issues",
+    "job_events",
+    "auth_sessions",
+    "auth_configuration",
+    "job_attempts",
+    "workers",
+    "worker_enrollments",
   ];
 
   try {

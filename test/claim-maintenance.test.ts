@@ -38,17 +38,25 @@ test("maintenance sweeps without polling and leaves live attempts alone", () => 
     vi.advanceTimersByTime(1);
     expect(jobs.get(expired.job.id)?.state).toBe("interrupted");
     expect(jobs.get(live.job.id)?.state).toBe("claimed");
-    expect(jobs.events(expired.job.id).map((event) => event.type)).toEqual(["created", "state_changed", "state_changed"]);
-    expect(() => shortClaims.heartbeat({
-      attemptId: expired.attemptId,
-      generation: expired.generation,
-      workerId: expired.workerId,
-    })).toThrow(LeaseLostError);
-    expect(longClaims.heartbeat({
-      attemptId: live.attemptId,
-      generation: live.generation,
-      workerId: live.workerId,
-    })).toBeGreaterThan(Date.now());
+    expect(jobs.events(expired.job.id).map((event) => event.type)).toEqual([
+      "created",
+      "state_changed",
+      "state_changed",
+    ]);
+    expect(() =>
+      shortClaims.heartbeat({
+        attemptId: expired.attemptId,
+        generation: expired.generation,
+        workerId: expired.workerId,
+      }),
+    ).toThrow(LeaseLostError);
+    expect(
+      longClaims.heartbeat({
+        attemptId: live.attemptId,
+        generation: live.generation,
+        workerId: live.workerId,
+      }),
+    ).toBeGreaterThan(Date.now());
   } finally {
     maintenance?.stop();
     longClaims.close();
@@ -64,8 +72,11 @@ test("maintenance logs sanitized failures and continues on the next interval", (
   const dir = mkdtempSync(join(process.cwd(), ".factory-maintenance-error-"));
   const path = join(dir, "factory.sqlite");
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  const sweep = vi.spyOn(ClaimStore.prototype, "recoverExpired")
-    .mockImplementationOnce(() => { throw new Error("sensitive secret"); })
+  const sweep = vi
+    .spyOn(ClaimStore.prototype, "recoverExpired")
+    .mockImplementationOnce(() => {
+      throw new Error("sensitive secret");
+    })
     .mockReturnValue(0);
   let maintenance: ReturnType<typeof startClaimMaintenance> | undefined;
 

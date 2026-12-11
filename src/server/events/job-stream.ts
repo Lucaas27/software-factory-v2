@@ -34,13 +34,7 @@ export type JobEventStreamLimits = {
   retryMs: number;
 };
 
-export type StreamEndReason =
-  | "lifetime"
-  | "shutdown"
-  | "unauthorized"
-  | "unavailable"
-  | "slow_consumer"
-  | "internal";
+export type StreamEndReason = "lifetime" | "shutdown" | "unauthorized" | "unavailable" | "slow_consumer" | "internal";
 
 export type OpenJobEventStream = {
   request: Request;
@@ -56,20 +50,22 @@ type Dependencies = {
 };
 
 const positiveInt = z.number().int().min(1);
-const limitsSchema = z.object({
-  maxConnections: positiveInt.max(1_000),
-  maxConnectionsPerJob: positiveInt.max(1_000),
-  maxBatch: positiveInt.max(1_000),
-  maxEventBytes: positiveInt.max(1_048_576),
-  maxBufferedBytes: positiveInt.max(16_777_216),
-  pollIntervalMs: positiveInt.max(60_000),
-  keepaliveMs: positiveInt.max(300_000),
-  revalidateIntervalMs: positiveInt.max(300_000),
-  revalidateTimeoutMs: positiveInt.max(60_000),
-  stallTimeoutMs: positiveInt.max(600_000),
-  maxConnectionMs: positiveInt.max(86_400_000),
-  retryMs: positiveInt.max(600_000),
-}).strict();
+const limitsSchema = z
+  .object({
+    maxConnections: positiveInt.max(1_000),
+    maxConnectionsPerJob: positiveInt.max(1_000),
+    maxBatch: positiveInt.max(1_000),
+    maxEventBytes: positiveInt.max(1_048_576),
+    maxBufferedBytes: positiveInt.max(16_777_216),
+    pollIntervalMs: positiveInt.max(60_000),
+    keepaliveMs: positiveInt.max(300_000),
+    revalidateIntervalMs: positiveInt.max(300_000),
+    revalidateTimeoutMs: positiveInt.max(60_000),
+    stallTimeoutMs: positiveInt.max(600_000),
+    maxConnectionMs: positiveInt.max(86_400_000),
+    retryMs: positiveInt.max(600_000),
+  })
+  .strict();
 
 export const DEFAULT_LIMITS: Readonly<JobEventStreamLimits> = Object.freeze({
   maxConnections: 16,
@@ -148,9 +144,7 @@ function isJobEvent(value: unknown): value is JobEvent {
 
   const event = value as Record<string, unknown>;
 
-  return Number.isSafeInteger(event.sequence)
-    && typeof event.type === "string"
-    && typeof event.createdAt === "string";
+  return Number.isSafeInteger(event.sequence) && typeof event.type === "string" && typeof event.createdAt === "string";
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -261,20 +255,23 @@ export function createJobEventStreams({
     };
     abort.signal.addEventListener("abort", wakeCapacity, { once: true });
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        void run(controller);
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          void run(controller);
+        },
+        pull() {
+          wakeCapacity();
+        },
+        cancel() {
+          abort.abort();
+        },
       },
-      pull() {
-        wakeCapacity();
+      {
+        highWaterMark: limits.maxBufferedBytes,
+        size: (chunk) => chunk.byteLength,
       },
-      cancel() {
-        abort.abort();
-      },
-    }, {
-      highWaterMark: limits.maxBufferedBytes,
-      size: (chunk) => chunk.byteLength,
-    });
+    );
 
     async function waitForCapacity(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
       while (true) {
@@ -324,10 +321,7 @@ export function createJobEventStreams({
             resolve("timeout");
           }, limits.revalidateTimeoutMs);
         });
-        const result = await Promise.race([
-          Promise.resolve().then(() => revalidate(check.signal)),
-          timeout,
-        ]);
+        const result = await Promise.race([Promise.resolve().then(() => revalidate(check.signal)), timeout]);
 
         if (abort.signal.aborted) {
           throw new Closed();

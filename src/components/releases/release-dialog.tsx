@@ -1,23 +1,20 @@
 "use client";
 
-import { Markdown } from "../ui/markdown";
 import { ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Repository } from "../../repositories/model";
 import { getReleases, publishRelease, type ReleaseOverview } from "../dashboard/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Markdown } from "../ui/markdown";
 
 /** Cut a release from the jobs merged since the last one: version, notes, and a GitHub release with its tag. */
-export function ReleaseDialog({ repository, open, onOpenChange }: {
+export function ReleaseDialog({
+  repository,
+  open,
+  onOpenChange,
+}: {
   repository: Repository;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -65,13 +62,19 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Release {repository.owner}/{repository.name}</DialogTitle>
+          <DialogTitle>
+            Release {repository.owner}/{repository.name}
+          </DialogTitle>
           <DialogDescription>
             The version follows the merged jobs: a feature raises the minor version, a fix the patch version. Publishing
             creates a GitHub release and its tag on {repository.defaultBranch}.
           </DialogDescription>
         </DialogHeader>
-        {!overview && !message && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
+        {!overview && !message && (
+          <p role="status" className="m-0 text-sm text-muted-foreground">
+            Loading…
+          </p>
+        )}
         {overview && (
           <div className="flex flex-col gap-4">
             {overview.next ? (
@@ -88,8 +91,8 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
                 </div>
                 {unconfirmed > 0 && (
                   <p className="m-0 text-sm text-muted-foreground">
-                    {unconfirmed} pull request{unconfirmed === 1 ? " was" : "s were"} not merged by the factory. Each one
-                    is checked with GitHub when you publish, and left out if it isn't merged.
+                    {unconfirmed} pull request{unconfirmed === 1 ? " was" : "s were"} not merged by the factory. Each
+                    one is checked with GitHub when you publish, and left out if it isn't merged.
                   </p>
                 )}
                 <Markdown className="max-h-64 overflow-auto rounded-md border border-border p-3 text-xs">
@@ -114,15 +117,23 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
             )}
             {overview.history.length > 0 && (
               <section aria-labelledby="release-history">
-                <h3 id="release-history" className="m-0 mb-2 text-sm font-semibold">Earlier releases</h3>
+                <h3 id="release-history" className="m-0 mb-2 text-sm font-semibold">
+                  Earlier releases
+                </h3>
                 <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
                   {overview.history.map((release) => (
                     <li key={release.id} className="flex items-center gap-2">
                       <span className="font-mono">v{release.version}</span>
                       <span className="text-muted-foreground">{new Date(release.createdAt).toLocaleDateString()}</span>
                       {release.url && (
-                        <a href={release.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">
-                          GitHub<ExternalLink className="size-3" aria-hidden />
+                        <a
+                          href={release.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1"
+                        >
+                          GitHub
+                          <ExternalLink className="size-3" aria-hidden />
                         </a>
                       )}
                     </li>
@@ -132,9 +143,15 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
             )}
           </div>
         )}
-        {message && <p role="status" className="m-0 text-sm">{message}</p>}
+        {message && (
+          <p role="status" className="m-0 text-sm">
+            {message}
+          </p>
+        )}
         <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Close</Button>
+          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
           <Button disabled={pending || !overview?.next || !overview.canPublish} onClick={() => void publish()}>
             {pending ? "Publishing…" : "Publish release"}
           </Button>

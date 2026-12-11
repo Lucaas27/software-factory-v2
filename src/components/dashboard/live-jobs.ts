@@ -1,5 +1,5 @@
-import { DashboardApiError } from "./api";
 import type { JobState } from "../../jobs/model";
+import { DashboardApiError } from "./api";
 
 export const MAX_JOB_STREAMS = 4;
 export const JOB_POLL_INTERVAL_MS = 60_000;
@@ -50,13 +50,14 @@ export function startLiveJobs(options: Options): () => void {
       return;
     }
     const active = streams.filter((stream) => stream.state !== "closed");
-    const status = active.length === 0
-      ? "polling"
-      : active.every((stream) => stream.state === "live")
-        ? "live"
-        : active.some((stream) => stream.state === "reconnecting" || stream.state === "closed")
-          ? "reconnecting"
-          : "connecting";
+    const status =
+      active.length === 0
+        ? "polling"
+        : active.every((stream) => stream.state === "live")
+          ? "live"
+          : active.some((stream) => stream.state === "reconnecting" || stream.state === "closed")
+            ? "reconnecting"
+            : "connecting";
     options.onStatus(status, active.length);
   }
 
@@ -174,7 +175,7 @@ export function startLiveJobs(options: Options): () => void {
       } catch {
         end = null;
       }
-      const body = end && typeof end === "object" ? end as Record<string, unknown> : null;
+      const body = end && typeof end === "object" ? (end as Record<string, unknown>) : null;
       if (body?.reason === "unauthorized") {
         denied();
       } else if (body?.retry === true) {

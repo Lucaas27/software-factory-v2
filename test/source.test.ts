@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { cleanPath, maxFileBytes, SourcePathError, sourceBrowser } from "../src/source/browse.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
+import { cleanPath, maxFileBytes, SourcePathError, sourceBrowser } from "../src/source/browse.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
@@ -15,7 +15,12 @@ let root: string;
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", ...args], {
-    cwd, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_NOSYSTEM: "1" } as unknown as NodeJS.ProcessEnv,
+    cwd,
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: cwd,
+      GIT_CONFIG_NOSYSTEM: "1",
+    } as unknown as NodeJS.ProcessEnv,
   }).toString();
 }
 
@@ -52,9 +57,16 @@ test("browses folders, files and job branches of the worker's checkout", async (
   const top = await browser.view(target, {});
   if (!top.available) throw new Error(top.reason);
   expect(top.branch).toBe("main");
-  expect(top.branches.map((branch) => [branch.name, branch.kind])).toEqual([["main", "default"], ["feat/1-export", "job"]]);
+  expect(top.branches.map((branch) => [branch.name, branch.kind])).toEqual([
+    ["main", "default"],
+    ["feat/1-export", "job"],
+  ]);
   expect(top.entries?.map((entry) => [entry.name, entry.type])).toEqual([
-    ["src", "dir"], ["big.txt", "file"], ["link", "link"], ["logo.bin", "file"], ["README.md", "file"],
+    ["src", "dir"],
+    ["big.txt", "file"],
+    ["link", "link"],
+    ["logo.bin", "file"],
+    ["README.md", "file"],
   ]);
 
   const folder = await browser.view(target, { branch: "feat/1-export", path: "src" });
@@ -83,7 +95,9 @@ test("the API answers for registered repositories only", async () => {
   };
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    ...stores, source: sourceBrowser({ root }), isIdempotencyConflict: () => false,
+    ...stores,
+    source: sourceBrowser({ root }),
+    isIdempotencyConflict: () => false,
   });
 
   try {

@@ -1,25 +1,18 @@
 "use client";
 
 import { Search } from "lucide-react";
-import { useRef, useState, type FormEvent } from "react";
-import { maxDependencies, type Job } from "../../jobs/model";
+import { type FormEvent, useRef, useState } from "react";
+import { type Job, maxDependencies } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { jobEnvironmentInput } from "../../secrets/env";
 import { createJob, type NewJob } from "../dashboard/api";
 import { EnvironmentFields, type EnvironmentRow } from "../dashboard/environment-fields";
 import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
 import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
-import { ModelFields } from "./model-fields";
 import { JobNumber } from "./job-number";
+import { ModelFields } from "./model-fields";
 
 type JobAttempt = { key: string; input: NewJob };
 
@@ -128,8 +121,8 @@ export function NewJobDialog({
       onOpenChange(false);
     } catch (error) {
       setMessage(
-        `${error instanceof Error ? error.message : "The request failed."} `
-        + "It may or may not have been created. Retry the same request, or discard it before starting another.",
+        `${error instanceof Error ? error.message : "The request failed."} ` +
+          "It may or may not have been created. Retry the same request, or discard it before starting another.",
       );
     } finally {
       busy.current = false;
@@ -138,9 +131,13 @@ export function NewJobDialog({
   }
 
   function toggle(id: string) {
-    setDependsOn((current) => current.includes(id)
-      ? current.filter((item) => item !== id)
-      : current.length < maxDependencies ? [...current, id] : current);
+    setDependsOn((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : current.length < maxDependencies
+          ? [...current, id]
+          : current,
+    );
   }
 
   return (
@@ -148,15 +145,15 @@ export function NewJobDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>New job</DialogTitle>
-          <DialogDescription>
-            It waits in Queued until a worker picks it up.
-          </DialogDescription>
+          <DialogDescription>It waits in Queued until a worker picks it up.</DialogDescription>
         </DialogHeader>
         <form id="new-job-form" className="flex flex-col gap-4" onSubmit={submit}>
           <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
             <Field label="Repository">
               <Select name="repositoryId" required defaultValue={defaultRepositoryId ?? ""}>
-                <option value="" disabled>Select a repository</option>
+                <option value="" disabled>
+                  Select a repository
+                </option>
                 {repositories.map((repository) => (
                   <option key={repository.id} value={repository.id}>
                     {repository.owner}/{repository.name} ({repository.provider})
@@ -167,17 +164,16 @@ export function NewJobDialog({
             <Field label="Title">
               <Input name="title" required maxLength={300} placeholder="Add a dark mode toggle to settings" />
             </Field>
-            <Field
-              label="What should the agent do?"
-              hint="Describe the outcome and how to check it. Markdown is fine."
-            >
+            <Field label="What should the agent do?" hint="Describe the outcome and how to check it. Markdown is fine.">
               <Textarea name="description" rows={6} maxLength={100000} />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Type of change">
                 <Select name="changeType" defaultValue="feat">
                   {changeTypes.map(([value, label]) => (
-                    <option key={value} value={value}>{label} ({value})</option>
+                    <option key={value} value={value}>
+                      {label} ({value})
+                    </option>
                   ))}
                 </Select>
               </Field>
@@ -209,10 +205,7 @@ export function NewJobDialog({
                   ) : (
                     <>
                       <div className="relative">
-                        <Search
-                          className="absolute left-2.5 top-2.5 size-4 text-muted-foreground"
-                          aria-hidden
-                        />
+                        <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
                         <Input
                           value={filter}
                           onChange={(event) => setFilter(event.target.value)}
@@ -224,16 +217,17 @@ export function NewJobDialog({
                       <ul className="m-0 max-h-40 list-none overflow-y-auto rounded-md border border-border p-1">
                         {shown.map((job) => (
                           <li key={job.id}>
-                            <label
-                              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted"
-                            >
+                            <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-sm hover:bg-muted">
                               <input
                                 type="checkbox"
                                 checked={dependsOn.includes(job.id)}
                                 onChange={() => toggle(job.id)}
                                 className="accent-primary"
                               />
-                              <span className="truncate"><JobNumber number={job.number} />{job.title}</span>
+                              <span className="truncate">
+                                <JobNumber number={job.number} />
+                                {job.title}
+                              </span>
                               <span className="ml-auto text-xs text-muted-foreground">{job.state}</span>
                             </label>
                           </li>
@@ -249,7 +243,11 @@ export function NewJobDialog({
           {repositoriesLoaded && repositories.length === 0 && (
             <p className="m-0 text-sm text-warning">Add a repository first, on the Repositories page.</p>
           )}
-          {message && <p role="status" className="m-0 text-sm text-danger">{message}</p>}
+          {message && (
+            <p role="status" className="m-0 text-sm text-danger">
+              {message}
+            </p>
+          )}
         </form>
         <DialogFooter>
           {attempt && !pending && (

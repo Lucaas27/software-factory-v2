@@ -1,5 +1,6 @@
 "use client";
 
+import { setNonce } from "get-nonce";
 import {
   BookOpen,
   Check,
@@ -8,8 +9,8 @@ import {
   FolderGit2,
   History,
   Inbox,
-  Library,
   LayoutDashboard,
+  Library,
   ListTodo,
   LogOut,
   Menu,
@@ -19,12 +20,12 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { setNonce } from "get-nonce";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { AssistantDrawer } from "../goals/assistant-drawer";
+import { useJobs } from "../pages/use-jobs";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -34,7 +35,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import { useJobs } from "../pages/use-jobs";
 import { ProjectProvider, useProject } from "./project-context";
 
 const navigation = [
@@ -90,20 +90,25 @@ function ProjectPicker() {
           {enabled.map((repository) => (
             <DropdownMenuItem key={repository.id} onSelect={() => choose(repository.id)}>
               {selected?.id === repository.id ? <Check /> : <span className="size-4" />}
-              <span className="font-mono">{repository.owner}/{repository.name}</span>
+              <span className="font-mono">
+                {repository.owner}/{repository.name}
+              </span>
             </DropdownMenuItem>
           ))}
-          {repositories.loaded && enabled.length === 0 && (
-            <DropdownMenuLabel>No repositories yet</DropdownMenuLabel>
-          )}
+          {repositories.loaded && enabled.length === 0 && <DropdownMenuLabel>No repositories yet</DropdownMenuLabel>}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
-            <Link href="/repositories#add-repository"><Plus />Add repository</Link>
+            <Link href="/repositories#add-repository">
+              <Plus />
+              Add repository
+            </Link>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button asChild variant="ghost" size="icon" className="size-8" aria-label="Add repository">
-        <Link href="/repositories#add-repository"><Plus /></Link>
+        <Link href="/repositories#add-repository">
+          <Plus />
+        </Link>
       </Button>
     </div>
   );
@@ -139,8 +144,10 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
       <nav aria-label="Main navigation" className="flex flex-col gap-0.5">
         {navigation.map(({ href, label, icon: Icon }) => {
           const count = href === "/review" ? reviewCount : 0;
-          const active = href === "/" ? pathname === "/" : pathname.startsWith(href)
-            || (href === "/work" && pathname.startsWith("/goals"));
+          const active =
+            href === "/"
+              ? pathname === "/"
+              : pathname.startsWith(href) || (href === "/work" && pathname.startsWith("/goals"));
 
           return (
             <Link
@@ -149,12 +156,13 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground hover:bg-muted "
-                  + "hover:text-foreground [&_svg]:size-4",
+                "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm text-muted-foreground hover:bg-muted " +
+                  "hover:text-foreground [&_svg]:size-4",
                 active && "bg-muted font-medium text-foreground",
               )}
             >
-              <Icon />{label}
+              <Icon />
+              {label}
               {count > 0 && (
                 <span className="ml-auto rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground">
                   {count}
@@ -170,7 +178,8 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
           onClick={theme.toggle}
           className="flex cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"
         >
-          {theme.dark ? <Sun /> : <Moon />}{theme.dark ? "Light mode" : "Dark mode"}
+          {theme.dark ? <Sun /> : <Moon />}
+          {theme.dark ? "Light mode" : "Dark mode"}
         </button>
         {local ? (
           <p className="m-0 px-2.5 py-2 text-xs text-muted-foreground">Local mode · this machine only</p>
@@ -180,7 +189,8 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
               type="submit"
               className="flex w-full cursor-pointer items-center gap-2.5 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"
             >
-              <LogOut />Sign out
+              <LogOut />
+              Sign out
             </button>
           </form>
         )}
@@ -235,7 +245,9 @@ export function AppShell({ children, local, nonce }: { children: ReactNode; loca
             </Button>
             <span className="font-mono text-sm font-semibold">Software Factory</span>
           </div>
-          <main id="main-content" className="min-w-0 flex-1 p-4 pb-20 md:p-8 md:pb-20">{children}</main>
+          <main id="main-content" className="min-w-0 flex-1 p-4 pb-20 md:p-8 md:pb-20">
+            {children}
+          </main>
           <AssistantDrawer />
         </div>
       </div>
@@ -243,7 +255,11 @@ export function AppShell({ children, local, nonce }: { children: ReactNode; loca
   );
 }
 
-export function PageHeader({ title, description, actions }: {
+export function PageHeader({
+  title,
+  description,
+  actions,
+}: {
   title: string;
   description?: string;
   actions?: ReactNode;

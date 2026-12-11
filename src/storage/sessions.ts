@@ -2,11 +2,11 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
+  type AuthConfig,
   isAllowedVerifiedIdentity,
   parseAuthConfig,
-  verifiedIdentity,
-  type AuthConfig,
   type VerifiedIdentity,
+  verifiedIdentity,
 } from "../auth/config.ts";
 import { openDatabase } from "./database.ts";
 
@@ -53,10 +53,12 @@ export class SessionStore {
       const token = randomBytes(32).toString("base64url");
       const issuer = identity.provider === "oidc" ? identity.issuer : null;
 
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO auth_sessions (token_hash, provider, subject, issuer, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?)
-      `).run(tokenHash(token), identity.provider, identity.subject, issuer, createdAt, expiresAt);
+      `)
+        .run(tokenHash(token), identity.provider, identity.subject, issuer, createdAt, expiresAt);
 
       return { token, expiresAt };
     });
@@ -72,9 +74,11 @@ export class SessionStore {
     return this.transaction(() => {
       this.synchronizeConfiguration(currentConfig);
 
-      const stored = this.db.prepare(`
+      const stored = this.db
+        .prepare(`
         SELECT provider, subject, issuer, expires_at FROM auth_sessions WHERE token_hash = ?
-      `).get(tokenHash(token));
+      `)
+        .get(tokenHash(token));
 
       if (!stored) {
         return null;
@@ -127,10 +131,12 @@ export class SessionStore {
 
     if (stored?.fingerprint !== fingerprint) {
       this.db.exec("DELETE FROM auth_sessions");
-      this.db.prepare(`
+      this.db
+        .prepare(`
         INSERT INTO auth_configuration (id, fingerprint) VALUES (1, ?)
         ON CONFLICT(id) DO UPDATE SET fingerprint = excluded.fingerprint
-      `).run(fingerprint);
+      `)
+        .run(fingerprint);
     }
   }
 

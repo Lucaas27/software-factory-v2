@@ -32,10 +32,12 @@ describe("authentication configuration", () => {
     expect(() => parseAuthConfig({ ...valid, sessionSecret: `${"A".repeat(42)}B` })).toThrow();
     expect(() => parseAuthConfig({ ...valid, github: undefined, oidc: undefined })).toThrow();
     expect(() => parseAuthConfig({ ...valid, github: { clientId: "partial" } })).toThrow();
-    expect(() => parseAuthConfig({
-      ...valid,
-      oidc: { ...valid.oidc, issuer: "https://identity.example/realm?tenant=other" },
-    })).toThrow();
+    expect(() =>
+      parseAuthConfig({
+        ...valid,
+        oidc: { ...valid.oidc, issuer: "https://identity.example/realm?tenant=other" },
+      }),
+    ).toThrow();
   });
 
   test("configuration errors do not disclose secrets", () => {
@@ -56,8 +58,7 @@ describe("authentication configuration", () => {
       oidc: { ...valid.oidc, additionalEndpointOrigins },
     });
 
-    expect(() => parseAuthConfig(withOrigins(["https://keys.example:8443", "https://login.example/"])))
-      .not.toThrow();
+    expect(() => parseAuthConfig(withOrigins(["https://keys.example:8443", "https://login.example/"]))).not.toThrow();
     for (const origin of [
       "http://keys.example",
       "https://keys.example/path",
@@ -79,28 +80,36 @@ test("only exact allowlisted stable identities are authorized", () => {
   expect(isAllowedVerifiedIdentity(config, { provider: "github", subject: "12346" })).toBe(false);
   expect(isAllowedVerifiedIdentity(config, { provider: "github", subject: "012345" })).toBe(false);
   expect(isAllowedVerifiedIdentity(config, { provider: "github", subject: "owner-login" })).toBe(false);
-  expect(isAllowedVerifiedIdentity(config, {
-    provider: "oidc",
-    issuer: valid.oidc.issuer,
-    subject: "owner-subject",
-  })).toBe(true);
-  expect(isAllowedVerifiedIdentity(config, {
-    provider: "oidc",
-    issuer: "https://other.example/realm",
-    subject: "owner-subject",
-  })).toBe(false);
-  expect(isAllowedVerifiedIdentity(config, {
-    provider: "oidc",
-    issuer: valid.oidc.issuer,
-    subject: "different-subject",
-  })).toBe(false);
+  expect(
+    isAllowedVerifiedIdentity(config, {
+      provider: "oidc",
+      issuer: valid.oidc.issuer,
+      subject: "owner-subject",
+    }),
+  ).toBe(true);
+  expect(
+    isAllowedVerifiedIdentity(config, {
+      provider: "oidc",
+      issuer: "https://other.example/realm",
+      subject: "owner-subject",
+    }),
+  ).toBe(false);
+  expect(
+    isAllowedVerifiedIdentity(config, {
+      provider: "oidc",
+      issuer: valid.oidc.issuer,
+      subject: "different-subject",
+    }),
+  ).toBe(false);
   expect(isAllowedVerifiedIdentity(config, { provider: "unknown", subject: "12345" })).toBe(false);
   expect(isAllowedVerifiedIdentity(config, { provider: "oidc", subject: "owner-subject" })).toBe(false);
 
   const githubOnly = parseAuthConfig({ ...valid, oidc: undefined });
-  expect(isAllowedVerifiedIdentity(githubOnly, {
-    provider: "oidc",
-    issuer: valid.oidc.issuer,
-    subject: "owner-subject",
-  })).toBe(false);
+  expect(
+    isAllowedVerifiedIdentity(githubOnly, {
+      provider: "oidc",
+      issuer: valid.oidc.issuer,
+      subject: "owner-subject",
+    }),
+  ).toBe(false);
 });

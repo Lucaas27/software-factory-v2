@@ -8,7 +8,9 @@ export const migration: Migration = {
   up(db: DatabaseSync): void {
     // The model and effort a job or goal asked for (null: the agent's default), and the models agents report.
     for (const table of ["jobs", "goals"]) {
-      const columns = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all()
+      const columns = db
+        .prepare(`SELECT name FROM pragma_table_info('${table}')`)
+        .all()
         .map((row) => z.object({ name: z.string() }).parse(row).name);
 
       for (const column of ["model", "effort"]) {

@@ -38,7 +38,11 @@ export function nextVersion(last: string | null, bump: Bump): string {
 
   const [major, minor, patch] = match.slice(1).map(Number);
 
-  return bump === "major" ? `${major + 1}.0.0` : bump === "minor" ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
+  return bump === "major"
+    ? `${major + 1}.0.0`
+    : bump === "minor"
+      ? `${major}.${minor + 1}.0`
+      : `${major}.${minor}.${patch + 1}`;
 }
 
 const sections: [string, ChangeType[]][] = [
@@ -51,7 +55,8 @@ const sections: [string, ChangeType[]][] = [
 
 function line(item: ReleaseItem): string {
   const title = item.title.replace(/[\r\n]+/g, " ").trim();
-  const link = item.pullRequestNumber && item.pullRequestUrl ? ` ([#${item.pullRequestNumber}](${item.pullRequestUrl}))` : "";
+  const link =
+    item.pullRequestNumber && item.pullRequestUrl ? ` ([#${item.pullRequestNumber}](${item.pullRequestUrl}))` : "";
   return `* ${title}${link}`;
 }
 

@@ -34,17 +34,34 @@ function open(path: string) {
   const audit = new AuditStore(path);
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
-    jobs, repositories, workers, settings, goals, audit, isIdempotencyConflict: () => false,
+    jobs,
+    repositories,
+    workers,
+    settings,
+    goals,
+    audit,
+    isIdempotencyConflict: () => false,
   });
   const repository = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
   const call = (action: Parameters<typeof admin>[0], method: string, url: string, body?: object, params = {}) =>
-    admin(action, new Request(`https://f.example${url}`, {
-      method,
-      ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
-    }), params);
+    admin(
+      action,
+      new Request(`https://f.example${url}`, {
+        method,
+        ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+      }),
+      params,
+    );
 
   return {
-    jobs, goals, repository, settings, audit, call, claims, workers,
+    jobs,
+    goals,
+    repository,
+    settings,
+    audit,
+    call,
+    claims,
+    workers,
     close: () => {
       audit.close();
       goals.close();
@@ -64,7 +81,10 @@ test("a goal is planned by the agent that will build it unless a planner is chos
     expect(jobs.get(same.plannerJobId!)).toMatchObject({ provider: "claude", model: "opus" });
 
     const own = goals.create({
-      repositoryId: repository.id, title: "B", provider: "claude", model: "haiku",
+      repositoryId: repository.id,
+      title: "B",
+      provider: "claude",
+      model: "haiku",
       planner: { provider: "codex", effort: "high" },
     });
     expect(own).toMatchObject({ provider: "claude", model: "haiku", planner: { provider: "codex", effort: "high" } });
@@ -75,7 +95,10 @@ test("a goal is planned by the agent that will build it unless a planner is chos
 test("changing the jobs' agent leaves a chosen planner alone, and follows it when there is none", () =>
   withFactory(({ jobs, goals, repository }) => {
     const own = goals.create({
-      repositoryId: repository.id, title: "B", provider: "claude", planner: { provider: "codex" },
+      repositoryId: repository.id,
+      title: "B",
+      provider: "claude",
+      planner: { provider: "codex" },
     });
     goals.setAgent(own.id, { provider: "copilot" });
     expect(goals.get(own.id)).toMatchObject({ provider: "copilot", planner: { provider: "codex" } });
@@ -91,8 +114,9 @@ test("a draft goal's planner can be set and put back, through the API, and is wr
     const goal = goals.create({ repositoryId: repository.id, title: "Goal", provider: "claude", model: "opus" });
     const url = `/api/v1/goals/${goal.id}/planner`;
 
-    expect((await call("setGoalPlanner", "PUT", url, { provider: "codex", effort: "high" }, { id: goal.id })).status)
-      .toBe(204);
+    expect(
+      (await call("setGoalPlanner", "PUT", url, { provider: "codex", effort: "high" }, { id: goal.id })).status,
+    ).toBe(204);
     expect(goals.get(goal.id)).toMatchObject({ provider: "claude", model: "opus", planner: { provider: "codex" } });
     expect(jobs.get(goal.plannerJobId!)).toMatchObject({ provider: "codex", effort: "high" });
     expect(audit.timeline({})[0].summary).toBe('Changed the planner to codex for the goal "Goal"');
@@ -112,24 +136,34 @@ test("a planner that is switched off in Settings cannot be chosen, and a settled
     settings.update({ version: current.version, maxConcurrent: current.maxConcurrent, enabledProviders: ["claude"] });
 
     const created = await call("createGoal", "POST", "/api/v1/goals", {
-      repositoryId: repository.id, title: "Other", provider: "claude", planner: { provider: "codex" },
+      repositoryId: repository.id,
+      title: "Other",
+      provider: "claude",
+      planner: { provider: "codex" },
     });
     expect(created.status).toBe(409);
-    expect((await call("setGoalPlanner", "PUT", `/api/v1/goals/${goal.id}/planner`, { provider: "codex" },
-      { id: goal.id })).status).toBe(409);
+    expect(
+      (await call("setGoalPlanner", "PUT", `/api/v1/goals/${goal.id}/planner`, { provider: "codex" }, { id: goal.id }))
+        .status,
+    ).toBe(409);
 
     goals.cancel(goal.id);
-    expect((await call("setGoalPlanner", "PUT", `/api/v1/goals/${goal.id}/planner`, { provider: "claude" },
-      { id: goal.id })).status).toBe(409);
+    expect(
+      (await call("setGoalPlanner", "PUT", `/api/v1/goals/${goal.id}/planner`, { provider: "claude" }, { id: goal.id }))
+        .status,
+    ).toBe(409);
   }));
 
 test("a goal is created with its own planner through the API", () =>
   withFactory(async ({ goals, jobs, repository, call }) => {
     const response = await call("createGoal", "POST", "/api/v1/goals", {
-      repositoryId: repository.id, title: "Big", provider: "claude", planner: { provider: "codex", model: "gpt-x" },
+      repositoryId: repository.id,
+      title: "Big",
+      provider: "claude",
+      planner: { provider: "codex", model: "gpt-x" },
     });
     expect(response.status).toBe(201);
-    const { goal } = await response.json() as { goal: { id: string; planner: object } };
+    const { goal } = (await response.json()) as { goal: { id: string; planner: object } };
 
     expect(goal.planner).toEqual({ provider: "codex", model: "gpt-x" });
     expect(jobs.get(goals.get(goal.id)!.plannerJobId!)).toMatchObject({ provider: "codex", model: "gpt-x" });

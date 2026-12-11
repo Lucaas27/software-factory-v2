@@ -46,9 +46,11 @@ describe("job actions API", () => {
   });
 
   it("returns only latest-attempt handoff details and validates the expected branch", async () => {
-    const fetch = vi.fn().mockResolvedValue(Response.json({
-      handoff: { workerId: "worker-1", generation: 4, branch: `chore/test-job-${job.id.slice(0, 8)}-4` },
-    }));
+    const fetch = vi.fn().mockResolvedValue(
+      Response.json({
+        handoff: { workerId: "worker-1", generation: 4, branch: `chore/test-job-${job.id.slice(0, 8)}-4` },
+      }),
+    );
     vi.stubGlobal("fetch", fetch);
     await expect(getJobHandoff(job.id)).resolves.toEqual({
       workerId: "worker-1",
@@ -62,9 +64,7 @@ describe("job actions API", () => {
 
 describe("job actions component", () => {
   it("shows owner controls and an interrupted-retry safety warning", () => {
-    const html = renderToStaticMarkup(
-      <JobActions job={{ ...job, state: "interrupted" }} onRefresh={() => {}} />,
-    );
+    const html = renderToStaticMarkup(<JobActions job={{ ...job, state: "interrupted" }} onRefresh={() => {}} />);
     expect(html).toContain("Retry job");
     expect(html).not.toContain("Stop job");
     expect(html).toContain("verify that its previous worker has stopped");
@@ -75,9 +75,7 @@ describe("job actions component", () => {
 
   it("does not offer manual transitions for active or terminal jobs", () => {
     for (const state of ["claimed", "working", "waiting", "verifying", "done"] as const) {
-      const html = renderToStaticMarkup(
-        <JobActions job={{ ...job, state }} onRefresh={() => {}} />,
-      );
+      const html = renderToStaticMarkup(<JobActions job={{ ...job, state }} onRefresh={() => {}} />);
       expect(html).not.toContain("Manual controls");
     }
   });

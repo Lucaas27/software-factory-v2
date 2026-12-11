@@ -27,7 +27,9 @@ export function readAgentNotes(content: string): { notes: string[]; consumed: nu
     return { notes: [], consumed: 0 };
   }
 
-  const notes = content.slice(0, end + 1).split("\n")
+  const notes = content
+    .slice(0, end + 1)
+    .split("\n")
     .map((line) => line.trim().slice(0, maxNoteLength))
     .filter((line) => line.length > 0)
     .slice(0, maxNotesPerRequest);

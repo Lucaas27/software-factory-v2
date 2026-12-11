@@ -19,7 +19,12 @@ export type PreparedRepository = {
 export type Git = (args: string[], cwd: string | undefined, env: Record<string, string>) => Promise<string>;
 
 const defaultGit: Git = async (args, cwd, env) => {
-  const { stdout } = await run("git", args, { cwd, env: env as NodeJS.ProcessEnv, maxBuffer: 10 * 1024 * 1024, timeout: 10 * 60 * 1000 });
+  const { stdout } = await run("git", args, {
+    cwd,
+    env: env as NodeJS.ProcessEnv,
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
+  });
 
   return stdout;
 };
@@ -45,7 +50,10 @@ export function localRepositories(options: {
   // One preparation at a time per repository, so two jobs never clone or fetch into the same folder together.
   function serial<T>(key: string, task: () => Promise<T>): Promise<T> {
     const next = (queues.get(key) ?? Promise.resolve()).then(task, task);
-    queues.set(key, next.catch(() => {}));
+    queues.set(
+      key,
+      next.catch(() => {}),
+    );
 
     return next;
   }
@@ -55,8 +63,13 @@ export function localRepositories(options: {
       return undefined;
     }
 
-    if (!(target.provider in hosts) || !segment.test(target.owner) || !segment.test(target.name)
-        || !branch.test(target.defaultBranch) || target.defaultBranch.includes("..")) {
+    if (
+      !(target.provider in hosts) ||
+      !segment.test(target.owner) ||
+      !segment.test(target.name) ||
+      !branch.test(target.defaultBranch) ||
+      target.defaultBranch.includes("..")
+    ) {
       throw new Error("The repository's name or branch is not safe to check out");
     }
 
@@ -93,19 +106,21 @@ export function localRepositories(options: {
         }
       } catch {
         throw new Error(
-          `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. `
-          + `Check the name and your network. `
-          + (target.provider === "github"
-            ? `For a private repository, sign out and sign in with GitHub again (or set ${hint}).`
-            : `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`),
+          `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. ` +
+            `Check the name and your network. ` +
+            (target.provider === "github"
+              ? `For a private repository, sign out and sign in with GitHub again (or set ${hint}).`
+              : `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`),
         );
       }
 
-      const baseCommit = (await git(
-        ["rev-parse", "--verify", `refs/remotes/origin/${target.defaultBranch}^{commit}`],
-        repositoryPath,
-        env,
-      )).trim();
+      const baseCommit = (
+        await git(
+          ["rev-parse", "--verify", `refs/remotes/origin/${target.defaultBranch}^{commit}`],
+          repositoryPath,
+          env,
+        )
+      ).trim();
 
       if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit)) {
         throw new Error(`The branch ${target.defaultBranch} was not found in ${target.owner}/${target.name}.`);
@@ -136,8 +151,21 @@ export async function scratchRepository(
 
   if (!baseCommit) {
     await git(["init", "--quiet", "-b", "main"], repositoryPath, env);
-    await git(["-c", "user.name=Software Factory", "-c", "user.email=factory@localhost", "commit", "--quiet",
-      "--allow-empty", "-m", "chore: start"], repositoryPath, env);
+    await git(
+      [
+        "-c",
+        "user.name=Software Factory",
+        "-c",
+        "user.email=factory@localhost",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "chore: start",
+      ],
+      repositoryPath,
+      env,
+    );
     baseCommit = await head();
   }
 
