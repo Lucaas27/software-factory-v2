@@ -1,5 +1,7 @@
 "use client";
 
+import { useAgents, waitingForAgent } from "../settings/agents-card";
+import type { AgentConnection } from "../dashboard/api";
 import { NEW_PROJECT_ID } from "../../goals/new-project";
 import { AgentChange } from "./agent-change";
 import { Markdown, plainText } from "../ui/markdown";
@@ -254,7 +256,8 @@ function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
   );
 }
 
-export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }: {
+export function JobCard({ job, repositories, showRepository, onOpen, onRefresh, agents = [] }: {
+  agents?: readonly AgentConnection[];
   job: Job;
   repositories: Repository[];
   showRepository: boolean;
@@ -292,6 +295,7 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
             : jobRef(waiting)).join(", ")}
         </span>
       )}
+      {waitingForAgent(job, agents) && <span className="text-xs text-warning">{waitingForAgent(job, agents)}</span>}
       <div className="flex flex-wrap items-center gap-1.5">
         <StateBadge job={job} />
         <Badge>{agentNames[job.provider]}</Badge>
@@ -323,6 +327,7 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
   onArchiveDone?: () => void;
 }) {
   const attention = jobs.filter((job) => (sideExits as readonly string[]).includes(job.state));
+  const { agents } = useAgents();
 
   return (
     <div className="flex flex-col gap-6">
@@ -357,6 +362,7 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
                       showRepository={showRepository}
                       onOpen={onOpen}
                       onRefresh={onRefresh}
+                      agents={agents}
                     />
                   ))}
                   {items.length === 0 && (
@@ -385,6 +391,7 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
                 showRepository={showRepository}
                 onOpen={onOpen}
                 onRefresh={onRefresh}
+                agents={agents}
               />
             ))}
           </div>

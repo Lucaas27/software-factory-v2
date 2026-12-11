@@ -30,6 +30,7 @@ import {
 import { changeType } from "../../delivery/conventional.ts";
 import { NEW_PROJECT_ID, newProjectProblem, type ProjectRepository } from "../../goals/new-project.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
+import { SignInError, type AgentSignIns } from "../../agents/sign-in.ts";
 import { goalPlan, maxGoalIssues, maxIssueBody, planProblem, type GoalIssue } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
@@ -208,6 +209,8 @@ type Dependencies = {
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   // Goals and their plans. Absent in tests that do not need them.
   goals?: AdminGoals;
+  // Signs Codex and Copilot in on this machine. Absent where jobs do not run here.
+  agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
   // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
   projects?: { create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }> };
   // Decisions and notes for the Reference page. Absent in tests that do not need them.
@@ -263,6 +266,10 @@ type AdminAction =
   | "revokeWorker"
   | "listTokens"
   | "getLimits"
+  | "listAgents"
+  | "signInAgent"
+  | "cancelAgentSignIn"
+  | "signOutAgent"
   | "listAudit"
   | "listDecisions"
   | "getSource"
@@ -337,7 +344,7 @@ const deliveryWords: Record<string, string> = {
 };
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, projects, decisions,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, projects, agents, decisions,
     source, releases, releasePublisher, agentModels, limits, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
@@ -389,6 +396,7 @@ export function createAdminApi(
         || action === "listModels"
         || action === "listTokens"
         || action === "getLimits"
+        || action === "listAgents"
         || action === "listAudit"
         || action === "listDecisions"
         || action === "getSource"
@@ -404,7 +412,7 @@ export function createAdminApi(
           || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
-            || action === "removeRepository" || action === "deleteJob"
+            || action === "removeRepository" || action === "deleteJob" || action === "cancelAgentSignIn"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -876,6 +884,54 @@ export function createAdminApi(
           repositoryId: repository.id,
         });
         return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listAgents") {
+        const stored = new Map(tokens?.list().map((token) => [token.name, token.source]) ?? []);
+        const tokenFor = { claude: "claude_oauth", codex: "codex_api_key", copilot: "copilot_token" } as const;
+        const list = await Promise.all(jobProviders.options.map(async (provider) => {
+          const status = provider === "claude" ? undefined : await agents?.status(provider);
+          const method = stored.get(tokenFor[provider]) ? "token" : status?.signedIn ? "sign-in" : null;
+
+          return {
+            provider,
+            canSignIn: Boolean(status),
+            installed: status?.installed ?? true,
+            ready: method !== null && (status?.installed ?? true),
+            method,
+            pending: status?.pending ?? null,
+            error: status?.error ?? null,
+          };
+        }));
+        return Response.json({ agents: list }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "signInAgent" || action === "cancelAgentSignIn" || action === "signOutAgent") {
+        if (!agents) {
+          throw new RequestError(409, "agents_unavailable", "Agents are signed in on the machine that runs the jobs");
+        }
+
+        const provider = z.enum(["codex", "copilot"]).parse(params.id);
+
+        if (action === "signInAgent") {
+          try {
+            return Response.json({ pending: await agents.start(provider) }, { headers: { "cache-control": "no-store" } });
+          } catch (error) {
+            if (error instanceof SignInError) {
+              throw new RequestError(409, "sign_in_failed", error.message);
+            }
+
+            throw error;
+          }
+        }
+
+        await (action === "cancelAgentSignIn" ? agents.cancel(provider) : agents.signOut(provider));
+
+        if (action === "signOutAgent") {
+          log({ action: "agent.signed_out", summary: `Signed ${provider} out` });
+        }
+
+        return Response.json({}, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getLimits") {

@@ -341,3 +341,6 @@
   taps "Write the plan". The plan names the repository (private by default) and its jobs, the first of which sets up the
   project. Approving creates the repository on GitHub with the signed-in account, adds it and creates the jobs.
 - A message sent while a planner is working is now answered: the planner is queued again.
+- Settings has an Agents card (schema 40). Codex and Copilot are signed in there with a link and a code, using each
+  tool's own device sign-in, or given an API key or token instead. The worker picks a sign-in up without a restart, and
+  a queued job whose agent is not connected says so.

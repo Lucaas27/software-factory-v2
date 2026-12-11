@@ -8,12 +8,17 @@ import { openDatabase } from "./database.ts";
  * wins. Values are sealed with FACTORY_SECRET_KEY and never leave the server: the dashboard only sees whether a
  * token is set and its last four characters.
  */
-export const tokenNames = ["claude_oauth", "github_account", "github_read", "github_publish", "bitbucket_publish"] as const;
+export const tokenNames = [
+  "claude_oauth", "codex_api_key", "copilot_token", "github_account", "github_read", "github_publish", "bitbucket_publish",
+] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);
 export const tokenVariables: Record<TokenName, string> = {
   // Made with `claude setup-token`. Passed to Claude only, as its login.
   claude_oauth: "CLAUDE_CODE_OAUTH_TOKEN",
+  // Instead of signing in from the dashboard. Each is passed to its own agent only.
+  codex_api_key: "CODEX_API_KEY",
+  copilot_token: "COPILOT_GITHUB_TOKEN",
   github_account: "FACTORY_GITHUB_ACCOUNT_TOKEN",
   github_read: "FACTORY_GITHUB_READ_TOKEN",
   github_publish: "FACTORY_GITHUB_PUBLISH_TOKEN",

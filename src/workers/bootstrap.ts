@@ -340,6 +340,10 @@ export function loginDirectory(provider: AgentProvider, home: string): { name: s
     return { name: "CODEX_HOME", path: join(home, ".codex") };
   }
 
+  if (provider === "copilot") {
+    return { name: "COPILOT_HOME", path: join(home, ".copilot") };
+  }
+
   return undefined;
 }
 
@@ -646,6 +650,8 @@ export async function runWorker(
     publishTokens?: () => Partial<Record<"github" | "bitbucket", string>>;
     // Agent logins kept somewhere other than the environment (local mode: Settings). The environment wins.
     agentCredentials?: () => Partial<Record<AgentProvider, Record<string, string>>>;
+    // The configured agents that can run a job right now. Absent: all of them.
+    readyProviders?: () => readonly AgentProvider[];
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -734,8 +740,18 @@ export async function runWorker(
     let result: Awaited<ReturnType<typeof executeOneJob>>;
     let activeVerification: Promise<boolean> | undefined;
     activeJobId = undefined;
+    const ready = options.readyProviders
+      ? Object.keys(config.runners).filter((name) => options.readyProviders!().includes(name as AgentProvider)) as AgentProvider[]
+      : undefined;
+
+    if (ready?.length === 0) {
+      await wait(config.poll.maximumDelayMs, options.signal);
+      continue;
+    }
+
     try {
       result = await execute({
+        ...(ready ? { supportedProviders: ready } : {}),
         apiUrl: config.apiUrl,
         credential,
         repositories,

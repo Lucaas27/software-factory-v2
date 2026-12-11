@@ -18,6 +18,14 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
     use: "Lets Claude run jobs on your subscription. Run `claude setup-token` in a terminal and paste what it prints, "
       + "or run `npm run local -- login claude`, which does both.",
   },
+  codex_api_key: {
+    title: "Codex API key",
+    use: "Only if you do not sign Codex in above. Jobs are billed to the key's OpenAI account.",
+  },
+  copilot_token: {
+    title: "Copilot token",
+    use: "Only if you do not sign Copilot in above: a fine-grained GitHub token with the Copilot Requests permission.",
+  },
   github_account: {
     title: "GitHub account",
     use: "Connects when you sign in with GitHub, and is used to import issues, push branches and open pull requests. "

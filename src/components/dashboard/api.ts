@@ -83,6 +83,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "goal_state",
           "goals_unavailable",
           "repository_not_created",
+          "sign_in_failed",
+          "agents_unavailable",
           "projects_unavailable",
           "invalid_plan",
           "decisions_unavailable",
@@ -410,7 +412,7 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
   return body as UsageSummary;
 }
 
-export type TokenName = "claude_oauth" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish";
+export type TokenName = "claude_oauth" | "codex_api_key" | "copilot_token" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish";
 export type TokenStatus = {
   name: TokenName;
   variable: string;
@@ -422,7 +424,8 @@ export type TokenStatus = {
 function isTokenStatus(value: unknown): value is TokenStatus {
   return isRecord(value)
     && typeof value.name === "string"
-    && ["claude_oauth", "github_account", "github_read", "github_publish", "bitbucket_publish"].includes(value.name)
+    && ["claude_oauth", "codex_api_key", "copilot_token", "github_account", "github_read", "github_publish", "bitbucket_publish"]
+      .includes(value.name)
     && typeof value.variable === "string"
     && (value.source === null || value.source === "environment" || value.source === "settings" || value.source === "sign-in")
     && (value.hint === null || typeof value.hint === "string")
@@ -437,6 +440,38 @@ export async function listLimits(): Promise<import("../../storage/limits").Provi
   }
 
   return body.limits as import("../../storage/limits").ProviderLimits[];
+}
+
+export type AgentConnection = {
+  provider: "claude" | "codex" | "copilot";
+  canSignIn: boolean;
+  installed: boolean;
+  ready: boolean;
+  method: "token" | "sign-in" | null;
+  pending: { url: string; code: string; expiresAt: number } | null;
+  error: string | null;
+};
+
+export async function listAgents(): Promise<AgentConnection[]> {
+  const body = await (await request("/api/v1/agents")).json() as { agents?: unknown };
+
+  if (!Array.isArray(body.agents)) {
+    throw new DashboardApiError(null, "The server sent agents in an unexpected shape.");
+  }
+
+  return body.agents as AgentConnection[];
+}
+
+export async function signInAgent(provider: AgentConnection["provider"]): Promise<void> {
+  await request(`/api/v1/agents/${provider}/sign-in`, { method: "POST" });
+}
+
+export async function cancelAgentSignIn(provider: AgentConnection["provider"]): Promise<void> {
+  await request(`/api/v1/agents/${provider}/sign-in`, { method: "DELETE" });
+}
+
+export async function signOutAgent(provider: AgentConnection["provider"]): Promise<void> {
+  await request(`/api/v1/agents/${provider}/sign-out`, { method: "POST" });
 }
 
 export async function listTokens(): Promise<TokenStatus[]> {

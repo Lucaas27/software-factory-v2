@@ -224,6 +224,14 @@ agent logs. Heartbeat or report ambiguity is an error, not a blind retry.
    This uses the configured HTTPS origin and does not automatically start
    Caddy. Keep credentials out of build arguments and image layers.
 
+## Signing agents in
+
+Codex and Copilot are signed in from Settings. The server runs `codex login --device-auth` or
+`copilot login --device-code` with the factory's own folder for that agent, and shows the link and code. The tool keeps
+the login in that folder (Copilot in a plain file, as there is no keychain; the folder is private to the factory's
+user). Codex needs device code sign-in turned on in ChatGPT's security settings. The worker asks only for jobs of
+agents that are connected, and checks again every 10 seconds.
+
 ## Usage limits
 
 Claude is run with `--output-format stream-json --verbose`, which reports the subscription's 5-hour and 7-day usage

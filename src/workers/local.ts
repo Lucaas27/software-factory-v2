@@ -1,7 +1,8 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { AgentSignIns } from "../agents/sign-in.ts";
 import { fileURLToPath } from "node:url";
 import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels } from "../agents/models.ts";
@@ -60,6 +61,11 @@ function agentEnvironment(provider: AgentProvider, home: string, path: string): 
 
 async function signedIn(provider: AgentProvider, executable: string, home: string, path: string): Promise<boolean> {
   const command = loginCommands[provider];
+
+  if (provider !== "claude") {
+    return (await new AgentSignIns({ homes: dirname(home), path: dirname(executable) + delimiter + path }).status(provider))
+      .signedIn;
+  }
 
   if (!command) {
     return false;
@@ -224,16 +230,28 @@ export async function runLocalWorker(options: {
   });
   const runners: WorkerBootstrapConfig["runners"] = {};
   const missing: string[] = [];
+  const savedTokens = { claude: "claude_oauth", codex: "codex_api_key", copilot: "copilot_token" } as const;
   const ready = async (provider: AgentProvider, executable: string | undefined): Promise<boolean> =>
     agentVariables[provider].some((name) => Boolean(environment[name])) ||
-    (provider === "claude" && tokenStore.read("claude_oauth") !== undefined) ||
+    tokenStore.read(savedTokens[provider]) !== undefined ||
     (executable !== undefined && await signedIn(provider, executable, homes[provider], path));
+
+  const readyNow = new Set<AgentProvider>();
 
   for (const provider of providers) {
     const executable = await findExecutable(provider, path);
     const hasLogin = await ready(provider, executable);
 
     if (executable && hasLogin) {
+      readyNow.add(provider);
+    } else {
+      missing.push(!executable
+        ? `${provider} is not installed`
+        : `${provider} is not signed in (sign in on the Settings page)`);
+    }
+
+    if (executable) {
+      // Configured whether or not it is signed in yet, so signing in later needs no restart.
       runners[provider] = {
         executable,
         args: [],
@@ -241,14 +259,10 @@ export async function runLocalWorker(options: {
         timeoutMs: 30 * 60 * 1000,
         maxOutputBytes: 10 * 1024 * 1024,
       };
-    } else if (provider !== "copilot") {
-      missing.push(!executable
-        ? `${provider} is not installed`
-        : `${provider} is not signed in (run: npm run local -- login ${provider}, or add a token in Settings)`);
     }
   }
 
-  if (!Object.keys(runners).length) {
+  if (!readyNow.size) {
     // The dashboard still works. The worker waits, and starts by itself once an agent is signed in.
     options.log(`No agent is ready yet, so jobs stay queued: ${missing.join("; ")}.`);
 
@@ -349,11 +363,22 @@ export async function runLocalWorker(options: {
       options.log(`Could not list Claude's models: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
     }
   };
+  // Signing in or out from Settings is picked up while the worker runs.
+  const recheckAgents = async () => {
+    for (const provider of Object.keys(runners) as AgentProvider[]) {
+      if (await ready(provider, runners[provider]!.executable)) {
+        readyNow.add(provider);
+      } else {
+        readyNow.delete(provider);
+      }
+    }
+  };
+  const agentTimer = setInterval(() => void recheckAgents().catch(() => {}), options.recheckMs ?? 10_000);
   // Codex can be asked about its limits at any time. Claude and Copilot only say during a run.
   const refreshCodexLimits = async () => {
     const codex = runners.codex;
 
-    if (!codex) {
+    if (!codex || !readyNow.has("codex")) {
       return;
     }
 
@@ -392,10 +417,17 @@ export async function runLocalWorker(options: {
   const runJobs = () => runWorker(config, {
     signal: options.signal,
     publishTokens: tokens,
+    readyProviders: () => [...readyNow],
     agentCredentials: () => {
       const claude = tokenStore.read("claude_oauth");
+      const codex = tokenStore.read("codex_api_key");
+      const copilot = tokenStore.read("copilot_token");
 
-      return claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {};
+      return {
+        ...(claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {}),
+        ...(codex ? { codex: { CODEX_API_KEY: codex } } : {}),
+        ...(copilot ? { copilot: { COPILOT_GITHUB_TOKEN: copilot } } : {}),
+      };
     },
     resolveRepository: (target, repositoryId) => repositoryId === NEW_PROJECT_ID
       ? scratchRepository(root, { PATH: path, HOME: homes.git })
@@ -422,6 +454,7 @@ export async function runLocalWorker(options: {
   } finally {
     clearInterval(modelTimer);
     clearInterval(limitTimer);
+    clearInterval(agentTimer);
     settings.close();
     tokenStore.close();
   }

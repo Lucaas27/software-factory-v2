@@ -16,6 +16,7 @@ import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { TokenStore } from "../../storage/tokens.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
+import { AgentSignIns } from "../../agents/sign-in.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
@@ -84,6 +85,10 @@ function adminApi(): AdminApi {
       // Reading issues needs a token that can only read. Without one, importing is switched off.
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,
+      // Jobs run on this machine, in the folders under the Source page's directory.
+      ...(process.env.FACTORY_BUILTIN_WORKER === "1" && process.env.FACTORY_SOURCE_DIR
+        ? { agents: new AgentSignIns({ homes: join(process.env.FACTORY_SOURCE_DIR, "home"), path: process.env.PATH ?? "" }) }
+        : {}),
       projects: {
         create: (repository) => {
           const token = storedTokens.read("github_account");
