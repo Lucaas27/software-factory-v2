@@ -409,3 +409,47 @@ export async function sendBackJob(job: Pick<Job, "id" | "version">, feedback: st
     body: JSON.stringify({ version: job.version, feedback }),
   });
 }
+
+export type AuditEntry = {
+  id: string;
+  at: number;
+  actor: "you" | "worker" | "factory";
+  action: string;
+  summary: string;
+  jobId: string | null;
+  repositoryId: string | null;
+};
+
+function isAuditEntry(value: unknown): value is AuditEntry {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.at === "number"
+    && (value.actor === "you" || value.actor === "worker" || value.actor === "factory")
+    && typeof value.action === "string"
+    && typeof value.summary === "string"
+    && (value.jobId === null || typeof value.jobId === "string")
+    && (value.repositoryId === null || typeof value.repositoryId === "string");
+}
+
+export async function listAudit(options: { before?: number; repositoryId?: string; limit?: number } = {}):
+  Promise<AuditEntry[]> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? 100) });
+
+  if (options.before !== undefined) {
+    query.set("before", String(options.before));
+  }
+
+  if (options.repositoryId) {
+    query.set("repositoryId", options.repositoryId);
+  }
+
+  const response = await request(`/api/v1/audit?${query}`);
+  const body = await response.json().catch(() => null) as unknown;
+  const entries = isRecord(body) ? body.entries : null;
+
+  if (!Array.isArray(entries) || !entries.every(isAuditEntry)) {
+    throw new DashboardApiError(null, "The audit timeline could not be read.");
+  }
+
+  return entries;
+}

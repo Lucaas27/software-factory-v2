@@ -153,3 +153,8 @@ without reconciliation. These APIs do not yet constitute a running worker.
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.
 - `PUT /api/v1/jobs/{id}/question` with `{ answer }` answers it. 409 `no_open_question` unless the job is waiting and unanswered.
 - Workers send `question` with a `waiting` report; the heartbeat response carries `answer` (null until given).
+- `GET /api/v1/audit?limit=&before=&repositoryId=` returns `{ entries }`, newest first: job changes (from
+  `job_events`, with the actor inferred from the change), deliveries, and dashboard actions recorded in `audit_log`
+  (repositories, settings, tokens by name only, releases, answers, job variables by name only, workers). `before` is
+  a time in milliseconds for older pages. Each entry has `id`, `at`, `actor` (you, worker or factory), `action`,
+  `summary`, `jobId` and `repositoryId`.

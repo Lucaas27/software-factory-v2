@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 21;
+const CURRENT_VERSION = 22;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -385,6 +385,23 @@ export function openDatabase(path: string): DatabaseSync {
       if (!columns.some((column) => column.name === "checks")) {
         db.exec("ALTER TABLE repositories ADD COLUMN checks TEXT NOT NULL DEFAULT '[]'");
       }
+    }
+
+    if (version < 22) {
+      // What people did in the dashboard besides moving jobs (those are in job_events): settings, repositories,
+      // tokens, releases, answers. Never holds secret values.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at INTEGER NOT NULL,
+          actor TEXT NOT NULL CHECK (actor IN ('you', 'worker', 'factory')),
+          action TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          job_id TEXT,
+          repository_id TEXT
+        );
+        CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log (at);
+      `);
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);
