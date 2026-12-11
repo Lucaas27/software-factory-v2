@@ -20,3 +20,12 @@ svg{ vertical-align: middle; flex-shrink: 0; }
 }
 main{ flex: 1; min-width: 0; }
 main:focus{ outline: none; }
+/* The browser's own arrow sits against the edge; draw one with room around it. */
+select{
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 1.15rem) 55%, calc(100% - 0.85rem) 55%;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
