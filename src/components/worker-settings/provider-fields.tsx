@@ -1,6 +1,6 @@
 import { providers, type Provider } from "./api";
 
-const labels: Record<Provider, string> = {
+export const providerLabels: Record<Provider, string> = {
   claude: "Claude Code",
   codex: "Codex",
   copilot: "Copilot CLI",
@@ -29,7 +29,7 @@ export function ProviderFields({
               ? [...value, provider]
               : value.filter((item) => item !== provider))}
           />
-          {labels[provider]}
+          {providerLabels[provider]}
         </label>
       ))}
     </fieldset>

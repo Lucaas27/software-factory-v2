@@ -108,6 +108,14 @@ it("renders labelled enrollment controls and explains manual execution", () => {
   expect(html).not.toContain("No workers found");
 });
 
+it("leaves out worker enrollment when the server has its own worker", () => {
+  const html = renderToStaticMarkup(<WorkerSettings showWorkers={false} />);
+
+  expect(html).toContain("Execution settings");
+  expect(html).not.toContain('id="workers"');
+  expect(html).not.toContain("Create enrollment");
+});
+
 it("only offers the destructive confirmation after selecting a worker", () => {
   const props = {
     worker: { ...worker, providers: ["codex" as const], status: "pending" as const },

@@ -7,8 +7,10 @@ import { listClaudeModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
+import { SettingsStore } from "../storage/settings.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
+import { runLanes } from "./lanes.ts";
 import { localRepositories } from "./local-repositories.ts";
 import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
 
@@ -167,7 +169,7 @@ export async function runLocalWorker(options: {
   signal: AbortSignal;
   log: (message: string) => void;
   environment?: NodeJS.ProcessEnv;
-  // How often a worker with no agent checks again for a sign-in.
+  // How often to check again for a sign-in (no agent yet), or for a higher "jobs at once" setting.
   recheckMs?: number;
 }): Promise<void> {
   const environment = options.environment ?? process.env;
@@ -348,27 +350,39 @@ export async function runLocalWorker(options: {
   void refreshModels();
   const modelTimer = setInterval(() => void refreshModels(), 6 * 60 * 60 * 1000);
 
-  try {
-    await runWorker(config, {
-      signal: options.signal,
-      publishTokens: tokens,
-      agentCredentials: () => {
-        const claude = tokenStore.read("claude_oauth");
+  const settings = new SettingsStore(options.databasePath);
+  // One loop runs one job at a time; there is one loop for each job the settings allow at once.
+  const runJobs = () => runWorker(config, {
+    signal: options.signal,
+    publishTokens: tokens,
+    agentCredentials: () => {
+      const claude = tokenStore.read("claude_oauth");
 
-        return claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {};
-      },
-      resolveRepository: (target) => resolveTarget(target),
-      onResult(status, jobId) {
-        if (status !== "empty") {
-          options.log(`Job ${jobId} finished: ${status}.`);
-        }
-      },
-      onError(error, jobId) {
-        options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
-      },
+      return claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {};
+    },
+    resolveRepository: (target) => resolveTarget(target),
+    onResult(status, jobId) {
+      if (status !== "empty") {
+        options.log(`Job ${jobId} finished: ${status}.`);
+      }
+    },
+    onError(error, jobId) {
+      options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
+    },
+  });
+
+  try {
+    await runLanes({
+      count: () => settings.get().maxConcurrent,
+      run: runJobs,
+      signal: options.signal,
+      recheckMs: options.recheckMs ?? 5_000,
+      retryMs: 5_000,
+      onError: (error) => options.log(`Worker stopped: ${String((error as Error)?.message ?? error).slice(0, 300)}`),
     });
   } finally {
     clearInterval(modelTimer);
+    settings.close();
     tokenStore.close();
   }
 }

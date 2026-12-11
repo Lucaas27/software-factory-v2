@@ -34,6 +34,8 @@ const signIn = process.argv.includes("--sign-in");
 const env = {
   ...process.env,
   FACTORY_LOCAL_MODE: "1",
+  // Tells the dashboard that jobs run here, so there are no workers to enroll.
+  FACTORY_BUILTIN_WORKER: "1",
   FACTORY_DATABASE_PATH: join(dataDir, "factory.sqlite"),
   // The Source page reads the worker's checkouts here, read only.
   FACTORY_SOURCE_DIR: join(dataDir, "worker"),

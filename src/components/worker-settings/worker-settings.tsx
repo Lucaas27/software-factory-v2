@@ -7,7 +7,8 @@ import { ProviderFields } from "./provider-fields";
 import { EnrollmentToken, WorkerRow } from "./worker-display";
 import "./worker-settings.css";
 
-export function WorkerSettings() {
+/** `showWorkers` is false where the server runs jobs itself, so there is nothing to enroll or revoke. */
+export function WorkerSettings({ showWorkers = true }: { showWorkers?: boolean }) {
   const headingId = useId();
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -80,8 +81,10 @@ export function WorkerSettings() {
   }
 
   useEffect(() => {
-    void load();
-  }, []);
+    if (showWorkers) {
+      void load();
+    }
+  }, [showWorkers]);
 
   useEffect(() => {
     if (confirmation) {
@@ -163,80 +166,86 @@ export function WorkerSettings() {
   }
 
   return (
-    <div className="worker-settings">
+    <>
       <ExecutionSettings />
-      <section id="workers" aria-labelledby={headingId}>
-        <h2 id={headingId}>Workers</h2>
-        <form onSubmit={enroll}>
-          <h3>Enroll a worker</h3>
-          <label>
-            Worker name
-            <input
-              required
-              maxLength={100}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              disabled={enrolling || token !== null}
-            />
-          </label>
-          <ProviderFields
-            legend="Worker providers (select at least one)"
-            value={selected}
-            onChange={setSelected}
-            disabled={enrolling || token !== null}
-          />
-          <button type="submit" disabled={enrolling || token !== null}>
-            {enrolling ? "Creating enrollment…" : "Create enrollment"}
-          </button>
-        </form>
-        {enrollmentMessage && <p role={token ? "status" : "alert"}>{enrollmentMessage}</p>}
-        {token && (
-          <EnrollmentToken
-            value={token.value}
-            expiresAt={token.expiresAt}
-            onDismiss={() => {
-              setToken(null);
-              setEnrollmentMessage(null);
-            }}
-          />
-        )}
-        <div className="worker-settings-list">
-          <h3 ref={workersHeading} tabIndex={-1}>Registered workers</h3>
-          <button type="button" onClick={() => void load()} disabled={loading}>Refresh workers</button>
-          {loading && <p role="status">Loading workers…</p>}
-          {listError && <p role="alert">Could not load workers. {listError}</p>}
-          {loaded && workers.length === 0 && !loading && !listError && <p>No workers found.</p>}
-          {workers.length > 0 && (
-            <ul>
-              {workers.map((worker) => (
-                <WorkerRow
-                  key={worker.id}
-                  worker={worker}
-                  confirming={confirmation?.id === worker.id}
-                  revoking={revoking}
-                  confirmButton={confirmButton}
-                  onSelect={(button) => {
-                    trigger.current = button;
-                    setRevokeMessage(null);
-                    setConfirmation(worker);
-                  }}
-                  onConfirm={() => void revoke()}
-                  onCancel={cancelRevoke}
+      {showWorkers && (
+        <div className="legacy-section">
+          <div className="worker-settings">
+            <section id="workers" aria-labelledby={headingId}>
+              <h2 id={headingId}>Workers</h2>
+              <form onSubmit={enroll}>
+                <h3>Enroll a worker</h3>
+                <label>
+                  Worker name
+                  <input
+                    required
+                    maxLength={100}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    disabled={enrolling || token !== null}
+                  />
+                </label>
+                <ProviderFields
+                  legend="Worker providers (select at least one)"
+                  value={selected}
+                  onChange={setSelected}
+                  disabled={enrolling || token !== null}
                 />
-              ))}
-            </ul>
-          )}
-          {cursor && (
-            <button type="button" disabled={loading} onClick={() => void load(cursor)}>
-              Load more workers
-            </button>
-          )}
-          {revokeMessage && (
-            <p role={revokeMessage === "Worker revoked." ? "status" : "alert"}>{revokeMessage}</p>
-          )}
+                <button type="submit" disabled={enrolling || token !== null}>
+                  {enrolling ? "Creating enrollment…" : "Create enrollment"}
+                </button>
+              </form>
+              {enrollmentMessage && <p role={token ? "status" : "alert"}>{enrollmentMessage}</p>}
+              {token && (
+                <EnrollmentToken
+                  value={token.value}
+                  expiresAt={token.expiresAt}
+                  onDismiss={() => {
+                    setToken(null);
+                    setEnrollmentMessage(null);
+                  }}
+                />
+              )}
+              <div className="worker-settings-list">
+                <h3 ref={workersHeading} tabIndex={-1}>Registered workers</h3>
+                <button type="button" onClick={() => void load()} disabled={loading}>Refresh workers</button>
+                {loading && <p role="status">Loading workers…</p>}
+                {listError && <p role="alert">Could not load workers. {listError}</p>}
+                {loaded && workers.length === 0 && !loading && !listError && <p>No workers found.</p>}
+                {workers.length > 0 && (
+                  <ul>
+                    {workers.map((worker) => (
+                      <WorkerRow
+                        key={worker.id}
+                        worker={worker}
+                        confirming={confirmation?.id === worker.id}
+                        revoking={revoking}
+                        confirmButton={confirmButton}
+                        onSelect={(button) => {
+                          trigger.current = button;
+                          setRevokeMessage(null);
+                          setConfirmation(worker);
+                        }}
+                        onConfirm={() => void revoke()}
+                        onCancel={cancelRevoke}
+                      />
+                    ))}
+                  </ul>
+                )}
+                {cursor && (
+                  <button type="button" disabled={loading} onClick={() => void load(cursor)}>
+                    Load more workers
+                  </button>
+                )}
+                {revokeMessage && (
+                  <p role={revokeMessage === "Worker revoked." ? "status" : "alert"}>{revokeMessage}</p>
+                )}
+              </div>
+            </section>
+          </div>
         </div>
-      </section>
-    </div>
+      )}
+    </>
   );
 }
 
