@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { archivableStates } from "./jobs.ts";
 import { openDatabase } from "./database.ts";
+import { literals } from "./sql.ts";
 
 /** How long a job put away (archived) keeps its progress notes, review notes and questions. */
 export const detailRetentionMs = 90 * 24 * 60 * 60 * 1_000;
@@ -27,7 +28,7 @@ export class StorageMaintenance {
   /** Drop the detail of archived jobs that finished more than the retention period ago. Returns how many were trimmed. */
   pruneFinishedJobs(now = Date.now()): number {
     const cutoff = new Date(now - detailRetentionMs).toISOString();
-    const states = archivableStates.map((state) => `'${state}'`).join(", ");
+    const states = literals(archivableStates);
     const tables = ["job_notes", "job_review_notes", "job_questions"];
     const withDetail = tables.map((table) => `SELECT job_id FROM ${table}`).join(" UNION ");
     const old = `

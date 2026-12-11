@@ -26,6 +26,7 @@ import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
+import { literals, placeholders } from "./sql.ts";
 
 const provider = z.enum(["claude", "codex", "copilot"]);
 export const requestedProvidersSchema = z.array(provider)
@@ -70,7 +71,7 @@ export class ProofLimitError extends Error {
   }
 }
 
-const activeStates = "'claimed', 'working', 'waiting', 'verifying'";
+const activeStates = literals(["claimed", "working", "waiting", "verifying"]);
 const expirySweepLimit = 100;
 
 export type LeaseRepository = {
@@ -261,11 +262,11 @@ export class ClaimStore {
       return { kind: "empty" };
     }
 
-    const placeholders = enabledProviders.map(() => "?").join(", ");
+    const marks = placeholders(enabledProviders);
     const row = this.db.prepare(`
       SELECT * FROM jobs
       WHERE state = 'queued' AND held = 0 AND (worker_id IS NULL OR worker_id = ?)
-        AND provider IN (${placeholders})
+        AND provider IN (${marks})
         AND NOT EXISTS (
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
           WHERE d.job_id = jobs.id AND ${dependencyUnmet}

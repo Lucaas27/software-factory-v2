@@ -28,6 +28,7 @@ import { fingerprint, seal } from "../secrets/crypto.ts";
 import type { JobEnvironmentInput } from "../secrets/env.ts";
 import { openDatabase } from "./database.ts";
 import { readSettings } from "./settings.ts";
+import { placeholders } from "./sql.ts";
 
 const jobRow = z.object({
   id: z.string(),
@@ -635,9 +636,9 @@ export class JobStore {
       return new Set();
     }
 
-    const placeholders = ids.map(() => "?").join(", ");
+    const marks = placeholders(ids);
 
-    return new Set(this.db.prepare(`SELECT id FROM jobs WHERE held = 1 AND id IN (${placeholders})`).all(...ids)
+    return new Set(this.db.prepare(`SELECT id FROM jobs WHERE held = 1 AND id IN (${marks})`).all(...ids)
       .map((row) => z.object({ id: z.string() }).parse(row).id));
   }
 
@@ -660,10 +661,10 @@ export class JobStore {
       return result;
     }
 
-    const placeholders = issueIds.map(() => "?").join(", ");
+    const marks = placeholders(issueIds);
     const rows = this.db.prepare(`
       SELECT external_id, job_id FROM external_issues
-      WHERE repository_id = ? AND provider = ? AND external_id IN (${placeholders})
+      WHERE repository_id = ? AND provider = ? AND external_id IN (${marks})
     `).all(repositoryId, provider, ...issueIds);
 
     for (const row of rows) {
@@ -682,13 +683,13 @@ export class JobStore {
       return result;
     }
 
-    const placeholders = ids.map(() => "?").join(", ");
+    const marks = placeholders(ids);
     const rows = this.db.prepare(`
       SELECT d.job_id AS job_id, dep.id AS id, dep.number AS number, dep.title AS title, dep.state AS state,
         CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request,
         (SELECT closed FROM job_deliveries WHERE job_id = dep.id ORDER BY generation DESC LIMIT 1) AS closed
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
-      WHERE d.job_id IN (${placeholders}) AND ${dependencyUnmet}
+      WHERE d.job_id IN (${marks}) AND ${dependencyUnmet}
       ORDER BY dep.created_at, dep.rowid
     `).all(...ids);
 
@@ -777,7 +778,7 @@ export class JobStore {
       FROM jobs j
       JOIN job_deliveries delivery ON delivery.job_id = j.id
         AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id)
-      WHERE j.id IN (${ids.map(() => "?").join(", ")}) AND j.state IN ('ready', 'done')
+      WHERE j.id IN (${placeholders(ids)}) AND j.state IN ('ready', 'done')
         AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.conflicting = 1 AND delivery.closed = 0
     `).all(...ids);
 

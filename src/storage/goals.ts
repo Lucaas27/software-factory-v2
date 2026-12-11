@@ -7,6 +7,7 @@ import { goalPlan, type GoalPlan, maxIssueBody, unknownIssues, type GoalIssue } 
 import { agentChoice, jobInput, jobState, type JobState } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 import { archivableStates, JobNotArchivableError } from "./jobs.ts";
+import { literals } from "./sql.ts";
 import { deleteHeldJob } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
 
@@ -326,7 +327,7 @@ export class GoalStore {
       this.db.prepare("UPDATE goals SET archived = ? WHERE id = ?").run(value, id);
       this.db.prepare(`
         UPDATE jobs SET archived = ? WHERE (goal_id = ? OR id = ?)
-          ${archived ? `AND state IN (${archivableStates.map((state) => `'${state}'`).join(", ")})` : ""}
+          ${archived ? `AND state IN (${literals(archivableStates)})` : ""}
       `).run(value, id, goal.plannerJobId);
     });
   }
