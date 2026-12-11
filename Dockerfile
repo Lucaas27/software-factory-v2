@@ -1,9 +1,15 @@
 # The factory with its agent CLIs, for Docker Compose on any machine (amd64 or arm64).
 FROM node:24-bookworm-slim
 
+# The git author when an agent commits: a container has no user name or hostname for git to guess one from.
+# Override with the same four variables in .env.
 ENV NEXT_TELEMETRY_DISABLED=1 \
     FACTORY_DATA_DIR=/data \
     FACTORY_HOST=0.0.0.0 \
+    GIT_AUTHOR_NAME="software-factory orchestrator" \
+    GIT_COMMITTER_NAME="software-factory orchestrator" \
+    GIT_AUTHOR_EMAIL=factory@users.noreply.github.com \
+    GIT_COMMITTER_EMAIL=factory@users.noreply.github.com \
     PORT=3000
 
 RUN apt-get update \
