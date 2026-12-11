@@ -4,6 +4,8 @@
 !next.config.mjs
 !tsconfig.json
 !next-env.d.ts
+!postcss.config.mjs
+!playbook
 !scripts
 scripts/**
 !scripts/next.mjs

@@ -271,3 +271,6 @@
   ready, done...) and what it waits for, each linking to the job; the goal API and stream carry them as `jobs`. Work's
   goal section can show finished and cancelled goals too. The per-repository delivery rule asked for here already
   exists on the repository card (UI-3).
+- Image build fix. The images lacked `postcss.config.mjs` (the dashboard was unstyled) and `playbook/` (the worker
+  image did not build, the Playbooks page was empty). CI now builds both images and checks for both. Running them
+  behind HTTPS is still untried.

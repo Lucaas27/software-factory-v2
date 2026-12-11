@@ -20,7 +20,7 @@ USER node
 CMD ["node", "scripts/worker.mjs", "run", "--config", "/worker/config/config.json"]
 
 FROM dependencies AS build
-COPY next.config.mjs tsconfig.json next-env.d.ts ./
+COPY next.config.mjs postcss.config.mjs tsconfig.json next-env.d.ts ./
 COPY scripts ./scripts
 COPY src ./src
 RUN npm run build
@@ -38,6 +38,7 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/package.json /app/next.config.mjs ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/.next ./.next
+COPY --chown=node:node playbook ./playbook
 COPY --from=build --chown=node:node /app/scripts/next.mjs ./scripts/next.mjs
 COPY --from=build --chown=node:node /app/scripts/backup.mjs ./scripts/backup.mjs
 COPY --from=build --chown=node:node /app/src/auth/config.ts ./src/auth/config.ts
