@@ -34,6 +34,7 @@ import {
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
+  isWorkspaceUnchanged,
   listWorkspaceCommits,
   type LocalWorkspace,
   type WorkspaceCommit,
@@ -98,6 +99,7 @@ export type WorkerExecutionOptions = {
   // Author and committer for commits the agent makes.
   commitIdentity?: { name: string; email: string };
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
+  isUnchanged?: (workspace: LocalWorkspace) => Promise<boolean>;
   // Publishing credentials stay in the worker. Agents never receive them.
   publish?: { tokens: Partial<Record<"github" | "bitbucket", string>> };
   deliver?: typeof deliverWork;
@@ -771,6 +773,32 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     pendingNotes.worker.push(text.slice(0, 400));
   }
 
+  // The agent's closing message often says what went wrong, so it is shown with the job. Claude only.
+  function sayReply(stdout: string) {
+    let reply: unknown;
+
+    try {
+      reply = (JSON.parse(stdout) as { result?: unknown }).result;
+    } catch {
+      return;
+    }
+
+    if (typeof reply !== "string") {
+      return;
+    }
+
+    const secrets = [options.credential, ...Object.values(options.providerCredentials ?? {})
+      .flatMap((variables) => Object.values(variables ?? {}))];
+    let text = secrets.reduce((value, secret) => secret ? value.replaceAll(secret, "••••") : value, reply)
+      .replace(/\s+/g, " ")
+      .trim();
+
+    for (let part = 0; part < 3 && text; part++) {
+      say(`${part ? "…" : "The agent said: "}${text.slice(0, 370)}`);
+      text = text.slice(370);
+    }
+  }
+
   async function collectAgentNotes() {
     if (!progressFile) {
       return;
@@ -1037,7 +1065,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         lease.repository?.knowledge,
       ));
 
-      async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
+      async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string; stdout: string }> {
         activeRun = undefined;
         stopPromise = undefined;
         runFinished = false;
@@ -1066,7 +1094,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           throw lostError ?? error;
         }
         activeRun = run;
-        let result: { sessionId: string; usage?: RunUsage };
+        let result: { sessionId: string; stdout: string; usage?: RunUsage };
         try {
           result = await guard(run.completion);
         } catch (error) {
@@ -1168,6 +1196,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         await finish("failed");
         return { status: "failed", jobId: lease.job.id, workspace };
       }
+      sayReply(outcome.stdout);
       await guard(uploadProofs());
       const review = await guard(readReview());
       const problems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
@@ -1229,7 +1258,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
       }
-      say(verified ? "The checks passed." : "The checks did not pass.");
+      const unchanged = !verified
+        && await guard((options.isUnchanged ?? isWorkspaceUnchanged)(workspace).catch(() => false));
+      say(verified
+        ? "The checks passed."
+        : unchanged ? "The agent changed nothing, so there is nothing to review." : "The checks did not pass.");
       if (delivery) {
         say(delivery.detail);
       }

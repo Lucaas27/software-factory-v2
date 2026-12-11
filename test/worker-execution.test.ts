@@ -240,6 +240,27 @@ test("a repository config that carries credentials stops the job before any agen
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["failed"]);
 });
 
+test("a job whose agent changed nothing says so, with the agent's closing message", async () => {
+  const f = fixture();
+  f.options.verify = async () => false;
+  f.options.isUnchanged = async () => true;
+  f.options.providerCredentials = { claude: { CLAUDE_CODE_OAUTH_TOKEN: "claude-oauth-secret" } };
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const reply = `Editing was blocked.\n\nToken claude-oauth-secret. ${"word ".repeat(200)}`;
+  f.completion.resolve({ sessionId: randomUUID(), stdout: JSON.stringify({ result: reply }), stderr: "" });
+  await expect(result).resolves.toMatchObject({ status: "failed" });
+
+  const notes = f.calls.flatMap((call) => (call.body.notes as { worker?: string[] } | undefined)?.worker ?? []);
+  const said = notes.filter((note) => note.startsWith("The agent said") || note.startsWith("…"));
+  expect(said[0]).toContain("Editing was blocked. Token ••••.");
+  // Long messages are cut into a few notes the server accepts.
+  expect(said).toHaveLength(3);
+  expect(said.every((note) => note.length <= 400)).toBe(true);
+  expect(notes).toContain("The agent changed nothing, so there is nothing to review.");
+  expect(notes).not.toContain("The checks did not pass.");
+});
+
 test("a job that fails before the agent starts reports why", async () => {
   const f = fixture();
   f.options.repositories = new Map();

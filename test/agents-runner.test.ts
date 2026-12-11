@@ -37,8 +37,8 @@ for (const provider of ["claude", "codex", "copilot"] as const) {
     assert.match(started.sessionId, /^[0-9a-f-]{36}$/);
     assert.equal(resumed.sessionId, sessionId);
     if (provider === "claude") {
-      assert.deepEqual(first.args, ["--print", "--output-format", "json"]);
-      assert.deepEqual(second.args, ["--print", "--output-format", "json", "--resume", sessionId]);
+      assert.deepEqual(first.args, ["--print", "--output-format", "json", "--permission-mode", "auto"]);
+      assert.deepEqual(second.args, ["--print", "--output-format", "json", "--permission-mode", "auto", "--resume", sessionId]);
       assert.equal(first.input, prompt);
     } else if (provider === "codex") {
       assert.deepEqual(first.args, ["exec", "--json", "-C", cwd, "-"]);
