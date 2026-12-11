@@ -516,6 +516,57 @@ export async function runVerifier(
   }
 }
 
+const checkTimeoutMs = 15 * 60 * 1000;
+const checkOutputBytes = 8 * 1024 * 1024;
+
+/**
+ * Runs one repository quality gate with `/bin/sh -c` in the job's checkout, with the verifier's HOME and the job's
+ * own variables. Publishing tokens and agent sign-ins are never given to it. A timeout or too much output fails it.
+ */
+export async function runQualityCheck(
+  config: WorkerBootstrapConfig,
+  input: Parameters<NonNullable<WorkerExecutionOptions["runCheck"]>>[0],
+  start: typeof startSupervisedCommand = startSupervisedCommand,
+  credential?: string,
+): Promise<{ passed: boolean; output: string }> {
+  const environment = { ...input.environment, ...safeEnvironment(config, config.verification.home), CI: "1" };
+  const secrets = [
+    ...(credential ? [credential] : []),
+    ...Object.values(publishTokens()),
+    ...providers.flatMap((provider) => credentialVariables(provider)
+      .map((name) => process.env[name]).filter((value): value is string => Boolean(value))),
+  ];
+  if (secrets.some((secret) => input.command.includes(secret))) {
+    return { passed: false, output: "The check command contains a credential, so it was not run." };
+  }
+  let run: SupervisedCommand | undefined;
+  try {
+    run = await start({
+      executable: "/bin/sh",
+      args: ["-c", input.command],
+      cwd: input.workspace.path,
+      env: environment as unknown as NodeJS.ProcessEnv,
+      timeoutMs: checkTimeoutMs,
+      maxOutputBytes: checkOutputBytes,
+    }, input.signal);
+    const result = await run.completion;
+    const output = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ""}`.trim();
+    return { passed: result.code === 0 && result.signal === null, output };
+  } catch (error) {
+    if (input.signal.aborted) {
+      await run?.stop().catch(() => {});
+      return { passed: false, output: "The check was stopped." };
+    }
+    const message = error instanceof Error ? error.message : "";
+    const reason = /timed out/.test(message)
+      ? "it ran for more than 15 minutes"
+      : /output limit/.test(message)
+        ? "it printed more than 8 MB"
+        : "it could not be run";
+    return { passed: false, output: `The check did not finish: ${reason}.` };
+  }
+}
+
 async function readCredential(path: string): Promise<string> {
   let data: string;
   let handle;
@@ -704,6 +755,7 @@ export async function runWorker(
           );
           return activeVerification;
         },
+        runCheck: (input) => runQualityCheck(config, input, options.startVerifier, credential),
         httpTimeoutMs: config.httpTimeoutMs,
         safetyMarginMs: config.safetyMarginMs,
         signal: options.signal,

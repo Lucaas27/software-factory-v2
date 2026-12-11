@@ -238,6 +238,15 @@ waits (12 hours by default, `answerTimeoutMs`). When someone answers on the job 
 next heartbeat and the worker resumes the same agent session with it, then continues to the checks. An agent may ask
 at most three times per attempt; after that the job fails. Do not put secrets in answers; use job variables.
 
+## Quality gates
+
+Each repository can list up to ten check commands (Repositories page, or `checks` in
+`PUT /api/v1/repositories/...`). After the agent finishes and the verifier passes, the worker runs them in order with
+`/bin/sh -c` in the job's checkout, with the verifier's HOME, the job's own variables and `CI=1`, never with
+publishing tokens or agent sign-ins. Each check may run 15 minutes and print 8 MB. When one fails, the worker resumes
+the agent's session with the command and the end of its output, then runs the checks again; after two such fixes the
+job fails. The output of the last run is saved as the proof file `checks.txt`.
+
 ## Review notes and send-backs
 
 The worker also sets `FACTORY_REVIEW_FILE`. Before finishing, an agent writes there anything it is unsure about (a

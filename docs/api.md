@@ -34,6 +34,8 @@ direct access to the control-plane port.
   `PUT /api/v1/settings` (`manual`, `open_pr` or `auto_merge`). The effective mode is
   fixed per attempt when it is claimed. `GET /api/v1/jobs/{id}/handoff`
   includes the latest attempt's `delivery` result, if any.
+- `PUT /api/v1/repositories/{provider}/{owner}/{name}` also accepts `checks`: up to ten one-line shell commands
+  (500 characters each) that must pass before a job reaches Review. Repositories return them as `checks`.
 - `GET /api/v1/jobs/{id}/review` returns `{ review: { generation, reasons, feedback } }`: why the job is in Review
   (each reason has `kind`, `tone` attention or info, `title`, `detail`) and earlier send-back notes.
 - `POST /api/v1/jobs/{id}/rework` accepts `{ version, feedback }` (1 to 4,000 characters) for a `ready` job and

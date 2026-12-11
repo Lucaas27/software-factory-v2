@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 20;
+const CURRENT_VERSION = 21;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -376,6 +376,15 @@ export function openDatabase(path: string): DatabaseSync {
         );
         CREATE INDEX IF NOT EXISTS job_review_notes_job ON job_review_notes (job_id, id);
       `);
+    }
+
+    if (version < 21) {
+      // Commands that must pass before a job reaches Review, as a JSON array of strings.
+      const columns = db.prepare("PRAGMA table_info(repositories)").all() as { name: string }[];
+
+      if (!columns.some((column) => column.name === "checks")) {
+        db.exec("ALTER TABLE repositories ADD COLUMN checks TEXT NOT NULL DEFAULT '[]'");
+      }
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

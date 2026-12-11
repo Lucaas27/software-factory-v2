@@ -28,6 +28,11 @@ export const repositoryInput = z.object({
 
 export const repositoryId = z.string().uuid();
 
+// Shell commands a worker runs in the job's checkout after the agent finishes, for example "npm ci && npm test".
+export const repositoryChecks = z.array(
+  z.string().trim().min(1).max(500).refine((value) => !/[\u0000\r\n]/.test(value), "One line per command"),
+).max(10);
+
 export type RepositoryInput = z.input<typeof repositoryInput>;
 
 export const listRepositoriesInput = z.object({
@@ -44,6 +49,8 @@ export type Repository = z.output<typeof repositoryInput> & {
   deliveryMode: DeliveryMode | null;
   // A disabled repository keeps its history but is hidden from the dashboard's repository dropdown.
   enabled: boolean;
+  // Quality gates: every command must exit 0 before a job reaches Review.
+  checks: string[];
 };
 
 export type RepositoryPage = {

@@ -5,7 +5,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
 import { parseRepositorySource } from "../../repositories/parse-source";
-import { registerRepository, setRepositoryDelivery, setRepositoryEnabled } from "../dashboard/api";
+import {
+  registerRepository,
+  setRepositoryChecks,
+  setRepositoryDelivery,
+  setRepositoryEnabled,
+} from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
@@ -19,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
-import { Field, Input, Select } from "../ui/field";
+import { Field, Input, Select, Textarea } from "../ui/field";
 import { Switch } from "../ui/switch";
 
 type DeliveryChoice = "inherit" | "manual" | "open_pr" | "auto_merge";
@@ -152,7 +157,12 @@ function RepositoryCard({ repository, selected, onChanged, onOpen }: {
   onOpen: () => void;
 }) {
   const id = useId();
+  const saved = (repository.checks ?? []).join("\n");
+  const [checks, setChecks] = useState(saved);
   const [pending, setPending] = useState(false);
+  const commands = checks.split("\n").map((line) => line.trim()).filter(Boolean);
+
+  useEffect(() => setChecks(saved), [saved]);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
   async function save(action: () => Promise<void>, done: string) {
@@ -228,7 +238,33 @@ function RepositoryCard({ repository, selected, onChanged, onOpen }: {
             ))}
           </Select>
         </Field>
+        <Field
+          label="Checks before Review"
+          hint={"One command per line, run in the job's checkout after the agent, for example npm ci then npm test. "
+            + "Each must pass; a failure goes back to the agent twice before the job fails."}
+        >
+          <Textarea
+            value={checks}
+            disabled={pending}
+            rows={3}
+            className="min-h-20 font-mono text-xs"
+            placeholder={"npm ci\nnpm test"}
+            onChange={(event) => setChecks(event.target.value)}
+          />
+        </Field>
         <div className="flex flex-wrap items-center gap-2">
+          {checks !== saved && (
+            <Button
+              size="sm"
+              disabled={pending || commands.length > 10 || commands.some((command) => command.length > 500)}
+              onClick={() => void save(
+                () => setRepositoryChecks(repository, commands),
+                commands.length ? `Saved ${commands.length} check${commands.length === 1 ? "" : "s"}.` : "Checks removed.",
+              )}
+            >
+              Save checks
+            </Button>
+          )}
           {repository.enabled && (
             <Button size="sm" variant="outline" onClick={onOpen}>Open its work</Button>
           )}

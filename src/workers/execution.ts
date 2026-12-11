@@ -67,6 +67,13 @@ export type WorkerExecutionOptions = {
   supportedProviders?: readonly AgentProvider[];
   providerCredentials?: Partial<Record<AgentProvider, Record<string, string>>>;
   verify: (input: { job: Job; workspace: LocalWorkspace; signal: AbortSignal }) => Promise<boolean>;
+  // Runs one of the repository's quality-gate commands in the job's checkout. Without it, gates are not run.
+  runCheck?: (input: {
+    command: string;
+    workspace: LocalWorkspace;
+    environment: Record<string, string>;
+    signal: AbortSignal;
+  }) => Promise<{ passed: boolean; output: string }>;
   signal?: AbortSignal;
   httpTimeoutMs?: number;
   safetyMarginMs?: number;
@@ -114,6 +121,7 @@ const claimSchema = z.object({
       owner: z.string().min(1),
       name: z.string().min(1),
       defaultBranch: z.string().min(1),
+      checks: z.array(z.string().min(1).max(500)).max(10).default([]),
     }).nullable().default(null),
     feedback: z.string().nullable().default(null),
   }).nullable(),
@@ -145,6 +153,19 @@ const maxPlaybookBytes = 24_576;
 const maxQuestionsPerAttempt = 3;
 const maxQuestionLength = 2_000;
 const maxReviewLength = 4_000;
+// How many times the agent may try to fix failing quality gates before the job fails.
+const maxCheckFixRounds = 2;
+const checkOutputTail = 6_000;
+
+function checkFixPrompt(command: string, output: string): string {
+  return [
+    "The repository's quality checks ran after your work and one failed.",
+    `Command: ${command}`,
+    `Last part of its output:\n\n${output || "(no output)"}`,
+    "Fix the cause in the code, commit with Conventional Commit messages, and finish. Do not change, skip or "
+      + "weaken the checks or the tests.",
+  ].join("\n\n");
+}
 const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
 const playbookDirectory = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook");
 const defaultPlaybookPath = join(playbookDirectory, "default.md");
@@ -691,6 +712,51 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       : undefined;
   }
 
+  let checking: Promise<unknown> | undefined;
+
+  /** Runs every quality gate in order; returns the first failure, or undefined when all pass. */
+  async function runQualityGates(
+    commands: readonly string[],
+    workspace: LocalWorkspace,
+  ): Promise<{ command: string; output: string } | undefined> {
+    const lines: string[] = [];
+    let failure: { command: string; output: string } | undefined;
+
+    for (const command of commands) {
+      say(`Running check: ${command}`);
+      const running = options.runCheck!({
+        command,
+        workspace,
+        environment: lease.environment,
+        signal: controller.signal,
+      });
+      checking = running.catch(() => undefined);
+      const result = await guard(running);
+      const output = result.output.slice(-checkOutputTail);
+      lines.push(`$ ${command}\n${result.passed ? "passed" : "FAILED"}\n${output}`.trimEnd());
+
+      if (!result.passed) {
+        failure = { command, output };
+        break;
+      }
+    }
+
+    // The latest run's output is kept as proof; a later round replaces it.
+    try {
+      const text = Buffer.from(lines.join("\n\n").slice(-Math.floor(maxTextBytes / 4)));
+      await post("proof", { ...reference, name: "checks.txt", kind: "text", data: text.toString("base64") },
+        deadline - clock.now());
+    } catch {
+      say("Could not save the check output.");
+    }
+
+    if (!failure) {
+      say(commands.length === 1 ? "The check passed." : `All ${commands.length} checks passed.`);
+    }
+
+    return failure;
+  }
+
   async function report(
     state: "working" | "waiting" | "verifying" | "ready" | "failed",
     delivery?: DeliveryReport,
@@ -960,6 +1026,28 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (typeof verified !== "boolean") {
         throw new WorkerExecutionError("Verifier returned an invalid result");
       }
+      const gates = lease.repository?.checks ?? [];
+      if (verified && gates.length && options.runCheck) {
+        for (let round = 0; ; round++) {
+          const failed = await runQualityGates(gates, workspace);
+          if (!failed) {
+            break;
+          }
+          if (round >= maxCheckFixRounds) {
+            say(`The check "${failed.command}" still fails after ${maxCheckFixRounds} fixes, so the job failed.`);
+            verified = false;
+            break;
+          }
+          say(`The check "${failed.command}" failed. Asking the agent to fix it.`);
+          await report("working");
+          outcome = await runAgent(checkFixPrompt(failed.command, failed.output), outcome.sessionId);
+          const fixProblems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
+          if (fixProblems.length) {
+            throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${fixProblems.join(" ")}`);
+          }
+          await report("verifying");
+        }
+      }
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
@@ -994,6 +1082,10 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             cause: error,
           });
         }
+      }
+      if (checking) {
+        // A check stops on abort; wait so its process tree is gone before the worker moves on.
+        await checking;
       }
       if (starting && !activeRun && !runFinished) {
         try {

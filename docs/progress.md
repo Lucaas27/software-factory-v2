@@ -227,3 +227,7 @@
   or owner/name (`src/repositories/parse-source.ts`), a branch and the delivery rule, then selects the new repository.
   Each repository card has an Enabled switch, the delivery rule, a link to the host and "Open its work". The old
   register form and delivery widget are gone. Checked with Playwright on a local-mode server.
+- Q1 quality gates. Repositories have `checks` (schema 21), edited on the repository card. The worker runs them after
+  the agent and the verifier (`runQualityCheck`, `/bin/sh -c`, verifier HOME, job variables, `CI=1`). A failure resumes
+  the agent with the output, at most twice, then the job fails. Output is saved as the proof `checks.txt`. The local
+  "agent changed something" check still runs first. Tested with fakes; not yet with a real agent.

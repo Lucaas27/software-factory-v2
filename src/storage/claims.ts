@@ -15,6 +15,7 @@ import {
   type ProofKind,
 } from "../proofs/model.ts";
 import { usageInput, type RunUsage } from "../usage/model.ts";
+import { repositoryChecks } from "../repositories/model.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -53,6 +54,7 @@ const repositoryRow = z.object({
   name: z.string(),
   default_branch: z.string(),
   delivery_mode: deliveryMode.nullable(),
+  checks: z.string(),
 });
 export class ProofLimitError extends Error {
   constructor() {
@@ -68,7 +70,17 @@ export type LeaseRepository = {
   owner: string;
   name: string;
   defaultBranch: string;
+  // Commands the worker runs after the agent; all must pass before the job reaches Review.
+  checks: string[];
 };
+
+function checksOf(value: string): string[] {
+  try {
+    return repositoryChecks.parse(JSON.parse(value));
+  } catch {
+    return [];
+  }
+}
 
 export type Lease = {
   attemptId: string;
@@ -301,7 +313,7 @@ export class ClaimStore {
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
     const row = this.db.prepare(`
-      SELECT provider, owner, name, default_branch, delivery_mode FROM repositories WHERE id = ?
+      SELECT provider, owner, name, default_branch, delivery_mode, checks FROM repositories WHERE id = ?
     `).get(id);
 
     if (!row) {
@@ -316,6 +328,7 @@ export class ClaimStore {
         owner: parsed.owner,
         name: parsed.name,
         defaultBranch: parsed.default_branch,
+        checks: checksOf(parsed.checks),
       },
       deliveryMode: parsed.delivery_mode,
     };

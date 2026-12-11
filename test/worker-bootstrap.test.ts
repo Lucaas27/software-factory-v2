@@ -8,6 +8,7 @@ import {
   parseWorkerBootstrapConfig,
   readWorkerBootstrapConfig,
   runWorker,
+  runQualityCheck,
   runVerifier,
   type WorkerBootstrapConfig,
 } from "../src/workers/bootstrap.ts";
@@ -443,4 +444,42 @@ test("the worker refuses to start when an agent HOME holds logins or a repositor
     execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
   })).rejects.toThrow(/The claude agent HOME contains \.ssh[\s\S]*credential\.helper/);
   expect(execute).not.toHaveBeenCalled();
+});
+
+test("runs a quality check with sh in the checkout, with job variables and no provider credentials", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  const controller = new AbortController();
+  let command: SupervisedCommandConfiguration | undefined;
+  const start = vi.fn(async (input: SupervisedCommandConfiguration) => {
+    command = input;
+    return {
+      completion: Promise.resolve({ code: 2, signal: null, stdout: "1 test failed", stderr: "boom" }),
+      stop: vi.fn(async () => {}),
+    };
+  });
+  const result = await runQualityCheck(settings, {
+    command: "npm test",
+    workspace,
+    environment: { API_URL: "https://api.example" },
+    signal: controller.signal,
+  }, start as typeof import("../src/agents/runner.ts").startSupervisedCommand, credential);
+
+  expect(result).toEqual({ passed: false, output: "1 test failed\nboom" });
+  expect(command).toMatchObject({
+    executable: "/bin/sh",
+    args: ["-c", "npm test"],
+    cwd: workspace.path,
+    env: { HOME: settings.verification.home, PATH: settings.environment.path, API_URL: "https://api.example", CI: "1" },
+  });
+  expect(command?.env).not.toHaveProperty("ANTHROPIC_API_KEY");
+
+  const leaked = await runQualityCheck(settings, {
+    command: `echo ${credential}`, workspace, environment: {}, signal: controller.signal,
+  }, start as typeof import("../src/agents/runner.ts").startSupervisedCommand, credential);
+  expect(leaked.passed).toBe(false);
+  expect(start).toHaveBeenCalledOnce();
 });
