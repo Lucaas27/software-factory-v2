@@ -213,7 +213,7 @@ export class AuthProviders {
     url.searchParams.set("client_id", this.config[provider]!.clientId);
     url.searchParams.set("redirect_uri", this.callbackUrl(provider));
     url.searchParams.set("response_type", "code");
-    const githubScope = this.keepRepositoryToken ? "read:user repo" : "read:user";
+    const githubScope = this.keepRepositoryToken ? "read:user repo workflow" : "read:user";
     url.searchParams.set("scope", provider === "oidc" ? "openid" : githubScope);
     url.searchParams.set("state", state);
     url.searchParams.set("code_challenge", challenge);
