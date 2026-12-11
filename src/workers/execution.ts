@@ -1232,6 +1232,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       return { status: verified ? "ready" : "failed", jobId: lease.job.id, workspace };
     } catch (error) {
       if (!lostError) {
+        // Without this the job shows "failed" and nothing else; the reason would only be in the worker's log.
+        const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
+        say(`The job failed: ${reason.replaceAll(options.credential, "••••")}`);
         await finish("failed");
       }
       throw lostError ?? error;

@@ -94,7 +94,8 @@ export function localRepositories(options: {
       } catch {
         throw new Error(
           `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. `
-          + `Check the name and your network. For a private repository, set ${hint} and start again.`,
+          + `Check the name and your network. `
+          + `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`,
         );
       }
 
