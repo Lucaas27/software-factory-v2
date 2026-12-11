@@ -1,9 +1,30 @@
 import { AuthProviders } from "../../auth/providers.ts";
+import { parseSecretKey } from "../../secrets/crypto.ts";
 import { SessionStore } from "../../storage/sessions.ts";
+import { TokenStore } from "../../storage/tokens.ts";
 import { readServerAuthConfig } from "./config.ts";
 import { AuthHttp } from "./http.ts";
 
 const singletonKey = Symbol.for("software-factory.auth-http");
+
+// Only the built-in worker uses stored GitHub tokens, and only a secret key lets one be stored.
+function repositoryTokenKeeper(databasePath: string): ((accessToken: string) => void) | undefined {
+  const secretKey = parseSecretKey(process.env.FACTORY_SECRET_KEY);
+
+  if (process.env.FACTORY_BUILTIN_WORKER !== "1" || !secretKey) {
+    return undefined;
+  }
+
+  return (accessToken) => {
+    const tokens = new TokenStore(databasePath, { secretKey });
+
+    try {
+      tokens.set("github_account", accessToken);
+    } finally {
+      tokens.close();
+    }
+  };
+}
 
 export function getAuthHttp(): AuthHttp {
   const state = globalThis as typeof globalThis & { [singletonKey]?: AuthHttp };
@@ -11,7 +32,11 @@ export function getAuthHttp(): AuthHttp {
     const { auth, databasePath } = readServerAuthConfig(process.env);
     const sessions = new SessionStore(databasePath);
     try {
-      state[singletonKey] = new AuthHttp(auth, new AuthProviders(auth, sessions), sessions);
+      state[singletonKey] = new AuthHttp(
+        auth,
+        new AuthProviders(auth, sessions, fetch, Date.now, repositoryTokenKeeper(databasePath)),
+        sessions,
+      );
       setInterval(() => {
         try {
           sessions.pruneExpired();

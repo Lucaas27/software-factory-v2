@@ -8,23 +8,27 @@ import { openDatabase } from "./database.ts";
  * wins. Values are sealed with FACTORY_SECRET_KEY and never leave the server: the dashboard only sees whether a
  * token is set and its last four characters.
  */
-export const tokenNames = ["claude_oauth", "github_read", "github_publish", "bitbucket_publish"] as const;
+export const tokenNames = ["claude_oauth", "github_account", "github_read", "github_publish", "bitbucket_publish"] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);
 export const tokenVariables: Record<TokenName, string> = {
   // Made with `claude setup-token`. Passed to Claude only, as its login.
   claude_oauth: "CLAUDE_CODE_OAUTH_TOKEN",
+  github_account: "FACTORY_GITHUB_ACCOUNT_TOKEN",
   github_read: "FACTORY_GITHUB_READ_TOKEN",
   github_publish: "FACTORY_GITHUB_PUBLISH_TOKEN",
   bitbucket_publish: "FACTORY_BITBUCKET_PUBLISH_TOKEN",
 };
+// The token from signing in with GitHub stands in for these when none is set for them.
+const servedBySignIn: readonly TokenName[] = ["github_read", "github_publish"];
+
 export const tokenValue = z.string().trim().min(8).max(1_024).regex(/^[\x21-\x7e]+$/, "A token has no spaces");
 
 export type TokenStatus = {
   name: TokenName;
   variable: string;
   // Where the token in use comes from: the environment wins over Settings.
-  source: "environment" | "settings" | null;
+  source: "environment" | "settings" | "sign-in" | null;
   // Last four characters of the stored token, to tell tokens apart. Never the whole value.
   hint: string | null;
   updatedAt: number | null;
@@ -68,7 +72,9 @@ export class TokenStore {
 
     return tokenNames.map((name) => {
       const saved = stored.get(name);
-      const source = this.fromEnvironment(name) ? "environment" : saved ? "settings" : null;
+      const source = this.fromEnvironment(name)
+        ? "environment"
+        : saved ? "settings" : servedBySignIn.includes(name) && stored.has("github_account") ? "sign-in" : null;
 
       return {
         name,
@@ -102,7 +108,7 @@ export class TokenStore {
     return this.list().find((status) => status.name === name)!;
   }
 
-  /** The token to use: the environment's, else the stored one. Server side only. */
+  /** The token to use: the environment's, else the stored one, else the sign-in's. Server side only. */
   read(name: TokenName): string | undefined {
     const fromEnvironment = this.fromEnvironment(name);
 
@@ -113,8 +119,12 @@ export class TokenStore {
     const key = this.options.secretKey;
     const value = this.db.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens WHERE name = ?").get(name);
 
-    if (!key || !value) {
+    if (!key) {
       return undefined;
+    }
+
+    if (!value) {
+      return servedBySignIn.includes(name) ? this.read("github_account") : undefined;
     }
 
     try {

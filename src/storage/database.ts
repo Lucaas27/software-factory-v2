@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 33;
+const CURRENT_VERSION = 34;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -567,6 +567,22 @@ export function openDatabase(path: string): DatabaseSync {
           model TEXT,
           effort TEXT
         );
+      `);
+    }
+
+    if (version < 34) {
+      // The GitHub token from signing in joins the others. A CHECK cannot be altered, so the table is rebuilt.
+      db.exec(`
+        CREATE TABLE stored_tokens_next (
+          name TEXT PRIMARY KEY
+            CHECK (name IN ('claude_oauth', 'github_account', 'github_read', 'github_publish', 'bitbucket_publish')),
+          sealed TEXT NOT NULL,
+          hint TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        INSERT INTO stored_tokens_next SELECT name, sealed, hint, updated_at FROM stored_tokens;
+        DROP TABLE stored_tokens;
+        ALTER TABLE stored_tokens_next RENAME TO stored_tokens;
       `);
     }
 

@@ -23,6 +23,12 @@ HTTPS proxy on the same host in front of it. For a private address that only you
 sudo tailscale serve --bg 3000
 ```
 
+With GitHub sign-in, signing in also asks for the `repo` scope and keeps that token, sealed, for importing issues,
+pushing branches and opening pull requests, so no token needs pasting. It reaches every repository your account can,
+and agents run as the same user as the server, so use this only with repositories you trust. A token saved in Settings
+or set in the environment is used instead. Removing it in Settings deletes it here; revoke it at GitHub under
+Settings › Applications. It lacks the `workflow` scope, so a job that edits GitHub Actions workflows cannot be pushed.
+
 Set `FACTORY_PUBLIC_ORIGIN` to the address the proxy serves, and one GitHub or OIDC group from `.env.example`, in the
 environment (the launcher does not read `.env`). The session secret is created in the data folder unless
 `FACTORY_SESSION_SECRET` is set. The OAuth callback is `/auth/callback/github` or `/auth/callback/oidc` on that origin.
