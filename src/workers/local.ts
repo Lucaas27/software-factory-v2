@@ -13,7 +13,8 @@ import { SettingsStore } from "../storage/settings.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
 import { runLanes } from "./lanes.ts";
-import { localRepositories } from "./local-repositories.ts";
+import { localRepositories, scratchRepository } from "./local-repositories.ts";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
@@ -396,7 +397,9 @@ export async function runLocalWorker(options: {
 
       return claude ? { claude: { CLAUDE_CODE_OAUTH_TOKEN: claude } } : {};
     },
-    resolveRepository: (target) => resolveTarget(target),
+    resolveRepository: (target, repositoryId) => repositoryId === NEW_PROJECT_ID
+      ? scratchRepository(root, { PATH: path, HOME: homes.git })
+      : resolveTarget(target),
     onResult(status, jobId) {
       if (status !== "empty") {
         options.log(`Job ${jobId} finished: ${status}.`);

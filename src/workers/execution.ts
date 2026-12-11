@@ -34,6 +34,7 @@ import {
   unknownIssues,
   type GoalPlan,
 } from "../goals/plan.ts";
+import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
 import {
   agentDecisions,
   decisionFile,
@@ -164,6 +165,8 @@ const claimSchema = z.object({
       description: z.string(),
       conversation: z.string().default(""),
       issues: z.array(goalIssue).max(maxGoalIssues).default([]),
+      newProject: z.boolean().default(false),
+      discussing: z.boolean().default(false),
     }).nullable().default(null),
     issues: z.array(z.object({ number: z.number().int().positive(), closes: z.boolean() })).max(maxGoalIssues)
       .default([]),
@@ -953,6 +956,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     review?: string,
     plan?: GoalPlan,
     decisions?: AgentDecision[],
+    reply?: string,
   ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
@@ -971,6 +975,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           ...(review ? { review } : {}),
           ...(plan ? { plan } : {}),
           ...(decisions?.length ? { decisions } : {}),
+          ...(reply ? { reply } : {}),
           ...(notes ? { notes } : {}),
         },
         deadline - clock.now(),
@@ -985,7 +990,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }
   }
 
-  async function finishPlan(plan: GoalPlan, decisions?: AgentDecision[]) {
+  async function finishPlan(plan: GoalPlan | undefined, decisions?: AgentDecision[], reply?: string) {
     terminal = true;
     if (heartbeatTimer) {
       clock.clearTimeout(heartbeatTimer);
@@ -994,7 +999,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await guard(heartbeat);
     }
 
-    await report("ready", undefined, undefined, undefined, plan, decisions);
+    await report("ready", undefined, undefined, undefined, plan, decisions, reply);
   }
 
   async function finish(
@@ -1107,6 +1112,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       questionFile = `${workspace.path}.question`;
       reviewFile = `${workspace.path}.review`;
       const planFile = `${workspace.path}.plan.json`;
+      const replyFile = `${workspace.path}.reply.md`;
       decisionsFile = `${workspace.path}.decisions.json`;
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = `${workspace.path}.proof`;
@@ -1124,7 +1130,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           FACTORY_QUESTION_FILE: questionFile,
           FACTORY_REVIEW_FILE: reviewFile,
           FACTORY_DECISIONS_FILE: decisionsFile,
-          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : {}),
+          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile, FACTORY_REPLY_FILE: replyFile } : {}),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
@@ -1228,6 +1234,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           lease.job.title, lease.job.description, lease.repository!.defaultBranch, conflictFiles, reviewFile,
           lease.repository?.knowledge,
         )
+        : lease.plan?.discussing
+        ? [
+            "Report progress as you go: append one short plain sentence per line to the file named in the "
+              + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
+            discussionPrompt(lease.plan, lease.plan.conversation),
+          ].join("\n\n")
         : lease.plan
         ? [
             playbook && `# Playbook\n\n${playbook}`,
@@ -1235,7 +1247,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
               + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
             "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
               + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
-            plannerPrompt(lease.plan, lease.plan.conversation, lease.plan.issues),
+            plannerPrompt(lease.plan, lease.plan.conversation, lease.plan.issues, lease.plan.newProject),
             `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
           ].filter(Boolean).join("\n\n")
         : taskPrompt(
@@ -1271,6 +1283,22 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         say("You answered. The agent is continuing.");
         outcome = await runAgent(resumePrompt(answer), outcome.sessionId);
       }
+      if (lease.plan?.discussing) {
+        // Talking a new project through: the result is only the reply.
+        let reply = await guard(readAgentFile(replyFile, maxReply));
+        if (!reply) {
+          say("The reply file is missing or empty. Asking the planner to write it again.");
+          outcome = await runAgent("Write your reply to the person to FACTORY_REPLY_FILE, then finish.", outcome.sessionId);
+          reply = await guard(readAgentFile(replyFile, maxReply));
+        }
+        await report("verifying");
+        if (reply) {
+          await finishPlan(undefined, undefined, reply);
+          return { status: "ready", jobId: lease.job.id, workspace };
+        }
+        await finish("failed");
+        return { status: "failed", jobId: lease.job.id, workspace };
+      }
       if (lease.plan) {
         // A planner only reads. Its result is the plan file: checked here, retried once, never delivered.
         let plan: GoalPlan | undefined;
@@ -1281,13 +1309,16 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
               const unknown = parsed.success ? unknownIssues(parsed.data, lease.plan.issues) : [];
-              if (parsed.success && !unknown.length) {
+              const missing = parsed.success && lease.plan.newProject ? newProjectProblem(parsed.data) : null;
+              if (parsed.success && !unknown.length && !missing) {
                 plan = parsed.data;
                 break;
               }
-              problem = parsed.success
-                ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
-                : `The plan is not valid: ${planProblem(parsed.error)}.`;
+              problem = !parsed.success
+                ? `The plan is not valid: ${planProblem(parsed.error)}.`
+                : missing
+                  ? `The plan is not valid: ${missing}.`
+                  : `The plan names issue #${unknown.join(", #")}, which this goal was not given.`;
             } catch {
               problem = "The plan file is not valid JSON.";
             }

@@ -15,6 +15,7 @@ import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { TokenStore } from "../../storage/tokens.ts";
+import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
@@ -83,6 +84,17 @@ function adminApi(): AdminApi {
       // Reading issues needs a token that can only read. Without one, importing is switched off.
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,
+      projects: {
+        create: (repository) => {
+          const token = storedTokens.read("github_account");
+
+          if (!token) {
+            throw new RepositoryCreationError("Sign out and sign in with GitHub again, then approve.");
+          }
+
+          return createGitHubRepository(repository, token);
+        },
+      },
       audit,
       goals,
       decisions,

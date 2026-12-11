@@ -115,3 +115,31 @@ export function localRepositories(options: {
     });
   };
 }
+
+/**
+ * The empty repository a new project's planner works in: there is nothing to read yet, but a job needs a checkout.
+ * It has no remote, so nothing made here can leave this machine.
+ */
+export async function scratchRepository(
+  root: string,
+  gitEnvironment: Record<string, string>,
+  git: Git = defaultGit,
+): Promise<PreparedRepository> {
+  const repositoryPath = join(root, "repositories", "new-project");
+  const workspaceRoot = join(root, "workspaces", "new-project");
+  const env = { ...gitEnvironment, GIT_CONFIG_NOSYSTEM: "1" };
+  await mkdir(repositoryPath, { recursive: true, mode: 0o700 });
+  await mkdir(workspaceRoot, { recursive: true, mode: 0o700 });
+  const hooksPath = await installCommitHooks(workspaceRoot);
+  const head = () => git(["rev-parse", "--verify", "HEAD^{commit}"], repositoryPath, env).then((out) => out.trim());
+  let baseCommit = await head().catch(() => "");
+
+  if (!baseCommit) {
+    await git(["init", "--quiet", "-b", "main"], repositoryPath, env);
+    await git(["-c", "user.name=Software Factory", "-c", "user.email=factory@localhost", "commit", "--quiet",
+      "--allow-empty", "-m", "chore: start"], repositoryPath, env);
+    baseCommit = await head();
+  }
+
+  return { repositoryPath, workspaceRoot, baseCommit, hooksPath };
+}

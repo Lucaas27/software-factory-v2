@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 38;
+const CURRENT_VERSION = 39;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -649,6 +649,19 @@ export function openDatabase(path: string): DatabaseSync {
           updated_at INTEGER NOT NULL
         );
       `);
+    }
+
+    if (version < 39) {
+      // Goals for a project that has no repository yet, and what their planner decided before there was one.
+      for (const [table, column, type] of [
+        ["goals", "new_project", "INTEGER NOT NULL DEFAULT 0"],
+        ["goals", "discussing", "INTEGER NOT NULL DEFAULT 0"],
+        ["goal_plans", "decisions", "TEXT"],
+      ]) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        }
+      }
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

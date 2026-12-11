@@ -28,6 +28,8 @@ import {
   type JobPage,
   type JobWaitsFor, agentChoice } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
+import { NEW_PROJECT_ID, newProjectProblem, type ProjectRepository } from "../../goals/new-project.ts";
+import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
 import { goalPlan, maxGoalIssues, maxIssueBody, planProblem, type GoalIssue } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
@@ -158,6 +160,9 @@ type AdminGoals = {
   latestPlan(id: string): StoredPlan | null;
   messages(id: string, after?: number): GoalMessage[];
   jobsOf(id: string): GoalJob[];
+  writePlan: GoalStore["writePlan"];
+  assertApprovable: GoalStore["assertApprovable"];
+  assignRepository: GoalStore["assignRepository"];
   say(id: string, text: string): { message: GoalMessage; replanning: boolean };
   approve(id: string, plan: unknown, options?: { held?: boolean; replaced?: number[] }): string[];
   cancel(id: string): Goal;
@@ -203,6 +208,8 @@ type Dependencies = {
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   // Goals and their plans. Absent in tests that do not need them.
   goals?: AdminGoals;
+  // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
+  projects?: { create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }> };
   // Decisions and notes for the Reference page. Absent in tests that do not need them.
   decisions?: AdminDecisions;
   // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
@@ -237,6 +244,7 @@ type AdminAction =
   | "setJobArchived"
   | "archiveDoneJobs"
   | "setGoalArchived"
+  | "writeGoalPlan"
   | "releaseJob"
   | "deleteJob"
   | "listRepositoryIssues"
@@ -329,7 +337,7 @@ const deliveryWords: Record<string, string> = {
 };
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, projects, decisions,
     source, releases, releasePublisher, agentModels, limits, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
@@ -696,7 +704,7 @@ export function createAdminApi(
 
       if (
         action === "listGoals" || action === "getGoal" || action === "createGoal" || action === "listGoalMessages"
-        || action === "sendGoalMessage" || action === "approveGoal" || action === "cancelGoal"
+        || action === "sendGoalMessage" || action === "approveGoal" || action === "cancelGoal" || action === "writeGoalPlan"
       ) {
         if (!goals) {
           throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
@@ -755,6 +763,11 @@ export function createAdminApi(
               return Response.json(result, { status: 201, headers: { "cache-control": "no-store" } });
             }
 
+            if (action === "writeGoalPlan") {
+              goals.writePlan(id);
+              return Response.json({ goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
+            }
+
             if (action === "approveGoal") {
               const body = z.object({ plan: z.unknown(), held: z.boolean().optional() }).strict()
                 .parse(await readJson(request, 400_000));
@@ -764,6 +777,32 @@ export function createAdminApi(
                 throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${planProblem(checked.error)}`);
               }
 
+              let repositoryId = goal.repositoryId;
+
+              if (repositoryId === NEW_PROJECT_ID) {
+                goals.assertApprovable(id);
+                const missing = newProjectProblem(checked.data);
+
+                if (missing) {
+                  throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${missing}`);
+                }
+
+                if (!projects) {
+                  throw new RequestError(409, "projects_unavailable", "This server cannot create repositories");
+                }
+
+                const created = await projects.create(checked.data.repository!);
+                const repository = repositories.ensure({ provider: "github", ...created });
+                // Saved before the jobs, so a failure after this does not try to create the repository again.
+                goals.assignRepository(id, repository.id);
+                repositoryId = repository.id;
+                log({
+                  action: "repository.created",
+                  summary: `Created ${created.owner}/${created.name} on GitHub for "${goal.title}"`,
+                  repositoryId,
+                });
+              }
+
               const replaced: number[] = [];
               const jobIds = goals.approve(id, checked.data, { held: body.held, replaced });
               log({
@@ -771,7 +810,7 @@ export function createAdminApi(
                 summary: `Approved the plan for "${goal.title}": ${jobIds.length} job${jobIds.length === 1 ? "" : "s"}`
                   + (body.held ? ", held" : "")
                   + (replaced.length ? `, replacing #${replaced.join(", #")}` : ""),
-                repositoryId: goal.repositoryId,
+                repositoryId,
               });
               return Response.json({ jobIds, goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
             }
@@ -784,14 +823,28 @@ export function createAdminApi(
               throw new RequestError(409, "goal_state", error.message);
             }
 
+            if (error instanceof RepositoryNameTakenError || error instanceof RepositoryCreationError) {
+              throw new RequestError(409, "repository_not_created", error.message);
+            }
+
             throw error;
           }
+        }
+
+        const body = await readJson(request, 64 * 1_024) as Record<string, unknown> | null;
+
+        if (body && typeof body === "object" && "newProject" in body) {
+          const { newProject: _, ...input } = goalInput.omit({ repositoryId: true })
+            .extend({ newProject: z.literal(true) }).parse(body);
+          const goal = goals.create({ ...input, repositoryId: NEW_PROJECT_ID });
+          log({ action: "goal.created", summary: `Set a goal for a new project: ${goal.title}`, jobId: goal.plannerJobId });
+          return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
         }
 
         const { issues: numbers, ...input } = goalInput.extend({
           issues: z.array(z.number().int().positive().safe()).min(1).max(maxGoalIssues)
             .refine((values) => new Set(values).size === values.length).optional(),
-        }).parse(await readJson(request, 64 * 1_024));
+        }).parse(body);
         const repository = repositories.get(input.repositoryId);
 
         if (!repository) {

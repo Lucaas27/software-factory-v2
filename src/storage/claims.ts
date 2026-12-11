@@ -17,6 +17,7 @@ import {
 } from "../proofs/model.ts";
 import { usageInput, type RunUsage } from "../usage/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
+import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { goalIssue, goalPlan, type GoalIssue } from "../goals/plan.ts";
 import { agentLimits, type AgentLimits } from "../usage/limits.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
@@ -108,7 +109,10 @@ export type Lease = {
   // What a person said when they sent the previous attempt back from Review, if they did.
   feedback: string | null;
   // Set when the job plans a goal: the worker runs it read-only and returns a plan instead of a change.
-  plan: { goalId: string; title: string; description: string; conversation: string; issues: GoalIssue[] } | null;
+  plan: {
+    goalId: string; title: string; description: string; conversation: string; issues: GoalIssue[];
+    newProject: boolean; discussing: boolean;
+  } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
 };
@@ -346,14 +350,37 @@ export class ClaimStore {
     return { ...job, ...(value.model ? { model: value.model } : {}), ...(effort ? { effort } : {}) };
   }
 
+  /** Whether the person wrote after this attempt started, so its answer cannot have taken that into account. */
+  private hasUnreadMessage(goalId: string, attemptId: string): boolean {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM goal_messages WHERE goal_id = ? AND author = 'you'
+        AND created_at >= (SELECT created_at FROM job_attempts WHERE id = ?)
+    `).get(goalId, attemptId));
+  }
+
+  private movePlannerOn(job: Job, states: readonly ("done" | "queued")[]): void {
+    let from: string = "ready";
+
+    for (const [index, to] of states.entries()) {
+      const version = job.version + index + 1;
+      this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND state = ?").run(to, version, job.id, from);
+      this.db.prepare(`
+        INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
+      `).run(job.id, version, JSON.stringify({ from, to }), new Date(this.clock()).toISOString());
+      from = to;
+    }
+  }
+
   private planFor(jobId: string): Lease["plan"] {
-    const row = this.db.prepare("SELECT id, title, description FROM goals WHERE planner_job_id = ?").get(jobId);
+    const row = this.db.prepare("SELECT id, title, description, new_project, discussing FROM goals WHERE planner_job_id = ?").get(jobId);
 
     if (!row) {
       return null;
     }
 
-    const goal = z.object({ id: z.string(), title: z.string(), description: z.string() }).parse(row);
+    const goal = z.object({
+      id: z.string(), title: z.string(), description: z.string(), new_project: z.number(), discussing: z.number(),
+    }).parse(row);
     const conversation = this.db.prepare(`
       SELECT author, text FROM (SELECT id, author, text FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40)
       ORDER BY id
@@ -364,7 +391,10 @@ export class ClaimStore {
     const issues = this.db.prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
       .all(goal.id).map((value) => goalIssue.parse(value));
 
-    return { goalId: goal.id, title: goal.title, description: goal.description, conversation, issues };
+    return {
+      goalId: goal.id, title: goal.title, description: goal.description, conversation, issues,
+      newProject: goal.new_project === 1, discussing: goal.discussing === 1,
+    };
   }
 
   private issuesFor(jobId: string): Lease["issues"] {
@@ -524,6 +554,7 @@ export class ClaimStore {
     review?: string,
     plan?: unknown,
     decisions?: unknown,
+    reply?: string,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -550,6 +581,10 @@ export class ClaimStore {
       throw new z.ZodError([{ code: "custom", path: ["decisions"], message: "Decisions need the ready state", input }]);
     }
 
+    if (reply !== undefined && (state !== "ready" || parsedPlan)) {
+      throw new z.ZodError([{ code: "custom", path: ["reply"], message: "A reply needs the ready state", input }]);
+    }
+
     if (review !== undefined && state !== "ready" && state !== "failed") {
       throw new z.ZodError([{ code: "custom", path: ["review"], message: "A review note needs a final state", input }]);
     }
@@ -568,30 +603,36 @@ export class ClaimStore {
         ).run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
       }
 
-      if (parsedPlan) {
-        const goal = this.db.prepare("SELECT id FROM goals WHERE planner_job_id = ?").get(job.id);
+      let decisionsKept = false;
 
-        if (!goal) {
+      if (parsedPlan || reply !== undefined) {
+        const row = this.db.prepare("SELECT id, new_project FROM goals WHERE planner_job_id = ?").get(job.id);
+
+        if (!row) {
           throw new z.ZodError([{ code: "custom", path: ["plan"], message: "This job does not plan a goal", input }]);
         }
 
-        this.db.prepare(`
-          INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at) VALUES (?, ?, ?, ?, ?)
-        `).run(z.object({ id: z.string() }).parse(goal).id, job.id, lease.generation, JSON.stringify(parsedPlan),
-          this.clock());
+        const goal = z.object({ id: z.string(), new_project: z.number() }).parse(row);
+        const secrets = Object.values(this.environmentFor(job.id));
+        const unanswered = this.hasUnreadMessage(goal.id, lease.attemptId);
+
+        if (parsedPlan) {
+          // A new project has no repository to record decisions against yet, so they are kept with its plan.
+          decisionsKept = goal.new_project === 1 && job.repositoryId === NEW_PROJECT_ID;
+          this.db.prepare(`
+            INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at, decisions) VALUES (?, ?, ?, ?, ?, ?)
+          `).run(goal.id, job.id, lease.generation, JSON.stringify(parsedPlan), this.clock(),
+            decisionsKept && parsedDecisions?.length ? JSON.stringify(parsedDecisions) : null);
+        }
+
         this.db.prepare(`
           INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)
-        `).run(z.object({ id: z.string() }).parse(goal).id, parsedPlan.summary, this.clock());
-        // A written plan needs no code review, so the planner job is done; the plan waits on the goal page.
-        this.db.prepare("UPDATE jobs SET state = 'done', version = ? WHERE id = ? AND state = 'ready'")
-          .run(job.version + 1, job.id);
-        this.db.prepare(`
-          INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
-        `).run(job.id, job.version + 1, JSON.stringify({ from: "ready", to: "done" }),
-          new Date(this.clock()).toISOString());
+        `).run(goal.id, parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply), this.clock());
+        // Neither needs a code review, so the planner job is done; or queued again for a message it has not read.
+        this.movePlannerOn(job, unanswered ? ["done", "queued"] : ["done"]);
       }
 
-      if (parsedDecisions?.length) {
+      if (parsedDecisions?.length && !decisionsKept) {
         const secrets = Object.values(this.environmentFor(job.id));
         recordAgentDecisions(this.db, job, parsedDecisions.map((decision) => ({
           title: maskNote(decision.title, secrets).slice(0, 200),
