@@ -26,7 +26,10 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { Pager, paginate } from "../ui/pager";
 import { Switch } from "../ui/switch";
+
+const pageSize = 6;
 
 type DeliveryChoice = "inherit" | "manual" | "open_pr" | "auto_merge";
 
@@ -106,7 +109,7 @@ function AddRepositoryDialog({ open, onOpenChange, onAdded }: {
             <DialogTitle>Add a repository</DialogTitle>
             <DialogDescription>
               Paste its link or type owner/name. The worker downloads it when its first job runs, so private
-              repositories need a GitHub or Bitbucket token in Settings.
+              GitHub repositories need you to be signed in with GitHub, and Bitbucket ones a token in Settings.
             </DialogDescription>
           </DialogHeader>
           <Field
@@ -327,12 +330,24 @@ export function RepositoriesPage() {
   // Once the list shows a newly added repository, select it so Work opens on it.
   const [justAdded, setJustAdded] = useState<{ owner: string; name: string } | null>(null);
 
+  const [page, setPage] = useState(0);
+  const sorted = [...repositories.items].sort((a, b) => `${a.owner}/${a.name}`.localeCompare(`${b.owner}/${b.name}`));
+  const shown = paginate(sorted, page, pageSize);
+
+  // Pages are in name order, so the whole list is needed before cutting it up.
+  useEffect(() => {
+    if (repositories.nextCursor && !repositories.loading && !repositories.error) {
+      void repositories.loadMore();
+    }
+  }, [repositories.nextCursor, repositories.loading, repositories.error]);
+
   useEffect(() => {
     const match = justAdded
       && repositories.items.find((item) => item.owner === justAdded.owner && item.name === justAdded.name);
 
     if (match) {
       setJustAdded(null);
+      setPage(Math.floor(sorted.indexOf(match) / pageSize));
       choose(match.id);
     }
   }, [justAdded, repositories.items]);
@@ -363,7 +378,7 @@ export function RepositoriesPage() {
         </div>
       )}
       <div className="grid gap-3 lg:grid-cols-2">
-        {repositories.items.map((repository) => (
+        {shown.items.map((repository) => (
           <RepositoryCard
             key={repository.id}
             repository={repository}
@@ -376,11 +391,7 @@ export function RepositoriesPage() {
           />
         ))}
       </div>
-      {repositories.nextCursor && (
-        <Button variant="outline" className="mt-4" disabled={repositories.loading} onClick={() => void repositories.loadMore()}>
-          Load more repositories
-        </Button>
-      )}
+      <Pager page={shown.page} pages={shown.pages} onPage={setPage} />
       <AddRepositoryDialog open={adding} onOpenChange={setAdding} onAdded={(repository) => {
           setJustAdded(repository);
           void repositories.refresh();

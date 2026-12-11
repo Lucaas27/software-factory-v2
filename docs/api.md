@@ -242,3 +242,9 @@ job's missing choice from the default; a job that names its own model keeps the 
   publish token, and records it (`releases`, `release_jobs`; a job is released once). Errors: `release_token_missing`,
   `release_unsupported` (Bitbucket), `nothing_to_release`, `release_failed` (GitHub refused, for example an existing
   tag), `release_conflict`.
+
+## Audit pages
+
+`GET /api/v1/audit?offset=N` returns `{ entries, total }` for one page (`limit`, default 50), newest first. Optional
+`repositoryId` (only that repository's entries), `type` (`job`, `goal`, `delivery`, `repository`, `reference`,
+`settings`) and `actor` (`you`, `worker`, `factory`).
