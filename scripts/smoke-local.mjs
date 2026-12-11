@@ -33,6 +33,13 @@ function fail(message) {
   process.exit(1);
 }
 
+// Waits for the launcher to exit, so the next one can use the same port.
+async function stopLauncher() {
+  const exited = new Promise((done) => launcher.once("exit", done));
+  launcher.kill("SIGTERM");
+  await exited;
+}
+
 try {
   // An unknown agent must be refused by the login command, not start the server.
   const login = spawnSync(process.execPath, [join(scripts, "local.mjs"), "login", "copilot"], {
@@ -84,9 +91,65 @@ try {
     fail("The worker stopped with an error.");
   }
 
-  console.log("Local mode smoke test passed: scripts parse, login refuses unknown agents, dashboard and worker start.");
   launcher.removeAllListeners("exit");
-  launcher.kill("SIGTERM");
+  await stopLauncher();
+
+  // With --sign-in, incomplete settings are refused before anything starts.
+  const incomplete = spawnSync(process.execPath, [join(scripts, "local.mjs"), "--sign-in"], {
+    cwd: root,
+    env: { ...env, FACTORY_PUBLIC_ORIGIN: "https://factory.example.test" },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+
+  if (incomplete.status !== 1 || !/--sign-in needs/.test(incomplete.stderr)) {
+    output = `${incomplete.stdout}\n${incomplete.stderr}`;
+    fail("`--sign-in` without an identity provider should explain what is missing and exit 1.");
+  }
+
+  // With complete settings a request from this machine needs a session, and the worker still starts.
+  output = "";
+  launcher = spawn(process.execPath, [join(scripts, "local.mjs"), "--sign-in"], {
+    cwd: root,
+    env: {
+      ...env,
+      // A leftover local mode variable must not switch sign-in off.
+      FACTORY_LOCAL_MODE: "1",
+      FACTORY_PUBLIC_ORIGIN: "https://factory.example.test",
+      FACTORY_GITHUB_CLIENT_ID: "smoke",
+      FACTORY_GITHUB_CLIENT_SECRET: "smoke",
+      FACTORY_GITHUB_ALLOWED_USER_ID: "1",
+    },
+  });
+  launcher.stdout.on("data", (chunk) => { output += chunk; });
+  launcher.stderr.on("data", (chunk) => { output += chunk; });
+
+  let status = 0;
+
+  for (let attempt = 0; attempt < 120 && !status; attempt++) {
+    await sleep(1_000);
+
+    try {
+      status = (await fetch(`http://127.0.0.1:${port}/api/v1/jobs`)).status;
+    } catch {
+      // Not listening yet.
+    }
+  }
+
+  if (status !== 401) {
+    fail(`With --sign-in, the jobs API should answer 401 without a session, not ${status}.`);
+  }
+
+  // The worker registered in the first run keeps its credential; it must not fail to reach the server.
+  await sleep(3_000);
+
+  if (!output.includes("[worker]") || /\[worker\] stopped:/.test(output)) {
+    fail("With --sign-in, the worker did not start cleanly.");
+  }
+
+  console.log("Local mode smoke test passed: scripts parse, login refuses unknown agents, dashboard and worker start, "
+    + "and --sign-in requires a session.");
+  await stopLauncher();
   rmSync(dataDir, { recursive: true, force: true });
 } catch (error) {
   fail(String(error?.stack ?? error));

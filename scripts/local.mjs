@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // One command to run the factory on this machine: no sign-in, no tunnel, no certificate.
 // It keeps its data and secrets in .factory-data (or FACTORY_DATA_DIR), builds once, and listens on loopback only.
+// With --sign-in it requires GitHub or OIDC sign-in instead, so an HTTPS proxy on this machine can serve it to
+// other devices. The worker is the same either way.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -28,6 +30,7 @@ if (!existsSync(keyFile)) {
 
 chmodSync(keyFile, 0o600);
 
+const signIn = process.argv.includes("--sign-in");
 const env = {
   ...process.env,
   FACTORY_LOCAL_MODE: "1",
@@ -36,6 +39,22 @@ const env = {
   FACTORY_SOURCE_DIR: join(dataDir, "worker"),
   FACTORY_SECRET_KEY: readFileSync(keyFile, "utf8").trim(),
 };
+
+if (signIn) {
+  delete env.FACTORY_LOCAL_MODE;
+
+  // Kept between starts, so a restart does not sign everyone out.
+  const sessionKeyFile = join(dataDir, "session.key");
+
+  if (!env.FACTORY_SESSION_SECRET) {
+    if (!existsSync(sessionKeyFile)) {
+      writeFileSync(sessionKeyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
+    }
+
+    chmodSync(sessionKeyFile, 0o600);
+    env.FACTORY_SESSION_SECRET = readFileSync(sessionKeyFile, "utf8").trim();
+  }
+}
 
 // `npm run local -- login claude` (or codex): sign the agent in for the factory, in the browser, once.
 const loginAt = process.argv.indexOf("login");
@@ -87,6 +106,21 @@ function newestChange(dir) {
   return newest;
 }
 
+// Fail before building when the sign-in settings are incomplete.
+if (signIn) {
+  const { readServerAuthConfig } = await import(
+    pathToFileURL(join(root, "src", "server", "auth", "config.ts")).href
+  );
+
+  try {
+    readServerAuthConfig(env);
+  } catch (error) {
+    console.error(String(error?.message ?? error));
+    console.error("--sign-in needs FACTORY_PUBLIC_ORIGIN and one GitHub or OIDC group (see .env.example).");
+    process.exit(1);
+  }
+}
+
 const buildId = join(root, ".next", "BUILD_ID");
 const stale = !existsSync(buildId) || statSync(buildId).mtimeMs < Math.max(
   newestChange(join(root, "src")),
@@ -103,7 +137,9 @@ const databasePath = env.FACTORY_DATABASE_PATH;
 const apiUrl = `http://127.0.0.1:${port}`;
 const { runLocalWorker } = await import(pathToFileURL(join(root, "src", "workers", "local.ts")).href);
 
-console.log(`Factory is starting at http://localhost:${port} (this machine only, no sign-in).`);
+console.log(signIn
+  ? `Factory is starting on 127.0.0.1:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
+  : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`);
 
 const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", "127.0.0.1", "-p", port], {
   cwd: root,

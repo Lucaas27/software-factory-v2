@@ -13,6 +13,21 @@ matches that address. A request is not local when its Host is anything else, it 
 differs from Host, or `X-Forwarded-Proto: https`. Do not set it on a server reached through a proxy that rewrites
 Host to localhost and strips these headers.
 
+## Sign-in with the built-in worker
+
+`npm run local -- --sign-in` is `npm run local` with sign-in required: the same self-registering worker, cloning and
+Settings tokens, and no request is trusted for coming from this machine. It still listens on `127.0.0.1`, so put an
+HTTPS proxy on the same host in front of it. For a private address that only your own devices reach, Tailscale works:
+
+```sh
+sudo tailscale serve --bg 3000
+```
+
+Set `FACTORY_PUBLIC_ORIGIN` to the address the proxy serves, and one GitHub or OIDC group from `.env.example`, in the
+environment (the launcher does not read `.env`). The session secret is created in the data folder unless
+`FACTORY_SESSION_SECRET` is set. The OAuth callback is `/auth/callback/github` or `/auth/callback/oidc` on that origin.
+Agents run as the same user as the server and can read its data folder, so use trusted repositories only.
+
 ## 1. Prepare
 
 Use one Linux host, Docker Compose and trusted repositories. The build uses

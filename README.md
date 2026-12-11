@@ -46,6 +46,9 @@ variables `FACTORY_GITHUB_READ_TOKEN`, `FACTORY_GITHUB_PUBLISH_TOKEN` and `FACTO
 and win. The check after each job only confirms that the agent left changes; the playbook
 asks the agent to run the project's tests.
 
+To open it from another device, require sign-in with `npm run local -- --sign-in` (see
+[deployment](docs/deployment.md#sign-in-with-the-built-in-worker)). It keeps the built-in worker.
+
 For a server other people can reach, leave local mode off and use sign-in. The app accepts http or https for its own
 address; HTTPS is the reverse proxy's job.
 
