@@ -231,3 +231,7 @@
   the agent and the verifier (`runQualityCheck`, `/bin/sh -c`, verifier HOME, job variables, `CI=1`). A failure resumes
   the agent with the output, at most twice, then the job fails. Output is saved as the proof `checks.txt`. The local
   "agent changed something" check still runs first. Tested with fakes; not yet with a real agent.
+- A1 audit. An Audit page (sidebar, like diraigent's) shows one timeline grouped by day, filterable by who acted and
+  by the selected repository. Built from `job_events` and `job_deliveries` plus a new `audit_log` (schema 22, newest
+  5,000 rows) that the dashboard API writes for repository, settings, token, worker, release, answer, variable and
+  dependency changes. Token values and variable values are never written.

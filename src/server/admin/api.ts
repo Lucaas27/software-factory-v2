@@ -1,6 +1,7 @@
 import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
+import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -108,6 +109,11 @@ type AdminTokens = {
   remove(name: TokenName): TokenStatus;
 };
 
+type AdminAudit = {
+  record(entry: AuditRecord): void;
+  timeline(input: { limit?: number; before?: number; repositoryId?: string }): AuditEntry[];
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
@@ -118,6 +124,8 @@ type Dependencies = {
   githubIssues?: IssueReader | (() => IssueReader | null) | null;
   // Tokens entered in Settings. Absent where the server keeps tokens only in its environment.
   tokens?: AdminTokens;
+  // The audit timeline. Absent in tests that do not need it.
+  audit?: AdminAudit;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -149,6 +157,7 @@ type AdminAction =
   | "enrollWorker"
   | "revokeWorker"
   | "listTokens"
+  | "listAudit"
   | "setToken"
   | "removeToken";
 type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
@@ -198,9 +207,25 @@ function decodeCursor(value: string) {
 
 const jobProviders = z.enum(["claude", "codex", "copilot"]);
 
+const deliveryWords: Record<string, string> = {
+  inherit: "the default",
+  manual: "keep the branch",
+  open_pr: "open a pull request",
+  auto_merge: "open and merge a pull request",
+};
+
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, isIdempotencyConflict }: Dependencies,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, isIdempotencyConflict }: Dependencies,
 ) {
+  // The timeline must never stop the action it describes.
+  const log = (entry: AuditRecord) => {
+    try {
+      audit?.record(entry);
+    } catch (error) {
+      console.error("Could not write the audit log", error instanceof Error ? error.message : error);
+    }
+  };
+
   return async function handle(action: AdminAction, request: Request, params: Params = {}): Promise<Response> {
     const requestId = randomUUID();
 
@@ -223,7 +248,8 @@ export function createAdminApi(
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings"
-        || action === "listTokens";
+        || action === "listTokens"
+        || action === "listAudit";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
@@ -350,6 +376,26 @@ export function createAdminApi(
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "listAudit") {
+        const search = query(request, ["limit", "before", "repositoryId"]);
+        const before = search.get("before");
+        const repositoryFilter = search.get("repositoryId");
+
+        if (before !== null && !/^\d{1,16}$/.test(before)) {
+          throw new RequestError(400, "invalid_query", "Invalid query");
+        }
+
+        const entries = audit
+          ? audit.timeline({
+              limit: limitFrom(search),
+              ...(before !== null ? { before: Number(before) } : {}),
+              ...(repositoryFilter !== null ? { repositoryId: z.string().uuid().parse(repositoryFilter) } : {}),
+            })
+          : [];
+
+        return Response.json({ entries }, { headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "listRepositories") {
         const search = query(request, ["limit", "cursor"]);
         const cursor = search.get("cursor");
@@ -376,7 +422,21 @@ export function createAdminApi(
 
       if (action === "updateSettings") {
         const input = settingsUpdateInput.parse(await readJson(request, 8_192));
-        return Response.json({ settings: settings.update(input) }, {
+        const before = settings.get();
+        const after = settings.update(input);
+        const changes = [
+          before.maxConcurrent !== after.maxConcurrent && `jobs at once ${before.maxConcurrent} → ${after.maxConcurrent}`,
+          before.enabledProviders.join() !== after.enabledProviders.join()
+            && `agents ${after.enabledProviders.join(", ") || "none"}`,
+          before.deliveryMode !== after.deliveryMode && `delivery ${deliveryWords[after.deliveryMode]}`,
+          before.maxAttempts !== after.maxAttempts && `attempts ${before.maxAttempts} → ${after.maxAttempts}`,
+        ].filter((change): change is string => Boolean(change));
+
+        if (changes.length) {
+          log({ action: "settings.changed", summary: `Changed settings: ${changes.join("; ")}` });
+        }
+
+        return Response.json({ settings: after }, {
           headers: { "cache-control": "no-store" },
         });
       }
@@ -390,18 +450,54 @@ export function createAdminApi(
           checks: repositoryChecks.optional(),
         }).strict().parse(await readJson(request, 16_384));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
+        const existed = repositories.find(input) !== null;
         let repository = repositories.ensure(input);
+        const label = `${repository.owner}/${repository.name}`;
+
+        if (!existed) {
+          log({ action: "repository.added", summary: `Added ${label} (${repository.defaultBranch})`, repositoryId: repository.id });
+        }
 
         if (body.deliveryMode !== undefined) {
+          const before = repository.deliveryMode ?? "inherit";
           repository = repositories.setDeliveryMode(repository.id, body.deliveryMode === "inherit" ? null : body.deliveryMode);
+
+          if (before !== body.deliveryMode) {
+            log({
+              action: "repository.delivery",
+              summary: `Set delivery for ${label} to ${deliveryWords[body.deliveryMode]}`,
+              repositoryId: repository.id,
+            });
+          }
         }
 
         if (body.enabled !== undefined) {
+          const before = repository.enabled;
           repository = repositories.setEnabled(repository.id, body.enabled);
+
+          if (before !== body.enabled) {
+            log({
+              action: body.enabled ? "repository.enabled" : "repository.hidden",
+              summary: `${body.enabled ? "Enabled" : "Hid"} ${label}`,
+              repositoryId: repository.id,
+            });
+          }
         }
 
         if (body.checks !== undefined) {
+          const before = JSON.stringify(repository.checks);
           repository = repositories.setChecks(repository.id, body.checks);
+
+          if (before !== JSON.stringify(repository.checks)) {
+            log({
+              action: "repository.checks",
+              summary: repository.checks.length
+                ? `Set ${repository.checks.length} check${repository.checks.length === 1 ? "" : "s"} for ${label}: `
+                  + repository.checks.join(", ")
+                : `Removed the checks for ${label}`,
+              repositoryId: repository.id,
+            });
+          }
         }
 
         return Response.json({ repository }, {
@@ -412,7 +508,14 @@ export function createAdminApi(
       if (action === "releaseJob") {
         const id = z.string().uuid().parse(params.id);
 
-        return Response.json({ released: jobs.release(id) }, { headers: { "cache-control": "no-store" } });
+        const released = jobs.release(id);
+        const job = released ? jobs.get(id) : null;
+
+        if (job) {
+          log({ action: "job.released", summary: `Released: ${job.title}`, jobId: job.id, repositoryId: job.repositoryId });
+        }
+
+        return Response.json({ released }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "listRepositoryIssues" || action === "importRepositoryIssues") {
@@ -483,6 +586,15 @@ export function createAdminApi(
           (result.imported ? imported : skipped).push({ issue: number, jobId: result.job.id });
         }
 
+        if (imported.length) {
+          log({
+            action: "job.imported",
+            summary: `Imported ${imported.length} issue${imported.length === 1 ? "" : "s"} from `
+              + `${repository.owner}/${repository.name}: #${imported.map((entry) => entry.issue).join(", #")}`,
+            repositoryId: repository.id,
+          });
+        }
+
         return Response.json({ imported, skipped }, {
           status: imported.length ? 201 : 200,
           headers: { "cache-control": "no-store" },
@@ -503,7 +615,14 @@ export function createAdminApi(
         const id = z.string().uuid().parse(params.id);
         const body = z.object({ answer: z.string() }).strict().parse(await readJson(request, 16_384));
 
-        return Response.json({ question: jobs.answer(id, body.answer) }, { headers: { "cache-control": "no-store" } });
+        const question = jobs.answer(id, body.answer);
+        const job = jobs.get(id);
+
+        if (job) {
+          log({ action: "job.answered", summary: `Answered the agent: ${job.title}`, jobId: id, repositoryId: job.repositoryId });
+        }
+
+        return Response.json({ question }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getJobNotes") {
@@ -577,7 +696,19 @@ export function createAdminApi(
         const id = z.string().uuid().parse(params.id);
         const body = z.object({ environment: jobEnvironmentInput }).strict().parse(await readJson(request, 256 * 1_024));
 
-        return Response.json({ names: jobs.setEnvironment(id, body.environment) }, {
+        const names = jobs.setEnvironment(id, body.environment);
+        const job = jobs.get(id);
+
+        if (job) {
+          log({
+            action: "job.variables",
+            summary: `Changed job variables (${names.length ? names.join(", ") : "none left"}): ${job.title}`,
+            jobId: id,
+            repositoryId: job.repositoryId,
+          });
+        }
+
+        return Response.json({ names }, {
           headers: { "cache-control": "no-store" },
         });
       }
@@ -587,14 +718,28 @@ export function createAdminApi(
         const body = z.object({ dependsOn: z.array(z.string().uuid()).max(maxDependencies) }).strict()
           .parse(await readJson(request, 8_192));
 
-        return Response.json({ dependsOn: jobs.setDependencies(id, body.dependsOn) }, {
+        const dependsOn = jobs.setDependencies(id, body.dependsOn);
+        const job = jobs.get(id);
+
+        if (job) {
+          log({
+            action: "job.dependencies",
+            summary: `Now waits for ${dependsOn.length} job${dependsOn.length === 1 ? "" : "s"}: ${job.title}`,
+            jobId: id,
+            repositoryId: job.repositoryId,
+          });
+        }
+
+        return Response.json({ dependsOn }, {
           headers: { "cache-control": "no-store" },
         });
       }
 
       if (action === "enrollWorker") {
         const input = enrollmentInput.parse(await readJson(request, 8_192));
-        return Response.json(workers.issueEnrollment(input), {
+        const enrollment = workers.issueEnrollment(input);
+        log({ action: "worker.enrollment", summary: `Created a sign-up code for worker "${input.name}"` });
+        return Response.json(enrollment, {
           status: 201,
           headers: { "cache-control": "no-store" },
         });
@@ -613,12 +758,17 @@ export function createAdminApi(
         const token = action === "setToken"
           ? tokens.set(name, z.object({ value: tokenValue }).strict().parse(await readJson(request, 4_096)).value)
           : tokens.remove(name);
+        log({
+          action: action === "setToken" ? "token.saved" : "token.removed",
+          summary: `${action === "setToken" ? "Saved" : "Removed"} the ${name.replace("_", " ")} token`,
+        });
 
         return Response.json({ token }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "revokeWorker") {
         workers.revoke(z.string().uuid().parse(params.id));
+        log({ action: "worker.revoked", summary: "Revoked a worker" });
         return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 

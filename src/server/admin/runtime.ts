@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
+import { AuditStore } from "../../storage/audit.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -49,6 +50,7 @@ function adminApi(): AdminApi {
   let workers: WorkerCredentialStore | undefined;
   let settings: SettingsStore | undefined;
   let tokens: TokenStore | undefined;
+  let audit: AuditStore | undefined;
 
   try {
     repositories = new RepositoryStore(databasePath);
@@ -56,6 +58,7 @@ function adminApi(): AdminApi {
     settings = new SettingsStore(databasePath);
     const storedTokens = new TokenStore(databasePath, { secretKey });
     tokens = storedTokens;
+    audit = new AuditStore(databasePath);
     const api = createAdminApi({
       auth,
       jobs,
@@ -65,6 +68,7 @@ function adminApi(): AdminApi {
       // Reading issues needs a token that can only read. Without one, importing is switched off.
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,
+      audit,
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
     startClaimMaintenance(databasePath);
@@ -72,6 +76,7 @@ function adminApi(): AdminApi {
 
     return api;
   } catch (error) {
+    audit?.close();
     tokens?.close();
     settings?.close();
     workers?.close();
