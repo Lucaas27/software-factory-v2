@@ -1,12 +1,13 @@
 "use client";
 
-import { ExternalLink, GitBranch, Plus, RefreshCw } from "lucide-react";
+import { ExternalLink, GitBranch, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
 import { parseRepositorySource } from "../../repositories/parse-source";
 import {
   registerRepository,
+  removeRepository,
   setRepositoryChecks,
   setRepositoryDelivery,
   setRepositoryEnabled,
@@ -163,6 +164,7 @@ function RepositoryCard({ repository, selected, onChanged, onOpen }: {
   const commands = checks.split("\n").map((line) => line.trim()).filter(Boolean);
 
   useEffect(() => setChecks(saved), [saved]);
+  const [removing, setRemoving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
   async function save(action: () => Promise<void>, done: string) {
@@ -272,6 +274,30 @@ function RepositoryCard({ repository, selected, onChanged, onOpen }: {
             <span role={message.error ? "alert" : "status"} className={message.error ? "text-xs text-danger" : "text-xs text-muted-foreground"}>
               {message.text}
             </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+          {removing ? (
+            <>
+              <span className="w-full text-xs text-muted-foreground">
+                Remove {repository.owner}/{repository.name}? Its finished jobs and goals are archived. Nothing changes on
+                {repository.provider === "github" ? " GitHub" : " Bitbucket"}.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-danger"
+                disabled={pending}
+                onClick={() => void save(() => removeRepository(repository), "Removed.")}
+              >
+                Yes, remove it
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setRemoving(false)}>Keep it</Button>
+            </>
+          ) : (
+            <Button size="sm" variant="ghost" className="text-danger" onClick={() => setRemoving(true)}>
+              <Trash2 />Remove repository
+            </Button>
           )}
         </div>
       </CardContent>

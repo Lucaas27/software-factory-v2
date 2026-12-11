@@ -129,6 +129,13 @@ number.
 - `POST /api/v1/jobs/{id}/fix-conflicts` with `{ version }` queues the job to have them resolved (204; 409 `no_conflict`
   when there are none). `docs/worker.md` says what the worker does.
 
+## Removing a repository
+
+`DELETE /api/v1/repositories/{provider}/{owner}/{name}` takes a repository out of the factory (204). It answers 409
+`repository_busy` while the repository has unfinished jobs. Finished jobs and goals are archived, draft goals are
+cancelled and nothing is deleted. Until it is added again, which brings back the same repository, creating or retrying
+its work answers 409 `repository_removed`.
+
 ## Held jobs, repositories and GitHub issue import
 
 - `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`

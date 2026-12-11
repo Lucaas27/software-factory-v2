@@ -65,6 +65,7 @@ import {
   type ReviewNote,
   type StoredQuestion,
 } from "../../storage/jobs.ts";
+import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
 import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
 import { branchName } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode, type DeliveryMode } from "../../delivery/policy.ts";
@@ -119,6 +120,7 @@ type AdminJobs = {
 };
 
 type AdminRepositories = {
+  remove(id: string): void;
   get(id: string): Repository | null;
   find(input: RepositoryInput): Repository | null;
   setEnabled(id: string, enabled: boolean): Repository;
@@ -236,6 +238,7 @@ type AdminAction =
   | "listModels"
   | "updateSettings"
   | "putRepository"
+  | "removeRepository"
   | "enrollWorker"
   | "revokeWorker"
   | "listTokens"
@@ -361,6 +364,7 @@ export function createAdminApi(
           || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
+            || action === "removeRepository"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -841,6 +845,23 @@ export function createAdminApi(
         });
       }
 
+      if (action === "removeRepository") {
+        const repository = repositories.find(repositoryInput.parse({ ...params, defaultBranch: "main" }));
+
+        if (!repository) {
+          throw new RequestError(404, "not_found", "Repository not found");
+        }
+
+        repositories.remove(repository.id);
+        log({
+          action: "repository.removed",
+          summary: `Removed ${repository.owner}/${repository.name}`,
+          repositoryId: repository.id,
+        });
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "putRepository") {
         const body = z.object({
           defaultBranch: z.string(),
@@ -1308,6 +1329,14 @@ export function createAdminApi(
 
       if (error instanceof DependencyCycleError) {
         return errorResponse(409, "dependency_cycle", error.message, requestId);
+      }
+
+      if (error instanceof RepositoryBusyError) {
+        return errorResponse(409, "repository_busy", error.message, requestId);
+      }
+
+      if (error instanceof RepositoryRemovedError) {
+        return errorResponse(409, "repository_removed", error.message, requestId);
       }
 
       if (error instanceof NoConflictError) {

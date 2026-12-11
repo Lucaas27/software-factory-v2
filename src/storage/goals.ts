@@ -5,6 +5,7 @@ import { goalPlan, type GoalPlan } from "../goals/plan.ts";
 import { jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 import { archivableStates, JobNotArchivableError } from "./jobs.ts";
+import { assertNotRemoved } from "./repositories.ts";
 
 export const goalInput = z.object({
   repositoryId: z.string().uuid(),
@@ -109,6 +110,7 @@ export class GoalStore {
   create(input: z.input<typeof goalInput>, now = Date.now()): Goal {
     const data = goalInput.parse(input);
     modelChoice.parse(data);
+    assertNotRemoved(this.db, data.repositoryId);
 
     return this.transaction(() => {
       const id = randomUUID();

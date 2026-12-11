@@ -54,6 +54,27 @@ function parseChecks(value: string): string[] {
   }
 }
 
+export class RepositoryBusyError extends Error {
+  constructor(count: number) {
+    super(`This repository has ${count} unfinished job${count === 1 ? "" : "s"}. Finish or stop them first.`);
+    this.name = "RepositoryBusyError";
+  }
+}
+
+export class RepositoryRemovedError extends Error {
+  constructor() {
+    super("This repository was removed. Add it again first.");
+    this.name = "RepositoryRemovedError";
+  }
+}
+
+/** Reads on the caller's connection, so the check is part of the caller's transaction. */
+export function assertNotRemoved(db: DatabaseSync, id: string): void {
+  if (db.prepare("SELECT 1 FROM repositories WHERE id = ? AND removed = 1").get(id)) {
+    throw new RepositoryRemovedError();
+  }
+}
+
 export class RepositoryStore {
   private readonly db: DatabaseSync;
 
@@ -92,6 +113,37 @@ export class RepositoryStore {
     return repository;
   }
 
+  /**
+   * Take a repository out of the factory. Refused while it has unfinished jobs. Its finished jobs and goals are
+   * archived and nothing is deleted; adding it again brings the same repository back.
+   */
+  remove(id: string): void {
+    const value = repositoryId.parse(id);
+    this.db.exec("BEGIN IMMEDIATE");
+
+    try {
+      const { count } = z.object({ count: z.number().int() }).parse(this.db.prepare(`
+        SELECT COUNT(*) AS count FROM jobs
+        WHERE repository_id = ? AND state NOT IN ('done', 'failed', 'stopped', 'interrupted')
+      `).get(value));
+
+      if (count) {
+        throw new RepositoryBusyError(count);
+      }
+
+      this.db.prepare("UPDATE repositories SET removed = 1 WHERE id = ?").run(value);
+      this.db.prepare("UPDATE jobs SET archived = 1 WHERE repository_id = ?").run(value);
+      this.db.prepare(`
+        UPDATE goals SET archived = 1, state = CASE WHEN state = 'draft' THEN 'cancelled' ELSE state END
+        WHERE repository_id = ?
+      `).run(value);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   ensure(input: RepositoryInput): Repository {
     const data = repositoryInput.parse(input);
     this.db.exec("BEGIN IMMEDIATE");
@@ -100,7 +152,12 @@ export class RepositoryStore {
       const existing = this.db.prepare(`
         SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ?
       `).get(data.provider, data.owner, data.name);
-      const repository = existing ? toRepository(existing) : this.create(data);
+      if (existing && z.object({ removed: z.number() }).parse(existing).removed) {
+        this.db.prepare("UPDATE repositories SET removed = 0, enabled = 1, default_branch = ? WHERE id = ?")
+          .run(data.defaultBranch, toRepository(existing).id);
+      }
+
+      const repository = existing ? this.get(toRepository(existing).id)! : this.create(data);
 
       if (repository.defaultBranch !== data.defaultBranch) {
         throw new RepositoryConflictError();
@@ -168,7 +225,7 @@ export class RepositoryStore {
 
   find(input: RepositoryInput): Repository | null {
     const data = repositoryInput.parse(input);
-    const row = this.db.prepare("SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ?")
+    const row = this.db.prepare("SELECT * FROM repositories WHERE provider = ? AND owner = ? AND name = ? AND removed = 0")
       .get(data.provider, data.owner, data.name);
 
     return row ? toRepository(row) : null;
@@ -182,7 +239,7 @@ export class RepositoryStore {
 
   list(): Repository[] {
     return this.db.prepare(`
-      SELECT * FROM repositories ORDER BY provider, owner COLLATE NOCASE, name COLLATE NOCASE, id
+      SELECT * FROM repositories WHERE removed = 0 ORDER BY provider, owner COLLATE NOCASE, name COLLATE NOCASE, id
     `).all().map(toRepository);
   }
 
@@ -190,10 +247,10 @@ export class RepositoryStore {
     const { limit, cursor } = listRepositoriesInput.parse(input);
     const rows = cursor
       ? this.db.prepare(`
-          SELECT * FROM repositories WHERE id > ? ORDER BY id LIMIT ?
+          SELECT * FROM repositories WHERE removed = 0 AND id > ? ORDER BY id LIMIT ?
         `).all(cursor, limit + 1)
       : this.db.prepare(`
-          SELECT * FROM repositories ORDER BY id LIMIT ?
+          SELECT * FROM repositories WHERE removed = 0 ORDER BY id LIMIT ?
         `).all(limit + 1);
     const repositories = rows.slice(0, limit).map(toRepository);
 
