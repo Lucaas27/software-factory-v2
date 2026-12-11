@@ -553,3 +553,46 @@ test("failure to confirm process termination is surfaced and not reported as com
   await outcome;
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working"]);
 });
+
+test("a dashboard that is down for a few seconds does not cost the job its lease", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const original = f.options.fetch!;
+  let refused = 0;
+  f.options.fetch = vi.fn((input, init) => {
+    if (String(input).endsWith("/heartbeat") && refused < 2) {
+      refused += 1;
+
+      return Promise.reject(new TypeError("fetch failed"));
+    }
+
+    return original(input, init);
+  }) as typeof fetch;
+  const verification = deferred<boolean>();
+  f.options.verify = vi.fn(() => verification.promise);
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await vi.waitFor(() => expect(f.options.verify).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(refused).toBe(2);
+  expect(f.stop).not.toHaveBeenCalled();
+  verification.resolve(true);
+  await expect(result).resolves.toMatchObject({ status: "ready", jobId });
+});
+
+test("a dashboard that stays down past the lease still ends the job", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  const original = f.options.fetch!;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/heartbeat") ? Promise.reject(new TypeError("fetch failed")) : original(input, init),
+  ) as typeof fetch;
+  const result = executeOneJob(f.options);
+  const outcome = expect(result).rejects.toThrow();
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(10_000);
+  await outcome;
+  expect(f.stop).toHaveBeenCalledOnce();
+  expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working"]);
+});

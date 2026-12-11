@@ -194,6 +194,8 @@ export async function runLocalWorker(options: {
   databasePath: string;
   apiUrl: string;
   signal: AbortSignal;
+  /** Stop taking jobs, let the running ones finish, then return. The signal still stops them at once. */
+  drain?: AbortSignal;
   log: (message: string) => void;
   environment?: NodeJS.ProcessEnv;
   // How often to check again for a sign-in (no agent yet), or for a higher "jobs at once" setting.
@@ -441,6 +443,7 @@ export async function runLocalWorker(options: {
   const runJobs = () =>
     runWorker(config, {
       signal: options.signal,
+      ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,
       commitIdentity: () => settings.gitIdentity() ?? undefined,
       readyProviders: () => [...readyNow],
@@ -474,7 +477,7 @@ export async function runLocalWorker(options: {
     await runLanes({
       count: () => settings.get().maxConcurrent,
       run: runJobs,
-      signal: options.signal,
+      signal: options.drain ? AbortSignal.any([options.signal, options.drain]) : options.signal,
       recheckMs: options.recheckMs ?? 5_000,
       retryMs: 5_000,
       onError: (error) => options.log(`Worker stopped: ${String((error as Error)?.message ?? error).slice(0, 300)}`),

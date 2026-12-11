@@ -721,6 +721,29 @@ export async function executeOneJob(
     );
   }
 
+  /**
+   * A heartbeat is safe to send again, so a dashboard that is briefly down (a restart for an update) does not cost the
+   * job its lease: a refused connection or a 502, 503 or 504 is retried every second until the lease would be unsafe.
+   * A timeout, a rejection by the server (4xx) or anything else still ends the lease at once.
+   */
+  async function postHeartbeat(body: unknown, requestStart: number): Promise<unknown> {
+    for (;;) {
+      try {
+        return await post("heartbeat", body, deadline - requestStart);
+      } catch (error) {
+        const unavailable =
+          !(error instanceof WorkerExecutionError) ||
+          (/\(50[234]\)$/.test(error.message) && !error.message.startsWith("heartbeat request timed out"));
+
+        if (!unavailable || lostError || options.signal?.aborted || clock.now() + 2_000 >= deadline) {
+          throw error;
+        }
+
+        await new Promise<void>((resolve) => clock.setTimeout(resolve, 1_000));
+      }
+    }
+  }
+
   function scheduleHeartbeat() {
     if (terminal || lostError) {
       return;
@@ -738,7 +761,7 @@ export async function executeOneJob(
             const notes = takeNotes();
             void collectAgentNotes();
             const response = heartbeatSchema.parse(
-              await post("heartbeat", notes ? { ...reference, notes } : reference, deadline - requestStart),
+              await postHeartbeat(notes ? { ...reference, notes } : reference, requestStart),
             );
             if (lostError || clock.now() >= deadline) {
               throw new WorkerExecutionError("Heartbeat arrived after lease deadline");

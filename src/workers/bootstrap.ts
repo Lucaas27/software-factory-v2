@@ -477,6 +477,8 @@ export async function runWorker(
   config: WorkerBootstrapConfig,
   options: {
     signal: AbortSignal;
+    /** Stops claiming new jobs but lets the one running finish (the signal still stops it at once). */
+    drain?: AbortSignal;
     fetch?: typeof fetch;
     execute?: typeof executeOneJob;
     // Finds a trusted checkout for a repository that is not in the config (used by local mode).
@@ -576,7 +578,8 @@ export async function runWorker(
     return response;
   };
   let emptyClaims = 0;
-  while (!options.signal.aborted) {
+  const claiming = options.drain ? AbortSignal.any([options.signal, options.drain]) : options.signal;
+  while (!claiming.aborted) {
     let result: Awaited<ReturnType<typeof executeOneJob>>;
     let activeVerification: Promise<boolean> | undefined;
     activeJobId = undefined;
@@ -587,7 +590,7 @@ export async function runWorker(
       : undefined;
 
     if (ready?.length === 0) {
-      await wait(config.poll.maximumDelayMs, options.signal);
+      await wait(config.poll.maximumDelayMs, claiming);
       continue;
     }
 
@@ -650,7 +653,7 @@ export async function runWorker(
       const sample = random();
       const fraction = Number.isFinite(sample) ? Math.max(0, Math.min(1, sample)) : 0;
       const jitter = Math.floor(fraction * Math.max(0, upper - config.poll.minimumDelayMs));
-      await wait(config.poll.minimumDelayMs + jitter, options.signal);
+      await wait(config.poll.minimumDelayMs + jitter, claiming);
       options.onResult?.("empty");
     } else {
       emptyClaims = 0;

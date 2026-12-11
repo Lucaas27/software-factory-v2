@@ -53,6 +53,10 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 
 ## Commits and pull requests
 
+`node scripts/local.mjs --worker` runs only the worker (the dashboard is at `FACTORY_API_URL`) and `--web` only the
+dashboard; with neither, one process runs both. A worker that gets a stop signal drains: it takes no new job, finishes
+the running one and exits; a second signal stops it at once.
+
 The commit author and committer come from Settings › Commit author (one name and email, read for each job). Without
 it, the configuration's `commitIdentity` applies, and in the container image the `GIT_AUTHOR_*` and `GIT_COMMITTER_*`
 variables.
