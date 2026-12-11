@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, test } from "vitest";
 import { type ListRepositoriesInput, RepositoryConflictError, repositoryInput } from "../src/repositories/model.ts";
-import { RepositoryService } from "../src/repositories/service.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { currentVersion } from "../src/storage/migrations/index.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
@@ -24,7 +23,7 @@ test("registrations persist stable factory IDs without issues, paths or credenti
   let store = new RepositoryStore(path);
 
   try {
-    const service = new RepositoryService(store);
+    const service = store;
     expect(service.list()).toEqual([]);
     const first = service.create(github);
     const second = service.create({
@@ -133,7 +132,7 @@ test("repository validation rejects URLs, credentials, paths and malformed Git b
     ].map((defaultBranch) => ({ ...github, defaultBranch })),
   ];
   const store = new RepositoryStore(":memory:");
-  const service = new RepositoryService(store);
+  const service = store;
 
   try {
     for (const input of invalid) {
@@ -164,7 +163,7 @@ test("ensure replays the original record but rejects a different branch without 
   let store = new RepositoryStore(path);
 
   try {
-    const service = new RepositoryService(store);
+    const service = store;
     const original = service.ensure(github);
     expect(service.ensure(github)).toEqual(original);
     expect(
@@ -252,7 +251,7 @@ test.each([
 
 test("listPage validates bounds, defaults to 50 and caps each page at 100", () => {
   const store = new RepositoryStore(":memory:");
-  const service = new RepositoryService(store);
+  const service = store;
 
   try {
     expect(service.listPage()).toEqual({ repositories: [], nextCursor: null });
