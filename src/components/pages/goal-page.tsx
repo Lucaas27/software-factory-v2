@@ -73,8 +73,20 @@ export function GoalPage({ id }: { id: string }) {
         <Markdown className="mb-6 max-w-3xl text-sm text-muted-foreground">{detail.goal.description}</Markdown>
       )}
       {detail.goal.state === "draft" && (
-        <div className="mb-6 max-w-md">
+        <div className="mb-6 flex max-w-md flex-col gap-3">
           <AgentChange key={detail.goal.id} kind="goals" current={detail.goal} onChanged={refresh} />
+          <p className="m-0 text-xs text-muted-foreground">
+            Planner: {detail.goal.planner
+              ? `${detail.goal.planner.provider}${detail.goal.planner.model ? `, ${detail.goal.planner.model}` : ""}`
+              : "the same agent"}
+          </p>
+          <AgentChange
+            key={`planner-${detail.goal.id}-${detail.goal.planner?.provider ?? ""}`}
+            kind="planner"
+            current={{ id: detail.goal.id, ...(detail.goal.planner ?? { provider: detail.goal.provider }) }}
+            planner={detail.goal.planner ?? null}
+            onChanged={refresh}
+          />
         </div>
       )}
       {detail.goal.state === "draft" && detail.goal.discussing ? (

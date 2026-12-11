@@ -8,6 +8,8 @@ import { Field, Select } from "../ui/field";
 type Choice = {
   provider: string;
   disabled?: boolean;
+  // Put in front of the field names, when a form has two choices.
+  prefix?: string;
   // The choice already made, when changing one.
   initial?: { model?: string; effort?: string };
 };
@@ -46,7 +48,7 @@ export function ModelFields(props: Choice) {
 }
 
 /** Nothing is shown for Claude before the worker has its list. The others at least offer an effort. */
-export function ModelChoice({ provider, disabled, initial, models, saved }: Choice & {
+export function ModelChoice({ provider, disabled, initial, models, saved, prefix = "" }: Choice & {
   models: AgentModel[];
   saved: ModelDefault | null;
 }) {
@@ -67,7 +69,7 @@ export function ModelChoice({ provider, disabled, initial, models, saved }: Choi
         label="Model"
         hint={models.length === 0 ? "No model list from this agent yet." : chosen?.description || undefined}
       >
-        <Select name="model" value={model} disabled={disabled} onChange={(event) => setModel(event.target.value)}>
+        <Select name={`${prefix}model`} value={model} disabled={disabled} onChange={(event) => setModel(event.target.value)}>
           <option value="">{defaultModelLabel(models, saved?.model)}</option>
           {models.filter((item) => item.value !== "default").map((item) => (
             <option key={item.value} value={item.value}>{item.label}</option>
@@ -79,7 +81,7 @@ export function ModelChoice({ provider, disabled, initial, models, saved }: Choi
         {/* A new key per model, so a level the next model lacks is not kept. */}
         <Select
           key={model}
-          name="effort"
+          name={`${prefix}effort`}
           defaultValue={model === (initial?.model ?? "") ? initial?.effort ?? "" : ""}
           disabled={disabled || efforts.length === 0}
         >

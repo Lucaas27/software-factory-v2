@@ -155,6 +155,7 @@ type AdminAudit = {
 type AdminGoals = {
   get: GoalStore["get"];
   setAgent: GoalStore["setAgent"];
+  setPlanner(id: string, choice: z.input<typeof agentChoice> | null): void;
   create(input: z.input<typeof goalInput>, now?: number, issues?: readonly GoalIssue[]): Goal;
   issuesOf: GoalStore["issuesOf"];
   list(input: { repositoryId?: string; archived?: boolean }): GoalSummary[];
@@ -263,6 +264,8 @@ type AdminAction =
   | "setModelDefault"
   | "setJobAgent"
   | "setGoalAgent"
+  | "setGoalPlanner"
+  | "clearGoalPlanner"
   | "updateSettings"
   | "putRepository"
   | "removeRepository"
@@ -421,10 +424,11 @@ export function createAdminApi(
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
           || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
-          || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent"
+          || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent" || action === "setGoalPlanner"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
             || action === "removeRepository" || action === "deleteJob" || action === "cancelAgentSignIn"
+            || action === "clearGoalPlanner"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -838,6 +842,7 @@ export function createAdminApi(
           const { newProject: _, ...input } = goalInput.omit({ repositoryId: true })
             .extend({ newProject: z.literal(true) }).parse(body);
           assertEnabled(settings, input.provider);
+          input.planner && assertEnabled(settings, input.planner.provider);
           const goal = goals.create({ ...input, repositoryId: NEW_PROJECT_ID });
           log({ action: "goal.created", summary: `Set a goal for a new project: ${goal.title}`, jobId: goal.plannerJobId });
           return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
@@ -848,6 +853,7 @@ export function createAdminApi(
             .refine((values) => new Set(values).size === values.length).optional(),
         }).parse(body);
         assertEnabled(settings, input.provider);
+        input.planner && assertEnabled(settings, input.planner.provider);
         const repository = repositories.get(input.repositoryId);
 
         if (!repository) {
@@ -1007,6 +1013,40 @@ export function createAdminApi(
           { models: agentModels?.list() ?? {}, defaults: agentModels?.defaults() ?? {} },
           { headers: { "cache-control": "no-store" } },
         );
+      }
+
+      if (action === "setGoalPlanner" || action === "clearGoalPlanner") {
+        const id = z.string().uuid().parse(params.id);
+        const choice = action === "setGoalPlanner" ? agentChoice.parse(await readJson(request, 1_024)) : null;
+
+        if (choice) {
+          assertEnabled(settings, choice.provider);
+        }
+
+        const goal = goals?.get(id);
+
+        if (!goals || !goal) {
+          throw new RequestError(404, "not_found", "Goal not found");
+        }
+
+        try {
+          goals.setPlanner(id, choice);
+        } catch (error) {
+          if (error instanceof GoalStateError) {
+            throw new RequestError(409, "goal_state", error.message);
+          }
+
+          throw error;
+        }
+
+        log({
+          action: "goal.planner_changed",
+          summary: choice
+            ? `Changed the planner to ${choice.provider}${choice.model ? `, ${choice.model}` : ""} for the goal "${goal.title}"`
+            : `The planner of the goal "${goal.title}" now follows the goal's agent`,
+          repositoryId: goal.repositoryId,
+        });
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
       if (action === "setJobAgent" || action === "setGoalAgent") {
