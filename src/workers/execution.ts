@@ -56,6 +56,12 @@ export type WorkerExecutionOptions = {
   apiUrl: string;
   credential: string;
   repositories: ReadonlyMap<string, Repository>;
+  // For repositories that are not listed above: finds or prepares a trusted checkout from what the server says about
+  // the repository (provider, owner, name, default branch). Job-provided paths are never used.
+  resolveRepository?: (
+    target: { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string } | null,
+    repositoryId: string,
+  ) => Promise<Repository | undefined>;
   runner?: RunnerOptions;
   runners?: Partial<Record<AgentProvider, RunnerOptions>>;
   supportedProviders?: readonly AgentProvider[];
@@ -393,6 +399,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   let heartbeat: Promise<void> | undefined;
   let terminal = false;
   let lostError: Error | undefined;
+  let resolvedRepository: Repository | undefined;
   let activeRun: AgentRun | undefined;
   let stopPromise: Promise<void> | undefined;
   let starting: Promise<AgentRun> | undefined;
@@ -728,7 +735,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       return failure("The job's repository is not registered, so nothing was delivered. Push the branch yourself.");
     }
 
-    const hooksPath = options.repositories.get(current.job.repositoryId)?.hooksPath;
+    const hooksPath = (options.repositories.get(current.job.repositoryId) ?? resolvedRepository)?.hooksPath;
 
     if (!token || !hooksPath) {
       return failure(`This worker has no publishing token for ${target.provider}. Push the branch yourself.`);
@@ -758,7 +765,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         throw new WorkerExecutionError("Claim returned an unsupported job provider");
       }
 
-      const repository = options.repositories.get(lease.job.repositoryId);
+      const repository = options.repositories.get(lease.job.repositoryId)
+        ?? await guard(Promise.resolve(options.resolveRepository?.(lease.repository, lease.job.repositoryId)));
+      resolvedRepository = repository;
       if (!repository) {
         throw new WorkerExecutionError("No trusted repository mapping for job");
       }

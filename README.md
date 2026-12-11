@@ -21,6 +21,14 @@ machine only and treats a request that reaches it directly on `localhost` as you
 tunnel (any `Forwarded`, `Via`, `X-Real-IP` or Cloudflare header, or another Host) is refused. Data and the key for
 job variables live in `.factory-data/` (set `FACTORY_DATA_DIR` to move it, `PORT` to change the port).
 
+`npm run local` also starts a worker for this machine. There is no enrol step: it registers itself on first start. Add a
+repository in the dashboard (provider, owner, name, branch) and create a job; the worker downloads the repository when
+it claims the first job and fetches before each one, so there is no checkout or commit ID to set up. Agents need a login
+in the environment (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `COPILOT_GITHUB_TOKEN`) and the
+CLI on your PATH. A private repository, or opening a pull request, needs `FACTORY_GITHUB_PUBLISH_TOKEN` (or
+`FACTORY_BITBUCKET_PUBLISH_TOKEN`). The check after each job only confirms that the agent left changes; the playbook
+asks the agent to run the project's tests.
+
 For a server other people can reach, leave local mode off and use sign-in. The app accepts http or https for its own
 address; HTTPS is the reverse proxy's job.
 

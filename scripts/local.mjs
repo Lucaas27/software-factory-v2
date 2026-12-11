@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // One command to run the factory on this machine: no sign-in, no tunnel, no certificate.
 // It keeps its data and secrets in .factory-data (or FACTORY_DATA_DIR), builds once, and listens on loopback only.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = resolve(process.env.FACTORY_DATA_DIR || join(root, ".factory-data"));
@@ -69,5 +70,65 @@ if (stale || process.argv.includes("--rebuild")) {
   next(["build"]);
 }
 
+const databasePath = env.FACTORY_DATABASE_PATH;
+const apiUrl = `http://127.0.0.1:${port}`;
+const { runLocalWorker } = await import(pathToFileURL(join(root, "src", "workers", "local.ts")).href);
+
 console.log(`Factory is starting at http://localhost:${port} (this machine only, no sign-in).`);
-next(["start", "-H", "127.0.0.1", "-p", port]);
+
+const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", "127.0.0.1", "-p", port], {
+  cwd: root,
+  env,
+  stdio: "inherit",
+});
+const controller = new AbortController();
+let stopping = false;
+
+function stop() {
+  stopping = true;
+  controller.abort();
+  server.kill("SIGTERM");
+}
+
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+server.on("exit", (code) => {
+  controller.abort();
+  process.exit(stopping ? 0 : code ?? 1);
+});
+
+async function serverReady() {
+  for (let attempt = 0; attempt < 120 && !controller.signal.aborted; attempt++) {
+    try {
+      await fetch(`${apiUrl}/api/v1/workers/claim`, { method: "POST", body: "{}" });
+
+      return true;
+    } catch {
+      await sleep(500);
+    }
+  }
+
+  return false;
+}
+
+if (await serverReady()) {
+  // The worker for this machine registers itself. If it stops after a failure it starts again shortly.
+  while (!controller.signal.aborted) {
+    try {
+      await runLocalWorker({
+        dataDir,
+        databasePath,
+        apiUrl,
+        signal: controller.signal,
+        environment: process.env,
+        log: (message) => console.log(`[worker] ${message}`),
+      });
+    } catch (error) {
+      console.error(`[worker] stopped: ${String(error?.message ?? error).slice(0, 300)}`);
+    }
+
+    if (!controller.signal.aborted) {
+      await sleep(5_000, undefined, { signal: controller.signal }).catch(() => {});
+    }
+  }
+}

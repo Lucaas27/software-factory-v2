@@ -1,0 +1,172 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
+import { localRepositories, type Git } from "../src/workers/local-repositories.ts";
+import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
+
+const sha = "a".repeat(40);
+const target = { provider: "github" as const, owner: "octo", name: "hello", defaultBranch: "main" };
+
+function fixture(git: Git, tokens?: { github: string }) {
+  const root = mkdtempSync(join(tmpdir(), "factory-local-repos-"));
+  const resolve = localRepositories({
+    reposDir: join(root, "repos"),
+    workspacesDir: join(root, "workspaces"),
+    gitEnvironment: { PATH: "/usr/bin", HOME: join(root, "home") },
+    tokens,
+    git,
+  });
+
+  return { root, resolve };
+}
+
+test("a repository is cloned the first time, fetched afterwards, and starts from the default branch's newest commit", async () => {
+  const calls: { args: string[]; env: Record<string, string> }[] = [];
+  let cloned = false;
+  const git: Git = async (args, _cwd, env) => {
+    calls.push({ args, env });
+    if (args.includes("rev-parse") && args.includes("--git-dir")) {
+      if (!cloned) {
+        throw new Error("not a repository");
+      }
+      return ".git";
+    }
+    if (args[0] === "clone") {
+      cloned = true;
+    }
+    return args.includes("--verify") ? `${sha}\n` : "";
+  };
+  const { root, resolve } = fixture(git, { github: "tok-123" });
+
+  try {
+    const first = await resolve(target);
+    expect(first).toMatchObject({ baseCommit: sha });
+    expect(first!.repositoryPath).toBe(join(root, "repos", "github", "octo", "hello"));
+    expect(calls.some((call) => call.args[0] === "clone"
+      && call.args.at(-2) === "https://github.com/octo/hello.git")).toBe(true);
+    // The token reaches Git only through the askpass helper's environment, never an argument.
+    expect(JSON.stringify(calls.map((call) => call.args))).not.toContain("tok-123");
+    expect(calls.every((call) => call.env.FACTORY_PUSH_TOKEN === "tok-123"
+      && call.env.GIT_ASKPASS?.endsWith("/askpass"))).toBe(true);
+    expect(calls.every((call) => call.env.GIT_TERMINAL_PROMPT === "0")).toBe(true);
+
+    calls.length = 0;
+    await resolve(target);
+    expect(calls.some((call) => call.args[0] === "clone")).toBe(false);
+    expect(calls.some((call) => call.args[0] === "fetch")).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("unsafe names and a missing target are refused before Git runs", async () => {
+  const git = vi.fn<Git>(async () => `${sha}\n`);
+  const { root, resolve } = fixture(git);
+
+  try {
+    expect(await resolve(null)).toBeUndefined();
+
+    for (const bad of [
+      { ...target, owner: "../etc" },
+      { ...target, owner: "-flag" },
+      { ...target, name: "a/b" },
+      { ...target, name: "x y" },
+      { ...target, defaultBranch: "--upload-pack=sh" },
+      { ...target, defaultBranch: "a/../b" },
+      { ...target, provider: "gitlab" as unknown as "github" },
+    ]) {
+      await expect(resolve(bad)).rejects.toThrow(/not safe/);
+    }
+
+    expect(git).not.toHaveBeenCalled();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed download says what to check, and an unknown branch is reported", async () => {
+  const failing: Git = async (args) => {
+    if (args.includes("--git-dir")) {
+      throw new Error("no");
+    }
+    throw new Error("network down https://github.com/octo/hello.git");
+  };
+  const first = fixture(failing);
+  const second = fixture(async (args) => args.includes("--verify") ? "not-a-commit" : "");
+
+  try {
+    const error = await first.resolve(target).catch((caught: Error) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("FACTORY_GITHUB_PUBLISH_TOKEN");
+    expect((error as Error).message).not.toContain("network down");
+    await expect(second.resolve(target)).rejects.toThrow(/was not found/);
+  } finally {
+    rmSync(first.root, { recursive: true, force: true });
+    rmSync(second.root, { recursive: true, force: true });
+  }
+});
+
+test("the worker uses resolveRepository for a repository that is not in its list", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-local-exec-"));
+
+  try {
+    const jobId = randomUUID();
+    const attemptId = randomUUID();
+    const job = {
+      repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
+      changeType: "feat" as const, id: jobId, state: "claimed" as const, version: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const action = String(input).split("/").pop()!;
+      const body = JSON.parse(String(init?.body));
+      if (action === "claim") {
+        return Response.json({
+          lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job, repository: target },
+          serverNow: Date.now(),
+        });
+      }
+      if (action === "heartbeat") return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+      return Response.json({ job: { id: jobId, state: body.state } });
+    });
+    const resolveRepository = vi.fn(async () => ({
+      repositoryPath: "/repo", workspaceRoot: root, baseCommit: sha,
+    }));
+    const createWorkspace = vi.fn(async () => ({ path: join(root, "job"), branch: "feat/x", commit: sha }));
+    const options: WorkerExecutionOptions = {
+      apiUrl: "http://127.0.0.1:3000",
+      credential: `worker_${"a".repeat(43)}`,
+      repositories: new Map(),
+      resolveRepository,
+      runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
+      supportedProviders: ["claude"],
+      platform: "linux",
+      fetch: fetchStub as typeof fetch,
+      start: vi.fn(async (_config: RunnerConfiguration): Promise<AgentRun> => ({
+        completion: Promise.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" }),
+        stop: async () => {},
+      })),
+      createWorkspace,
+      verify: async () => true,
+      listCommits: async () => [],
+      inspectRepositoryConfig: async () => [],
+      safetyMarginMs: 100,
+    };
+
+    await expect(executeOneJob(options)).resolves.toMatchObject({ status: "ready" });
+    expect(resolveRepository).toHaveBeenCalledWith(target, "repo-1");
+    expect(createWorkspace).toHaveBeenCalledWith(
+      { repositoryPath: "/repo", workspaceRoot: root },
+      expect.objectContaining({ commit: sha }),
+    );
+
+    // Without a resolver the job is refused, as before.
+    const refused = await executeOneJob({ ...options, resolveRepository: undefined }).catch((error: Error) => error);
+    expect(refused instanceof Error ? refused.message : "ok").toMatch(/No trusted repository mapping/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
