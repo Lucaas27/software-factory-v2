@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   RepositoryConflictError,
   listRepositoriesInput,
+  repositoryChecks,
   repositoryId,
   repositoryInput,
   type ListRepositoriesInput,
@@ -23,6 +24,7 @@ const repositoryRow = z.object({
   created_at: z.iso.datetime(),
   delivery_mode: deliveryMode.nullable(),
   enabled: z.number().int().min(0).max(1),
+  checks: z.string().default("[]"),
 });
 
 function toRepository(value: unknown): Repository {
@@ -37,7 +39,16 @@ function toRepository(value: unknown): Repository {
     createdAt: row.created_at,
     deliveryMode: row.delivery_mode,
     enabled: row.enabled === 1,
+    checks: parseChecks(row.checks),
   };
+}
+
+function parseChecks(value: string): string[] {
+  try {
+    return repositoryChecks.parse(JSON.parse(value));
+  } catch {
+    return [];
+  }
 }
 
 export class RepositoryStore {
@@ -55,6 +66,7 @@ export class RepositoryStore {
       createdAt: new Date().toISOString(),
       deliveryMode: null,
       enabled: true,
+      checks: [],
     };
     const result = this.db.prepare(`
       INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
@@ -104,6 +116,19 @@ export class RepositoryStore {
     const value = deliveryMode.nullable().parse(mode);
     const row = this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
       .get(value, repositoryId.parse(id));
+
+    if (!row) {
+      throw new Error("Repository not found");
+    }
+
+    return toRepository(row);
+  }
+
+  /** Replaces the commands that must pass before a job reaches Review. */
+  setChecks(id: string, checks: readonly string[]): Repository {
+    const value = repositoryChecks.parse(checks);
+    const row = this.db.prepare("UPDATE repositories SET checks = ? WHERE id = ? RETURNING *")
+      .get(JSON.stringify(value), repositoryId.parse(id));
 
     if (!row) {
       throw new Error("Repository not found");

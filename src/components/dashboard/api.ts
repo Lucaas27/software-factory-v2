@@ -126,6 +126,18 @@ function isRepository(value: unknown): value is Repository {
       || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
 }
 
+export async function setRepositoryChecks(repository: Repository, checks: string[]): Promise<void> {
+  await request(
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
+      + `/${encodeURIComponent(repository.name)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultBranch: repository.defaultBranch, checks }),
+    },
+  );
+}
+
 export async function setRepositoryDelivery(
   repository: Repository,
   mode: "inherit" | "manual" | "open_pr" | "auto_merge",

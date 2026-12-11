@@ -18,6 +18,7 @@ import { changeType } from "../../delivery/conventional.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
+  repositoryChecks,
   repositoryInput,
   RepositoryConflictError,
   type Repository,
@@ -94,6 +95,7 @@ type AdminRepositories = {
   get(id: string): Repository | null;
   find(input: RepositoryInput): Repository | null;
   setEnabled(id: string, enabled: boolean): Repository;
+  setChecks(id: string, checks: readonly string[]): Repository;
   ensure(input: RepositoryInput): Repository;
   setDeliveryMode(id: string, mode: DeliveryMode | null): Repository;
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
@@ -385,7 +387,8 @@ export function createAdminApi(
           // "inherit" follows the global default. Merging is not selectable yet.
           deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
           enabled: z.boolean().optional(),
-        }).strict().parse(await readJson(request, 8_192));
+          checks: repositoryChecks.optional(),
+        }).strict().parse(await readJson(request, 16_384));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
         let repository = repositories.ensure(input);
 
@@ -395,6 +398,10 @@ export function createAdminApi(
 
         if (body.enabled !== undefined) {
           repository = repositories.setEnabled(repository.id, body.enabled);
+        }
+
+        if (body.checks !== undefined) {
+          repository = repositories.setChecks(repository.id, body.checks);
         }
 
         return Response.json({ repository }, {
