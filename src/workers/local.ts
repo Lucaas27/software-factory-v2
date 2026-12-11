@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { AgentSignIns } from "../agents/sign-in.ts";
 import { fileURLToPath } from "node:url";
 import { readCodexLimits } from "../agents/codex-limits.ts";
@@ -24,6 +24,19 @@ const agentVariables: Record<AgentProvider, readonly string[]> = {
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
   copilot: ["COPILOT_GITHUB_TOKEN"],
 };
+/** Folders from FACTORY_AGENT_WRITABLE_DIRS (absolute paths separated by colons) that exist. */
+export function writableDirectories(value: string | undefined, log: (message: string) => void): string[] {
+  return (value ?? "").split(":").filter(Boolean).filter((path) => {
+    const usable = isAbsolute(path) && !/[\0\r\n]/.test(path) && existsSync(path);
+
+    if (!usable) {
+      log(`Ignored ${path} in FACTORY_AGENT_WRITABLE_DIRS: it is not an existing absolute path.`);
+    }
+
+    return usable;
+  });
+}
+
 // The variable each agent reads the token saved in Settings from.
 const tokenVariables: Record<AgentProvider, string> = {
   claude: "CLAUDE_CODE_OAUTH_TOKEN",
@@ -433,6 +446,7 @@ export async function runLocalWorker(options: {
     signal: options.signal,
     publishTokens: tokens,
     readyProviders: () => [...readyNow],
+    writableDirectories: writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log),
     agentCredentials: () => {
       const claude = tokenStore.read("claude_oauth");
       const codex = tokenStore.read("codex_api_key");

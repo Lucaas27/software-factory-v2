@@ -272,3 +272,13 @@ test("with no agent signed in, the local worker waits quietly instead of failing
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("extra folders for Codex and Copilot come from the environment, and only existing absolute ones count", async () => {
+  const { writableDirectories } = await import("../src/workers/local.ts");
+  const logged: string[] = [];
+
+  expect(writableDirectories(`${process.cwd()}:relative/path:/no/such/folder::`, (line) => logged.push(line)))
+    .toEqual([process.cwd()]);
+  expect(logged).toHaveLength(2);
+  expect(writableDirectories(undefined, () => {})).toEqual([]);
+});

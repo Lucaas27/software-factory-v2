@@ -117,6 +117,8 @@ export type WorkerExecutionOptions = {
   deliver?: typeof deliverWork;
   // Names of repository settings that carry credentials or redirect pushes. Checked before every agent starts.
   inspectRepositoryConfig?: (repositoryPath: string) => Promise<string[]>;
+  // More folders Codex and Copilot may write to, for example a tool's cache that lives outside the workspace.
+  extraWritableDirectories?: readonly string[];
   // The parts of the repository's Git data that committing in the workspace writes to.
   gitDirectories?: (workspace: LocalWorkspace) => Promise<string[]>;
 };
@@ -1174,6 +1176,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         // Tools keep their package caches in the agent's own home folder.
         ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
         ...await guard((options.gitDirectories ?? commitDirectories)(workspace)),
+        ...(options.extraWritableDirectories ?? []),
       ];
       const config: RunnerConfiguration = {
         ...selectedRunner,

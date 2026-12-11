@@ -242,6 +242,11 @@ Nobody is there to approve anything, so each is told what it may do:
 - **Copilot** may use every tool, with a second model screening each action (`--assisted-approval`), like Claude's
   auto mode. It has no sandbox. Its token is left out of the commands.
 
+A tool that writes outside the workspace, such as an SDK that keeps its cache in its own folder, fails in Codex's
+read-only sandbox. List those folders in `FACTORY_AGENT_WRITABLE_DIRS` (absolute paths separated by colons; ones that do
+not exist are ignored). They are added to what Codex may write and to Copilot's allowed folders. Keep the list short:
+every job on those agents can change them.
+
 The files the factory and an agent share (progress, question, review, decisions, plan and proof) are in
 `workspaceRoot/J-G.factory/`. Only the events needed afterwards are kept from each tool's stream. Both report a resumed
 session's tokens as a running total, so only the new part is recorded.

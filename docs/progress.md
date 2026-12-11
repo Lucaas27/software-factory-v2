@@ -360,3 +360,5 @@
 - The PStack playbooks no longer name a model, Cursor, subagents or skills (they set a Claude model and used
   Cursor-only commands). They are adapted copies now, and a test fails if a built-in playbook names a model, an editor
   or an agent-specific tool.
+- `FACTORY_AGENT_WRITABLE_DIRS` opens extra folders to Codex and Copilot jobs, for tools that write outside the
+  workspace (a Flutter SDK's cache failed in Codex's read-only sandbox).
