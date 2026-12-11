@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { access, lstat, open, readFile, stat } from "node:fs/promises";
+import { access, lstat, mkdir, open, readFile, stat } from "node:fs/promises";
 import type { Readable } from "node:stream";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { z, ZodError } from "zod";
 import {
   startSupervisedCommand,
@@ -329,11 +329,34 @@ function credentialVariables(provider: AgentProvider): readonly string[] {
   return providerCredentials[provider];
 }
 
-function safeEnvironment(config: WorkerBootstrapConfig, home: string): Record<string, string> {
+// Where each agent CLI keeps its own sign-in. Pinned inside the agent's HOME so that a login made for the factory
+// (see `npm run local -- login`) is kept apart from the person's own login, also in the macOS Keychain.
+export function loginDirectory(provider: AgentProvider, home: string): { name: string; path: string } | undefined {
+  if (provider === "claude") {
+    return { name: "CLAUDE_CONFIG_DIR", path: join(home, ".claude") };
+  }
+
+  if (provider === "codex") {
+    return { name: "CODEX_HOME", path: join(home, ".codex") };
+  }
+
+  return undefined;
+}
+
+function safeEnvironment(
+  config: WorkerBootstrapConfig,
+  home: string,
+  provider?: AgentProvider,
+): Record<string, string> {
   const environment: Record<string, string> = {
     PATH: config.environment.path,
     HOME: home,
   };
+  const login = provider && loginDirectory(provider, home);
+
+  if (login) {
+    environment[login.name] = login.path;
+  }
   if (config.environment.tempDirectory) {
     environment.TMPDIR = config.environment.tempDirectory;
   }
@@ -579,6 +602,15 @@ export async function runWorker(
   assertPosix();
   const credential = await readCredential(config.credentialFile);
   await assertIsolated(config);
+
+  for (const [provider, runner] of Object.entries(config.runners)) {
+    const login = loginDirectory(provider as AgentProvider, runner.home);
+
+    if (login) {
+      await mkdir(login.path, { recursive: true, mode: 0o700 });
+    }
+  }
+
   const repositories = new Map(await Promise.all(config.repositories.map(
     async ({ repositoryId, ...repository }) => [
       repositoryId,
@@ -592,7 +624,7 @@ export async function runWorker(
       executableArguments: runner.args,
       timeoutMs: runner.timeoutMs,
       maxOutputBytes: runner.maxOutputBytes,
-      env: safeEnvironment(config, runner.home),
+      env: safeEnvironment(config, runner.home, provider as AgentProvider),
     },
   ])) as WorkerExecutionOptions["runners"];
   assertNoSecretArguments(config, credential, runners);

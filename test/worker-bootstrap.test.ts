@@ -407,10 +407,14 @@ test("agents get only an explicit environment: nothing ambient from the worker's
   const options = execute.mock.calls[0][0];
   const environment = options.runners!.claude!.env;
 
-  const allowed = ["HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "TEMP", "TERM", "TMP", "TMPDIR", "TZ"];
+  const allowed = [
+    "CLAUDE_CONFIG_DIR", "HOME", "LANG", "LC_ALL", "NO_COLOR", "PATH", "TEMP", "TERM", "TMP", "TMPDIR", "TZ",
+  ];
 
   expect(Object.keys(environment).filter((name) => !allowed.includes(name))).toEqual([]);
   expect(environment.HOME).toBe(settings.runners.claude!.home);
+  // Claude's sign-in folder sits inside its own HOME, apart from the person's own login.
+  expect(environment.CLAUDE_CONFIG_DIR).toBe(`${settings.runners.claude!.home}/.claude`);
   expect(JSON.stringify(options.runners)).not.toMatch(/ambient|publish-only|bitbucket-publish/);
   expect(JSON.stringify(options.providerCredentials)).not.toMatch(/ambient|publish/);
   // The worker keeps the publishing tokens for itself.

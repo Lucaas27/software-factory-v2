@@ -42,6 +42,15 @@ and Git. Repositories are not listed anywhere: when a job is claimed, the server
 after each run passes when the agent left commits or uncommitted changes. If the worker stops after an error, the
 launcher restarts it after five seconds. The configuration file below is for a worker on another machine.
 
+An agent is used when its CLI is on PATH and it is signed in: a token in the environment, or a sign-in made with
+`npm run local -- login claude` (or `codex`). That command runs `claude auth login` (or `codex login`) with only PATH,
+HOME and the agent's sign-in folder set, so the login lands in `.factory-data/worker/home/<agent>` and not in your own.
+At start the worker asks `claude auth status` (or `codex login status`) whether that sign-in works.
+
+Every worker, not only the local one, now runs Claude with `CLAUDE_CONFIG_DIR=<agent HOME>/.claude` and Codex with
+`CODEX_HOME=<agent HOME>/.codex`. These are the CLIs' defaults for that HOME, made explicit because on macOS Claude keys
+its Keychain entry to the configuration folder, which keeps the factory's sign-in apart from yours.
+
 ## 2. Configure
 
 Create an operator-managed JSON file. Use an HTTPS origin trusted by the

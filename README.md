@@ -23,9 +23,18 @@ job variables live in `.factory-data/` (set `FACTORY_DATA_DIR` to move it, `PORT
 
 `npm run local` also starts a worker for this machine. There is no enrol step: it registers itself on first start. Add a
 repository in the dashboard (provider, owner, name, branch) and create a job; the worker downloads the repository when
-it claims the first job and fetches before each one, so there is no checkout or commit ID to set up. Agents need a login
-in the environment (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `COPILOT_GITHUB_TOKEN`) and the
-CLI on your PATH. A private repository, or opening a pull request, needs `FACTORY_GITHUB_PUBLISH_TOKEN` (or
+it claims the first job and fetches before each one, so there is no checkout or commit ID to set up.
+
+Agents need their CLI on your PATH and a sign-in. Sign Claude or Codex in once, in the browser, with no token to copy:
+
+```sh
+npm run local -- login claude
+npm run local -- login codex
+```
+
+The sign-in is kept in the factory's own folder for that agent (`.factory-data/worker/home/<agent>`), apart from your
+personal login, so a job never touches your own settings, plugins or sessions. A token in the environment
+(`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `COPILOT_GITHUB_TOKEN`) still works and wins. A private repository, or opening a pull request, needs `FACTORY_GITHUB_PUBLISH_TOKEN` (or
 `FACTORY_BITBUCKET_PUBLISH_TOKEN`). The check after each job only confirms that the agent left changes; the playbook
 asks the agent to run the project's tests.
 
