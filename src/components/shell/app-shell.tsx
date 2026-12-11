@@ -235,7 +235,7 @@ export function AppShell({ children, local, nonce }: { children: ReactNode; loca
             </Button>
             <span className="font-mono text-sm font-semibold">Software Factory</span>
           </div>
-          <main id="main-content" className="min-w-0 flex-1 p-4 pb-20 md:p-8 md:pb-20">{children}</main>
+          <main id="main-content" className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
           <AssistantDrawer />
         </div>
       </div>
