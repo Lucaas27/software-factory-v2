@@ -15,6 +15,7 @@ import {
 } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
+import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
   repositoryInput,
   RepositoryConflictError,
@@ -93,14 +94,23 @@ type AdminRepositories = {
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
 };
 
+type IssueReader = { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> };
+type AdminTokens = {
+  list(): TokenStatus[];
+  set(name: TokenName, value: string): TokenStatus;
+  remove(name: TokenName): TokenStatus;
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
   repositories: AdminRepositories;
   workers: WorkerCredentialStore;
   settings: SettingsStore;
-  // Reads open issues from GitHub. Absent when FACTORY_GITHUB_READ_TOKEN is not set.
-  githubIssues?: { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> } | null;
+  // Reads open issues from GitHub. Absent (or a getter returning null) when no read token is set.
+  githubIssues?: IssueReader | (() => IssueReader | null) | null;
+  // Tokens entered in Settings. Absent where the server keeps tokens only in its environment.
+  tokens?: AdminTokens;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -128,7 +138,10 @@ type AdminAction =
   | "updateSettings"
   | "putRepository"
   | "enrollWorker"
-  | "revokeWorker";
+  | "revokeWorker"
+  | "listTokens"
+  | "setToken"
+  | "removeToken";
 type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
 
 function query(request: Request, allowed: string[]): URLSearchParams {
@@ -177,7 +190,7 @@ function decodeCursor(value: string) {
 const jobProviders = z.enum(["claude", "codex", "copilot"]);
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, isIdempotencyConflict }: Dependencies,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, isIdempotencyConflict }: Dependencies,
 ) {
   return async function handle(action: AdminAction, request: Request, params: Params = {}): Promise<Response> {
     const requestId = randomUUID();
@@ -199,13 +212,14 @@ export function createAdminApi(
         || action === "listRepositoryIssues"
         || action === "listRepositories"
         || action === "listWorkers"
-        || action === "getSettings";
+        || action === "getSettings"
+        || action === "listTokens";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
-          || action === "setJobDependencies" || action === "answerJobQuestion"
+          || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
           ? "PUT"
-          : action === "revokeWorker"
+          : action === "revokeWorker" || action === "removeToken"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -358,15 +372,17 @@ export function createAdminApi(
           throw new RequestError(409, "unsupported_provider", "Importing issues works for GitHub repositories only");
         }
 
-        if (!githubIssues) {
+        const reader = typeof githubIssues === "function" ? githubIssues() : githubIssues;
+
+        if (!reader) {
           throw new RequestError(
             409,
             "github_not_configured",
-            "Set FACTORY_GITHUB_READ_TOKEN on the control plane to read GitHub issues",
+            "Add a GitHub read token in Settings to read GitHub issues",
           );
         }
 
-        const page = await githubIssues.listOpenIssues(repository.owner, repository.name);
+        const page = await reader.listOpenIssues(repository.owner, repository.name);
         const existing = jobs.jobsForIssues(repository.id, "github", page.issues.map((issue) => String(issue.number)));
 
         if (action === "listRepositoryIssues") {
@@ -530,6 +546,23 @@ export function createAdminApi(
         });
       }
 
+      if (action === "listTokens" || action === "setToken" || action === "removeToken") {
+        if (!tokens) {
+          throw new RequestError(409, "tokens_unavailable", "Tokens are set in this server's environment only");
+        }
+
+        if (action === "listTokens") {
+          return Response.json({ tokens: tokens.list() }, { headers: { "cache-control": "no-store" } });
+        }
+
+        const name = tokenName.parse(params.name);
+        const token = action === "setToken"
+          ? tokens.set(name, z.object({ value: tokenValue }).strict().parse(await readJson(request, 4_096)).value)
+          : tokens.remove(name);
+
+        return Response.json({ token }, { headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "revokeWorker") {
         workers.revoke(z.string().uuid().parse(params.id));
         return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
@@ -558,6 +591,10 @@ export function createAdminApi(
 
       if (error instanceof z.ZodError) {
         return errorResponse(400, "invalid_input", "Invalid request", requestId);
+      }
+
+      if (error instanceof TokenKeyMissingError) {
+        return errorResponse(409, "secrets_not_configured", "Set FACTORY_SECRET_KEY to store tokens", requestId);
       }
 
       if (error instanceof JobNotFoundError) {

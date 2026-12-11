@@ -28,7 +28,7 @@ export type NewRepository = {
 };
 
 export class DashboardApiError extends Error {
-  constructor(public readonly status: number | null, detail?: string) {
+  constructor(public readonly status: number | null, detail?: string, public readonly code?: string) {
     super(
       detail ?? (status === 401 || status === 403
         ? "Your session cannot access this operation. Sign in again or check your access."
@@ -56,6 +56,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   }
   if (!response.ok) {
     let detail: string | undefined;
+    let code: string | undefined;
 
     try {
       const body = await response.json() as { error?: { code?: unknown; message?: unknown } };
@@ -72,16 +73,18 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "github_unavailable",
           "unsupported_provider",
           "issue_not_found",
+          "tokens_unavailable",
         ].includes(body.error.code)
         && typeof body.error.message === "string"
       ) {
         detail = body.error.message;
+        code = body.error.code;
       }
     } catch {
       // Keep the generic message.
     }
 
-    throw new DashboardApiError(response.status, detail);
+    throw new DashboardApiError(response.status, detail, code);
   }
   return response;
 }
@@ -305,4 +308,45 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
   }
 
   return body as UsageSummary;
+}
+
+export type TokenName = "claude_oauth" | "github_read" | "github_publish" | "bitbucket_publish";
+export type TokenStatus = {
+  name: TokenName;
+  variable: string;
+  source: "environment" | "settings" | null;
+  hint: string | null;
+  updatedAt: number | null;
+};
+
+function isTokenStatus(value: unknown): value is TokenStatus {
+  return isRecord(value)
+    && typeof value.name === "string"
+    && ["claude_oauth", "github_read", "github_publish", "bitbucket_publish"].includes(value.name)
+    && typeof value.variable === "string"
+    && (value.source === null || value.source === "environment" || value.source === "settings")
+    && (value.hint === null || typeof value.hint === "string")
+    && (value.updatedAt === null || Number.isSafeInteger(value.updatedAt));
+}
+
+export async function listTokens(): Promise<TokenStatus[]> {
+  const body = await (await request("/api/v1/settings/tokens")).json() as { tokens?: unknown };
+
+  if (!Array.isArray(body.tokens) || !body.tokens.every(isTokenStatus)) {
+    throw new DashboardApiError(null, "The server sent tokens in an unexpected shape.");
+  }
+
+  return body.tokens;
+}
+
+export async function saveToken(name: TokenName, value: string): Promise<void> {
+  await request(`/api/v1/settings/tokens/${name}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ value }),
+  });
+}
+
+export async function removeToken(name: TokenName): Promise<void> {
+  await request(`/api/v1/settings/tokens/${name}`, { method: "DELETE" });
 }

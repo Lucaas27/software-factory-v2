@@ -25,17 +25,23 @@ job variables live in `.factory-data/` (set `FACTORY_DATA_DIR` to move it, `PORT
 repository in the dashboard (provider, owner, name, branch) and create a job; the worker downloads the repository when
 it claims the first job and fetches before each one, so there is no checkout or commit ID to set up.
 
-Agents need their CLI on your PATH and a sign-in. Sign Claude or Codex in once, in the browser, with no token to copy:
+Agents need their CLI on your PATH and a sign-in. Sign in once, with no environment variable to set:
 
 ```sh
-npm run local -- login claude
-npm run local -- login codex
+npm run local -- login claude   # runs `claude setup-token`, then asks you to paste the token it prints
+npm run local -- login codex    # runs `codex login` into the factory's own Codex folder
 ```
 
-The sign-in is kept in the factory's own folder for that agent (`.factory-data/worker/home/<agent>`), apart from your
-personal login, so a job never touches your own settings, plugins or sessions. A token in the environment
-(`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `COPILOT_GITHUB_TOKEN`) still works and wins. A private repository, or opening a pull request, needs `FACTORY_GITHUB_PUBLISH_TOKEN` (or
-`FACTORY_BITBUCKET_PUBLISH_TOKEN`). The check after each job only confirms that the agent left changes; the playbook
+The Claude token is sealed into the factory's database and given only to Claude (it can also be pasted in
+Settings › Tokens). Codex's login lands in `.factory-data/worker/home/codex`, apart from your personal login. A token
+in the environment (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `COPILOT_GITHUB_TOKEN`)
+still works and wins. While no agent is signed in, the dashboard runs and jobs wait; the worker starts by itself
+within ten seconds of a sign-in.
+
+GitHub and Bitbucket tokens are optional and go in **Settings › Tokens** (stored encrypted, never shown again):
+a read token to import issues, and a publish token for private repositories and pull requests. The environment
+variables `FACTORY_GITHUB_READ_TOKEN`, `FACTORY_GITHUB_PUBLISH_TOKEN` and `FACTORY_BITBUCKET_PUBLISH_TOKEN` still work
+and win. The check after each job only confirms that the agent left changes; the playbook
 asks the agent to run the project's tests.
 
 For a server other people can reach, leave local mode off and use sign-in. The app accepts http or https for its own

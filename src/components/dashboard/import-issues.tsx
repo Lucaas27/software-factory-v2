@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Repository } from "../../repositories/model";
-import { importRepositoryIssues, listRepositoryIssues, type RepositoryIssue } from "./api";
+import { DashboardApiError, importRepositoryIssues, listRepositoryIssues, type RepositoryIssue } from "./api";
 
 type Provider = "claude" | "codex" | "copilot";
 
@@ -12,10 +12,12 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
   const [provider, setProvider] = useState<Provider>("claude");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [needsToken, setNeedsToken] = useState(false);
 
   async function load() {
     setPending(true);
     setMessage(null);
+    setNeedsToken(false);
 
     try {
       const result = await listRepositoryIssues(repository);
@@ -23,6 +25,7 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
       setTruncated(result.truncated);
       setChosen([]);
     } catch (error) {
+      setNeedsToken(error instanceof DashboardApiError && error.code === "github_not_configured");
       setMessage(error instanceof Error ? error.message : "Could not load issues.");
     } finally {
       setPending(false);
@@ -98,7 +101,17 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
           </button>
         </>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <p role="status">
+          {message}
+          {needsToken && (
+            <>
+              {" "}
+              <a href="/settings#tokens">Add token</a>
+            </>
+          )}
+        </p>
+      )}
     </section>
   );
 }

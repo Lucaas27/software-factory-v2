@@ -103,8 +103,17 @@ without reconciliation. These APIs do not yet constitute a running worker.
   the newest 50 open issues (pull requests excluded). `jobId` is set when an issue was imported before.
 - `POST .../issues/import` with `{ issues: [number], provider, changeType? }` (1 to 20) creates one held job per issue and
   returns `{ imported: [{ issue, jobId }], skipped }`. An issue already imported is skipped. Errors: 409
-  `github_not_configured` (no `FACTORY_GITHUB_READ_TOKEN`), 409 `unsupported_provider` (Bitbucket), 404 `issue_not_found`,
+  `github_not_configured` (no read token in the environment or Settings), 409 `unsupported_provider` (Bitbucket), 404 `issue_not_found`,
   and 502, 404 or 429 `github_*` when GitHub refuses.
+
+## Tokens
+
+- `GET /api/v1/settings/tokens` → `{ tokens: [{ name, variable, source, hint, updatedAt }] }` for `github_read`,
+  `github_publish` and `bitbucket_publish`. `source` is `environment`, `settings` or `null`; `hint` is the last four
+  characters of a saved token. A value is never returned.
+- `PUT /api/v1/settings/tokens/{name}` with `{ value }` (8 to 1024 printable characters, no spaces) seals and saves
+  it; `DELETE` removes it. Both need a trusted Origin. 409 `secrets_not_configured` without `FACTORY_SECRET_KEY`.
+  Stored in `stored_tokens` (schema version 19).
 
 ## Progress notes
 

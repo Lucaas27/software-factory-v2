@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -171,35 +171,103 @@ test("the worker uses resolveRepository for a repository that is not in its list
   }
 });
 
-test("signing an agent in for the factory uses its own folder and none of your environment", async () => {
-  const { chmodSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+function fakeCli(bin: string, name: string, out: string) {
+  const seenJson = "JSON.stringify({ args: process.argv.slice(2), env: process.env })";
+  const record = `require("fs").writeFileSync(process.argv[1], ${seenJson})`;
+  writeFileSync(join(bin, name), `#!/bin/sh\nnode -e '${record}' "${out}" "$@"\n`);
+  chmodSync(join(bin, name), 0o755);
+}
+
+test("signing Codex in for the factory uses its own folder and none of your environment", async () => {
   const { signInLocalAgent, localAgentHome } = await import("../src/workers/local.ts");
   const root = mkdtempSync(join(tmpdir(), "factory-local-login-"));
   const bin = join(root, "bin");
   const out = join(root, "seen.json");
   mkdirSync(bin);
-  const seenJson = "JSON.stringify({ args: process.argv.slice(2), env: process.env })";
-  const record = `require("fs").writeFileSync(process.argv[1], ${seenJson})`;
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\nnode -e '${record}' "${out}" "$@"\n`);
-  chmodSync(join(bin, "claude"), 0o755);
+  fakeCli(bin, "codex", out);
 
   try {
     const code = await signInLocalAgent({
       dataDir: join(root, "data"),
-      provider: "claude",
-      environment: { PATH: `${bin}:${process.env.PATH}`, SECRET_THING: "zzqq-secret-2", CLAUDE_CODE_OAUTH_TOKEN: "x" },
+      databasePath: join(root, "factory.sqlite"),
+      provider: "codex",
+      environment: { PATH: `${bin}:${process.env.PATH}`, SECRET_THING: "zzqq-secret-2", OPENAI_API_KEY: "x" },
     });
     const seen = JSON.parse(readFileSync(out, "utf8")) as { args: string[]; env: Record<string, string> };
-    const home = localAgentHome(join(root, "data"), "claude");
+    const home = localAgentHome(join(root, "data"), "codex");
 
     expect(code).toBe(0);
-    expect(seen.args).toEqual(["auth", "login"]);
+    expect(seen.args).toEqual(["login"]);
     expect(seen.env.HOME).toBe(home);
-    expect(seen.env.CLAUDE_CONFIG_DIR).toBe(join(home, ".claude"));
+    expect(seen.env.CODEX_HOME).toBe(join(home, ".codex"));
     expect(JSON.stringify(seen.env)).not.toContain("zzqq-secret-2");
-    expect(seen.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
-    await expect(signInLocalAgent({ dataDir: join(root, "data"), provider: "copilot" }))
+    expect(seen.env.OPENAI_API_KEY).toBeUndefined();
+    await expect(signInLocalAgent({ dataDir: root, databasePath: join(root, "factory.sqlite"), provider: "copilot" }))
       .rejects.toThrow(/not "copilot"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("signing Claude in runs setup-token as you and seals the pasted token for Claude only", async () => {
+  const { signInLocalAgent } = await import("../src/workers/local.ts");
+  const { TokenStore } = await import("../src/storage/tokens.ts");
+  const root = mkdtempSync(join(tmpdir(), "factory-local-claude-"));
+  const bin = join(root, "bin");
+  const out = join(root, "seen.json");
+  const databasePath = join(root, "factory.sqlite");
+  const secretKey = randomBytes(32);
+  mkdirSync(bin);
+  fakeCli(bin, "claude", out);
+
+  try {
+    const code = await signInLocalAgent({
+      dataDir: join(root, "data"),
+      databasePath,
+      secretKey,
+      provider: "claude",
+      environment: { PATH: `${bin}:${process.env.PATH}`, HOME: "/Users/someone" },
+      ask: async () => "  sk-ant-oat01-zzqqToken5678  ",
+    });
+    const seen = JSON.parse(readFileSync(out, "utf8")) as { args: string[]; env: Record<string, string> };
+    const store = new TokenStore(databasePath, { secretKey, environment: {} });
+
+    try {
+      expect(code).toBe(0);
+      expect(seen.args).toEqual(["setup-token"]);
+      // setup-token runs as you, so the browser flow and the Keychain work as usual.
+      expect(seen.env.HOME).toBe("/Users/someone");
+      expect(store.read("claude_oauth")).toBe("sk-ant-oat01-zzqqToken5678");
+      expect(store.list().find((token) => token.name === "claude_oauth")?.hint).toBe("5678");
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("with no agent signed in, the local worker waits quietly instead of failing", async () => {
+  const { runLocalWorker } = await import("../src/workers/local.ts");
+  const root = mkdtempSync(join(tmpdir(), "factory-local-noagent-"));
+  const controller = new AbortController();
+  const logs: string[] = [];
+
+  try {
+    const running = runLocalWorker({
+      dataDir: root,
+      databasePath: join(root, "factory.sqlite"),
+      apiUrl: "http://127.0.0.1:1",
+      signal: controller.signal,
+      log: (message) => logs.push(message),
+      environment: { PATH: join(root, "empty-bin") } as unknown as NodeJS.ProcessEnv,
+      recheckMs: 20,
+    });
+    await vi.waitFor(() => expect(logs.some((line) => line.startsWith("No agent is ready"))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logs.join("\n")).toContain("claude is not installed");
+    controller.abort();
+    await expect(running).resolves.toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
