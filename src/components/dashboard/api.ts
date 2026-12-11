@@ -277,7 +277,11 @@ export type UsageTotals = {
   costUsd: number;
   costKnownRuns: number;
 };
-export type UsageSummary = { days: number; total: UsageTotals };
+export type UsageSummary = {
+  days: number;
+  total: UsageTotals;
+  byDay: Array<UsageTotals & { day: string }>;
+};
 
 export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promise<UsageSummary> {
   const query = new URLSearchParams({ days: String(days) });
@@ -295,6 +299,7 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
     || !total
     || ![body.days, total.runs, total.inputTokens, total.outputTokens, total.cacheReadTokens,
       total.cacheWriteTokens, total.costUsd, total.costKnownRuns].every((value) => typeof value === "number")
+    || !Array.isArray(body.byDay)
   ) {
     throw new DashboardApiError(null);
   }

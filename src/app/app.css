@@ -1,0 +1,125 @@
+/*
+ * Tailwind without its reset (preflight): the older hand-written styles in legacy.css still style the parts of the
+ * dashboard that have not been rebuilt yet. Layer order lets Tailwind utilities win over them.
+ */
+@layer theme, legacy, base, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "./legacy.css" layer(legacy);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Colours follow the Catppuccin palette (MIT): Latte for light, Mocha for dark. The same variable names feed both the
+ * new components and the legacy styles, so the whole page switches theme together.
+ */
+:root {
+  color-scheme: light;
+  --background: #eff1f5;
+  --foreground: #4c4f69;
+  --card: #e6e9ef;
+  --card-foreground: #4c4f69;
+  --popover: #eff1f5;
+  --popover-foreground: #4c4f69;
+  --sidebar: #e6e9ef;
+  --surface: #e6e9ef;
+  --muted: #dce0e8;
+  --muted-foreground: #6c6f85;
+  --disabled-foreground: #7c7f93;
+  --accent: #ccd0da;
+  --accent-foreground: #4c4f69;
+  --border: #ccd0da;
+  --input: #bcc0cc;
+  --primary: #8839ef;
+  --primary-foreground: #eff1f5;
+  --ring: #8839ef;
+  --focus: #8839ef;
+  --success: #40a02b;
+  --warning: #df8e1d;
+  --danger: #d20f39;
+  --info: #1e66f5;
+  --notice-background: #dce0e8;
+  --notice-border: #bcc0cc;
+  --notice-foreground: #4c4f69;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #1e1e2e;
+  --foreground: #cdd6f4;
+  --card: #181825;
+  --card-foreground: #cdd6f4;
+  --popover: #181825;
+  --popover-foreground: #cdd6f4;
+  --sidebar: #181825;
+  --surface: #181825;
+  --muted: #313244;
+  --muted-foreground: #a6adc8;
+  --disabled-foreground: #7f849c;
+  --accent: #313244;
+  --accent-foreground: #cdd6f4;
+  --border: #313244;
+  --input: #45475a;
+  --primary: #cba6f7;
+  --primary-foreground: #1e1e2e;
+  --ring: #cba6f7;
+  --focus: #cba6f7;
+  --success: #a6e3a1;
+  --warning: #f9e2af;
+  --danger: #f38ba8;
+  --info: #89b4fa;
+  --notice-background: #313244;
+  --notice-border: #45475a;
+  --notice-foreground: #cdd6f4;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  *,
+  ::before,
+  ::after {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+}
+
+/* Parts of the dashboard that still use the older styles. */
+.legacy-section {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--foreground);
+}
