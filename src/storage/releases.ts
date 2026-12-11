@@ -9,6 +9,7 @@ export type Release = { id: number; repositoryId: string; version: string; notes
 // otherwise the pull request is checked with the host before it is released.
 export type ReleaseCandidate = ReleaseItem & { merged: boolean };
 
+import { placeholders } from "./sql.ts";
 const releaseRow = z.object({
   id: z.number(),
   repository_id: z.string(),
@@ -76,7 +77,7 @@ export class ReleaseStore {
     const row = this.db.prepare(`
       SELECT MIN(last) at FROM (
         SELECT COALESCE((SELECT MAX(created_at) FROM job_events WHERE job_id = j.id), j.created_at) last
-        FROM jobs j WHERE j.id IN (${jobIds.map(() => "?").join(", ")})
+        FROM jobs j WHERE j.id IN (${placeholders(jobIds)})
       )
     `).get(...jobIds) as { at: string | null };
 
@@ -91,7 +92,7 @@ export class ReleaseStore {
 
     return Boolean(this.db.prepare(`
       SELECT 1 FROM jobs j JOIN goals g ON g.id = j.goal_id
-      WHERE j.id IN (${jobIds.map(() => "?").join(", ")}) AND g.state = 'approved'
+      WHERE j.id IN (${placeholders(jobIds)}) AND g.state = 'approved'
         AND NOT EXISTS (SELECT 1 FROM jobs other WHERE other.goal_id = g.id AND other.state <> 'done')
       LIMIT 1
     `).get(...jobIds));
