@@ -285,3 +285,5 @@
   on another machine does not report a list, so the fields are hidden there.
 - First real agent run. Claude could change nothing, because it was started without a permission mode. It now
   runs in auto mode. The job shows the agent's closing message, and says when the agent changed nothing.
+- Delivery from worktrees. Opening a pull request always failed with "Git config failed", because the safety check
+  read the worktree settings scope, which Git refuses in a linked worktree unless the extension is on.
