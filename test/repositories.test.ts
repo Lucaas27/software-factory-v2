@@ -12,6 +12,7 @@ import {
 } from "../src/repositories/model.ts";
 import { RepositoryService } from "../src/repositories/service.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 
 const github = {
@@ -330,7 +331,7 @@ test("v5 migration preserves every existing record and does not invent repositor
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 43 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
       expect(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all())).toEqual(before);
       expect(migrated.prepare("SELECT * FROM repositories").all()).toEqual([]);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

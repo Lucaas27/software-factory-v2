@@ -1,0 +1,93 @@
+import type { Migration } from "./migration.ts";
+import { migration as m001 } from "./001-jobs.ts";
+import { migration as m002 } from "./002-auth-sessions.ts";
+import { migration as m003 } from "./003-job-attempts.ts";
+import { migration as m004 } from "./004-workers.ts";
+import { migration as m005 } from "./005-auth-configuration.ts";
+import { migration as m006 } from "./006-repositories.ts";
+import { migration as m007 } from "./007-manual-job-requests.ts";
+import { migration as m008 } from "./008-execution-settings.ts";
+import { migration as m009 } from "./009-job-change-type.ts";
+import { migration as m010 } from "./010-delivery-policy.ts";
+import { migration as m011 } from "./011-max-attempts.ts";
+import { migration as m012 } from "./012-job-environment.ts";
+import { migration as m013 } from "./013-job-notes.ts";
+import { migration as m014 } from "./014-job-questions.ts";
+import { migration as m015 } from "./015-job-dependencies.ts";
+import { migration as m016 } from "./016-held-jobs-and-enabled-repositories.ts";
+import { migration as m017 } from "./017-job-proofs.ts";
+import { migration as m018 } from "./018-job-usage.ts";
+import { migration as m019 } from "./019-stored-tokens.ts";
+import { migration as m020 } from "./020-review-notes.ts";
+import { migration as m021 } from "./021-repository-checks.ts";
+import { migration as m022 } from "./022-audit-log.ts";
+import { migration as m023 } from "./023-repository-playbook.ts";
+import { migration as m024 } from "./024-goals.ts";
+import { migration as m025 } from "./025-goal-messages.ts";
+import { migration as m026 } from "./026-decisions.ts";
+import { migration as m027 } from "./027-releases.ts";
+import { migration as m028 } from "./028-agent-models.ts";
+import { migration as m029 } from "./029-closed-pull-requests.ts";
+import { migration as m030 } from "./030-archiving.ts";
+import { migration as m031 } from "./031-conflicts.ts";
+import { migration as m032 } from "./032-removed-repositories.ts";
+import { migration as m033 } from "./033-model-defaults.ts";
+import { migration as m034 } from "./034-github-account-token.ts";
+import { migration as m035 } from "./035-job-numbers.ts";
+import { migration as m036 } from "./036-job-counter.ts";
+import { migration as m037 } from "./037-goal-issues.ts";
+import { migration as m038 } from "./038-agent-limits.ts";
+import { migration as m039 } from "./039-new-project-goals.ts";
+import { migration as m040 } from "./040-codex-and-copilot-tokens.ts";
+import { migration as m041 } from "./041-auto-release.ts";
+import { migration as m042 } from "./042-goal-planner-agent.ts";
+import { migration as m043 } from "./043-goal-phases.ts";
+
+/** Every migration, oldest first. To change the schema, add a file here and list it. */
+export const migrations: readonly Migration[] = [
+  m001,
+  m002,
+  m003,
+  m004,
+  m005,
+  m006,
+  m007,
+  m008,
+  m009,
+  m010,
+  m011,
+  m012,
+  m013,
+  m014,
+  m015,
+  m016,
+  m017,
+  m018,
+  m019,
+  m020,
+  m021,
+  m022,
+  m023,
+  m024,
+  m025,
+  m026,
+  m027,
+  m028,
+  m029,
+  m030,
+  m031,
+  m032,
+  m033,
+  m034,
+  m035,
+  m036,
+  m037,
+  m038,
+  m039,
+  m040,
+  m041,
+  m042,
+  m043,
+];
+
+export const currentVersion = migrations.length;
