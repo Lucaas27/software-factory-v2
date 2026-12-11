@@ -267,3 +267,37 @@ export async function registerRepository(repository: NewRepository): Promise<voi
     },
   );
 }
+
+export type UsageTotals = {
+  runs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  costKnownRuns: number;
+};
+export type UsageSummary = { days: number; total: UsageTotals };
+
+export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promise<UsageSummary> {
+  const query = new URLSearchParams({ days: String(days) });
+
+  if (repositoryId) {
+    query.set("repositoryId", repositoryId);
+  }
+
+  const response = await request(`/api/v1/usage?${query}`);
+  const body: unknown = await response.json().catch(() => null);
+  const total = isRecord(body) && isRecord(body.total) ? body.total : null;
+
+  if (
+    !isRecord(body)
+    || !total
+    || ![body.days, total.runs, total.inputTokens, total.outputTokens, total.cacheReadTokens,
+      total.cacheWriteTokens, total.costUsd, total.costKnownRuns].every((value) => typeof value === "number")
+  ) {
+    throw new DashboardApiError(null);
+  }
+
+  return body as UsageSummary;
+}

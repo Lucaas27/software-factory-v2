@@ -42,6 +42,7 @@ import {
 import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
 import { branchName } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode, type DeliveryMode } from "../../delivery/policy.ts";
+import type { UsageSummary } from "../../storage/jobs.ts";
 import type { StoredDelivery } from "../../delivery/report.ts";
 import { enrollmentInput, WorkerCredentialStore } from "../../workers/credentials.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
@@ -57,6 +58,7 @@ type AdminJobs = {
   latestAttempt(id: string): LatestJobAttempt | null;
   deliveries(id: string): StoredDelivery[];
   notes(id: string): StoredNote[];
+  usageSummary(days: number, repositoryId?: string): UsageSummary;
   proofs(id: string): ProofSummary[];
   proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null;
   question(id: string): StoredQuestion | null;
@@ -110,6 +112,7 @@ type AdminAction =
   | "createJob"
   | "getJobEnvironment"
   | "getJobNotes"
+  | "getUsage"
   | "listJobProofs"
   | "getJobProof"
   | "getJobQuestion"
@@ -189,6 +192,7 @@ export function createAdminApi(
         || action === "getJobHandoff"
         || action === "getJobEnvironment"
         || action === "getJobNotes"
+        || action === "getUsage"
         || action === "listJobProofs"
         || action === "getJobProof"
         || action === "getJobQuestion"
@@ -440,6 +444,22 @@ export function createAdminApi(
         }
 
         return Response.json({ notes: jobs.notes(id) }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getUsage") {
+        const search = query(request, ["days", "repositoryId"]);
+        const days = search.get("days") ?? "30";
+
+        if (!/^(7|30|90)$/.test(days)) {
+          throw new RequestError(400, "invalid_query", "Invalid query");
+        }
+
+        const repo = search.get("repositoryId");
+        const repositoryId = repo === null ? undefined : z.string().uuid().parse(repo);
+
+        return Response.json(jobs.usageSummary(Number(days), repositoryId), {
+          headers: { "cache-control": "no-store" },
+        });
       }
 
       if (action === "listJobProofs") {

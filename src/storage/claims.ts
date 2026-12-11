@@ -14,6 +14,7 @@ import {
   proofRetentionMs,
   type ProofKind,
 } from "../proofs/model.ts";
+import { usageInput, type RunUsage } from "../usage/model.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -114,6 +115,8 @@ const notesInput = z.object({
 }).strict();
 
 export type ProgressNotesInput = z.input<typeof notesInput>;
+
+const maxUsageRowsPerAttempt = 50;
 
 export class ClaimStore {
   private readonly db: DatabaseSync;
@@ -473,6 +476,40 @@ export class ClaimStore {
       `).run(attempt.job_id, attempt.job_id);
 
       return id;
+    });
+  }
+
+  /** Records what one agent run used. Capped per attempt so a faulty worker cannot fill the database. */
+  addUsageForCredential(credential: string, input: z.input<typeof workerLeaseInput>, usage: RunUsage): void {
+    const lease = workerLeaseInput.parse(input);
+    const values = usageInput.parse(usage);
+
+    this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, this.clock());
+      const count = z.object({ n: z.number() }).parse(this.db.prepare(
+        "SELECT COUNT(*) AS n FROM job_usage WHERE job_id = ? AND generation = ?",
+      ).get(attempt.job_id, attempt.generation)).n;
+
+      if (count >= maxUsageRowsPerAttempt) {
+        return;
+      }
+
+      this.db.prepare(`
+        INSERT INTO job_usage (id, job_id, generation, provider, input_tokens, output_tokens,
+          cache_read_tokens, cache_write_tokens, cost_usd, created_at)
+        SELECT ?, id, ?, provider, ?, ?, ?, ?, ?, ? FROM jobs WHERE id = ?
+      `).run(
+        randomUUID(),
+        attempt.generation,
+        values.inputTokens,
+        values.outputTokens,
+        values.cacheReadTokens,
+        values.cacheWriteTokens,
+        values.costUsd,
+        this.clock(),
+        attempt.job_id,
+      );
     });
   }
 

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { parseUsage, type RunUsage } from "../usage/model.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
 
@@ -42,6 +43,7 @@ export type RunResult = {
   sessionId: string;
   stdout: string;
   stderr: string;
+  usage?: RunUsage;
 };
 
 export type AgentRun = {
@@ -361,7 +363,12 @@ export async function startAgent(
     if (sessionId && actualSession.toLowerCase() !== sessionId.toLowerCase()) {
       throw new Error("Agent resumed a different session");
     }
-    return { sessionId: actualSession, stdout: result.stdout, stderr: result.stderr };
+    return {
+      sessionId: actualSession,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      usage: parseUsage(config.provider, result.stdout),
+    };
   });
 
   return { completion, stop };

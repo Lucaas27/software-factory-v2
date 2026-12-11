@@ -87,6 +87,10 @@
   them (migration 17, `job_proofs`, owner-only, 30-day retention) and the job card shows them under "Proof it works".
   The playbook has a "Prove each change" rule. Image content cannot be masked for secrets. Tested with fake workers
   and agents only; no real agent run or browser check.
+- Usage: the worker sends each agent run's token counts and cost (migration 18, `job_usage`); the dashboard shows
+  spend, tokens and runs for 7, 30 or 90 days under a "Usage" heading. Cost is only what the agent's CLI reports.
+  Tested with fake agents; the real Claude and Codex output shapes are unverified. A resumed Claude session may report
+  a running total, so the worker sends only the increase.
 - PStack playbooks: pinned, unmodified copies of PStack's bug-fix and feature playbooks live in
   `playbook/vendor/pstack/` with its MIT licence and source commit. `fix` jobs get the bug-fix one and `feat` jobs
   the feature one, after a note that tools they name may not exist here. No per-worker install.

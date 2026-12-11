@@ -123,6 +123,15 @@ without reconciliation. These APIs do not yet constitute a running worker.
   first. `GET /api/v1/jobs/{id}/proofs/{proofId}` returns the file with `nosniff` and a sandbox policy. Both need a
   signed-in owner. Files are removed after 30 days.
 
+## Usage
+
+- After each agent run the worker sends `POST /api/v1/workers/usage` `{ attemptId, generation, inputTokens,
+  outputTokens, cacheReadTokens, cacheWriteTokens, costUsd | null }`. Numbers come from the agent CLI's own output
+  (Claude reports tokens and cost, Codex reports tokens only, Copilot reports nothing). At most 50 runs are kept per
+  attempt. A failed upload never fails the job.
+- `GET /api/v1/usage?days=7|30|90[&repositoryId=]` returns `{ days, total, byDay }`, each with `runs`, the four token
+  counts, `costUsd` and `costKnownRuns` (runs that reported a cost). Needs a signed-in owner.
+
 ## Agent questions
 
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.

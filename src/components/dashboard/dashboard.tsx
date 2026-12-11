@@ -3,6 +3,7 @@
 import { RepositoryDelivery } from "./repository-delivery";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImportIssues } from "./import-issues";
+import { UsageStats } from "./usage-stats";
 import { WorkerSettings } from "../worker-settings/worker-settings";
 import { Icon } from "./icon";
 import { listJobs, listRepositories } from "./api";
@@ -178,6 +179,8 @@ export function Dashboard() {
             />
             <CreateRepositoryForm onCreated={() => void repositories.refresh()} />
           </section>
+
+          <UsageStats repositoryId={selected ? repoId : ""} refreshKey={jobs.items.map((job) => job.state).join()} />
 
           <div className="workspace-toolbar">
             <h2>Jobs</h2>
