@@ -9,14 +9,14 @@ requires sign-in. Put an HTTPS reverse proxy on the same host in front of it. Fo
 devices reach, `sudo tailscale serve --bg 3000` works. Run it as a service (a systemd unit under a dedicated user is
 what the maintainer uses) and restart it only when no job is running.
 
-Set in the service environment (the launcher does not read `.env`):
+Set in the service environment (the launcher does not read `.env`; see `.env.example` for the whole list):
 
 - `FACTORY_PUBLIC_ORIGIN`: the exact public origin, no trailing slash.
-- One complete GitHub or OIDC group from `.env.example`. GitHub needs the numeric account ID and the callback
-  `/auth/callback/github` (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
-- `FACTORY_SESSION_SECRET` (32 bytes, base64url) if you do not want the one created in the data folder. Changing it
-  signs everyone out.
-- `FACTORY_SECRET_KEY` seals tokens and job variables; created in the data folder if absent. Back it up.
+- One complete GitHub or OIDC group. GitHub needs the numeric account ID and the callback `/auth/callback/github`
+  (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
+
+Everything else is created in the data folder: `secret.key` (seals tokens and job variables; **back it up**) and
+`session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
 
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
