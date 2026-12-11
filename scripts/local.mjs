@@ -19,27 +19,6 @@ if (!/^[0-9]{1,5}$/.test(port)) {
 
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
-// `npm run local -- login claude` (or codex): sign the agent in for the factory, in the browser, once.
-const loginAt = process.argv.indexOf("login");
-
-if (loginAt !== -1) {
-  const provider = process.argv[loginAt + 1] || "claude";
-  const { signInLocalAgent } = await import(pathToFileURL(join(root, "src", "workers", "local.ts")).href);
-
-  try {
-    const code = await signInLocalAgent({ dataDir, provider, environment: process.env });
-
-    if (code === 0) {
-      console.log(`${provider} is signed in for the factory. Start it with: npm run local`);
-    }
-
-    process.exit(code);
-  } catch (error) {
-    console.error(String(error?.message ?? error));
-    process.exit(1);
-  }
-}
-
 // The key that seals job environment variables. Made once and kept private to this machine.
 const keyFile = join(dataDir, "secret.key");
 
