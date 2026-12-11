@@ -1,10 +1,12 @@
 "use client";
 
-import { Download, LayoutGrid, List, Plus, RefreshCw, Search } from "lucide-react";
+import { Download, LayoutGrid, List, Plus, RefreshCw, Search, Target } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
 import { ImportIssuesDialog } from "../dashboard/import-issues";
+import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
@@ -22,6 +24,9 @@ export function WorkPage() {
   const [view, setView] = useState<View>("board");
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const goals = useGoals(repoId);
+  const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<"" | Job["provider"]>("");
@@ -34,6 +39,8 @@ export function WorkPage() {
 
     if (hash === "#create-job") {
       setCreating(true);
+    } else if (hash === "#new-goal") {
+      setPlanning(true);
     } else if (hash.startsWith("#job-")) {
       setOpenId(hash.slice(5));
     }
@@ -64,10 +71,12 @@ export function WorkPage() {
                 <Download />Import issues
               </Button>
             )}
+            <Button variant="outline" size="sm" onClick={() => setPlanning(true)}><Target />New goal</Button>
             <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>
           </>
         )}
       />
+      <ActiveGoals goals={goals.goals} repositories={repositories.items} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">
           <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
@@ -144,6 +153,13 @@ export function WorkPage() {
           </div>
         </>
       )}
+      <NewGoalDialog
+        open={planning}
+        onOpenChange={setPlanning}
+        repositories={enabled}
+        defaultRepositoryId={selected?.id ?? (enabled.length === 1 ? enabled[0].id : null)}
+        onCreated={(goal) => router.push(goalHref(goal))}
+      />
       <NewJobDialog
         open={creating}
         onOpenChange={setCreating}

@@ -82,6 +82,8 @@ export function plannerPrompt(goal: { title: string; description: string }, conv
       + "No loops between jobs.",
     `# Goal: ${goal.title}`,
     goal.description,
-    conversation && `# Conversation with the person so far\n\n${conversation}`,
+    conversation && `# Conversation with the person so far\n\n${conversation}\n\nWrite a new full plan that takes `
+      + "the person's latest message into account. Your summary is shown to them as your reply, so answer them "
+      + "there in plain words.",
   ].filter(Boolean).join("\n\n");
 }

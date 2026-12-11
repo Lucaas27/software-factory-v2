@@ -100,7 +100,9 @@ export class AuditStore {
     const args = repositoryId === null ? [] : [repositoryId];
 
     const events = this.db.prepare(`
-      SELECT e.job_id, e.sequence, e.type, e.data, e.created_at, j.title, j.repository_id FROM job_events e
+      SELECT e.job_id, e.sequence, e.type, e.data, e.created_at, j.title, j.repository_id,
+        (SELECT 1 FROM goals g WHERE g.planner_job_id = e.job_id) AS planner
+      FROM job_events e
       JOIN jobs j ON j.id = e.job_id
       WHERE e.created_at < ? ${scope}
       ORDER BY e.created_at DESC LIMIT ?
@@ -113,13 +115,20 @@ export class AuditStore {
         created_at: z.string(),
         title: z.string(),
         repository_id: z.string(),
+        planner: z.number().nullable(),
       }).parse(value);
       const at = Date.parse(row.created_at);
       const change = z.object({ from: z.string(), to: z.string() }).nullable().catch(null)
         .parse(JSON.parse(row.data));
       const described = row.type === "created" || !change
         ? { actor: "you" as const, action: "job.created", verb: "Created" }
-        : describeChange(change.from, change.to);
+        : row.planner && change.to === "done"
+          ? { actor: "worker" as const, action: "goal.planned", verb: "Wrote the plan" }
+          : row.planner && change.from === "done" && change.to === "queued"
+            ? { actor: "you" as const, action: "goal.replan", verb: "Asked the planner again" }
+            : row.planner && change.to === "ready"
+              ? { actor: "worker" as const, action: "goal.plan_ready", verb: "Plan written, waiting for your approval" }
+              : describeChange(change.from, change.to);
 
       return {
         id: `event:${row.job_id}:${row.sequence}`,

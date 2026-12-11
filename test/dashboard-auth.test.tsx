@@ -16,7 +16,7 @@ vi.mock("next/headers", () => ({
   headers: async () => new Headers({ cookie: state.cookie }),
 }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/", useRouter: () => ({ push: () => {} }) }));
 
 vi.mock("../src/server/auth/singleton", () => ({
   getAuthHttp: () => state.auth,

@@ -20,7 +20,7 @@ import { Field, Input, Select, Textarea } from "../ui/field";
 
 type JobAttempt = { key: string; input: NewJob };
 
-const changeTypes = [
+export const changeTypes = [
   ["feat", "New feature"],
   ["fix", "Bug fix"],
   ["perf", "Performance"],

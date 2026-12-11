@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 24;
+const CURRENT_VERSION = 25;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -445,6 +445,20 @@ export function openDatabase(path: string): DatabaseSync {
         // The goal a job was planned for, set when a plan is approved.
         db.exec("ALTER TABLE jobs ADD COLUMN goal_id TEXT");
       }
+    }
+
+    if (version < 25) {
+      // The goal chat: the person's messages and the planner's replies (each plan's summary).
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS goal_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          goal_id TEXT NOT NULL REFERENCES goals(id),
+          author TEXT NOT NULL CHECK (author IN ('you', 'planner')),
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS goal_messages_goal ON goal_messages (goal_id, id);
+      `);
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

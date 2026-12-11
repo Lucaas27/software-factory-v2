@@ -245,7 +245,9 @@ instead of the task prompt, and sets `FACTORY_PLAN_FILE`. The agent reads the re
 there (summary, 1 to 12 jobs with title, description, change type, acceptance criteria and dependencies by position;
 no loops). The worker checks it (`src/goals/plan.ts`); an invalid plan gets one more try in the same session, then
 the job fails. A valid plan is sent with the `ready` report and stored in `goal_plans`. Planner jobs are never
-verified, never run the quality checks and never deliver anything.
+verified, never run the quality checks and never deliver anything. When the plan is stored the server moves the
+planner job straight to `done`. A message from the person on the goal page queues it again; the next lease's `plan`
+carries the conversation (the last 40 messages, up to 24,000 characters), and the planner writes a new full plan.
 
 ## Quality gates
 

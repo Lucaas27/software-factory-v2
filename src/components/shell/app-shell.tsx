@@ -22,6 +22,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { AssistantDrawer } from "../goals/assistant-drawer";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -133,7 +134,8 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
       <nav aria-label="Main navigation" className="flex flex-col gap-0.5">
         {navigation.map(({ href, label, icon: Icon }) => {
           const count = href === "/review" ? reviewCount : 0;
-          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          const active = href === "/" ? pathname === "/" : pathname.startsWith(href)
+            || (href === "/work" && pathname.startsWith("/goals"));
 
           return (
             <Link
@@ -228,7 +230,8 @@ export function AppShell({ children, local, nonce }: { children: ReactNode; loca
             </Button>
             <span className="font-mono text-sm font-semibold">Software Factory</span>
           </div>
-          <main id="main-content" className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
+          <main id="main-content" className="min-w-0 flex-1 p-4 pb-20 md:p-8 md:pb-20">{children}</main>
+          <AssistantDrawer />
         </div>
       </div>
     </ProjectProvider>

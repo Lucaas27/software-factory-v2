@@ -75,6 +75,9 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "unsupported_provider",
           "issue_not_found",
           "tokens_unavailable",
+          "goal_state",
+          "goals_unavailable",
+          "invalid_plan",
         ].includes(body.error.code)
         && typeof body.error.message === "string"
       ) {
@@ -486,4 +489,99 @@ export async function setRepositoryPlaybook(repository: Repository, playbook: st
       body: JSON.stringify({ defaultBranch: repository.defaultBranch, playbook }),
     },
   );
+}
+
+export type GoalSummary = import("../../storage/goals").GoalSummary;
+export type GoalMessage = import("../../storage/goals").GoalMessage;
+export type GoalPlan = import("../../goals/plan").GoalPlan;
+export type PlannedJob = GoalPlan["jobs"][number];
+export type StoredGoalPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
+export type GoalDetail = { goal: GoalSummary; plan: StoredGoalPlan | null; messages: GoalMessage[] };
+
+function isGoalSummary(value: unknown): value is GoalSummary {
+  return isRecord(value)
+    && typeof value.id === "string"
+    && typeof value.repositoryId === "string"
+    && typeof value.title === "string"
+    && typeof value.progress === "string"
+    && isRecord(value.jobs);
+}
+
+function isGoalDetail(value: unknown): value is GoalDetail {
+  return isRecord(value)
+    && isGoalSummary(value.goal)
+    && (value.plan === null || isRecord(value.plan))
+    && Array.isArray(value.messages);
+}
+
+export function readGoalDetail(value: unknown): GoalDetail | null {
+  return isGoalDetail(value) ? value : null;
+}
+
+export async function listGoals(repositoryId?: string): Promise<GoalSummary[]> {
+  const query = repositoryId ? `?${new URLSearchParams({ repositoryId })}` : "";
+  const response = await request(`/api/v1/goals${query}`);
+  const body = await response.json().catch(() => null) as unknown;
+  const goals = isRecord(body) ? body.goals : null;
+
+  if (!Array.isArray(goals) || !goals.every(isGoalSummary)) {
+    throw new DashboardApiError(null, "The goals could not be read.");
+  }
+
+  return goals;
+}
+
+export async function getGoal(id: string): Promise<GoalDetail> {
+  const response = await request(`/api/v1/goals/${encodeURIComponent(id)}`);
+  const body = await response.json().catch(() => null) as unknown;
+
+  if (!isGoalDetail(body)) {
+    throw new DashboardApiError(null, "The goal could not be read.");
+  }
+
+  return body;
+}
+
+export async function createGoal(goal: {
+  repositoryId: string;
+  title: string;
+  description: string;
+  provider: "claude" | "codex" | "copilot";
+}): Promise<GoalSummary> {
+  const response = await request("/api/v1/goals", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(goal),
+  });
+  const body = await response.json().catch(() => null) as unknown;
+
+  if (!isRecord(body) || !isGoalSummary(body.goal)) {
+    throw new DashboardApiError(null, "The goal was saved but could not be read back. Reload the page.");
+  }
+
+  return body.goal;
+}
+
+export async function sendGoalMessage(id: string, text: string): Promise<void> {
+  await request(`/api/v1/goals/${encodeURIComponent(id)}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function approveGoal(id: string, plan: GoalPlan, held: boolean): Promise<string[]> {
+  const response = await request(`/api/v1/goals/${encodeURIComponent(id)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ plan, held }),
+  });
+  const body = await response.json().catch(() => null) as unknown;
+  const ids = isRecord(body) ? body.jobIds : null;
+
+  return Array.isArray(ids) ? ids.filter((value): value is string => typeof value === "string") : [];
+}
+
+export async function cancelGoal(id: string): Promise<void> {
+  await request(`/api/v1/goals/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 }

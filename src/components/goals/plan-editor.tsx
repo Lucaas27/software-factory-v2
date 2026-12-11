@@ -1,0 +1,166 @@
+"use client";
+
+import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import type { GoalPlan, PlannedJob } from "../dashboard/api";
+import { moveJob, removeJob, toggleDependency, updateJob } from "../../goals/edit";
+import { cn } from "../../lib/cn";
+import { Button } from "../ui/button";
+import { Field, Input, Select, Textarea } from "../ui/field";
+import { changeTypes } from "../work/new-job-dialog";
+
+/** The planner's jobs in order, editable before approval. "Waits for" chips toggle dependencies. */
+export function PlanEditor({ plan, onChange, readOnly }: {
+  plan: GoalPlan;
+  onChange: (plan: GoalPlan) => void;
+  readOnly: boolean;
+}) {
+  return (
+    <ol className="m-0 flex list-none flex-col gap-3 p-0">
+      {plan.jobs.map((job, index) => (
+        <li key={index} className="rounded-lg border border-border bg-card p-4">
+          <PlannedJobCard
+            job={job}
+            index={index}
+            plan={plan}
+            readOnly={readOnly}
+            onChange={onChange}
+          />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
+  job: PlannedJob;
+  index: number;
+  plan: GoalPlan;
+  readOnly: boolean;
+  onChange: (plan: GoalPlan) => void;
+}) {
+  const others = plan.jobs.map((other, at) => ({ title: other.title, at })).filter(({ at }) => at !== index);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-start gap-2">
+        <span
+          className="mt-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs"
+          aria-hidden
+        >
+          {index + 1}
+        </span>
+        {readOnly ? (
+          <h3 className="m-0 mt-1 flex-1 text-base font-medium">{job.title}</h3>
+        ) : (
+          <Input
+            aria-label={`Job ${index + 1} title`}
+            value={job.title}
+            maxLength={300}
+            onChange={(event) => onChange(updateJob(plan, index, { title: event.target.value }))}
+            className="flex-1 font-medium"
+          />
+        )}
+        {!readOnly && (
+          <div className="flex shrink-0 gap-1">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              aria-label={`Move job ${index + 1} up`}
+              disabled={index === 0}
+              onClick={() => onChange(moveJob(plan, index, index - 1))}
+            >
+              <ArrowUp />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              aria-label={`Move job ${index + 1} down`}
+              disabled={index === plan.jobs.length - 1}
+              onClick={() => onChange(moveJob(plan, index, index + 1))}
+            >
+              <ArrowDown />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-9"
+              aria-label={`Remove job ${index + 1}`}
+              disabled={plan.jobs.length === 1}
+              onClick={() => onChange(removeJob(plan, index))}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        )}
+      </div>
+      {readOnly ? (
+        <>
+          {job.description && <p className="m-0 whitespace-pre-wrap text-sm text-muted-foreground">{job.description}</p>}
+          {job.acceptanceCriteria.length > 0 && (
+            <ul className="m-0 pl-5 text-sm">
+              {job.acceptanceCriteria.map((item, at) => <li key={at}>{item}</li>)}
+            </ul>
+          )}
+        </>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-[1fr_12rem]">
+          <Field label="What to do">
+            <Textarea
+              value={job.description}
+              rows={3}
+              maxLength={20_000}
+              onChange={(event) => onChange(updateJob(plan, index, { description: event.target.value }))}
+            />
+          </Field>
+          <Field label="Kind of change">
+            <Select
+              value={job.changeType}
+              onChange={(event) => onChange(updateJob(plan, index, {
+                changeType: event.target.value as PlannedJob["changeType"],
+              }))}
+            >
+              {changeTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+          </Field>
+          <Field label="Done when" hint="One check per line." className="md:col-span-2">
+            <Textarea
+              value={job.acceptanceCriteria.join("\n")}
+              rows={Math.max(2, job.acceptanceCriteria.length)}
+              onChange={(event) => onChange(updateJob(plan, index, {
+                acceptanceCriteria: event.target.value.split("\n").map((line) => line.trimStart()).filter(Boolean)
+                  .slice(0, 10),
+              }))}
+            />
+          </Field>
+        </div>
+      )}
+      {(others.length > 0 && (!readOnly || job.dependsOn.length > 0)) && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-muted-foreground">Waits for</span>
+          {(readOnly ? others.filter(({ at }) => job.dependsOn.includes(at)) : others).map(({ title, at }) => {
+            const on = job.dependsOn.includes(at);
+
+            return (
+              <button
+                key={at}
+                type="button"
+                disabled={readOnly}
+                aria-pressed={on}
+                onClick={() => onChange(toggleDependency(plan, index, at))}
+                className={cn(
+                  "max-w-56 cursor-pointer truncate rounded-full border px-2 py-0.5 text-xs disabled:cursor-default",
+                  on ? "border-primary bg-primary/15 text-foreground" : "border-border bg-transparent text-muted-foreground",
+                )}
+              >
+                {at + 1}. {title || "Untitled"}
+              </button>
+            );
+          })}
+          {readOnly && job.dependsOn.length === 0 && <span className="text-muted-foreground">nothing</span>}
+        </div>
+      )}
+    </div>
+  );
+}

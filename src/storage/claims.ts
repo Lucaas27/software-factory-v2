@@ -304,7 +304,14 @@ export class ClaimStore {
     }
 
     const goal = z.object({ id: z.string(), title: z.string(), description: z.string() }).parse(row);
-    return { goalId: goal.id, title: goal.title, description: goal.description, conversation: "" };
+    const conversation = this.db.prepare(`
+      SELECT author, text FROM (SELECT id, author, text FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40)
+      ORDER BY id
+    `).all(goal.id).map((value) => {
+      const message = z.object({ author: z.string(), text: z.string() }).parse(value);
+      return `${message.author === "you" ? "Person" : "You (planner)"}: ${message.text}`;
+    }).join("\n\n").slice(-24_000);
+    return { goalId: goal.id, title: goal.title, description: goal.description, conversation };
   }
 
   private feedbackFor(jobId: string, generation: number): string | null {
@@ -495,6 +502,16 @@ export class ClaimStore {
           INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at) VALUES (?, ?, ?, ?, ?)
         `).run(z.object({ id: z.string() }).parse(goal).id, job.id, lease.generation, JSON.stringify(parsedPlan),
           this.clock());
+        this.db.prepare(`
+          INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)
+        `).run(z.object({ id: z.string() }).parse(goal).id, parsedPlan.summary, this.clock());
+        // A written plan needs no code review, so the planner job is done; the plan waits on the goal page.
+        this.db.prepare("UPDATE jobs SET state = 'done', version = ? WHERE id = ? AND state = 'ready'")
+          .run(job.version + 1, job.id);
+        this.db.prepare(`
+          INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
+        `).run(job.id, job.version + 1, JSON.stringify({ from: "ready", to: "done" }),
+          new Date(this.clock()).toISOString());
       }
 
       if (review !== undefined && review.trim()) {

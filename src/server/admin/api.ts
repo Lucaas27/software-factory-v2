@@ -3,7 +3,14 @@ import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
 import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
-import { goalInput, type Goal, type GoalSummary, type StoredPlan } from "../../storage/goals.ts";
+import {
+  goalInput,
+  GoalStateError,
+  type Goal,
+  type GoalMessage,
+  type GoalSummary,
+  type StoredPlan,
+} from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -18,6 +25,7 @@ import {
   type JobWaitsFor,
 } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
+import { goalPlan, planProblem } from "../../goals/plan.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
@@ -123,6 +131,10 @@ type AdminGoals = {
   list(input: { repositoryId?: string }): GoalSummary[];
   summary(id: string): GoalSummary | null;
   latestPlan(id: string): StoredPlan | null;
+  messages(id: string, after?: number): GoalMessage[];
+  say(id: string, text: string): { message: GoalMessage; replanning: boolean };
+  approve(id: string, plan: unknown, options?: { held?: boolean }): string[];
+  cancel(id: string): Goal;
 };
 
 type Dependencies = {
@@ -177,6 +189,10 @@ type AdminAction =
   | "listGoals"
   | "getGoal"
   | "createGoal"
+  | "listGoalMessages"
+  | "sendGoalMessage"
+  | "approveGoal"
+  | "cancelGoal"
   | "setToken"
   | "removeToken";
 type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
@@ -271,7 +287,8 @@ export function createAdminApi(
         || action === "listAudit"
         || action === "listPlaybooks"
         || action === "listGoals"
-        || action === "getGoal";
+        || action === "getGoal"
+        || action === "listGoalMessages";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
@@ -398,7 +415,10 @@ export function createAdminApi(
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
-      if (action === "listGoals" || action === "getGoal" || action === "createGoal") {
+      if (
+        action === "listGoals" || action === "getGoal" || action === "createGoal" || action === "listGoalMessages"
+        || action === "sendGoalMessage" || action === "approveGoal" || action === "cancelGoal"
+      ) {
         if (!goals) {
           throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
         }
@@ -419,7 +439,68 @@ export function createAdminApi(
             throw new RequestError(404, "not_found", "Goal not found");
           }
 
-          return Response.json({ goal, plan: goals.latestPlan(id) }, { headers: { "cache-control": "no-store" } });
+          return Response.json({ goal, plan: goals.latestPlan(id), messages: goals.messages(id) }, {
+            headers: { "cache-control": "no-store" },
+          });
+        }
+
+        if (action !== "createGoal") {
+          const id = z.string().uuid().parse(params.id);
+          const goal = goals.summary(id);
+
+          if (!goal) {
+            throw new RequestError(404, "not_found", "Goal not found");
+          }
+
+          try {
+            if (action === "listGoalMessages") {
+              const search = query(request, ["after"]);
+              const after = search.get("after") ?? "0";
+
+              if (!/^\d{1,16}$/.test(after)) {
+                throw new RequestError(400, "invalid_query", "Invalid query");
+              }
+
+              return Response.json({ messages: goals.messages(id, Number(after)) }, {
+                headers: { "cache-control": "no-store" },
+              });
+            }
+
+            if (action === "sendGoalMessage") {
+              const body = z.object({ text: z.string() }).strict().parse(await readJson(request, 16_384));
+              const result = goals.say(id, body.text);
+              return Response.json(result, { status: 201, headers: { "cache-control": "no-store" } });
+            }
+
+            if (action === "approveGoal") {
+              const body = z.object({ plan: z.unknown(), held: z.boolean().optional() }).strict()
+                .parse(await readJson(request, 400_000));
+              const checked = goalPlan.safeParse(body.plan);
+
+              if (!checked.success) {
+                throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${planProblem(checked.error)}`);
+              }
+
+              const jobIds = goals.approve(id, checked.data, { held: body.held });
+              log({
+                action: "goal.approved",
+                summary: `Approved the plan for "${goal.title}": ${jobIds.length} job${jobIds.length === 1 ? "" : "s"}`
+                  + (body.held ? ", held" : ""),
+                repositoryId: goal.repositoryId,
+              });
+              return Response.json({ jobIds, goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
+            }
+
+            const cancelled = goals.cancel(id);
+            log({ action: "goal.cancelled", summary: `Cancelled the goal "${goal.title}"`, repositoryId: goal.repositoryId });
+            return Response.json({ goal: goals.summary(cancelled.id) }, { headers: { "cache-control": "no-store" } });
+          } catch (error) {
+            if (error instanceof GoalStateError) {
+              throw new RequestError(409, "goal_state", error.message);
+            }
+
+            throw error;
+          }
         }
 
         const input = goalInput.parse(await readJson(request, 64 * 1_024));
