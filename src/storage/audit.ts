@@ -19,6 +19,8 @@ export type AuditEntry = {
 };
 
 export type AuditRecord = {
+  // Who did it; a person unless said otherwise.
+  actor?: AuditActor;
   action: string;
   summary: string;
   jobId?: string | null;
@@ -84,9 +86,10 @@ export class AuditStore {
 
   record(entry: AuditRecord, now = Date.now()): void {
     this.db.prepare(`
-      INSERT INTO audit_log (at, actor, action, summary, job_id, repository_id) VALUES (?, 'you', ?, ?, ?, ?)
+      INSERT INTO audit_log (at, actor, action, summary, job_id, repository_id) VALUES (?, ?, ?, ?, ?, ?)
     `).run(
       now,
+      entry.actor ?? "you",
       z.string().regex(/^[a-z_]+\.[a-z_]+$/).parse(entry.action),
       summary.parse(entry.summary.slice(0, 500)),
       entry.jobId ?? null,

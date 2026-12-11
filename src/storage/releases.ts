@@ -67,6 +67,36 @@ export class ReleaseStore {
     });
   }
 
+  /** When the oldest of these jobs finished, in milliseconds; null for none. */
+  waitingSince(jobIds: readonly string[]): number | null {
+    if (jobIds.length === 0) {
+      return null;
+    }
+
+    const row = this.db.prepare(`
+      SELECT MIN(last) at FROM (
+        SELECT COALESCE((SELECT MAX(created_at) FROM job_events WHERE job_id = j.id), j.created_at) last
+        FROM jobs j WHERE j.id IN (${jobIds.map(() => "?").join(", ")})
+      )
+    `).get(...jobIds) as { at: string | null };
+
+    return row.at ? Date.parse(row.at) : null;
+  }
+
+  /** Whether one of these jobs belongs to an approved goal whose jobs are all done. */
+  finishedGoalAmong(jobIds: readonly string[]): boolean {
+    if (jobIds.length === 0) {
+      return false;
+    }
+
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM jobs j JOIN goals g ON g.id = j.goal_id
+      WHERE j.id IN (${jobIds.map(() => "?").join(", ")}) AND g.state = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM jobs other WHERE other.goal_id = g.id AND other.state <> 'done')
+      LIMIT 1
+    `).get(...jobIds));
+  }
+
   history(repositoryId: string, limit = 20): Release[] {
     return this.db.prepare("SELECT * FROM releases WHERE repository_id = ? ORDER BY id DESC LIMIT ?")
       .all(z.string().uuid().parse(repositoryId), limit).map(toRelease);

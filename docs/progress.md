@@ -372,3 +372,6 @@
   space. Settings shows the database's size under Storage.
 - The database now runs in write-ahead mode: a write no longer makes reads wait. Copy it with `scripts/backup.mjs`
   (the nightly backup does), not by copying the one file, because recent writes sit in the `-wal` file until folded in.
+- Repositories can release by themselves (Repositories, "Release automatically", off by default, GitHub only): after
+  an approved goal has all its jobs done, and when finished work has waited a week. The version, notes and checking
+  of unmerged pull requests are the Release dialog's, now one shared function. Schema 41 adds the setting.

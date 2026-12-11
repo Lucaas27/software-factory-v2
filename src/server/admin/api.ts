@@ -35,6 +35,7 @@ import { goalPlan, maxGoalIssues, maxIssueBody, planProblem, type GoalIssue } fr
 import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
 import { bumpFor, nextVersion, releaseNotes } from "../../releases/plan.ts";
+import { NothingToReleaseError, publishRelease } from "../../releases/publish.ts";
 import { ReleasePublishError } from "../../releases/github.ts";
 import { ReleaseConflictError, type Release, type ReleaseCandidate } from "../../storage/releases.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
@@ -130,6 +131,7 @@ type AdminRepositories = {
   get(id: string): Repository | null;
   find(input: RepositoryInput): Repository | null;
   setEnabled(id: string, enabled: boolean): Repository;
+  setAutoRelease(id: string, autoRelease: boolean): Repository;
   setChecks(id: string, checks: readonly string[]): Repository;
   setPlaybook(id: string, playbook: string): Repository;
   ensure(input: RepositoryInput): Repository;
@@ -595,40 +597,21 @@ export function createAdminApi(
         }
 
         try {
-          const confirmed: ReleaseCandidate[] = [];
-
-          for (const candidate of releases.candidates(repository.id)) {
-            if (candidate.merged || await publisher.merged(repository.owner, repository.name, candidate.pullRequestNumber!)) {
-              confirmed.push(candidate);
-            }
-          }
-
-          const bump = input.major && confirmed.length ? "major" : bumpFor(confirmed);
-
-          if (!bump) {
-            throw new RequestError(409, "nothing_to_release",
-              "Nothing to release: no merged feature or fix since the last release.");
-          }
-
-          const version = nextVersion(last?.version ?? null, bump);
-          const notes = releaseNotes(version, new Date(), confirmed);
-          const url = await publisher.create(repository.owner, repository.name, {
-            tag: `v${version}`,
-            target: repository.defaultBranch,
-            title: `v${version}`,
-            notes,
-          });
-          const release = releases.record({
-            repositoryId: repository.id, version, notes, url, jobIds: confirmed.map((item) => item.jobId),
+          const { release, jobs: count } = await publishRelease({
+            releases, host: publisher, repository, major: input.major,
           });
           log({
             action: "release.published",
-            summary: `Released v${version} of ${repository.owner}/${repository.name} with ${confirmed.length} job`
-              + (confirmed.length === 1 ? "" : "s"),
+            summary: `Released v${release.version} of ${repository.owner}/${repository.name} with ${count} job`
+              + (count === 1 ? "" : "s"),
             repositoryId: repository.id,
           });
           return Response.json({ release }, { status: 201, headers: { "cache-control": "no-store" } });
         } catch (error) {
+          if (error instanceof NothingToReleaseError) {
+            throw new RequestError(409, "nothing_to_release", error.message);
+          }
+
           if (error instanceof ReleasePublishError) {
             throw new RequestError(502, "release_failed", error.message);
           }
@@ -1133,6 +1116,7 @@ export function createAdminApi(
           // "inherit" follows the global default. Merging is not selectable yet.
           deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
           enabled: z.boolean().optional(),
+          autoRelease: z.boolean().optional(),
           checks: repositoryChecks.optional(),
           playbook: repositoryPlaybook.optional(),
         }).strict().parse(await readJson(request, 96 * 1_024));
@@ -1166,6 +1150,19 @@ export function createAdminApi(
             log({
               action: body.enabled ? "repository.enabled" : "repository.hidden",
               summary: `${body.enabled ? "Enabled" : "Hid"} ${label}`,
+              repositoryId: repository.id,
+            });
+          }
+        }
+
+        if (body.autoRelease !== undefined) {
+          const before = repository.autoRelease;
+          repository = repositories.setAutoRelease(repository.id, body.autoRelease);
+
+          if (before !== body.autoRelease) {
+            log({
+              action: "repository.auto_release",
+              summary: `${body.autoRelease ? "Turned on" : "Turned off"} automatic releases for ${label}`,
               repositoryId: repository.id,
             });
           }

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 40;
+const CURRENT_VERSION = 41;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -680,6 +680,15 @@ export function openDatabase(path: string): DatabaseSync {
         DROP TABLE stored_tokens;
         ALTER TABLE stored_tokens_next RENAME TO stored_tokens;
       `);
+    }
+
+    if (version < 41) {
+      // A repository can release by itself, after each finished goal and once a week.
+      const hasAutoRelease = db.prepare("SELECT 1 FROM pragma_table_info('repositories') WHERE name = 'auto_release'").get();
+
+      if (!hasAutoRelease) {
+        db.exec("ALTER TABLE repositories ADD COLUMN auto_release INTEGER NOT NULL DEFAULT 0 CHECK (auto_release IN (0, 1))");
+      }
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

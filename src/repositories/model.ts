@@ -53,6 +53,8 @@ export type Repository = z.output<typeof repositoryInput> & {
   deliveryMode: DeliveryMode | null;
   // A disabled repository keeps its history but is hidden from the dashboard's repository dropdown.
   enabled: boolean;
+  // Cuts a release by itself after each finished goal and when something has waited a week.
+  autoRelease: boolean;
   // Quality gates: every command must exit 0 before a job reaches Review.
   checks: string[];
   // Instructions from the Playbooks page for every job in this repository.

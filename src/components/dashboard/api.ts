@@ -278,6 +278,14 @@ export async function setRepositoryEnabled(repository: Repository, enabled: bool
   });
 }
 
+export async function setRepositoryAutoRelease(repository: Repository, autoRelease: boolean): Promise<void> {
+  await request(repositoryPath(repository), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ defaultBranch: repository.defaultBranch, autoRelease }),
+  });
+}
+
 export type RepositoryIssue = {
   number: number;
   title: string;
