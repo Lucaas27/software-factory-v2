@@ -34,7 +34,7 @@ Codex and Copilot can also be signed in from Settings. Without a signed-in agent
 GitHub access (importing issues, pushing, pull requests, releases) comes from signing in with GitHub. Every other
 token (Claude, Codex, Copilot, Bitbucket) is entered in Settings › Tokens; none is read from the environment.
 
-To reach it from another device use `npm run local -- --sign-in` behind an HTTPS proxy
+To run it in a container or reach it from another device, use Docker Compose with sign-in and an HTTPS tunnel or proxy
 ([deployment](docs/deployment.md)).
 
 ## Develop

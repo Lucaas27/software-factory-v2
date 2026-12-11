@@ -1,0 +1,35 @@
+# The factory with its agent CLIs, for Docker Compose on any machine (amd64 or arm64).
+FROM node:24-bookworm-slim
+
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    FACTORY_DATA_DIR=/data \
+    FACTORY_HOST=0.0.0.0 \
+    PORT=3000
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh \
+ && rm -rf /var/lib/apt/lists/*
+
+# The agents the factory can run. Rebuild the image to update them.
+RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code @openai/codex @github/copilot
+
+# Some arm64 kernels refuse to run the Copilot binary directly (github/copilot-cli#2060), so the system loader starts it.
+RUN if [ "$(uname -m)" = "aarch64" ]; then \
+      rm /usr/local/bin/copilot \
+   && printf '#!/bin/sh\nexport COPILOT_AUTO_UPDATE=false\nexec /lib/ld-linux-aarch64.so.1 %s "$@"\n' \
+        /usr/local/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-arm64/copilot > /usr/local/bin/copilot \
+   && chmod +x /usr/local/bin/copilot; \
+    fi
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --ignore-scripts
+COPY . .
+RUN npm run build \
+ && mkdir -p /data \
+ && chown -R node:node /data /app/.next
+
+USER node
+EXPOSE 3000
+# Sign-in is required as soon as a public origin is set; without one the factory is open on this machine only.
+CMD ["sh", "-c", "exec node scripts/local.mjs ${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]

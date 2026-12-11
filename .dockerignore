@@ -1,0 +1,10 @@
+node_modules
+.next
+.git
+.factory-data
+data
+test
+docs
+*.md
+.env
+.env.*

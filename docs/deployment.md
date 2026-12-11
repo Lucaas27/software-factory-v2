@@ -1,15 +1,38 @@
 # Deployment
 
-One way to run it: the app and its worker in a single process behind an HTTPS proxy.
+One way to run it, anywhere: Docker Compose. The image holds the app, its built-in worker and the agent CLIs (Claude
+Code, Codex, Copilot, `git`, `gh`) and builds for amd64 and arm64.
 
-## Run with sign-in
+## Compose
 
-`npm run local -- --sign-in` runs the app and a self-registering worker in one process, listens on `127.0.0.1` and
-requires sign-in. Put an HTTPS reverse proxy on the same host in front of it. For a private address only your own
-devices reach, `sudo tailscale serve --bg 3000` works. Run it as a service (a systemd unit under a dedicated user is
-what the maintainer uses) and restart it only when no job is running.
+```sh
+docker compose up -d --build        # local: open http://localhost:3000, no sign-in, this machine only
+```
 
-Set in the service environment (the launcher does not read `.env`; see `.env.example` for the whole list):
+Setting `FACTORY_PUBLIC_ORIGIN` in `.env` turns sign-in on (see below). Two named volumes keep everything:
+`factory-data` (database, keys, clones, agent homes) and `factory-home` (CLI caches). The port is published on
+`127.0.0.1` only. Update with `git pull && docker compose up -d --build`, and only when no job is running.
+
+**Public access with a Cloudflare Tunnel.** Create a tunnel in Cloudflare Zero Trust, point its public hostname at
+`http://factory:3000`, and put `TUNNEL_TOKEN=...` in `tunnel.env` (a separate file, so agents never see it):
+
+```sh
+docker compose --profile tunnel up -d --build
+```
+
+No port is opened on the host. Put a Cloudflare Access policy on the hostname for a second sign-in layer in front of
+the app's own.
+
+## Without Docker
+
+`npm run local -- --sign-in` runs the app and worker in one process, listens on `127.0.0.1` and requires sign-in. Put
+an HTTPS reverse proxy on the same host in front of it and run it as a service under a dedicated user. Restart only when
+no job is running. The launcher reads the service environment, not `.env`; `FACTORY_HOST` changes the address it
+binds (the image sets `0.0.0.0`).
+
+## Settings
+
+In `.env` for Compose, or the service environment otherwise (see `.env.example`):
 
 - `FACTORY_PUBLIC_ORIGIN`: the exact public origin, no trailing slash.
 - One complete GitHub or OIDC group. GitHub needs the numeric account ID and the callback `/auth/callback/github`

@@ -13,6 +13,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = resolve(process.env.FACTORY_DATA_DIR || join(root, ".factory-data"));
 const port = process.env.PORT || "3000";
+// Loopback unless a container asks otherwise: the container's own network is the boundary there.
+const host = process.env.FACTORY_HOST || "127.0.0.1";
 
 if (!/^[0-9]{1,5}$/.test(port)) {
   console.error("PORT must be a number.");
@@ -142,11 +144,11 @@ const { runLocalWorker } = await import(pathToFileURL(join(root, "src", "workers
 
 console.log(
   signIn
-    ? `Factory is starting on 127.0.0.1:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
+    ? `Factory is starting on ${host}:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
     : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`,
 );
 
-const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", "127.0.0.1", "-p", port], {
+const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", host, "-p", port], {
   cwd: root,
   env,
   stdio: "inherit",
