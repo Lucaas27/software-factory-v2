@@ -55,6 +55,17 @@ const jobSnapshot = z.object({
 
 const requestLifetimeMs = 24 * 60 * 60 * 1000;
 
+export type UsageTotals = {
+  runs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  costKnownRuns: number;
+};
+export type UsageSummary = { days: number; total: UsageTotals; byDay: Array<UsageTotals & { day: string }> };
+
 export class IdempotencyConflictError extends Error {
   constructor() {
     super("Idempotency key was already used with a different manual job");
@@ -576,6 +587,68 @@ export class JobStore {
 
       return this.question(jobId)!;
     });
+  }
+
+  /**
+   * Token and cost totals for the last `days` days, in total and per day (UTC), optionally for one repository.
+   * Cost counts only runs whose CLI reported one, so `costKnownRuns` says how many that was.
+   */
+  usageSummary(days: number, repositoryId?: string, now = Date.now()): UsageSummary {
+    const since = now - days * 24 * 60 * 60 * 1000;
+    const rows = this.db.prepare(`
+      SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day,
+        COUNT(*) AS runs,
+        SUM(u.input_tokens) AS input_tokens,
+        SUM(u.output_tokens) AS output_tokens,
+        SUM(u.cache_read_tokens) AS cache_read_tokens,
+        SUM(u.cache_write_tokens) AS cache_write_tokens,
+        SUM(u.cost_usd) AS cost_usd,
+        SUM(CASE WHEN u.cost_usd IS NULL THEN 0 ELSE 1 END) AS cost_known_runs
+      FROM job_usage u JOIN jobs j ON j.id = u.job_id
+      WHERE u.created_at >= ? AND (? IS NULL OR j.repository_id = ?)
+      GROUP BY day ORDER BY day
+    `).all(since, repositoryId ?? null, repositoryId ?? null).map((value) => z.object({
+      day: z.string(),
+      runs: z.number().int(),
+      input_tokens: z.number(),
+      output_tokens: z.number(),
+      cache_read_tokens: z.number(),
+      cache_write_tokens: z.number(),
+      cost_usd: z.number().nullable(),
+      cost_known_runs: z.number().int(),
+    }).parse(value));
+    const total: UsageTotals = {
+      runs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0,
+      costKnownRuns: 0,
+    };
+    const byDay = rows.map((row) => {
+      const day: UsageTotals & { day: string } = {
+        day: row.day,
+        runs: row.runs,
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        cacheReadTokens: row.cache_read_tokens,
+        cacheWriteTokens: row.cache_write_tokens,
+        costUsd: row.cost_usd ?? 0,
+        costKnownRuns: row.cost_known_runs,
+      };
+      total.runs += day.runs;
+      total.inputTokens += day.inputTokens;
+      total.outputTokens += day.outputTokens;
+      total.cacheReadTokens += day.cacheReadTokens;
+      total.cacheWriteTokens += day.cacheWriteTokens;
+      total.costUsd += day.costUsd;
+      total.costKnownRuns += day.costKnownRuns;
+
+      return day;
+    });
+
+    return { days, total, byDay };
   }
 
   /** Proof files for a job, newest first. Files older than the retention period are removed first. */

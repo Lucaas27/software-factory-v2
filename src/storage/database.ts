@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 17;
+const CURRENT_VERSION = 18;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -328,6 +328,26 @@ export function openDatabase(path: string): DatabaseSync {
           UNIQUE (job_id, generation, name)
         );
         CREATE INDEX IF NOT EXISTS job_proofs_job ON job_proofs (job_id, created_at);
+      `);
+    }
+
+    if (version < 18) {
+      // What each agent run used, as the agent's own CLI reported it. Cost is empty when it reports none.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_usage (
+          id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL REFERENCES jobs(id),
+          generation INTEGER NOT NULL,
+          provider TEXT NOT NULL,
+          input_tokens INTEGER NOT NULL,
+          output_tokens INTEGER NOT NULL,
+          cache_read_tokens INTEGER NOT NULL,
+          cache_write_tokens INTEGER NOT NULL,
+          cost_usd REAL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS job_usage_created ON job_usage (created_at);
+        CREATE INDEX IF NOT EXISTS job_usage_job ON job_usage (job_id);
       `);
     }
 

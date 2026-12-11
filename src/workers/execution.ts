@@ -18,6 +18,7 @@ import {
 } from "../delivery/conventional.ts";
 import type { Job } from "../jobs/model.ts";
 import { readAgentNotes } from "../progress/notes.ts";
+import type { RunUsage } from "../usage/model.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
@@ -482,6 +483,30 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
 
   let proofDir: string | undefined;
 
+  // A resumed Claude session reports the whole session's cost, so only the part since the last run is new.
+  const reportedCosts = new Map<string, number>();
+
+  /** Sends what an agent run used. Never a reason to fail the job. */
+  async function reportUsage(sessionId: string, usage: RunUsage | undefined): Promise<void> {
+    if (!usage) {
+      return;
+    }
+
+    let costUsd = usage.costUsd;
+
+    if (costUsd !== null) {
+      const before = reportedCosts.get(sessionId) ?? 0;
+      reportedCosts.set(sessionId, Math.max(before, costUsd));
+      costUsd = Math.max(0, costUsd - before);
+    }
+
+    try {
+      await post("usage", { ...reference, ...usage, costUsd }, Math.max(1, deadline - clock.now()));
+    } catch {
+      say("Could not save how much this run used.");
+    }
+  }
+
   /** Uploads the proof files the agent saved. A file that cannot be sent is skipped, never a reason to fail the job. */
   async function uploadProofs(): Promise<void> {
     if (!proofDir) {
@@ -815,7 +840,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           throw lostError ?? error;
         }
         activeRun = run;
-        let result: { sessionId: string };
+        let result: { sessionId: string; usage?: RunUsage };
         try {
           result = await guard(run.completion);
         } catch (error) {
@@ -835,6 +860,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         }
         runFinished = true;
         activeRun = undefined;
+        await guard(reportUsage(result.sessionId, result.usage));
 
         return result;
       }
