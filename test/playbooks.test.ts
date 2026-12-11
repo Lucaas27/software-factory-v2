@@ -21,6 +21,15 @@ test("the built-in playbooks are read from the playbook folder", async () => {
   expect((await readBuiltInPlaybooks(join(tmpdir(), "missing-playbooks")))[0].content).toBe("");
 });
 
+test("no built-in playbook names a model, an editor or a tool only one agent has", async () => {
+  const playbooks = await readBuiltInPlaybooks(join(process.cwd(), "playbook"));
+  const named = /cursor|claude|anthropic|opus|sonnet|haiku|codex|copilot|openai|gpt|gemini|subagent|\/loop|skill/i;
+
+  for (const entry of playbooks) {
+    expect(entry.content.match(named)?.[0], `${entry.id} names ${entry.content.match(named)?.[0]}`).toBeUndefined();
+  }
+});
+
 test("a repository playbook is saved through the API and reaches the agent's prompt", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-playbooks-"));
   const path = join(dir, "factory.sqlite");
