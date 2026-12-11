@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
 import { Archive, ArchiveRestore, Bot, Plus, RefreshCw, User } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -167,13 +168,13 @@ function EntryCard({ entry, repository, onToggle }: {
         )}
       </p>
       {entry.kind === "note" ? (
-        <p className="m-0 mt-3 whitespace-pre-wrap text-sm">{entry.decision}</p>
+        <Markdown className="mt-3 text-sm">{entry.decision}</Markdown>
       ) : (
         <dl className="m-0 mt-3 grid gap-2 text-sm sm:grid-cols-[8rem_1fr]">
-          {entry.context && <><dt className="text-muted-foreground">Context</dt><dd className="m-0 whitespace-pre-wrap">{entry.context}</dd></>}
-          <dt className="text-muted-foreground">Decision</dt><dd className="m-0 whitespace-pre-wrap">{entry.decision}</dd>
+          {entry.context && <><dt className="text-muted-foreground">Context</dt><dd className="m-0 min-w-0"><Markdown>{entry.context}</Markdown></dd></>}
+          <dt className="text-muted-foreground">Decision</dt><dd className="m-0 min-w-0"><Markdown>{entry.decision}</Markdown></dd>
           {entry.consequences && (
-            <><dt className="text-muted-foreground">Consequences</dt><dd className="m-0 whitespace-pre-wrap">{entry.consequences}</dd></>
+            <><dt className="text-muted-foreground">Consequences</dt><dd className="m-0 min-w-0"><Markdown>{entry.consequences}</Markdown></dd></>
           )}
         </dl>
       )}

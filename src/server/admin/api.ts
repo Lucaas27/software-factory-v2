@@ -12,8 +12,7 @@ import {
   type GoalJob,
   type GoalMessage,
   type GoalSummary,
-  type StoredPlan,
-} from "../../storage/goals.ts";
+  type StoredPlan, type GoalStore } from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { auditTypes, type AuditType } from "../../audit-types.ts";
@@ -27,8 +26,7 @@ import {
   type Job,
   type JobInput,
   type JobPage,
-  type JobWaitsFor,
-} from "../../jobs/model.ts";
+  type JobWaitsFor, agentChoice } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
 import { goalPlan, planProblem } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
@@ -53,6 +51,7 @@ import {
 } from "../../storage/settings.ts";
 import {
   ActiveJobAttemptConflictError,
+  AgentLockedError,
   DependenciesLockedError,
   DependencyCycleError,
   DependencyNotFoundError,
@@ -65,8 +64,7 @@ import {
   SecretsNotConfiguredError,
   type LatestJobAttempt,
   type ReviewNote,
-  type StoredQuestion,
-} from "../../storage/jobs.ts";
+  type StoredQuestion, type JobStore } from "../../storage/jobs.ts";
 import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
 import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
 import { branchName } from "../../delivery/conventional.ts";
@@ -82,6 +80,7 @@ type AdminAuth = {
 };
 
 type AdminJobs = {
+  setAgent: JobStore["setAgent"];
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;
   latestAttempt(id: string): LatestJobAttempt | null;
@@ -147,6 +146,8 @@ type AdminAudit = {
 };
 
 type AdminGoals = {
+  get: GoalStore["get"];
+  setAgent: GoalStore["setAgent"];
   create(input: z.input<typeof goalInput>): Goal;
   list(input: { repositoryId?: string; archived?: boolean }): GoalSummary[];
   setArchived(id: string, archived: boolean): void;
@@ -240,6 +241,8 @@ type AdminAction =
   | "getSettings"
   | "listModels"
   | "setModelDefault"
+  | "setJobAgent"
+  | "setGoalAgent"
   | "updateSettings"
   | "putRepository"
   | "removeRepository"
@@ -368,7 +371,7 @@ export function createAdminApi(
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
           || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
-          || action === "setModelDefault"
+          || action === "setModelDefault" || action === "setJobAgent" || action === "setGoalAgent"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
             || action === "removeRepository"
@@ -851,6 +854,49 @@ export function createAdminApi(
           { models: agentModels?.list() ?? {}, defaults: agentModels?.defaults() ?? {} },
           { headers: { "cache-control": "no-store" } },
         );
+      }
+
+      if (action === "setJobAgent" || action === "setGoalAgent") {
+        const id = z.string().uuid().parse(params.id);
+        const choice = agentChoice.parse(await readJson(request, 1_024));
+        const named = `${choice.provider}${choice.model ? `, ${choice.model}` : ""}`;
+
+        if (action === "setJobAgent") {
+          const job = jobs.get(id);
+
+          if (!job) {
+            throw new RequestError(404, "not_found", "Job not found");
+          }
+
+          jobs.setAgent(id, choice);
+          log({
+            action: "job.agent_changed", summary: `Changed the agent to ${named}: ${job.title}`,
+            jobId: id, repositoryId: job.repositoryId,
+          });
+        } else {
+          const goal = goals?.get(id);
+
+          if (!goals || !goal) {
+            throw new RequestError(404, "not_found", "Goal not found");
+          }
+
+          try {
+            goals.setAgent(id, choice);
+          } catch (error) {
+            if (error instanceof GoalStateError) {
+              throw new RequestError(409, "goal_state", error.message);
+            }
+
+            throw error;
+          }
+
+          log({
+            action: "goal.agent_changed", summary: `Changed the agent to ${named} for the goal "${goal.title}"`,
+            repositoryId: goal.repositoryId,
+          });
+        }
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
       if (action === "setModelDefault") {
@@ -1406,6 +1452,10 @@ export function createAdminApi(
 
       if (error instanceof DependenciesLockedError) {
         return errorResponse(409, "dependencies_locked", error.message, requestId);
+      }
+
+      if (error instanceof AgentLockedError) {
+        return errorResponse(409, "conflict", error.message, requestId);
       }
 
       if (error instanceof JobVersionConflictError) {

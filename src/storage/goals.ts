@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { goalPlan, type GoalPlan } from "../goals/plan.ts";
-import { jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
+import { agentChoice, jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 import { archivableStates, JobNotArchivableError } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
@@ -123,6 +123,40 @@ export class GoalStore {
         data.model ?? null, data.effort ?? null);
 
       return this.get(id)!;
+    });
+  }
+
+  /** Changes who plans a draft goal and runs the jobs it will create. */
+  setAgent(goalId: string, input: z.input<typeof agentChoice>, now = Date.now()): void {
+    const choice = agentChoice.parse(input);
+
+    this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state !== "draft") {
+        throw new GoalStateError("This goal's plan is settled; change the agent on its jobs instead");
+      }
+
+      const planner = goal.plannerJobId
+        ? this.db.prepare("SELECT state FROM jobs WHERE id = ?").get(goal.plannerJobId)
+        : undefined;
+
+      if (planner && activeStates.includes(z.object({ state: z.string() }).parse(planner).state)) {
+        throw new GoalStateError("The planner is working; change the agent when it has finished");
+      }
+
+      const values = [choice.provider, choice.model ?? null, choice.effort ?? null] as const;
+      this.db.prepare("UPDATE goals SET provider = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?")
+        .run(...values, now, goalId);
+
+      if (goal.plannerJobId) {
+        this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+          .run(...values, goal.plannerJobId);
+      }
     });
   }
 

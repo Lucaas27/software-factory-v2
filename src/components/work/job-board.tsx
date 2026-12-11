@@ -1,5 +1,7 @@
 "use client";
 
+import { AgentChange } from "./agent-change";
+import { Markdown, plainText } from "../ui/markdown";
 import { Archive, Clock, GitBranch, Link2, Pause } from "lucide-react";
 import { useState } from "react";
 import type { Job, JobWaitsFor } from "../../jobs/model";
@@ -233,7 +235,7 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
         {job.title}
       </button>
       {job.description && (
-        <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{job.description}</p>
+        <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{plainText(job.description)}</p>
       )}
       {showRepository && (
         <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
@@ -430,11 +432,12 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
             </p>
           )}
           {job.description && (
-            <div className="whitespace-pre-wrap rounded-md border border-border bg-card p-3 text-sm">
-              {job.description}
-            </div>
+            <Markdown className="rounded-md border border-border bg-card p-3 text-sm">{job.description}</Markdown>
           )}
           {job.conflictingPullRequest && <FixConflicts job={job} onRefresh={onRefresh} />}
+          {["queued", "ready", "failed", "stopped", "interrupted"].includes(job.state) && (
+            <AgentChange key={job.id} kind="jobs" current={job} onChanged={onRefresh} />
+          )}
           <JobActions job={job} onRefresh={onRefresh} />
           {(job.archived || ["done", "failed", "stopped", "interrupted"].includes(job.state)) && (
             <div><ArchiveButton job={job} onRefresh={onRefresh} /></div>

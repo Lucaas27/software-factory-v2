@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
 import { ExternalLink } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Repository } from "../../repositories/model";
@@ -90,9 +91,9 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
                     is checked with GitHub when you publish, and left out if it isn't merged.
                   </p>
                 )}
-                <pre className="m-0 max-h-64 overflow-auto rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap">
+                <Markdown className="max-h-64 overflow-auto rounded-md border border-border p-3 text-xs">
                   {overview.next.notes}
-                </pre>
+                </Markdown>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={major} onChange={(event) => setMajor(event.target.checked)} />
                   Make it a major version (breaking changes)

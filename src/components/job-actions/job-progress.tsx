@@ -1,5 +1,6 @@
 "use client";
 
+import { Markdown } from "../ui/markdown";
 import { useEffect, useState } from "react";
 import { getJobNotes, type JobNote } from "./api";
 
@@ -65,7 +66,7 @@ export function JobProgress({ jobId, live }: { jobId: string; live: boolean }) {
               <strong>{note.source === "agent" ? "Agent" : "Factory"}</strong>
               {note.generation > 1 ? ` (attempt ${note.generation})` : ""}
               {": "}
-              {note.text}
+              <Markdown className="inline-block align-top">{note.text}</Markdown>
             </li>
           ))}
         </ol>

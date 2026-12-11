@@ -248,3 +248,9 @@ job's missing choice from the default; a job that names its own model keeps the 
 `GET /api/v1/audit?offset=N` returns `{ entries, total }` for one page (`limit`, default 50), newest first. Optional
 `repositoryId` (only that repository's entries), `type` (`job`, `goal`, `delivery`, `repository`, `reference`,
 `settings`) and `actor` (`you`, `worker`, `factory`).
+
+## Changing the agent
+
+`PUT /api/v1/jobs/{id}/agent` and `PUT /api/v1/goals/{id}/agent` with `{ provider, model?, effort? }` (204). Model and
+effort are for Claude only; left out they are the default. A job must not be running or done; a goal must be a draft
+whose planner is not working (409).

@@ -22,6 +22,7 @@ import {
   type ListJobsInput,
   type ManualJobInput,
   modelChoice,
+  agentChoice,
 } from "../jobs/model.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import { fingerprint, seal } from "../secrets/crypto.ts";
@@ -216,6 +217,13 @@ export function toJob(value: unknown): Job {
   };
 }
 
+export class AgentLockedError extends Error {
+  constructor() {
+    super("The agent can only be changed while the job is not running and not done");
+    this.name = "AgentLockedError";
+  }
+}
+
 export class JobStore {
   private readonly db: DatabaseSync;
   private readonly secretKey: Buffer | undefined;
@@ -296,6 +304,29 @@ export class JobStore {
   }
 
   /** Replaces a job's variables. Not allowed while a worker holds the job. */
+  /**
+   * Gives a job that is not running another agent or model, for its next attempt. The version stays as it is,
+   * because it counts state changes.
+   */
+  setAgent(id: string, input: z.input<typeof agentChoice>): void {
+    const choice = agentChoice.parse(input);
+
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (!job) {
+        throw new JobNotFoundError();
+      }
+
+      if (!["queued", "ready", "failed", "stopped", "interrupted"].includes(job.state)) {
+        throw new AgentLockedError();
+      }
+
+      this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+        .run(choice.provider, choice.model ?? null, choice.effort ?? null, id);
+    });
+  }
+
   setEnvironment(id: string, environment: JobEnvironmentInput): string[] {
     if (environment.length && !this.secretKey) {
       throw new SecretsNotConfiguredError();
