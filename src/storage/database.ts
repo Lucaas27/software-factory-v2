@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 27;
+const CURRENT_VERSION = 28;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -496,6 +496,28 @@ export function openDatabase(path: string): DatabaseSync {
         CREATE TABLE IF NOT EXISTS release_jobs (
           job_id TEXT PRIMARY KEY REFERENCES jobs(id),
           release_id INTEGER NOT NULL REFERENCES releases(id)
+        );
+      `);
+    }
+
+    if (version < 28) {
+      // The model and effort a job or goal asked for (null: the agent's default), and the models agents report.
+      for (const table of ["jobs", "goals"]) {
+        const columns = db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all()
+          .map((row) => z.object({ name: z.string() }).parse(row).name);
+
+        for (const column of ["model", "effort"]) {
+          if (!columns.includes(column)) {
+            db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+          }
+        }
+      }
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_models (
+          provider TEXT PRIMARY KEY,
+          models TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
         );
       `);
     }

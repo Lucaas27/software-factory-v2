@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { goalPlan, type GoalPlan } from "../goals/plan.ts";
-import { jobInput, jobState, type JobState } from "../jobs/model.ts";
+import { jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
 
 export const goalInput = z.object({
@@ -10,6 +10,9 @@ export const goalInput = z.object({
   title: z.string().trim().min(1).max(300),
   description: z.string().trim().max(20_000).default(""),
   provider: jobInput.shape.provider,
+  // Used by the planner and by every job of the approved plan.
+  model: jobInput.shape.model,
+  effort: jobInput.shape.effort,
 }).strict();
 
 export type GoalState = "draft" | "approved" | "cancelled";
@@ -20,6 +23,8 @@ export type Goal = {
   title: string;
   description: string;
   provider: "claude" | "codex" | "copilot";
+  model?: string;
+  effort?: string;
   state: GoalState;
   plannerJobId: string | null;
   createdAt: number;
@@ -64,6 +69,8 @@ const goalRow = z.object({
   title: z.string(),
   description: z.string(),
   provider: jobInput.shape.provider,
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
   state: z.enum(["draft", "approved", "cancelled"]),
   planner_job_id: z.string().nullable(),
   created_at: z.number().int(),
@@ -78,6 +85,8 @@ function toGoal(value: unknown): Goal {
     title: row.title,
     description: row.description,
     provider: row.provider,
+    ...(row.model ? { model: row.model } : {}),
+    ...(row.effort ? { effort: row.effort } : {}),
     state: row.state,
     plannerJobId: row.planner_job_id,
     createdAt: row.created_at,
@@ -95,14 +104,17 @@ export class GoalStore {
   /** Creates the goal and queues its planner job in one step. The planner only reads; it never delivers. */
   create(input: z.input<typeof goalInput>, now = Date.now()): Goal {
     const data = goalInput.parse(input);
+    modelChoice.parse(data);
 
     return this.transaction(() => {
       const id = randomUUID();
       const plannerJobId = this.insertPlannerJob(data, now);
       this.db.prepare(`
-        INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)
-      `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now);
+        INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
+          model, effort)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+      `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now,
+        data.model ?? null, data.effort ?? null);
 
       return this.get(id)!;
     });
@@ -292,6 +304,8 @@ export class GoalStore {
           title: job.title,
           description,
           provider: goal.provider,
+          model: goal.model,
+          effort: goal.effort,
           changeType: job.changeType,
           held: options.held === true,
           goalId: goal.id,
@@ -361,6 +375,8 @@ export class GoalStore {
       title: `Plan: ${goal.title}`.slice(0, 300),
       description: goal.description,
       provider: goal.provider,
+      model: goal.model,
+      effort: goal.effort,
       changeType: "chore",
       held: false,
       goalId: null,
@@ -374,6 +390,8 @@ export class GoalStore {
     title: string;
     description: string;
     provider: string;
+    model?: string;
+    effort?: string;
     changeType: string;
     held: boolean;
     goalId: string | null;
@@ -381,10 +399,10 @@ export class GoalStore {
     const createdAt = new Date(now).toISOString();
     this.db.prepare(`
       INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, change_type, state, version,
-        created_at, held, goal_id)
-      VALUES (?, ?, ?, ?, ?, NULL, ?, 'queued', 1, ?, ?, ?)
+        created_at, held, goal_id, model, effort)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, 'queued', 1, ?, ?, ?, ?, ?)
     `).run(job.id, job.repositoryId, job.title.slice(0, 300), job.description, job.provider, job.changeType, createdAt,
-      job.held ? 1 : 0, job.goalId);
+      job.held ? 1 : 0, job.goalId, job.model ?? null, job.effort ?? null);
     this.db.prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, 1, 'created', 'null', ?)
     `).run(job.id, createdAt);

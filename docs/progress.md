@@ -280,3 +280,6 @@
   self-registering worker. Covered by the launcher smoke test with dummy settings; a real sign-in is untried.
 - Failure reasons. A job that failed during setup (for example a repository that could not be downloaded) showed
   nothing under "What happened". The worker now sends the first line of the error as a progress note.
+- Model and effort. A Claude job or goal can name a model and an effort level (schema 28). The local worker asks
+  Claude Code which models the sign-in can use (at start and every six hours) and the forms offer that list. A worker
+  on another machine does not report a list, so the fields are hidden there.

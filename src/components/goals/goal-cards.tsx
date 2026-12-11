@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
 import { createGoal, listGoals, type GoalSummary } from "../dashboard/api";
+import { ModelFields } from "../work/model-fields";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -158,6 +159,7 @@ export function NewGoalDialog({
 }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [provider, setProvider] = useState("claude");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -171,6 +173,8 @@ export function NewGoalDialog({
         title: String(form.get("title") ?? "").trim(),
         description: String(form.get("description") ?? "").trim(),
         provider: String(form.get("provider") ?? "claude") as "claude" | "codex" | "copilot",
+        ...(form.get("model") ? { model: String(form.get("model")) } : {}),
+        ...(form.get("effort") ? { effort: String(form.get("effort")) } : {}),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -207,12 +211,18 @@ export function NewGoalDialog({
             <Textarea name="description" maxLength={20_000} rows={6} disabled={pending} />
           </Field>
           <Field label="Planning agent">
-            <Select name="provider" defaultValue="claude" disabled={pending}>
+            <Select
+              name="provider"
+              value={provider}
+              disabled={pending}
+              onChange={(event) => setProvider(event.target.value)}
+            >
               <option value="claude">Claude Code</option>
               <option value="codex">Codex</option>
               <option value="copilot">Copilot CLI</option>
             </Select>
           </Field>
+          <ModelFields provider={provider} disabled={pending} />
           {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
         </form>
         <DialogFooter>

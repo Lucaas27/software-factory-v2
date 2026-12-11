@@ -1,0 +1,32 @@
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import type { AgentModel } from "../agents/model-names.ts";
+import { openDatabase } from "./database.ts";
+
+/** The models each agent last reported. The local worker writes them; the dashboard reads them. */
+export class AgentModelStore {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = openDatabase(path);
+  }
+
+  set(provider: "claude", models: AgentModel[], now = Date.now()): void {
+    this.db.prepare(`
+      INSERT INTO agent_models (provider, models, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (provider) DO UPDATE SET models = excluded.models, updated_at = excluded.updated_at
+    `).run(provider, JSON.stringify(models), now);
+  }
+
+  list(): Record<string, AgentModel[]> {
+    return Object.fromEntries(this.db.prepare("SELECT provider, models FROM agent_models").all().map((value) => {
+      const row = z.object({ provider: z.string(), models: z.string() }).parse(value);
+
+      return [row.provider, JSON.parse(row.models) as AgentModel[]];
+    }));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
