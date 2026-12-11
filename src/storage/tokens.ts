@@ -8,7 +8,7 @@ import { openDatabase } from "./database.ts";
  * environment is not read. Values are sealed with FACTORY_SECRET_KEY and never leave the server: the dashboard only
  * sees whether a token is set and its last four characters.
  */
-export const tokenNames = [
+const tokenNames = [
   "claude_oauth",
   "codex_api_key",
   "copilot_token",

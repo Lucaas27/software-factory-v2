@@ -22,12 +22,12 @@ import type { SettingsStore } from "../../storage/settings.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
 
-export type AdminAuth = {
+type AdminAuth = {
   authenticate(request: Request): unknown | null;
   hasTrustedOrigin(request: Request): boolean;
 };
 
-export type AdminJobs = {
+type AdminJobs = {
   setAgent: JobStore["setAgent"];
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;
@@ -64,7 +64,7 @@ export type AdminJobs = {
   transitionManually(id: string, expectedVersion: number, next: Job["state"], options?: { retryAnyway?: boolean }): Job;
 };
 
-export type AdminRepositories = {
+type AdminRepositories = {
   remove(id: string): void;
   get(id: string): Repository | null;
   find(input: RepositoryInput): Repository | null;
@@ -77,20 +77,20 @@ export type AdminRepositories = {
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
 };
 
-export type IssueReader = { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> };
-export type AdminTokens = {
+type IssueReader = { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> };
+type AdminTokens = {
   list(): TokenStatus[];
   set(name: TokenName, value: string): TokenStatus;
   remove(name: TokenName): TokenStatus;
 };
 
-export type AdminAudit = {
+type AdminAudit = {
   record(entry: AuditRecord): void;
   timeline(input: { limit?: number; before?: number; repositoryId?: string }): AuditEntry[];
   page: AuditStore["page"];
 };
 
-export type AdminGoals = {
+type AdminGoals = {
   get: GoalStore["get"];
   setAgent: GoalStore["setAgent"];
   setPlanner(id: string, choice: z.input<typeof agentChoice> | null): void;
@@ -113,18 +113,18 @@ export type AdminGoals = {
   detail: GoalStore["detail"];
 };
 
-export type AdminDecisions = {
+type AdminDecisions = {
   list(input: { repositoryId?: string; archived?: boolean; limit?: number }): Decision[];
   get(id: number): Decision | null;
   add(input: z.input<typeof personEntry>): Decision;
   setArchived(id: number, archived: boolean): Decision | null;
 };
 
-export type AdminSource = {
+type AdminSource = {
   view(target: SourceTarget, input: { branch?: string | null; path?: string | null }): Promise<SourceView>;
 };
 
-export type AdminReleases = {
+type AdminReleases = {
   candidates(repositoryId: string): ReleaseCandidate[];
   history(repositoryId: string, limit?: number): Release[];
   last(repositoryId: string): Release | null;
@@ -137,7 +137,7 @@ export type AdminReleases = {
   }): Release;
 };
 
-export type ReleasePublisher = {
+type ReleasePublisher = {
   merged(owner: string, name: string, number: number): Promise<boolean>;
   create(
     owner: string,

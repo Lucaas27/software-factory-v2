@@ -9,7 +9,7 @@ export type RunUsage = {
   costUsd: number | null;
 };
 
-export const maxTokensPerRun = 1_000_000_000;
+const maxTokensPerRun = 1_000_000_000;
 const count = z.number().int().min(0).max(maxTokensPerRun);
 
 export const usageInput = z

@@ -6,12 +6,12 @@ import { z } from "zod";
  * - open_pr: the worker pushes the job branch and opens a pull request.
  * - auto_merge: as open_pr, then merges when every guard passes. Not supported by every provider.
  */
-export const deliveryModes = ["manual", "open_pr", "auto_merge"] as const;
+const deliveryModes = ["manual", "open_pr", "auto_merge"] as const;
 export const deliveryMode = z.enum(deliveryModes);
 export type DeliveryMode = z.infer<typeof deliveryMode>;
 
 /** Modes the control plane accepts today. */
-export const selectableDeliveryModes = ["manual", "open_pr", "auto_merge"] as const;
+const selectableDeliveryModes = ["manual", "open_pr", "auto_merge"] as const;
 export const selectableDeliveryMode = z.enum(selectableDeliveryModes);
 
 /** Repository override wins over the global default. Unsupported combinations never widen what happens. */

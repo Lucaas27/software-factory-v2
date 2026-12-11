@@ -4,10 +4,10 @@ import { z } from "zod";
 // decisions on the Reference page. Every later job in the repository reads the newest ones. Loaded by the worker, so
 // keep it type-strip safe.
 
-export const maxDecisionsPerJob = 5;
+const maxDecisionsPerJob = 5;
 export const maxKnowledgeBytes = 24_576;
 
-export const agentDecision = z
+const agentDecision = z
   .object({
     title: z.string().trim().min(1).max(200),
     context: z.string().trim().max(2_000).default(""),
@@ -75,7 +75,7 @@ export function knowledgeText(entries: readonly KnowledgeEntry[]): string {
   return parts.length ? [header, ...parts].join("\n\n") : "";
 }
 
-export function decisionSlug(title: string): string {
+function decisionSlug(title: string): string {
   const slug = title
     .toLowerCase()
     .normalize("NFKD")

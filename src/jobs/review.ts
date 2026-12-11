@@ -1,6 +1,6 @@
 // Why a job sits in Review, in plain words. Built from what the factory already records about the latest attempt.
 
-export type ReviewReasonKind =
+type ReviewReasonKind =
   | "merged"
   | "pull_request_open"
   | "not_merged"

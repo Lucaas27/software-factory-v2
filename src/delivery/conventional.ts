@@ -4,7 +4,7 @@ import { z } from "zod";
  * Naming rules shared by branches, commit messages and pull request titles.
  * They follow Conventional Commits, so semantic-release can compute versions from them.
  */
-export const changeTypes = [
+const changeTypes = [
   "feat",
   "fix",
   "perf",
@@ -24,7 +24,7 @@ export type ChangeType = z.infer<typeof changeType>;
 /** Types that never cause a release. Used as the safe default when nobody chose one. */
 export const defaultChangeType: ChangeType = "chore";
 
-export const maxHeaderLength = 100;
+const maxHeaderLength = 100;
 
 const header = new RegExp(`^(${changeTypes.join("|")})(\\([a-z0-9][a-z0-9._/-]*\\))?(!)?: (\\S.*)$`);
 
@@ -35,7 +35,7 @@ const attributionLines = [
   /^\W*generated (?:with|by)\b.*\b(claude|copilot|codex|openai|chatgpt)\b.*$/i,
 ];
 
-export function isAttributionLine(line: string): boolean {
+function isAttributionLine(line: string): boolean {
   return attributionLines.some((pattern) => pattern.test(line.trim()));
 }
 

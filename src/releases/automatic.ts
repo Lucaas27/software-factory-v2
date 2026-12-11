@@ -8,7 +8,7 @@ import { NothingToReleaseError, publishRelease, type ReleaseHost } from "./publi
 /** A finished job that no release includes yet is released once it has waited this long. */
 export const weeklyAfterMs = 7 * 24 * 60 * 60 * 1_000;
 /** A repository whose release failed is left alone this long, so a tag that already exists does not fail every round. */
-export const retryAfterFailureMs = 6 * 60 * 60 * 1_000;
+const retryAfterFailureMs = 6 * 60 * 60 * 1_000;
 
 export type AutomaticRelease = {
   repositoryId: string;

@@ -24,7 +24,7 @@ export const goalInput = z
   })
   .strict();
 
-export type GoalState = "draft" | "approved" | "cancelled";
+type GoalState = "draft" | "approved" | "cancelled";
 
 export type Goal = {
   id: string;

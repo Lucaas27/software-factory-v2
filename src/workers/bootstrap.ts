@@ -166,7 +166,7 @@ const bootstrapConfigSchema = z
 
 export type WorkerBootstrapConfig = z.infer<typeof bootstrapConfigSchema>;
 
-export class WorkerBootstrapError extends Error {
+class WorkerBootstrapError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "WorkerBootstrapError";
