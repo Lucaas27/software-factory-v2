@@ -46,6 +46,7 @@ const reportSchema = leaseSchema.extend({
   question: z.string().trim().min(1).max(2_000).optional(),
   review: z.string().trim().min(1).max(4_000).optional(),
   plan: z.unknown().optional(),
+  decisions: z.unknown().optional(),
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
@@ -147,9 +148,11 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, plan, ...lease } = input;
+      const { state, delivery, notes, question, review, plan, decisions, ...lease } = input;
 
-      const job = claims.reportForCredential(credential, lease, state, delivery, notes, question, review, plan);
+      const job = claims.reportForCredential(
+        credential, lease, state, delivery, notes, question, review, plan, decisions,
+      );
       return Response.json({ job }, {
         headers: { "cache-control": "no-store" },
       });

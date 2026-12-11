@@ -249,6 +249,15 @@ verified, never run the quality checks and never deliver anything. When the plan
 planner job straight to `done`. A message from the person on the goal page queues it again; the next lease's `plan`
 carries the conversation (the last 40 messages, up to 24,000 characters), and the planner writes a new full plan.
 
+## Decisions and notes
+
+The lease's `repository.knowledge` (decisions and notes from the Reference page, newest first, at most 24 KB) is
+added to the playbook as "Decisions and notes for this repository", for planners too. Task agents get
+`FACTORY_DECISIONS_FILE`: a JSON array of at most five `{ title, context, decision, consequences }`. After a job
+passes its checks the worker reads it, writes each decision to `.factory/decisions/<date>-<slug>.md` in the
+workspace (never through a link and never over an existing file), so the delivery commit and pull request carry
+them, and sends them with the `ready` report. An unreadable file is noted in the progress and ignored.
+
 ## Quality gates
 
 Each repository can list up to ten check commands (Repositories page, or `checks` in

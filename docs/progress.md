@@ -252,3 +252,9 @@
   the planner again with the conversation; its new plan's summary is its reply. The page updates live over a
   server-sent event stream (no WebSocket) and falls back to reading every 20 seconds. Schema 25 adds `goal_messages`.
   Checked with Playwright on a local-mode server with a seeded planner; no real agent run yet.
+- 3 + K1 Reference page. Schema 26 adds `decisions` (decision or note, from an agent or a person, optional job,
+  archived flag). Agents record decisions through `FACTORY_DECISIONS_FILE`; the worker copies them into the job's
+  branch as `.factory/decisions/*.md` and reports them with `ready`. Every claim carries the repository's newest
+  entries (24 KB) and the worker adds them to the playbook. The Reference page (sidebar) lists decisions and notes per
+  repository, adds them and archives them; changes are in the audit timeline. Tested with fakes and checked with
+  Playwright on a local-mode server; no real agent run yet.

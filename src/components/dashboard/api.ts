@@ -78,6 +78,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "goal_state",
           "goals_unavailable",
           "invalid_plan",
+          "decisions_unavailable",
         ].includes(body.error.code)
         && typeof body.error.message === "string"
       ) {
@@ -584,4 +585,63 @@ export async function approveGoal(id: string, plan: GoalPlan, held: boolean): Pr
 
 export async function cancelGoal(id: string): Promise<void> {
   await request(`/api/v1/goals/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
+export type ReferenceEntry = import("../../storage/decisions").Decision;
+
+function isReferenceEntry(value: unknown): value is ReferenceEntry {
+  return isRecord(value)
+    && typeof value.id === "number"
+    && typeof value.repositoryId === "string"
+    && (value.kind === "decision" || value.kind === "note")
+    && (value.author === "agent" || value.author === "you")
+    && typeof value.title === "string"
+    && typeof value.decision === "string"
+    && typeof value.createdAt === "number";
+}
+
+export async function listReference(options: { repositoryId?: string; archived?: boolean } = {}):
+  Promise<ReferenceEntry[]> {
+  const search = new URLSearchParams();
+
+  if (options.repositoryId) {
+    search.set("repositoryId", options.repositoryId);
+  }
+
+  if (options.archived) {
+    search.set("archived", "true");
+  }
+
+  const response = await request(`/api/v1/decisions${search.size ? `?${search}` : ""}`);
+  const body = await response.json().catch(() => null) as unknown;
+  const entries = isRecord(body) ? body.decisions : null;
+
+  if (!Array.isArray(entries) || !entries.every(isReferenceEntry)) {
+    throw new DashboardApiError(null, "The Reference page could not be read.");
+  }
+
+  return entries;
+}
+
+export async function addReference(entry: {
+  repositoryId: string;
+  kind: "decision" | "note";
+  title: string;
+  context?: string;
+  decision: string;
+  consequences?: string;
+}): Promise<void> {
+  await request("/api/v1/decisions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  });
+}
+
+export async function setReferenceArchived(id: number, archived: boolean): Promise<void> {
+  await request(`/api/v1/decisions/${id}/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ archived }),
+  });
 }

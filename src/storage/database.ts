@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 25;
+const CURRENT_VERSION = 26;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -458,6 +458,26 @@ export function openDatabase(path: string): DatabaseSync {
           created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS goal_messages_goal ON goal_messages (goal_id, id);
+      `);
+    }
+
+    if (version < 26) {
+      // The Reference page: decisions agents and people record, and notes people write. Agents read them.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS decisions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          repository_id TEXT NOT NULL REFERENCES repositories(id),
+          job_id TEXT REFERENCES jobs(id),
+          kind TEXT NOT NULL CHECK (kind IN ('decision', 'note')),
+          author TEXT NOT NULL CHECK (author IN ('agent', 'you')),
+          title TEXT NOT NULL,
+          context TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          consequences TEXT NOT NULL,
+          archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS decisions_repository ON decisions (repository_id, archived, id);
       `);
     }
 

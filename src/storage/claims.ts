@@ -17,6 +17,8 @@ import {
 import { usageInput, type RunUsage } from "../usage/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
 import { goalPlan } from "../goals/plan.ts";
+import { agentDecisions } from "../knowledge/decisions.ts";
+import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -76,6 +78,8 @@ export type LeaseRepository = {
   checks: string[];
   // Instructions from the Playbooks page, added to the agent's playbook.
   playbook: string;
+  // Decisions and notes from the Reference page, newest first, at most 24 KB.
+  knowledge: string;
 };
 
 function checksOf(value: string): string[] {
@@ -356,6 +360,7 @@ export class ClaimStore {
         defaultBranch: parsed.default_branch,
         checks: checksOf(parsed.checks),
         playbook: parsed.playbook,
+        knowledge: repositoryKnowledge(this.db, id),
       },
       deliveryMode: parsed.delivery_mode,
     };
@@ -453,6 +458,7 @@ export class ClaimStore {
     question?: string,
     review?: string,
     plan?: unknown,
+    decisions?: unknown,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -471,6 +477,12 @@ export class ClaimStore {
 
     if (parsedPlan && state !== "ready") {
       throw new z.ZodError([{ code: "custom", path: ["plan"], message: "A plan needs the ready state", input }]);
+    }
+
+    const parsedDecisions = decisions === undefined ? undefined : agentDecisions.parse(decisions);
+
+    if (parsedDecisions && state !== "ready") {
+      throw new z.ZodError([{ code: "custom", path: ["decisions"], message: "Decisions need the ready state", input }]);
     }
 
     if (review !== undefined && state !== "ready" && state !== "failed") {
@@ -512,6 +524,16 @@ export class ClaimStore {
           INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
         `).run(job.id, job.version + 1, JSON.stringify({ from: "ready", to: "done" }),
           new Date(this.clock()).toISOString());
+      }
+
+      if (parsedDecisions?.length) {
+        const secrets = Object.values(this.environmentFor(job.id));
+        recordAgentDecisions(this.db, job, parsedDecisions.map((decision) => ({
+          title: maskNote(decision.title, secrets).slice(0, 200),
+          context: maskNote(decision.context, secrets).slice(0, 2_000),
+          decision: maskNote(decision.decision, secrets).slice(0, 2_000),
+          consequences: maskNote(decision.consequences, secrets).slice(0, 2_000),
+        })), this.clock());
       }
 
       if (review !== undefined && review.trim()) {

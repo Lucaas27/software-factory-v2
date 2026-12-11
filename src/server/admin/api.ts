@@ -26,6 +26,7 @@ import {
 } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
 import { goalPlan, planProblem } from "../../goals/plan.ts";
+import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
@@ -137,6 +138,13 @@ type AdminGoals = {
   cancel(id: string): Goal;
 };
 
+type AdminDecisions = {
+  list(input: { repositoryId?: string; archived?: boolean; limit?: number }): Decision[];
+  get(id: number): Decision | null;
+  add(input: z.input<typeof personEntry>): Decision;
+  setArchived(id: number, archived: boolean): Decision | null;
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
@@ -153,6 +161,8 @@ type Dependencies = {
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   // Goals and their plans. Absent in tests that do not need them.
   goals?: AdminGoals;
+  // Decisions and notes for the Reference page. Absent in tests that do not need them.
+  decisions?: AdminDecisions;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -185,6 +195,9 @@ type AdminAction =
   | "revokeWorker"
   | "listTokens"
   | "listAudit"
+  | "listDecisions"
+  | "createDecision"
+  | "archiveDecision"
   | "listPlaybooks"
   | "listGoals"
   | "getGoal"
@@ -250,7 +263,8 @@ const deliveryWords: Record<string, string> = {
 };
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, isIdempotencyConflict }: Dependencies,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
+    isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -285,6 +299,7 @@ export function createAdminApi(
         || action === "getSettings"
         || action === "listTokens"
         || action === "listAudit"
+        || action === "listDecisions"
         || action === "listPlaybooks"
         || action === "listGoals"
         || action === "getGoal"
@@ -413,6 +428,62 @@ export function createAdminApi(
         }).strict().parse(await readJson(request, 8_192));
         const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listDecisions" || action === "createDecision" || action === "archiveDecision") {
+        if (!decisions) {
+          throw new RequestError(409, "decisions_unavailable", "The Reference page is not available on this server");
+        }
+
+        if (action === "listDecisions") {
+          const search = query(request, ["repositoryId", "archived"]);
+          const repositoryFilter = search.get("repositoryId");
+          const archived = search.get("archived");
+
+          if (archived !== null && archived !== "true" && archived !== "false") {
+            throw new RequestError(400, "invalid_query", "Invalid query");
+          }
+
+          return Response.json({
+            decisions: decisions.list({
+              ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+              archived: archived === "true",
+            }),
+          }, { headers: { "cache-control": "no-store" } });
+        }
+
+        if (action === "createDecision") {
+          const input = personEntry.parse(await readJson(request, 32_768));
+          const repository = repositories.get(input.repositoryId);
+
+          if (!repository) {
+            throw new RequestError(404, "not_found", "Repository not found");
+          }
+
+          const entry = decisions.add(input);
+          log({
+            action: entry.kind === "note" ? "reference.note_added" : "reference.decision_added",
+            summary: `${entry.kind === "note" ? "Added a note" : "Recorded a decision"}: ${entry.title}`,
+            repositoryId: entry.repositoryId,
+          });
+          return Response.json({ decision: entry }, { status: 201, headers: { "cache-control": "no-store" } });
+        }
+
+        const id = z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).parse(params.id);
+        const input = z.object({ archived: z.boolean() }).strict().parse(await readJson(request, 1_024));
+        const entry = decisions.setArchived(id, input.archived);
+
+        if (!entry) {
+          throw new RequestError(404, "not_found", "Not found");
+        }
+
+        log({
+          action: input.archived ? "reference.archived" : "reference.restored",
+          summary: `${input.archived ? "Archived" : "Restored"}: ${entry.title}`,
+          repositoryId: entry.repositoryId,
+          jobId: entry.jobId,
+        });
+        return Response.json({ decision: entry }, { headers: { "cache-control": "no-store" } });
       }
 
       if (
