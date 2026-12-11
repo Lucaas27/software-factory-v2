@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { constants } from "node:fs";
-import { mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -23,6 +23,13 @@ import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofNam
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
 import { goalPlan, plannerPrompt, planProblem, type GoalPlan } from "../goals/plan.ts";
+import {
+  agentDecisions,
+  decisionFile,
+  decisionsPrompt,
+  maxKnowledgeBytes,
+  type AgentDecision,
+} from "../knowledge/decisions.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
@@ -125,6 +132,7 @@ const claimSchema = z.object({
       defaultBranch: z.string().min(1),
       checks: z.array(z.string().min(1).max(500)).max(10).default([]),
       playbook: z.string().max(maxRepositoryPlaybookLength).default(""),
+      knowledge: z.string().max(maxKnowledgeBytes * 2).default(""),
     }).nullable().default(null),
     feedback: z.string().nullable().default(null),
     // Present when this job plans a goal instead of changing code.
@@ -195,10 +203,67 @@ async function readLimited(path: string): Promise<string> {
 }
 
 /**
+ * Adds each decision as a Markdown file under .factory/decisions/ in the job's workspace, so the pull request carries
+ * the record. Never follows a link the agent may have made and never replaces an existing file. Returns how many
+ * files were written.
+ */
+async function writeDecisionFiles(
+  workspacePath: string,
+  decisions: readonly AgentDecision[],
+  jobId: string,
+  now: number,
+): Promise<number> {
+  let directory = workspacePath;
+
+  for (const part of [".factory", "decisions"]) {
+    directory = join(directory, part);
+    await mkdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") {
+        throw error;
+      }
+    });
+
+    if (!(await lstat(directory)).isDirectory()) {
+      return 0;
+    }
+  }
+
+  let written = 0;
+
+  for (const decision of decisions) {
+    const file = decisionFile(decision, now, jobId);
+
+    try {
+      const handle = await open(
+        join(directory, file.name),
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        0o644,
+      );
+
+      try {
+        await handle.writeFile(file.content, "utf8");
+        written++;
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      // A file with that name already exists; the decision is still recorded in the factory.
+    }
+  }
+
+  return written;
+}
+
+/**
  * The factory's playbook, the PStack reference for the change type, the instructions written for this repository on
  * the Playbooks page, then the repository's own `.factory/playbook.md`, if it has one.
  */
-async function loadPlaybook(workspacePath: string, type?: ChangeType, fromDashboard = ""): Promise<string> {
+async function loadPlaybook(
+  workspacePath: string,
+  type?: ChangeType,
+  fromDashboard = "",
+  knowledge = "",
+): Promise<string> {
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
   const reference = vendored
@@ -211,6 +276,7 @@ async function loadPlaybook(workspacePath: string, type?: ChangeType, fromDashbo
     reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
     fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
+    knowledge.trim() && `## Decisions and notes for this repository\n\n${knowledge.trim()}`,
   ].filter(Boolean).join("\n\n");
 }
 
@@ -224,6 +290,7 @@ function taskPrompt(
   proofDir = "",
   reviewFile = "",
   feedback: string | null = null,
+  decisionsFile = "",
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
@@ -241,6 +308,7 @@ function taskPrompt(
     reviewFile && "Before you finish, if anything is uncertain (something you could not check, a guess you made, a "
       + "risk you see), write it in plain words to the file named in the FACTORY_REVIEW_FILE environment variable. "
       + "The person who reviews your work reads it first. Leave the file alone when you are sure.",
+    decisionsFile && decisionsPrompt,
     "Work only in this workspace. Do not push or merge changes.",
     `This is a "${type}" change. Commit your work with Conventional Commit messages, for example `
       + `"${type}: short summary" (types: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert). `
@@ -609,6 +677,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
 
   let questionFile: string | undefined;
   let reviewFile: string | undefined;
+  let decisionsFile: string | undefined;
   let answerWaiter: { resolve: (answer: string) => void } | undefined;
 
   /** Reads and clears the question the agent left, if any. Never follows a link the agent may have created. */
@@ -621,6 +690,22 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   async function readReview(): Promise<string | undefined> {
     const text = reviewFile ? await readAgentFile(reviewFile) : undefined;
     return text ? text.slice(0, maxReviewLength) : undefined;
+  }
+
+  /** Reads the decisions the agent recorded. An unreadable file is reported in the progress notes and ignored. */
+  async function readDecisions(): Promise<AgentDecision[]> {
+    const text = decisionsFile ? await readAgentFile(decisionsFile, 32_768) : undefined;
+
+    if (!text) {
+      return [];
+    }
+
+    try {
+      return agentDecisions.parse(JSON.parse(text));
+    } catch {
+      say("The agent's decisions file could not be read, so no decisions were recorded.");
+      return [];
+    }
   }
 
   async function readAgentFile(path: string, maxBytes = 16_384): Promise<string | undefined> {
@@ -771,6 +856,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     question?: string,
     review?: string,
     plan?: GoalPlan,
+    decisions?: AgentDecision[],
   ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
@@ -788,6 +874,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           ...(question ? { question } : {}),
           ...(review ? { review } : {}),
           ...(plan ? { plan } : {}),
+          ...(decisions?.length ? { decisions } : {}),
           ...(notes ? { notes } : {}),
         },
         deadline - clock.now(),
@@ -814,7 +901,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     await report("ready", undefined, undefined, undefined, plan);
   }
 
-  async function finish(state: "ready" | "failed", delivery?: DeliveryReport, review?: string) {
+  async function finish(
+    state: "ready" | "failed",
+    delivery?: DeliveryReport,
+    review?: string,
+    decisions?: AgentDecision[],
+  ) {
     terminal = true;
     if (heartbeatTimer) {
       clock.clearTimeout(heartbeatTimer);
@@ -823,7 +915,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await guard(heartbeat);
     }
 
-    await report(state, delivery, undefined, review);
+    await report(state, delivery, undefined, review, undefined, decisions);
   }
 
   async function deliverResult(
@@ -905,6 +997,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       questionFile = `${workspace.path}.question`;
       reviewFile = `${workspace.path}.review`;
       const planFile = `${workspace.path}.plan.json`;
+      decisionsFile = `${workspace.path}.decisions.json`;
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = `${workspace.path}.proof`;
       proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
@@ -920,7 +1013,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
           FACTORY_REVIEW_FILE: reviewFile,
-          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : {}),
+          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : { FACTORY_DECISIONS_FILE: decisionsFile }),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
@@ -932,7 +1025,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       };
       const start = options.start
         ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
-      const playbook = await guard(loadPlaybook(workspace.path, lease.job.changeType, lease.repository?.playbook));
+      const playbook = await guard(loadPlaybook(
+        workspace.path,
+        lease.job.changeType,
+        lease.repository?.playbook,
+        lease.repository?.knowledge,
+      ));
 
       async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
         activeRun = undefined;
@@ -1007,6 +1105,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           proofDir ?? "",
           reviewFile,
           lease.feedback,
+          decisionsFile,
         ),
       );
 
@@ -1115,6 +1214,12 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           await report("verifying");
         }
       }
+      const decisions = verified ? await guard(readDecisions()) : [];
+      if (decisions.length) {
+        const written = await guard(writeDecisionFiles(workspace.path, decisions, lease.job.id, clock.now()));
+        say(`Recorded ${decisions.length} decision${decisions.length === 1 ? "" : "s"}`
+          + (written ? ` and added ${written} to .factory/decisions.` : "."));
+      }
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
@@ -1123,7 +1228,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       if (delivery) {
         say(delivery.detail);
       }
-      await finish(verified ? "ready" : "failed", delivery, review);
+      await finish(verified ? "ready" : "failed", delivery, review, decisions);
       return { status: verified ? "ready" : "failed", jobId: lease.job.id, workspace };
     } catch (error) {
       if (!lostError) {

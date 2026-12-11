@@ -177,3 +177,9 @@ without reconciliation. These APIs do not yet constitute a running worker.
 - `GET /api/v1/goals/{id}/stream` is a server-sent event stream for the goal page: a `goal` event with the same body
   as `GET /api/v1/goals/{id}` each time it changes (checked every second), keepalive comments, and an `end` event
   (`lifetime` after 10 minutes, `gone`, `unauthorized`, `too_large`, `unavailable`). At most 8 streams at once.
+- `GET /api/v1/decisions?repositoryId=&archived=true` lists Reference entries (`kind` decision or note, `author` agent
+  or you, `title`, `context`, `decision`, `consequences`, `jobId`, `archived`), newest first. `POST /api/v1/decisions`
+  with `{ repositoryId, kind, title, context?, decision, consequences? }` adds one (a note keeps its text in
+  `decision`). `POST /api/v1/decisions/{id}/archive` with `{ archived }` archives or restores one; agents stop reading
+  archived entries. Worker reports with `ready` may carry `decisions` (at most 5), stored with the job, values of the
+  job's variables hidden. Claims carry `repository.knowledge`: the newest entries as text, at most 24 KB.
