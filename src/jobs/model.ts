@@ -90,6 +90,8 @@ export type JobWaitsFor = {
   id: string;
   title: string;
   state: JobState;
+  // Set when the job is done and only its pull request still has to be merged.
+  unmergedPullRequest?: number;
 };
 
 export type Job = {

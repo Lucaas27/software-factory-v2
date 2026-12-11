@@ -1,4 +1,9 @@
+import { githubReleases } from "../releases/github.ts";
+import { parseSecretKey } from "../secrets/crypto.ts";
 import { ClaimStore } from "../storage/claims.ts";
+import { JobStore } from "../storage/jobs.ts";
+import { TokenStore } from "../storage/tokens.ts";
+import { markMergedDependencies, type MergeChecker } from "./merge-watch.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
 const intervalMs = 30_000;
@@ -9,7 +14,7 @@ type Maintenance = {
 };
 
 /** Start once per process after the server runtime is initialized. */
-export function startClaimMaintenance(databasePath: string): Maintenance {
+export function startClaimMaintenance(databasePath: string, mergeChecker?: () => MergeChecker | null): Maintenance {
   const state = globalThis as typeof globalThis & { [maintenanceKey]?: Maintenance };
   const existing = state[maintenanceKey];
 
@@ -22,12 +27,47 @@ export function startClaimMaintenance(databasePath: string): Maintenance {
   }
 
   const claims = new ClaimStore(databasePath);
+  const jobs = new JobStore(databasePath);
+  let tokens: TokenStore | undefined;
+  // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
+  const checker = mergeChecker ?? (() => {
+    tokens ??= new TokenStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
+    const token = tokens.read("github_publish");
+    return token ? githubReleases({ token }) : null;
+  });
+  let checking = false;
+  const checkMerges = async () => {
+    if (checking) {
+      return;
+    }
+
+    checking = true;
+
+    try {
+      const current = checker();
+
+      if (current) {
+        await markMergedDependencies(jobs, current);
+      }
+    } catch {
+      console.error("Merge check maintenance failed");
+    } finally {
+      checking = false;
+    }
+  };
+  const close = () => {
+    tokens?.close();
+    jobs.close();
+    claims.close();
+  };
   const sweep = () => {
     try {
       claims.recoverExpired();
     } catch {
       console.error("Expired claim maintenance failed");
     }
+
+    void checkMerges();
   };
 
   let timer: ReturnType<typeof setInterval>;
@@ -36,7 +76,7 @@ export function startClaimMaintenance(databasePath: string): Maintenance {
     timer = setInterval(sweep, intervalMs);
     timer.unref();
   } catch (error) {
-    claims.close();
+    close();
     throw error;
   }
 
@@ -46,7 +86,7 @@ export function startClaimMaintenance(databasePath: string): Maintenance {
       if (state[maintenanceKey] === maintenance) {
         delete state[maintenanceKey];
         clearInterval(timer);
-        claims.close();
+        close();
       }
     },
   };

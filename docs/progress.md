@@ -289,3 +289,5 @@
   read the worktree settings scope, which Git refuses in a linked worktree unless the extension is on.
 - First real runs. Claude jobs, a planner goal, send back and pull requests on a private repository all worked after
   the fixes above, and a backup of the database and key was checked. `docs/HANDOFF.md` lists what is still untried.
+- Dependencies wait for the merge. A job started as soon as the one before it was approved, so it was written without
+  that work while the pull request was still open. It now also waits until GitHub reports the pull request merged.
