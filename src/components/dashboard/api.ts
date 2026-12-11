@@ -1,4 +1,4 @@
-import type { AgentModel } from "../../agents/model-names";
+import type { AgentModel, ModelDefault } from "../../agents/model-names";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
@@ -138,6 +138,24 @@ function isRepository(value: unknown): value is Repository {
     && !Number.isNaN(Date.parse(value.createdAt))
     && (value.deliveryMode === undefined || value.deliveryMode === null
       || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
+}
+
+export async function getModelDefaults(): Promise<{ models: AgentModel[]; defaults: Record<string, ModelDefault> }> {
+  const body = await (await request("/api/v1/models")).json().catch(() => null) as unknown;
+  const list = isRecord(body) && isRecord(body.models) ? body.models.claude : undefined;
+
+  return {
+    models: Array.isArray(list) ? list as AgentModel[] : [],
+    defaults: isRecord(body) && isRecord(body.defaults) ? body.defaults as Record<string, ModelDefault> : {},
+  };
+}
+
+export async function saveModelDefault(provider: "claude" | "codex" | "copilot", value: ModelDefault): Promise<void> {
+  await request("/api/v1/models", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, ...value }),
+  });
 }
 
 export async function listModels(): Promise<AgentModel[]> {

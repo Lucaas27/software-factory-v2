@@ -16,6 +16,7 @@ import {
 } from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { modelDefaultInput } from "../../agents/model-names.ts";
 import {
   InvalidJobTransitionError,
   jobState,
@@ -203,7 +204,7 @@ type Dependencies = {
   // Releases cut from merged jobs. The publisher is null when no GitHub publish token is set.
   releases?: AdminReleases;
   releasePublisher?: () => ReleasePublisher | null;
-  agentModels?: Pick<AgentModelStore, "list">;
+  agentModels?: Pick<AgentModelStore, "list" | "defaults" | "setDefault">;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -236,6 +237,7 @@ type AdminAction =
   | "listWorkers"
   | "getSettings"
   | "listModels"
+  | "setModelDefault"
   | "updateSettings"
   | "putRepository"
   | "removeRepository"
@@ -362,6 +364,7 @@ export function createAdminApi(
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
           || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
+          || action === "setModelDefault"
           ? "PUT"
           : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
             || action === "removeRepository"
@@ -817,7 +820,25 @@ export function createAdminApi(
       }
 
       if (action === "listModels") {
-        return Response.json({ models: agentModels?.list() ?? {} }, { headers: { "cache-control": "no-store" } });
+        return Response.json(
+          { models: agentModels?.list() ?? {}, defaults: agentModels?.defaults() ?? {} },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }
+
+      if (action === "setModelDefault") {
+        if (!agentModels) {
+          throw new RequestError(409, "models_unavailable", "Default models are not available on this server");
+        }
+
+        const input = modelDefaultInput.parse(await readJson(request, 1_024));
+        agentModels.setDefault(input);
+        log({
+          action: "settings.models",
+          summary: `Set the default for ${input.provider}: ${input.model ?? "agent's model"}, ${input.effort ?? "agent's"} effort`,
+        });
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getSettings") {

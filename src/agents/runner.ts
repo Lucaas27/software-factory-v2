@@ -347,20 +347,32 @@ export async function startAgent(
     ];
     input = prompt;
   } else if (config.provider === "codex") {
-    await verifyHelp(config, ["exec", "--help"], ["--json", "--cd", ...(sessionId ? ["resume"] : [])], signal);
+    const choice = [
+      ...(config.model ? ["--model", modelName.parse(config.model)] : []),
+      ...(config.effort ? ["--config", `model_reasoning_effort="${effortName.parse(config.effort)}"`] : []),
+    ];
+    await verifyHelp(
+      config,
+      ["exec", "--help"],
+      ["--json", "--cd", ...(sessionId ? ["resume"] : []), ...choice.filter((_, index) => index % 2 === 0)],
+      signal,
+    );
     if (sessionId) {
       await verifyHelp(config, ["exec", "resume", "--help"], ["SESSION_ID", "PROMPT"], signal);
     }
-    args = ["exec", "--json", "-C", config.cwd, ...(sessionId ? ["resume", sessionId] : []), "-"];
+    args = ["exec", "--json", "-C", config.cwd, ...choice, ...(sessionId ? ["resume", sessionId] : []), "-"];
     input = prompt;
   } else {
-    const help = await verifyHelp(config, ["--help"], [sessionId ? "--resume" : "--session-id"], signal);
+    const model = config.model ? modelName.parse(config.model) : undefined;
+    const help = await verifyHelp(
+      config, ["--help"], [sessionId ? "--resume" : "--session-id", ...(model ? ["--model"] : [])], signal,
+    );
     if (!/combine with -i,\s*-p,\s*or piped stdin/i.test(help)) {
       throw new Error("Required copilot CLI capability is unavailable: piped stdin prompt");
     }
     expectedSession ??= randomUUID();
     // Copilot's programmatic mode treats piped stdin as the prompt only without -p/--prompt.
-    args = [sessionId ? `--resume=${sessionId}` : `--session-id=${expectedSession}`];
+    args = [sessionId ? `--resume=${sessionId}` : `--session-id=${expectedSession}`, ...(model ? [`--model=${model}`] : [])];
     input = prompt;
   }
 

@@ -299,3 +299,5 @@
   merges the default branch into the same branch and resolves it, then hands the job back to Review (schema 31).
 - Removing repositories. They could be added or hidden but never removed. A repository with no unfinished jobs can now
   be removed; its history is archived, and adding it again brings it back (schema 32).
+- Default models. Settings now holds a model and effort for each agent, used by any job that names none. Codex and
+  Copilot receive them as command-line options; neither is installed here, so that is untried (schema 33).

@@ -136,6 +136,12 @@ number.
 cancelled and nothing is deleted. Until it is added again, which brings back the same repository, creating or retrying
 its work answers 409 `repository_removed`.
 
+## Default models
+
+`GET /api/v1/models` also returns `defaults`, by provider. `PUT /api/v1/models` with `{ provider, model, effort }` saves
+one (204); null leaves that part to the agent, and both null removes it. Copilot takes a model only. A claim fills a
+job's missing choice from the default; a job that names its own model keeps the agent's own effort.
+
 ## Held jobs, repositories and GitHub issue import
 
 - `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`
