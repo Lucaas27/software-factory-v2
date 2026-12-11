@@ -1,8 +1,8 @@
 # Deployment
 
-Two ways to run it. The first is in use; the second is prepared but its image build, HTTPS and restore are unverified.
+One way to run it: the app and its worker in a single process behind an HTTPS proxy.
 
-## A. Built-in worker, sign-in required (in use)
+## Run with sign-in
 
 `npm run local -- --sign-in` runs the app and a self-registering worker in one process, listens on `127.0.0.1` and
 requires sign-in. Put an HTTPS reverse proxy on the same host in front of it. For a private address only your own
@@ -29,16 +29,6 @@ request is not local if its Host is anything else or it carries `Forwarded`, `Vi
 non-loopback `X-Forwarded-For`, a differing `X-Forwarded-Host` or `X-Forwarded-Proto: https`. Never set it behind a
 proxy that rewrites Host to localhost.
 
-## B. Docker Compose with Caddy and separate workers (unverified)
-
-1. One Linux host, Docker Compose, trusted repositories. Dependencies install with `--no-audit --ignore-scripts`.
-2. Copy `.env.example` to `.env`, `chmod 600`, and set the same values as above. Shell variables override `.env`, and
-   `docker compose config` without `--quiet` can print secrets.
-3. `docker compose config --quiet && docker compose build`. Do not `docker compose up` on a shared machine: it
-   publishes ports 80 and 443. Verify TLS, callbacks and authorisation on the intended host first.
-4. Workers on other machines or in the `worker` profile: see [worker](worker.md). Their base image has no Git, agent
-   CLI or verifier.
-
 ## Back up
 
 The database is in WAL mode: **never copy `factory.sqlite` alone**. Use SQLite's backup, which also checks integrity and
@@ -46,9 +36,7 @@ refuses to overwrite:
 
 ```sh
 node scripts/backup.mjs /absolute/path/to/factory.sqlite /absolute/path/to/new-backup.sqlite
-# Compose: docker compose exec -T control-plane node scripts/backup.mjs /data/factory.sqlite /data/backups/<new>.sqlite
 ```
 
 Keep `secret.key` with the backup; without it stored tokens and job variables cannot be read. Test a restore on another
-machine before you need it. `docker compose down -v` deletes the volumes, database included. Use one control-plane
-instance and no network filesystem. The host is a single point of failure.
+machine before you need it. Run one instance, and no network filesystem. The host is a single point of failure.

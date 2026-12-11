@@ -22,13 +22,11 @@ import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repos
 import { SettingsVersionConflictError } from "../../storage/settings.ts";
 import { TokenKeyMissingError } from "../../storage/tokens.ts";
 import { errorResponse, RequestError } from "../http.ts";
-import type { AdminAction } from "./types.ts";
 
 /** Turns anything a handler threw into the JSON error the client sees. Unknown errors become a plain 500. */
 export function errorFor(
   error: unknown,
   requestId: string,
-  action: AdminAction,
   isIdempotencyConflict: (error: unknown) => boolean,
 ): Response {
   if (error instanceof RequestError) {
@@ -142,5 +140,5 @@ export function errorFor(
   }
 
   console.error("Admin API request failed", { requestId });
-  return errorResponse(500, "internal_error", "Request failed", requestId, action !== "enrollWorker");
+  return errorResponse(500, "internal_error", "Request failed", requestId);
 }

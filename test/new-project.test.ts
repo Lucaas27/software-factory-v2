@@ -52,7 +52,7 @@ async function setup(options: { create?: (input: typeof repository_) => Promise<
       },
     },
   });
-  const workerApi = createWorkerApi({ claims: stores.claims, workers: stores.workers });
+  const workerApi = createWorkerApi({ claims: stores.claims });
   const post = (url: string, body?: unknown) =>
     new Request(url, {
       method: "POST",

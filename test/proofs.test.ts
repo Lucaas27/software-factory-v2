@@ -26,7 +26,7 @@ test("proof files are validated, stored per job, replaced by name, capped, and n
   const jobs = new JobStore(path);
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const api = createWorkerApi({ claims, workers });
+  const api = createWorkerApi({ claims });
 
   try {
     const { credential } = workers.redeemEnrollment(

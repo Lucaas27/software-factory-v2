@@ -15,17 +15,12 @@ import {
 } from "../../storage/claims.ts";
 import { agentLimits } from "../../usage/limits.ts";
 import { usageInput } from "../../usage/model.ts";
-import {
-  EnrollmentRejectedError,
-  WorkerAuthenticationError,
-  type WorkerCredentialStore,
-} from "../../workers/credentials.ts";
+import { WorkerAuthenticationError } from "../../workers/credentials.ts";
 import { errorResponse, RequestError, readJson } from "../http.ts";
 
-type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
+type WorkerAction = "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
 type Dependencies = {
   claims: ClaimStore;
-  workers: WorkerCredentialStore;
   now?: () => number;
 };
 
@@ -35,7 +30,6 @@ const requestIdSchema = z
     providers: requestedProvidersSchema.optional(),
   })
   .strict();
-const enrollmentSchema = z.object({ token: z.string().max(128) }).strict();
 const leaseSchema = z
   .object({
     attemptId: z.string().uuid(),
@@ -79,8 +73,6 @@ const MAX_BODY_BYTES = 8_192;
 const MAX_PROGRESS_BODY_BYTES = 16_384;
 // A planner's report carries its whole plan.
 const MAX_REPORT_BODY_BYTES = 400_000;
-const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
-const ENROLLMENT_LIMIT = 10;
 
 function bearer(request: Request): string {
   const authorization = request.headers.get("authorization");
@@ -93,37 +85,13 @@ function bearer(request: Request): string {
   return match[1];
 }
 
-export function createWorkerApi({ claims, workers, now = Date.now }: Dependencies) {
-  let enrollmentWindowEnd = 0;
-  let enrollmentAttempts = 0;
-
+export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
   return async function handle(action: WorkerAction, request: Request): Promise<Response> {
     const requestId = randomUUID();
 
     try {
       if (request.method !== "POST") {
         throw new RequestError(405, "method_not_allowed", "POST is required");
-      }
-
-      if (action === "enroll") {
-        const time = now();
-
-        if (time >= enrollmentWindowEnd) {
-          enrollmentWindowEnd = time + ENROLLMENT_WINDOW_MS;
-          enrollmentAttempts = 0;
-        }
-
-        if (enrollmentAttempts >= ENROLLMENT_LIMIT) {
-          const response = errorResponse(429, "rate_limited", "Too many enrollment attempts", requestId, true);
-          response.headers.set("retry-after", String(Math.ceil((enrollmentWindowEnd - time) / 1_000)));
-          return response;
-        }
-
-        enrollmentAttempts++;
-        const input = enrollmentSchema.parse(await readJson(request, MAX_BODY_BYTES));
-        return Response.json(workers.redeemEnrollment(input.token), {
-          headers: { "cache-control": "no-store" },
-        });
       }
 
       const credential = bearer(request);
@@ -217,7 +185,7 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
         return errorResponse(400, "invalid_input", "Invalid request", requestId);
       }
 
-      if (error instanceof WorkerAuthenticationError || error instanceof EnrollmentRejectedError) {
+      if (error instanceof WorkerAuthenticationError) {
         return errorResponse(401, "unauthorized", "Worker authentication failed", requestId);
       }
 

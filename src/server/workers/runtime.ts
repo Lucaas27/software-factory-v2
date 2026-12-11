@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { ClaimStore } from "../../storage/claims.ts";
-import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
 import { createWorkerApi } from "./api.ts";
 
@@ -25,16 +24,13 @@ function workerApi(): WorkerApi {
   }
 
   const claims = new ClaimStore(path, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
-  let workers: WorkerCredentialStore | undefined;
 
   try {
-    workers = new WorkerCredentialStore(path);
-    const api = createWorkerApi({ claims, workers });
+    const api = createWorkerApi({ claims });
     startClaimMaintenance(path);
     globalThis.factoryWorkerApi = api;
     return api;
   } catch (error) {
-    workers?.close();
     claims.close();
     throw error;
   }

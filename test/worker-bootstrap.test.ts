@@ -1,13 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
 import type { SupervisedCommandConfiguration } from "../src/agents/runner.ts";
 import {
-  enrollWorker,
   parseWorkerBootstrapConfig,
-  readWorkerBootstrapConfig,
   runQualityCheck,
   runVerifier,
   runWorker,
@@ -17,7 +14,7 @@ import type { WorkerExecutionOptions } from "../src/workers/execution.ts";
 import { WorkerExecutionError } from "../src/workers/execution.ts";
 
 const credential = `worker_${"w".repeat(43)}`;
-const token = `enroll_${"e".repeat(43)}`;
+const _token = `enroll_${"e".repeat(43)}`;
 const job = {
   id: "00000000-0000-4000-8000-000000000001",
   repositoryId: "github:example/project",
@@ -91,106 +88,13 @@ afterEach(async () => {
   }
 });
 
-test("enrolls once from stdin and creates a new mode-0600 credential file", async () => {
-  if (process.platform === "win32") {
-    return;
-  }
-  const root = await directory();
-  const settings = config(root);
-  const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    expect(init?.method).toBe("POST");
-    expect(new Headers(init?.headers).get("authorization")).toBeNull();
-    expect(JSON.parse(String(init?.body))).toEqual({ token });
-    return Response.json({ worker: { id: "00000000-0000-4000-8000-000000000002" }, credential });
-  });
-
-  await enrollWorker(settings, {
-    stdin: Readable.from([`${token}\n`]),
-    fetch: fetcher as typeof fetch,
-  });
-
-  expect(fetcher).toHaveBeenCalledOnce();
-  expect(await readFile(settings.credentialFile, "utf8")).toBe(`${credential}\n`);
-  expect((await stat(settings.credentialFile)).mode & 0o777).toBe(0o600);
-});
-
 test("reports malformed API URLs as config validation errors", async () => {
   const root = await directory();
   const settings = config(root);
-  const configPath = join(root, "invalid-config.json");
-  await writeFile(configPath, JSON.stringify({ ...settings, apiUrl: "https://[" }));
 
-  expect(() =>
-    parseWorkerBootstrapConfig({
-      ...settings,
-      apiUrl: "https://[",
-    }),
-  ).toThrow(/Must be a valid http or https origin/);
-  await expect(readWorkerBootstrapConfig(configPath)).rejects.toThrow(
-    "Worker config validation failed at apiUrl: Invalid URL",
+  expect(() => parseWorkerBootstrapConfig({ ...settings, apiUrl: "https://[" })).toThrow(
+    /Must be a valid http or https origin/,
   );
-});
-
-test("refuses an existing credential file before consuming an enrollment", async () => {
-  if (process.platform === "win32") {
-    return;
-  }
-  const root = await directory();
-  const settings = config(root);
-  await writeFile(settings.credentialFile, "original\n", { mode: 0o600 });
-  const fetcher = vi.fn(async () => Response.json({ credential }));
-
-  await expect(
-    enrollWorker(settings, {
-      stdin: Readable.from([`${token}\n`]),
-      fetch: fetcher as typeof fetch,
-    }),
-  ).rejects.toThrow("Credential file already exists");
-
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(await readFile(settings.credentialFile, "utf8")).toBe("original\n");
-});
-
-test("keeps exclusive creation if the credential path appears during enrollment", async () => {
-  if (process.platform === "win32") {
-    return;
-  }
-  const root = await directory();
-  const settings = config(root);
-  const fetcher = vi.fn(async () => {
-    await writeFile(settings.credentialFile, "raced\n", { mode: 0o600 });
-    return Response.json({ credential });
-  });
-
-  await expect(
-    enrollWorker(settings, {
-      stdin: Readable.from([`${token}\n`]),
-      fetch: fetcher as typeof fetch,
-    }),
-  ).rejects.toThrow("one-time enrollment may already be consumed");
-
-  expect(fetcher).toHaveBeenCalledOnce();
-  expect(await readFile(settings.credentialFile, "utf8")).toBe("raced\n");
-});
-
-test("never retries an enrollment with an ambiguous network outcome", async () => {
-  if (process.platform === "win32") {
-    return;
-  }
-  const root = await directory();
-  const settings = config(root);
-  const fetcher = vi.fn(async () => {
-    throw new Error("connection lost");
-  });
-
-  await expect(
-    enrollWorker(settings, {
-      stdin: Readable.from([`${token}\n`]),
-      fetch: fetcher as typeof fetch,
-    }),
-  ).rejects.toThrow("do not retry this token");
-
-  expect(fetcher).toHaveBeenCalledOnce();
 });
 
 test("polls at a bounded delay, scopes provider auth, and stops before another claim", async () => {

@@ -63,7 +63,7 @@ test("an agent's doubts reach the Review Queue and a send-back carries feedback 
   const workers = new WorkerCredentialStore(path);
   const repositories = new RepositoryStore(path);
   const settings = new SettingsStore(path);
-  const workerApi = createWorkerApi({ claims, workers });
+  const workerApi = createWorkerApi({ claims });
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
     jobs,

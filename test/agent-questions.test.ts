@@ -25,7 +25,7 @@ test("a question moves the job to waiting, an answer is delivered once with a he
   const jobs = new JobStore(path);
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const api = createWorkerApi({ claims, workers });
+  const api = createWorkerApi({ claims });
 
   try {
     const { credential } = workers.redeemEnrollment(

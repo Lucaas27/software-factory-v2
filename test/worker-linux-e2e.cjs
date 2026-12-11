@@ -75,7 +75,7 @@ test("a worker runs a claimed job in a real worktree and verifies it before hand
     }).job;
     const enrollment = workers.issueEnrollment({ name: "test worker", providers: ["claude"] });
     const { credential } = workers.redeemEnrollment(enrollment.token);
-    const handler = createWorkerApi({ claims, workers });
+    const handler = createWorkerApi({ claims });
     const fetch = async (input, init) => {
       const request = new Request(input, init);
       const action = new URL(request.url).pathname.split("/").at(-1);

@@ -19,13 +19,13 @@ function request(body: unknown, credential?: string): Request {
   });
 }
 
-test("worker API enrolls once, binds claims to credentials and rejects revoked workers", async () => {
+test("worker API binds claims to credentials and rejects revoked workers", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-worker-api-"));
   const path = join(dir, "factory.sqlite");
   const jobs = new JobStore(path);
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const handle = createWorkerApi({ claims, workers });
+  const handle = createWorkerApi({ claims });
 
   try {
     const job = jobs.create({
@@ -36,11 +36,7 @@ test("worker API enrolls once, binds claims to credentials and rejects revoked w
       workerId: null,
     }).job;
     const enrollment = workers.issueEnrollment({ name: "worker", providers: ["claude"] });
-    const enrolled = await handle("enroll", request({ token: enrollment.token }));
-    expect(enrolled.status).toBe(200);
-    expect(enrolled.headers.get("cache-control")).toBe("no-store");
-    const { credential } = (await enrolled.json()) as { credential: string };
-    expect((await handle("enroll", request({ token: enrollment.token }))).status).toBe(401);
+    const { credential } = workers.redeemEnrollment(enrollment.token);
 
     const id = randomUUID();
     const claimed = await handle("claim", request({ requestId: id }, credential));
@@ -73,7 +69,7 @@ test("worker API rejects malformed and oversized requests without exposing error
   const path = join(dir, "factory.sqlite");
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const handle = createWorkerApi({ claims, workers });
+  const handle = createWorkerApi({ claims });
 
   try {
     const unauthorized = await handle("claim", request({ requestId: randomUUID() }));
@@ -83,14 +79,18 @@ test("worker API rejects malformed and oversized requests without exposing error
       retryable: false,
     });
 
-    const invalid = await handle("enroll", request({ token: "bad", extra: true }));
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
+    const invalid = await handle("claim", request({ requestId: randomUUID(), extra: true }, credential));
     expect(invalid.status).toBe(400);
-    const oversized = await handle("enroll", request({ token: "a".repeat(9_000) }));
+    const oversized = await handle("claim", request({ requestId: "a".repeat(9_000) }, credential));
     expect(oversized.status).toBe(413);
     const wrongMedia = await handle(
-      "enroll",
+      "claim",
       new Request("https://factory.example", {
         method: "POST",
+        headers: { authorization: `Bearer ${credential}` },
         body: "text",
       }),
     );
@@ -108,7 +108,7 @@ test("claims are limited to configured providers within the enrolled capabilitie
   const jobs = new JobStore(path);
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const handle = createWorkerApi({ claims, workers });
+  const handle = createWorkerApi({ claims });
 
   try {
     const codex = jobs.create({
@@ -177,27 +177,5 @@ test("claims are limited to configured providers within the enrolled capabilitie
     claims.close();
     jobs.close();
     rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("enrollment attempts are bounded with a retry delay", async () => {
-  const claims = new ClaimStore(":memory:");
-  const workers = new WorkerCredentialStore(":memory:");
-  let now = 1_800_000_000_000;
-  const handle = createWorkerApi({ claims, workers, now: () => now });
-
-  try {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      expect((await handle("enroll", request({ token: "bad" }))).status).toBe(401);
-    }
-
-    const limited = await handle("enroll", request({ token: "bad" }));
-    expect(limited.status).toBe(429);
-    expect(limited.headers.get("retry-after")).toBe("900");
-    now += 900_000;
-    expect((await handle("enroll", request({ token: "bad" }))).status).toBe(401);
-  } finally {
-    workers.close();
-    claims.close();
   }
 });

@@ -39,7 +39,7 @@ async function setup() {
     ...stores,
     isIdempotencyConflict: () => false,
   });
-  const workerApi = createWorkerApi({ claims: stores.claims, workers: stores.workers });
+  const workerApi = createWorkerApi({ claims: stores.claims });
   const repository = stores.repositories.ensure({
     provider: "github",
     owner: "acme",
