@@ -238,6 +238,15 @@ waits (12 hours by default, `answerTimeoutMs`). When someone answers on the job 
 next heartbeat and the worker resumes the same agent session with it, then continues to the checks. An agent may ask
 at most three times per attempt; after that the job fails. Do not put secrets in answers; use job variables.
 
+## Planner jobs
+
+A goal's planner job arrives with `plan` in its lease. The worker gives the agent the playbook and a planning prompt
+instead of the task prompt, and sets `FACTORY_PLAN_FILE`. The agent reads the repository and writes a JSON plan
+there (summary, 1 to 12 jobs with title, description, change type, acceptance criteria and dependencies by position;
+no loops). The worker checks it (`src/goals/plan.ts`); an invalid plan gets one more try in the same session, then
+the job fails. A valid plan is sent with the `ready` report and stored in `goal_plans`. Planner jobs are never
+verified, never run the quality checks and never deliver anything.
+
 ## Quality gates
 
 Each repository can list up to ten check commands (Repositories page, or `checks` in

@@ -161,3 +161,7 @@ without reconciliation. These APIs do not yet constitute a running worker.
 - `GET /api/v1/playbooks` returns `{ playbooks }`: the built-in playbooks (`id`, `title`, `appliesTo`, `content`,
   `source`). `PUT /api/v1/repositories/{provider}/{owner}/{name}` also accepts `playbook` (up to 20,000 characters,
   empty removes it); repositories return it as `playbook`.
+- `POST /api/v1/goals` accepts `{ repositoryId, title, description, provider }`, creates a draft goal and queues its
+  planner job (title "Plan: ..."). `GET /api/v1/goals?repositoryId=` lists goals with `progress` (planning,
+  plan_ready, plan_failed, running, needs_review, done, cancelled), the planner job's state and job counts.
+  `GET /api/v1/goals/{id}` returns `{ goal, plan }`, where `plan` is the latest plan the planner wrote, or null.

@@ -4,6 +4,7 @@ import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { AuditStore } from "../../storage/audit.ts";
+import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -53,6 +54,7 @@ function adminApi(): AdminApi {
   let settings: SettingsStore | undefined;
   let tokens: TokenStore | undefined;
   let audit: AuditStore | undefined;
+  let goals: GoalStore | undefined;
 
   try {
     repositories = new RepositoryStore(databasePath);
@@ -61,6 +63,7 @@ function adminApi(): AdminApi {
     const storedTokens = new TokenStore(databasePath, { secretKey });
     tokens = storedTokens;
     audit = new AuditStore(databasePath);
+    goals = new GoalStore(databasePath);
     const api = createAdminApi({
       auth,
       jobs,
@@ -71,6 +74,7 @@ function adminApi(): AdminApi {
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,
       audit,
+      goals,
       builtInPlaybooks: () => readBuiltInPlaybooks(join(process.cwd(), "playbook")),
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
@@ -79,6 +83,7 @@ function adminApi(): AdminApi {
 
     return api;
   } catch (error) {
+    goals?.close();
     audit?.close();
     tokens?.close();
     settings?.close();

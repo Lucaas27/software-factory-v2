@@ -45,6 +45,7 @@ const reportSchema = leaseSchema.extend({
   notes: notesSchema.optional(),
   question: z.string().trim().min(1).max(2_000).optional(),
   review: z.string().trim().min(1).max(4_000).optional(),
+  plan: z.unknown().optional(),
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
@@ -57,6 +58,8 @@ const usageSchema = leaseSchema.extend(usageInput.shape).strict();
 const MAX_PROOF_BODY_BYTES = 1_500_000;
 const MAX_BODY_BYTES = 8_192;
 const MAX_PROGRESS_BODY_BYTES = 16_384;
+// A planner's report carries its whole plan.
+const MAX_REPORT_BODY_BYTES = 400_000;
 const ENROLLMENT_WINDOW_MS = 15 * 60 * 1_000;
 const ENROLLMENT_LIMIT = 10;
 
@@ -109,7 +112,9 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
         request,
         action === "proof"
           ? MAX_PROOF_BODY_BYTES
-          : action === "heartbeat" || action === "report" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
+          : action === "report"
+            ? MAX_REPORT_BODY_BYTES
+            : action === "heartbeat" ? MAX_PROGRESS_BODY_BYTES : MAX_BODY_BYTES,
       );
 
       if (action === "claim") {
@@ -142,9 +147,9 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, ...lease } = input;
+      const { state, delivery, notes, question, review, plan, ...lease } = input;
 
-      const job = claims.reportForCredential(credential, lease, state, delivery, notes, question, review);
+      const job = claims.reportForCredential(credential, lease, state, delivery, notes, question, review, plan);
       return Response.json({ job }, {
         headers: { "cache-control": "no-store" },
       });
