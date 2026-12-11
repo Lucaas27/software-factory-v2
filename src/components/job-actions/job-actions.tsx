@@ -309,5 +309,3 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     </section>
   );
 }
-
-export default JobActions;

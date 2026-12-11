@@ -1,11 +1,11 @@
 import { z } from "zod";
 
-export const maxNoteLength = 400;
-export const maxNotesPerRequest = 10;
+const maxNoteLength = 400;
+const maxNotesPerRequest = 10;
 export const maxNotesPerJob = 300;
 
 /** One plain-language line about what a job is doing or has done. */
-export const progressNote = z.string().trim().min(1).max(maxNoteLength);
+const progressNote = z.string().trim().min(1).max(maxNoteLength);
 export const progressNotes = z.array(progressNote).max(maxNotesPerRequest);
 
 export type StoredNote = {

@@ -5,8 +5,8 @@ import { newProjectPlanRules, projectRepository } from "./new-project.ts";
 // What a planner agent returns for a goal: a short summary and an ordered list of jobs. Dependencies point at other
 // jobs in the same list by their position (0 is the first job). Loaded by the worker, so keep it type-strip safe.
 
-export const maxPlanJobs = 30;
-export const maxPlanPhases = 8;
+const maxPlanJobs = 30;
+const maxPlanPhases = 8;
 export const maxGoalIssues = 30;
 export const maxIssueBody = 6_000;
 
@@ -22,7 +22,7 @@ export const goalIssue = z.object({
 
 export type GoalIssue = z.output<typeof goalIssue>;
 
-export const plannedJob = z
+const plannedJob = z
   .object({
     title: z.string().trim().min(1).max(300),
     description: z.string().trim().max(20_000).default(""),
@@ -44,7 +44,7 @@ export const plannedJob = z
   .strict();
 
 /** One stage of a goal too large for one plan: a goal of its own, planned in detail once the one before it is done. */
-export const plannedPhase = z
+const plannedPhase = z
   .object({
     title: z.string().trim().min(1).max(300),
     description: z.string().trim().min(1).max(20_000),

@@ -42,7 +42,7 @@ const reservedNames = new Set([
 
 export const maxJobEnvironmentVariables = 20;
 
-export const environmentName = z
+const environmentName = z
   .string()
   .min(1)
   .max(64)
@@ -52,7 +52,7 @@ export const environmentName = z
     "This name is used by the factory or the agent tools and cannot be set per job",
   );
 
-export const environmentValue = z
+const environmentValue = z
   .string()
   .min(1)
   .max(4096)

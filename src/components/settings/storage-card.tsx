@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { getStorage, type StorageSize } from "../dashboard/api";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
@@ -13,7 +13,7 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(bytes < 100 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-export function StorageView({ size }: { size: StorageSize }) {
+function StorageView({ size }: { size: StorageSize }) {
   return (
     <p className="m-0 text-sm text-muted-foreground">
       The database is {formatBytes(size.bytes)}

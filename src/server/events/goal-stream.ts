@@ -20,7 +20,7 @@ export type GoalStreamLimits = {
   retryMs: number;
 };
 
-export const GOAL_STREAM_LIMITS: Readonly<GoalStreamLimits> = Object.freeze({
+const GOAL_STREAM_LIMITS: Readonly<GoalStreamLimits> = Object.freeze({
   maxConnections: 8,
   pollIntervalMs: 1_000,
   keepaliveMs: 15_000,

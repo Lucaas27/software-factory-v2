@@ -5,7 +5,7 @@ import { getUsage, type UsageSummary } from "./api";
 
 type Days = 7 | 30 | 90;
 
-export function formatTokens(value: number): string {
+function formatTokens(value: number): string {
   if (value >= 1_000_000) {
     return `${(value / 1_000_000).toFixed(1)}M`;
   }

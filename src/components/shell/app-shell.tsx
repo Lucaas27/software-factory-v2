@@ -115,7 +115,7 @@ function ProjectPicker() {
 }
 
 // Jobs that need you: ready for review, or waiting for an answer. Counted from the newest page of jobs.
-export function needsReview(job: { state: string }): boolean {
+function needsReview(job: { state: string }): boolean {
   return job.state === "ready" || job.state === "waiting";
 }
 

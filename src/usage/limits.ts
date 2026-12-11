@@ -3,8 +3,8 @@ import { z } from "zod";
 // How much of each agent's usage limit is used, and when it resets. Loaded by the worker, so keep it type-strip safe,
 // and by the dashboard, so keep it browser-safe.
 
-export const limitWindows = ["five_hour", "seven_day", "month"] as const;
-export type LimitWindowName = (typeof limitWindows)[number];
+const limitWindows = ["five_hour", "seven_day", "month"] as const;
+type LimitWindowName = (typeof limitWindows)[number];
 
 const instant = z.number().int().positive().max(8_640_000_000_000_000);
 

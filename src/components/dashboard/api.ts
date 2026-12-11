@@ -409,7 +409,7 @@ export async function registerRepository(repository: NewRepository): Promise<voi
   );
 }
 
-export type UsageTotals = {
+type UsageTotals = {
   runs: number;
   inputTokens: number;
   outputTokens: number;
@@ -554,7 +554,7 @@ export async function removeToken(name: TokenName): Promise<void> {
   await request(`/api/v1/settings/tokens/${name}`, { method: "DELETE" });
 }
 
-export type ReviewReason = {
+type ReviewReason = {
   kind: string;
   tone: "attention" | "info";
   title: string;
@@ -702,10 +702,10 @@ export async function setRepositoryPlaybook(repository: Repository, playbook: st
 }
 
 export type GoalSummary = import("../../storage/goals").GoalSummary;
-export type GoalMessage = import("../../storage/goals").GoalMessage;
+type GoalMessage = import("../../storage/goals").GoalMessage;
 export type GoalPlan = import("../../goals/plan").GoalPlan;
 export type PlannedJob = GoalPlan["jobs"][number];
-export type StoredGoalPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
+type StoredGoalPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
 export type GoalJob = import("../../storage/goals").GoalJob;
 export type GoalDetail = {
   goal: GoalSummary;
@@ -934,7 +934,7 @@ export async function getSource(repositoryId: string, branch?: string, path?: st
   return body as SourceView;
 }
 
-export type ReleaseCandidate = import("../../storage/releases").ReleaseCandidate;
+type ReleaseCandidate = import("../../storage/releases").ReleaseCandidate;
 export type Release = import("../../storage/releases").Release;
 export type ReleaseOverview = {
   candidates: ReleaseCandidate[];

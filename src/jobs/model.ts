@@ -43,7 +43,6 @@ export const githubSnapshotInput = jobInput.extend({ externalIssue: githubIssue 
 
 export type JobInput = z.input<typeof jobInput>;
 export type ManualJobInput = z.input<typeof manualJobInput>;
-export type GithubSnapshotInput = z.input<typeof githubSnapshotInput>;
 
 export const jobState = z.enum([
   "queued",

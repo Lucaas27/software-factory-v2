@@ -68,7 +68,7 @@ const jobSnapshot = z
 
 const requestLifetimeMs = 24 * 60 * 60 * 1000;
 
-export type UsageTotals = {
+type UsageTotals = {
   runs: number;
   inputTokens: number;
   outputTokens: number;

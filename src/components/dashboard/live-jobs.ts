@@ -1,7 +1,7 @@
 import type { JobState } from "../../jobs/model";
 import { DashboardApiError } from "./api";
 
-export const MAX_JOB_STREAMS = 4;
+const MAX_JOB_STREAMS = 4;
 export const JOB_POLL_INTERVAL_MS = 60_000;
 
 export type LiveJob = { id: string; version: number; state: JobState };

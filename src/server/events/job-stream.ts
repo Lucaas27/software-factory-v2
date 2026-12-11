@@ -17,7 +17,7 @@ export interface JobEventSource {
  * Re-checks that the stream's session is still valid and allowed to read the job. Return false
  * for revoked or expired sessions; throw when the check itself cannot be completed.
  */
-export type Revalidate = (signal: AbortSignal) => boolean | Promise<boolean>;
+type Revalidate = (signal: AbortSignal) => boolean | Promise<boolean>;
 
 export type JobEventStreamLimits = {
   maxConnections: number;
@@ -67,7 +67,7 @@ const limitsSchema = z
   })
   .strict();
 
-export const DEFAULT_LIMITS: Readonly<JobEventStreamLimits> = Object.freeze({
+const DEFAULT_LIMITS: Readonly<JobEventStreamLimits> = Object.freeze({
   maxConnections: 16,
   maxConnectionsPerJob: 4,
   maxBatch: 100,
@@ -114,7 +114,7 @@ const SHUTDOWN = Symbol("shutdown");
  * Parses the replay cursor. A browser reconnect sends Last-Event-ID, which takes precedence over
  * the initial `?after=` query parameter. Returns null for malformed cursors.
  */
-export function readCursor(request: Request): number | null {
+function readCursor(request: Request): number | null {
   const header = request.headers.get("last-event-id");
   let raw: string | null = header;
 

@@ -18,7 +18,7 @@ import { type StageId, stageOf, stages } from "../work/stages";
 import { AgentChange } from "./agent-change";
 import { JobNumber } from "./job-number";
 
-export const sideExits = ["failed", "stopped", "interrupted"] as const;
+const sideExits = ["failed", "stopped", "interrupted"] as const;
 
 const stageColours: Record<StageId, string> = {
   plan: "bg-muted-foreground",
@@ -70,7 +70,7 @@ export function ago(iso: string, now = Date.now()): string {
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
 
-export function StateBadge({ job }: { job: Job }) {
+function StateBadge({ job }: { job: Job }) {
   return <Badge tone={job.held ? "default" : stateTones[job.state]}>{job.held ? "held" : job.state}</Badge>;
 }
 
@@ -286,7 +286,7 @@ function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
   );
 }
 
-export function JobCard({
+function JobCard({
   job,
   repositories,
   showRepository,

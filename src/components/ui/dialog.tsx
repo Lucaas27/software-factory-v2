@@ -7,8 +7,6 @@ import { cn } from "../../lib/cn";
 
 // In the style of shadcn/ui (MIT): a centred dialog, and a sheet that slides in from the right.
 export const Dialog = Primitive.Root;
-export const DialogTrigger = Primitive.Trigger;
-export const DialogClose = Primitive.Close;
 
 function Overlay() {
   return <Primitive.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[1px]" />;

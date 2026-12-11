@@ -36,7 +36,7 @@ export type SupervisedCommandConfiguration = {
   input?: string;
 };
 
-export type SupervisedCommandResult = {
+type SupervisedCommandResult = {
   stdout: string;
   stderr: string;
   code: number | null;
@@ -48,7 +48,7 @@ export type SupervisedCommand = {
   stop(): Promise<void>;
 };
 
-export type RunResult = {
+type RunResult = {
   sessionId: string;
   stdout: string;
   stderr: string;

@@ -17,7 +17,7 @@ export class NothingToReleaseError extends Error {
 }
 
 /** The jobs a release would include: the ones the factory merged, and the others only if the host says they merged. */
-export async function confirmedCandidates(
+async function confirmedCandidates(
   host: Pick<ReleaseHost, "merged">,
   repository: { owner: string; name: string },
   candidates: readonly ReleaseCandidate[],
