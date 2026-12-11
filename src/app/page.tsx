@@ -5,10 +5,8 @@ import { getAuthHttp } from "../server/auth/singleton";
 
 export default async function HomePage() {
   const incoming = await headers();
-  const cookie = incoming.get("cookie");
-  const authRequest = new Request("https://factory.invalid/", {
-    headers: cookie ? { cookie } : {},
-  });
+  // The whole header set goes along so local mode can tell a request from this machine from one via a proxy.
+  const authRequest = new Request("https://factory.invalid/", { headers: new Headers(incoming) });
   const identity = getAuthHttp().authenticate(authRequest);
 
   if (identity) {

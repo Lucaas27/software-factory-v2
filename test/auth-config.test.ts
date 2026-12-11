@@ -23,7 +23,9 @@ const valid = {
 describe("authentication configuration", () => {
   test("requires secure origins, complete providers and an explicit identity allowlist", () => {
     expect(() => parseAuthConfig(valid)).not.toThrow();
-    expect(() => parseAuthConfig({ ...valid, publicOrigin: "http://factory.example" })).toThrow();
+    // TLS is the reverse proxy's job, so http is accepted for the app's own origin; other schemes are not.
+    expect(() => parseAuthConfig({ ...valid, publicOrigin: "http://factory.example" })).not.toThrow();
+    expect(() => parseAuthConfig({ ...valid, publicOrigin: "ftp://factory.example" })).toThrow();
     expect(() => parseAuthConfig({ ...valid, publicOrigin: "https://factory.example/path" })).toThrow();
     expect(() => parseAuthConfig({ ...valid, publicOrigin: "https://user@factory.example" })).toThrow();
     expect(() => parseAuthConfig({ ...valid, sessionSecret: "too-short" })).toThrow();

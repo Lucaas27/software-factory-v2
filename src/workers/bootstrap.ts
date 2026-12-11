@@ -79,13 +79,13 @@ const bootstrapConfigSchema = z.object({
     context.addIssue({
       code: "custom",
       path: ["apiUrl"],
-      message: "Must be a valid HTTPS origin",
+      message: "Must be a valid http or https origin",
     });
     return;
   }
-  if (origin.protocol !== "https:" || origin.username || origin.password ||
+  if (!["https:", "http:"].includes(origin.protocol) || origin.username || origin.password ||
       origin.pathname !== "/" || origin.search || origin.hash) {
-    context.addIssue({ code: "custom", path: ["apiUrl"], message: "Must be an HTTPS origin" });
+    context.addIssue({ code: "custom", path: ["apiUrl"], message: "Must be an http or https origin" });
   }
   for (const [label, path] of [
     ["credentialFile", value.credentialFile],
@@ -191,9 +191,9 @@ function assertApiUrl(apiUrl: string): URL {
   } catch {
     throw new WorkerBootstrapError("Worker API URL is invalid");
   }
-  if (url.protocol !== "https:" || url.username || url.password ||
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password ||
       url.pathname !== "/" || url.search || url.hash) {
-    throw new WorkerBootstrapError("Worker API URL must be an HTTPS origin without credentials or query");
+    throw new WorkerBootstrapError("Worker API URL must be an http or https origin without credentials or query");
   }
   return url;
 }

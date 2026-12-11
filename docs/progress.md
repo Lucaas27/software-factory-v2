@@ -188,3 +188,9 @@
   `job_dependencies` (schema version 15). The dashboard has a "Waits for" picker on the new-job form and shows what
   each job is still waiting for. No new job state: a blocked job stays `queued`. A dependency that fails keeps its
   dependents queued; there is no automatic release.
+- Local mode (Lucas's choice, modelled on diraigent's start script). `npm run local` builds once, then serves on
+  127.0.0.1 with `FACTORY_LOCAL_MODE=1`: no sign-in for requests that come straight to a loopback address, same-origin
+  checks on writes, and no https upgrade. The app now accepts http or https for its own origin and for the worker's
+  API URL; TLS is the reverse proxy's concern (identity providers stay https). Checked against a real built server
+  with curl (page, API, write with right and wrong Origin, forwarded and foreign Host refused); not yet clicked in a
+  browser. The worker still needs the enrolment flow; a self-registering worker is the next slice.

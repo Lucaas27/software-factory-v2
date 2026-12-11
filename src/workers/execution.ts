@@ -249,8 +249,8 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   }
 
   const url = new URL(options.apiUrl);
-  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    throw new WorkerExecutionError("Worker API URL must be an HTTPS origin without credentials or query");
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new WorkerExecutionError("Worker API URL must be an http or https origin without credentials or query");
   }
   if (!/^worker_[A-Za-z0-9_-]{43}$/.test(options.credential)) {
     throw new WorkerExecutionError("Invalid worker credential");

@@ -122,7 +122,7 @@ test("reports malformed API URLs as config validation errors", async () => {
   expect(() => parseWorkerBootstrapConfig({
     ...settings,
     apiUrl: "https://[",
-  })).toThrow(/Must be a valid HTTPS origin/);
+  })).toThrow(/Must be a valid http or https origin/);
   await expect(readWorkerBootstrapConfig(configPath))
     .rejects.toThrow("Worker config validation failed at apiUrl: Invalid URL");
 });
