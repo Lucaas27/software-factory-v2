@@ -13,16 +13,6 @@ import { executeOneJob, WorkerExecutionError, type WorkerExecutionOptions } from
 import { homeProblems, readRepositoryConfigProblems } from "./isolation.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
-const providerCredentials: Record<AgentProvider, readonly string[]> = {
-  claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
-  codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
-  copilot: ["COPILOT_GITHUB_TOKEN"],
-};
-// Credentials the worker itself uses to push branches and open pull requests. Agents never receive them.
-const publishTokenVariables = {
-  github: "FACTORY_GITHUB_PUBLISH_TOKEN",
-  bitbucket: "FACTORY_BITBUCKET_PUBLISH_TOKEN",
-} as const;
 const safeEnvironmentNames = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ"] as const;
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const workerCredential = /^worker_[A-Za-z0-9_-]{43}$/;
@@ -194,10 +184,6 @@ function assertPosix(): void {
   }
 }
 
-function credentialVariables(provider: AgentProvider): readonly string[] {
-  return providerCredentials[provider];
-}
-
 // Where each agent CLI keeps its own sign-in. Pinned inside the agent's HOME so that a login made for the factory
 // (see `npm run local -- login`) is kept apart from the person's own login, also in the macOS Keychain.
 export function loginDirectory(provider: AgentProvider, home: string): { name: string; path: string } | undefined {
@@ -251,43 +237,12 @@ function safeEnvironment(
   return environment;
 }
 
-function publishTokens(): Partial<Record<"github" | "bitbucket", string>> {
-  const result: Partial<Record<"github" | "bitbucket", string>> = {};
-
-  for (const [provider, name] of Object.entries(publishTokenVariables)) {
-    const value = process.env[name];
-
-    if (value && !/[\s\0]/.test(value)) {
-      result[provider as "github" | "bitbucket"] = value;
-    }
-  }
-
-  return result;
-}
-
-function providerEnvironment(provider: AgentProvider): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const name of credentialVariables(provider)) {
-    const value = process.env[name];
-    if (value) result[name] = value;
-  }
-  return result;
-}
-
 function assertNoSecretArguments(
   config: WorkerBootstrapConfig,
   credential: string,
   runnerOptions: WorkerExecutionOptions["runners"],
 ): void {
-  const secrets = [
-    credential,
-    ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) =>
-      credentialVariables(provider)
-        .map((name) => process.env[name])
-        .filter((value): value is string => Boolean(value)),
-    ),
-  ];
+  const secrets = [credential];
   const commands = [
     ...Object.values(runnerOptions ?? {}).flatMap((runner) => [
       runner.executable,
@@ -342,15 +297,7 @@ export async function runVerifier(
       baseCommit: mapping.baseCommit,
     }),
   );
-  const secrets = [
-    ...(credential ? [credential] : []),
-    ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) =>
-      credentialVariables(provider)
-        .map((name) => process.env[name])
-        .filter((value): value is string => Boolean(value)),
-    ),
-  ];
+  const secrets = credential ? [credential] : [];
   if ([...args, ...Object.values(environment)].some((value) => secrets.some((secret) => value.includes(secret)))) {
     throw new WorkerBootstrapError("Verification command contains a credential");
   }
@@ -411,15 +358,7 @@ export async function runQualityCheck(
   credential?: string,
 ): Promise<{ passed: boolean; output: string }> {
   const environment = { ...input.environment, ...safeEnvironment(config, config.verification.home), CI: "1" };
-  const secrets = [
-    ...(credential ? [credential] : []),
-    ...Object.values(publishTokens()),
-    ...providers.flatMap((provider) =>
-      credentialVariables(provider)
-        .map((name) => process.env[name])
-        .filter((value): value is string => Boolean(value)),
-    ),
-  ];
+  const secrets = credential ? [credential] : [];
   if (secrets.some((secret) => input.command.includes(secret))) {
     return { passed: false, output: "The check command contains a credential, so it was not run." };
   }
@@ -543,9 +482,9 @@ export async function runWorker(
     execute?: typeof executeOneJob;
     // Finds a trusted checkout for a repository that is not in the config (used by local mode).
     resolveRepository?: WorkerExecutionOptions["resolveRepository"];
-    // Publishing tokens kept somewhere other than the environment (local mode: Settings). The environment wins.
+    // Publishing tokens, read for each job (Settings or the GitHub sign-in).
     publishTokens?: () => Partial<Record<"github" | "bitbucket", string>>;
-    // Agent logins kept somewhere other than the environment (local mode: Settings). The environment wins.
+    // Agent logins, read for each job (Settings).
     agentCredentials?: () => Partial<Record<AgentProvider, Record<string, string>>>;
     // The configured agents that can run a job right now. Absent: all of them.
     readyProviders?: () => readonly AgentProvider[];
@@ -597,7 +536,7 @@ export async function runWorker(
     const stored = options.agentCredentials?.() ?? {};
 
     return Object.fromEntries(
-      providers.map((provider) => [provider, { ...stored[provider], ...providerEnvironment(provider) }]),
+      providers.map((provider) => [provider, { ...stored[provider] }]),
     ) as WorkerExecutionOptions["providerCredentials"];
   };
   const execute = options.execute ?? executeOneJob;
@@ -662,7 +601,7 @@ export async function runWorker(
         ...(options.writableDirectories?.length ? { extraWritableDirectories: options.writableDirectories } : {}),
         providerCredentials: providerAuth(),
         commitIdentity: config.commitIdentity,
-        publish: { tokens: { ...options.publishTokens?.(), ...publishTokens() } },
+        publish: { tokens: { ...options.publishTokens?.() } },
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
             config,

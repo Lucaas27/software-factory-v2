@@ -12,7 +12,7 @@ import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 function setup(signedIn: boolean) {
   const path = join(mkdtempSync(join(tmpdir(), "factory-agents-")), "factory.sqlite");
   const calls: string[] = [];
-  const tokens = new TokenStore(path, { secretKey: Buffer.alloc(32, 1), environment: {} });
+  const tokens = new TokenStore(path, { secretKey: Buffer.alloc(32, 1) });
   const pending = { url: "https://github.com/login/device", code: "1A2B-3C4D", expiresAt: 99 };
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },

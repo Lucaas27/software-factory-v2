@@ -88,7 +88,6 @@ export function localRepositories(options: {
         ...(token ? { GIT_ASKPASS: join(hooksPath, "askpass"), FACTORY_PUSH_TOKEN: token } : {}),
       };
 
-      const hint = `FACTORY_${target.provider.toUpperCase()}_PUBLISH_TOKEN`;
       let cloned = true;
 
       try {
@@ -109,8 +108,8 @@ export function localRepositories(options: {
           `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. ` +
             `Check the name and your network. ` +
             (target.provider === "github"
-              ? `For a private repository, sign out and sign in with GitHub again (or set ${hint}).`
-              : `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`),
+              ? `For a private repository, sign out and sign in with GitHub again.`
+              : `For a private repository, add a publish token in Settings › Tokens.`),
         );
       }
 

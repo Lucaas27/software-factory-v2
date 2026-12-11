@@ -84,7 +84,7 @@ test("the sign-in token serves both GitHub uses until a token is saved for one",
   const dir = mkdtempSync(join(tmpdir(), "factory-signin-token-"));
 
   try {
-    const tokens = new TokenStore(join(dir, "factory.sqlite"), { secretKey: randomBytes(32), environment: {} });
+    const tokens = new TokenStore(join(dir, "factory.sqlite"), { secretKey: randomBytes(32) });
 
     try {
       tokens.set("github_account", accessToken);
@@ -114,7 +114,7 @@ test("connecting by signing in deletes the GitHub tokens saved by hand", () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-signin-replace-"));
 
   try {
-    const tokens = new TokenStore(join(dir, "factory.sqlite"), { secretKey: randomBytes(32), environment: {} });
+    const tokens = new TokenStore(join(dir, "factory.sqlite"), { secretKey: randomBytes(32) });
 
     try {
       tokens.set("github_read", "ghp_oldReadToken1111");
@@ -152,7 +152,7 @@ test("tokens saved before the upgrade survive it", () => {
     `);
     old.close();
 
-    const tokens = new TokenStore(path, { secretKey: key, environment: {} });
+    const tokens = new TokenStore(path, { secretKey: key });
 
     try {
       tokens.set("github_account", accessToken);

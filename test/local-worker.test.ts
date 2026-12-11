@@ -102,7 +102,7 @@ test("a failed download says what to check, and an unknown branch is reported", 
   try {
     const error = await first.resolve(target).catch((caught: Error) => caught);
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain("FACTORY_GITHUB_PUBLISH_TOKEN");
+    expect((error as Error).message).toContain("sign in with GitHub again");
     expect((error as Error).message).not.toContain("network down");
     await expect(second.resolve(target)).rejects.toThrow(/was not found/);
   } finally {
@@ -245,7 +245,7 @@ test("signing Claude in runs setup-token as you and seals the pasted token for C
       ask: async () => "  sk-ant-oat01-zzqqToken5678  ",
     });
     const seen = JSON.parse(readFileSync(out, "utf8")) as { args: string[]; env: Record<string, string> };
-    const store = new TokenStore(databasePath, { secretKey, environment: {} });
+    const store = new TokenStore(databasePath, { secretKey });
 
     try {
       expect(code).toBe(0);
