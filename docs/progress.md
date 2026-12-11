@@ -11,7 +11,9 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
   capacity limits per provider, and a sweep that interrupts expired attempts without retrying them.
 - Local mode (`npm run local`): no sign-in on loopback, self-registering built-in worker that clones at claim time,
   `--sign-in` for use behind an HTTPS proxy.
-- Compose and Caddy configuration, online SQLite backup with integrity check (`scripts/backup.mjs`).
+- Online SQLite backup with integrity check (`scripts/backup.mjs`).
+- Removed: Compose, Caddy, Docker images, remote workers (config file, enrolment, worker list) and the private npm
+  registry. One server runs one built-in worker.
 - CI: lint, typecheck, tests, build, smoke test, image builds, secret scan, PR-title check.
 
 ## Running jobs

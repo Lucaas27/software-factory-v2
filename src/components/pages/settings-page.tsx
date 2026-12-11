@@ -5,9 +5,9 @@ import { ModelsCard } from "../settings/models-card";
 import { StorageCard } from "../settings/storage-card";
 import { TokensCard } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
-import { WorkerSettings } from "../worker-settings/worker-settings";
+import { ExecutionSettings } from "../worker-settings/execution-settings";
 
-export function SettingsPage({ builtInWorker = false }: { builtInWorker?: boolean }) {
+export function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" description="Tokens, default models, delivery and how many jobs run at once." />
@@ -15,7 +15,7 @@ export function SettingsPage({ builtInWorker = false }: { builtInWorker?: boolea
         <AgentsCard />
         <TokensCard />
         <ModelsCard />
-        <WorkerSettings showWorkers={!builtInWorker} />
+        <ExecutionSettings />
         <StorageCard />
       </div>
     </>

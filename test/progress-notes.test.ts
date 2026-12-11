@@ -26,7 +26,7 @@ test("notes arrive with heartbeats and reports, are masked, capped, and need a l
   const jobs = new JobStore(path, { secretKey: key });
   const claims = new ClaimStore(path, { secretKey: key });
   const workers = new WorkerCredentialStore(path);
-  const api = createWorkerApi({ claims, workers });
+  const api = createWorkerApi({ claims });
 
   try {
     const { credential } = workers.redeemEnrollment(

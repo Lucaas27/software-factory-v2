@@ -1,3 +1,0 @@
-{$FACTORY_PUBLIC_ORIGIN} {
-	reverse_proxy control-plane:3000
-}

@@ -71,7 +71,7 @@ test("usage is stored per run through the worker API, validated, tied to a live 
   const jobs = new JobStore(path);
   const claims = new ClaimStore(path);
   const workers = new WorkerCredentialStore(path);
-  const api = createWorkerApi({ claims, workers });
+  const api = createWorkerApi({ claims });
 
   try {
     const { credential } = workers.redeemEnrollment(

@@ -105,11 +105,11 @@ copy it with `scripts/backup.mjs`, never by copying the one file.
 
 ## Workers
 
-Browser side: `GET /workers`, `POST /workers/enrollments` (single-use token, ten minutes), `DELETE /workers/{id}`.
+The built-in worker talks to the server over the same API, with a credential it created for itself. There is no
+worker list, enrolment or revoke in the dashboard.
 
-Worker side, with `Authorization: Bearer <credential>`: `POST /workers/enroll`, `claim`, `heartbeat`, `report`,
-`proof`, `usage`, `limits`. Claims are leases with a generation number; a stale report is rejected. Heartbeats and
-claims return `serverNow` so the worker needs no synchronised clock. A report that says the agent hit a usage limit
-ends the attempt as interrupted and pauses that provider until its reset time. Attempts that miss their lease become
-`interrupted` (swept every 30 seconds) and are never retried automatically. Do not blindly repeat an enrolment or a
-report; reconcile first. `docs/worker.md` covers the worker's behaviour.
+Worker side, with `Authorization: Bearer <credential>`: `POST /workers/claim`, `heartbeat`, `report`, `proof`,
+`usage`, `limits`. Claims are leases with a generation number; a stale report is rejected. Heartbeats and claims return
+`serverNow` so the worker needs no synchronised clock. A report that says the agent hit a usage limit ends the attempt
+as interrupted and pauses that provider until its reset time. Attempts that miss their lease become `interrupted`
+(swept every 30 seconds) and are never retried automatically. `docs/worker.md` covers the worker's behaviour.

@@ -72,7 +72,6 @@ test("admin operations require a session and same-origin writes, with safe job r
     const repoParams = { provider: "github", owner: "owner", name: "repo" };
     const repoBody = { defaultBranch: "main" };
     expect((await handle("listJobs", request("GET", "/api/v1/jobs"))).status).toBe(401);
-    expect((await handle("listWorkers", request("GET", "/api/v1/workers"))).status).toBe(401);
     expect((await handle("getSettings", request("GET", "/api/v1/settings"))).status).toBe(401);
     expect(
       (
@@ -332,35 +331,6 @@ test("admin operations require a session and same-origin writes, with safe job r
     ]);
     expect((await handle("listJobs", request("GET", "/?cursor=", { token }))).status).toBe(400);
 
-    const enrollment = await handle(
-      "enrollWorker",
-      request("POST", "/", {
-        token,
-        origin: config.publicOrigin,
-        body: { name: "worker", providers: ["claude"] },
-      }),
-    );
-    const issued = z
-      .object({ worker: z.object({ id: z.string().uuid() }), token: z.string() })
-      .parse(await enrollment.json());
-    expect(enrollment.status).toBe(201);
-    const workerList = await handle("listWorkers", request("GET", "/?limit=1", { token }));
-    const workerListText = await workerList.text();
-    expect(workerList.status).toBe(200);
-    expect(workerList.headers.get("cache-control")).toBe("no-store");
-    expect(workerListText).not.toContain(issued.token);
-    expect(JSON.parse(workerListText).workers).toMatchObject([
-      {
-        id: issued.worker.id,
-        status: "pending",
-      },
-    ]);
-    expect((await handle("listWorkers", request("GET", "/?cursor=", { token }))).status).toBe(400);
-    const revoked = await handle("revokeWorker", request("DELETE", "/", { token, origin: config.publicOrigin }), {
-      id: issued.worker.id,
-    });
-    expect(revoked.status).toBe(204);
-    expect(() => workers.redeemEnrollment(issued.token)).toThrow();
     sessions.revoke(token);
     expect((await handle("listJobs", request("GET", "/api/v1/jobs", { token }))).status).toBe(401);
   } finally {

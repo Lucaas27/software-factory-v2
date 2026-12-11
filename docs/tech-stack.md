@@ -12,7 +12,7 @@
 | Source control | GitHub and Bitbucket Cloud | GitHub: issues, pull requests, auto-merge, releases. Bitbucket: pull requests only. |
 | Tests | Vitest | Fake CLIs and real local Git; no DOM, components render to static markup. |
 | Lint and format | Biome | `npm run lint` checks, `npm run format` fixes; CI runs the check. |
-| Deployment | `npm run local -- --sign-in` behind an HTTPS proxy (in use), or Docker Compose with Caddy (prepared, unverified) | See [deployment](deployment.md). |
+| Deployment | `npm run local -- --sign-in` behind an HTTPS proxy; the worker runs inside the server | See [deployment](deployment.md). |
 
 Not used: Supabase, Vercel, Upstash, Redis or an external queue. Identity, source-control and AI providers are external
 services where a feature needs them. Pin dependencies exactly and install with `--no-audit --ignore-scripts`.

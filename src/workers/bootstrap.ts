@@ -1,8 +1,7 @@
 import { constants } from "node:fs";
-import { access, lstat, mkdir, open, readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
-import type { Readable } from "node:stream";
-import { ZodError, z } from "zod";
+import { mkdir, open } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { z } from "zod";
 import type { AgentProvider } from "../agents/runner.ts";
 import {
   type SupervisedCommand,
@@ -27,7 +26,7 @@ const publishTokenVariables = {
 const safeEnvironmentNames = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ"] as const;
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const workerCredential = /^worker_[A-Za-z0-9_-]{43}$/;
-const enrollmentToken = /^enroll_[A-Za-z0-9_-]{43}$/;
+const _enrollmentToken = /^enroll_[A-Za-z0-9_-]{43}$/;
 const maxHttpTimeout = 2_147_483_647;
 
 const commandSchema = z
@@ -189,193 +188,10 @@ export function parseWorkerBootstrapConfig(input: unknown): WorkerBootstrapConfi
   return bootstrapConfigSchema.parse(input);
 }
 
-export async function readWorkerBootstrapConfig(path: string): Promise<WorkerBootstrapConfig> {
-  if (!isAbsolute(path) || /[\0\r\n]/.test(path)) {
-    throw new WorkerBootstrapError("Worker config path must be absolute");
-  }
-  let contents: string;
-  try {
-    contents = await readFile(path, "utf8");
-  } catch {
-    throw new WorkerBootstrapError("Unable to read worker config file");
-  }
-  try {
-    return parseWorkerBootstrapConfig(JSON.parse(contents) as unknown);
-  } catch (error) {
-    if (error instanceof WorkerBootstrapError) {
-      throw error;
-    }
-    if (error instanceof ZodError) {
-      const issue = error.issues[0];
-      const field = issue?.path.length ? issue.path.join(".") : "configuration";
-      const reason = issue?.message ?? "Invalid value";
-      throw new WorkerBootstrapError(`Worker config validation failed at ${field}: ${reason}`, { cause: error });
-    }
-    throw new WorkerBootstrapError("Worker config is invalid", { cause: error });
-  }
-}
-
 function assertPosix(): void {
   if (process.platform === "win32" || typeof process.getuid !== "function") {
     throw new WorkerBootstrapError("The worker bootstrap requires POSIX file permissions and process supervision");
   }
-}
-
-function assertApiUrl(apiUrl: string): URL {
-  let url: URL;
-  try {
-    url = new URL(apiUrl);
-  } catch {
-    throw new WorkerBootstrapError("Worker API URL is invalid");
-  }
-  if (
-    !["https:", "http:"].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.pathname !== "/" ||
-    url.search ||
-    url.hash
-  ) {
-    throw new WorkerBootstrapError("Worker API URL must be an http or https origin without credentials or query");
-  }
-  return url;
-}
-
-async function assertCredentialDestination(path: string): Promise<void> {
-  const parent = dirname(path);
-  try {
-    const info = await stat(parent);
-    if (!info.isDirectory()) {
-      throw new WorkerBootstrapError("Credential file parent must be an existing directory");
-    }
-    await access(parent, constants.W_OK | constants.X_OK);
-  } catch (error) {
-    if (error instanceof WorkerBootstrapError) {
-      throw error;
-    }
-    throw new WorkerBootstrapError("Credential file parent must exist and be writable by the worker");
-  }
-  try {
-    await lstat(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return;
-    }
-    throw new WorkerBootstrapError("Credential file destination cannot be checked safely");
-  }
-  throw new WorkerBootstrapError("Credential file already exists; remove it before enrolling a worker");
-}
-
-async function readEnrollmentToken(input: Readable): Promise<string> {
-  if ("isTTY" in input && input.isTTY) {
-    throw new WorkerBootstrapError("Enrollment token must be piped through stdin to avoid terminal echo");
-  }
-  let value = "";
-  try {
-    for await (const chunk of input) {
-      value += Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
-      if (Buffer.byteLength(value) > 128) {
-        input.destroy();
-        throw new WorkerBootstrapError("Enrollment stdin must contain exactly one token line");
-      }
-    }
-  } catch (error) {
-    if (error instanceof WorkerBootstrapError) {
-      throw error;
-    }
-    throw new WorkerBootstrapError("Unable to read enrollment token from stdin");
-  }
-  const normalized = value.replace(/\r?\n$/, "");
-  if (!enrollmentToken.test(normalized)) {
-    throw new WorkerBootstrapError("Enrollment stdin must contain exactly one valid token line");
-  }
-  return normalized;
-}
-
-async function createCredentialFile(path: string, credential: string): Promise<void> {
-  let handle;
-  try {
-    handle = await open(
-      path,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
-      0o600,
-    );
-    await handle.chmod(0o600);
-    await handle.writeFile(`${credential}\n`, { encoding: "utf8" });
-    await handle.sync();
-    const info = await handle.stat();
-    if (
-      !info.isFile() ||
-      info.nlink !== 1 ||
-      (info.mode & 0o777) !== 0o600 ||
-      (typeof process.getuid === "function" && info.uid !== process.getuid())
-    ) {
-      throw new WorkerBootstrapError("Credential file permissions or ownership are unsafe");
-    }
-  } catch (error) {
-    if (error instanceof WorkerBootstrapError) {
-      throw error;
-    }
-    throw new WorkerBootstrapError(
-      "Credential file could not be created exclusively; the one-time enrollment may already be consumed",
-      { cause: error },
-    );
-  } finally {
-    await handle?.close();
-  }
-}
-
-export async function enrollWorker(
-  config: WorkerBootstrapConfig,
-  options: { stdin: Readable; fetch?: typeof fetch },
-): Promise<void> {
-  assertPosix();
-  const url = assertApiUrl(config.apiUrl);
-  await assertCredentialDestination(config.credentialFile);
-  const token = await readEnrollmentToken(options.stdin);
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
-  let response: Response;
-  let body: unknown;
-  try {
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new WorkerBootstrapError("Enrollment request timed out; do not retry this token"));
-      }, config.httpTimeoutMs);
-    });
-    response = await Promise.race([
-      (options.fetch ?? fetch)(`${url.origin}/api/v1/workers/enroll`, {
-        method: "POST",
-        redirect: "error",
-        signal: controller.signal,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token }),
-      }),
-      timeout,
-    ]);
-    if (!response.ok) {
-      throw new WorkerBootstrapError(`Enrollment was rejected (${response.status}); issue a new token if needed`);
-    }
-    body = (await Promise.race([response.json(), timeout])) as unknown;
-  } catch (error) {
-    if (error instanceof WorkerBootstrapError) {
-      throw error;
-    }
-    throw new WorkerBootstrapError("Enrollment request failed or its outcome is unknown; do not retry this token", {
-      cause: error,
-    });
-  } finally {
-    clearTimeout(timer!);
-  }
-  const parsed = z
-    .object({ credential: z.string().regex(workerCredential) })
-    .passthrough()
-    .safeParse(body);
-  if (!parsed.success) {
-    throw new WorkerBootstrapError("Enrollment response did not contain a valid credential; do not retry this token");
-  }
-  await createCredentialFile(config.credentialFile, parsed.data.credential);
 }
 
 function credentialVariables(provider: AgentProvider): readonly string[] {
@@ -903,12 +719,4 @@ export async function runWorker(
       activeJobId = undefined;
     }
   }
-}
-
-export async function runWorkerFromConfigFile(
-  configPath: string,
-  options: Parameters<typeof runWorker>[1],
-): Promise<void> {
-  const config = await readWorkerBootstrapConfig(configPath);
-  return runWorker(config, options);
 }

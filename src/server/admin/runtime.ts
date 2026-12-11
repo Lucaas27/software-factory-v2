@@ -156,7 +156,7 @@ export async function adminRequest(action: Action, request: Request, params?: Pa
           code: "unavailable",
           message: "Admin API unavailable",
           requestId,
-          retryable: action !== "enrollWorker",
+          retryable: true,
         },
       },
       { status: 503, headers: { "cache-control": "no-store" } },

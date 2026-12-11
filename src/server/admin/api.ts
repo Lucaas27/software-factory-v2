@@ -9,7 +9,6 @@ import { referenceHandlers } from "./reference.ts";
 import { repositoryHandlers } from "./repositories.ts";
 import { settingsHandlers } from "./settings.ts";
 import type { AdminAction, Context, Dependencies, Params } from "./types.ts";
-import { workerHandlers } from "./workers.ts";
 
 export function createAdminApi(dependencies: Dependencies) {
   const { auth, githubIssues = null, audit, isIdempotencyConflict } = dependencies;
@@ -49,7 +48,6 @@ export function createAdminApi(dependencies: Dependencies) {
     repositoryHandlers(context),
     settingsHandlers(context),
     referenceHandlers(context),
-    workerHandlers(context),
   ];
 
   return async function handle(action: AdminAction, request: Request, params: Params = {}): Promise<Response> {
@@ -80,7 +78,7 @@ export function createAdminApi(dependencies: Dependencies) {
 
       throw new RequestError(404, "not_found", "Unknown action");
     } catch (error) {
-      return errorFor(error, requestId, action, isIdempotencyConflict);
+      return errorFor(error, requestId, isIdempotencyConflict);
     }
   };
 }

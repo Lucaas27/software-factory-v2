@@ -18,7 +18,6 @@ export function methodFor(action: AdminAction): {
     action === "getJobQuestion" ||
     action === "listRepositoryIssues" ||
     action === "listRepositories" ||
-    action === "listWorkers" ||
     action === "getSettings" ||
     action === "listModels" ||
     action === "listTokens" ||
@@ -46,8 +45,7 @@ export function methodFor(action: AdminAction): {
         action === "setGoalAgent" ||
         action === "setGoalPlanner"
       ? "PUT"
-      : action === "revokeWorker" ||
-          action === "removeToken" ||
+      : action === "removeToken" ||
           action === "dropJobDependency" ||
           action === "removeRepository" ||
           action === "deleteJob" ||

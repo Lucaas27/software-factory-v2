@@ -23,7 +23,7 @@ flowchart LR
 | Jobs | The unit of work: a task for an agent on a repository, with a state machine (queued → claimed → working → verifying → ready → done, plus waiting, failed, stopped, interrupted), dependencies, attempts and history. | `src/jobs`, `src/storage/jobs.ts` |
 | Claims | How a worker takes a job: a lease with a generation number, heartbeats, and rejection of stale reports. Expired leases become `interrupted`, never auto-retried. | `src/storage/claims.ts` |
 | Goals and planner | A goal is a request in plain words. A planner agent turns it into a plan of jobs (or phases, for work too big), the person edits and approves it, and the jobs are created. | `src/goals`, `src/storage/goals.ts` |
-| Worker | Claims a job, makes a worktree, runs the agent, runs checks, delivers (branch, PR, auto-merge), reports. | `src/workers`, `src/agents`, `src/delivery` |
+| Worker | Runs inside the server process. Claims a job, makes a worktree, runs the agent, runs checks, delivers (branch, PR, auto-merge), reports. | `src/workers`, `src/agents`, `src/delivery` |
 | Agents | One runner per CLI (Claude Code, Codex, Copilot): flags, sign-in, model lists, usage and limit detection. | `src/agents` |
 | Source control | GitHub and Bitbucket Cloud adapters: read issues, create repositories, open and merge pull requests, publish releases. | `src/scm`, `src/releases` |
 | Knowledge | Decisions and notes the agents write and read, and the playbooks that shape every prompt. | `src/knowledge`, `playbook/` |

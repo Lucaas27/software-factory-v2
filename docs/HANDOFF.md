@@ -6,7 +6,7 @@ rules, the map of the code, and what is and is not proven. Keep it current when 
 ## Run and check
 
 See the [README](../README.md) to run it. Before opening a PR: `npm run lint`, `npm run typecheck`, `npm test`,
-`npm run build`. CI runs those plus `node scripts/smoke-local.mjs`, both Docker image builds, a secret scan and a PR
+`npm run build`. CI runs those plus `node scripts/smoke-local.mjs`, a secret scan and a PR
 title check. Never run `npm audit`.
 
 ## Rules
@@ -63,8 +63,7 @@ releases (manual and automatic); dependencies waiting for merges; archiving and 
 
 **Tested with fakes or stand-in models only:** Codex and Copilot on a real account (sign-in flow, usage-limit
 messages), agent questions and session resume, decisions written by agents, screenshot proofs, Bitbucket anything,
-quality gates running a real project's tests, the Compose images behind a proxy, OIDC sign-in, enrolled remote
-workers, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
+quality gates running a real project's tests, OIDC sign-in, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
 
 ## Next steps
 
