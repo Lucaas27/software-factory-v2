@@ -1,11 +1,12 @@
 "use client";
 
-import { Download, LayoutGrid, List, Plus, RefreshCw, Search, Target } from "lucide-react";
+import { Download, LayoutGrid, List, Plus, RefreshCw, Rocket, Search, Target } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
 import { ImportIssuesDialog } from "../dashboard/import-issues";
+import { ReleaseDialog } from "../releases/release-dialog";
 import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { PageHeader } from "../shell/app-shell";
@@ -25,6 +26,7 @@ export function WorkPage() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [planning, setPlanning] = useState(false);
+  const [releasing, setReleasing] = useState(false);
   const goals = useGoals(repoId);
   const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -70,6 +72,9 @@ export function WorkPage() {
               <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
                 <Download />Import issues
               </Button>
+            )}
+            {selected && (
+              <Button variant="outline" size="sm" onClick={() => setReleasing(true)}><Rocket />Release</Button>
             )}
             <Button variant="outline" size="sm" onClick={() => setPlanning(true)}><Target />New goal</Button>
             <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>
@@ -152,6 +157,9 @@ export function WorkPage() {
             )}
           </div>
         </>
+      )}
+      {selected && (
+        <ReleaseDialog key={selected.id} repository={selected} open={releasing} onOpenChange={setReleasing} />
       )}
       <NewGoalDialog
         open={planning}

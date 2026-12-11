@@ -28,6 +28,9 @@ import { changeType } from "../../delivery/conventional.ts";
 import { goalPlan, planProblem } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
+import { bumpFor, nextVersion, releaseNotes } from "../../releases/plan.ts";
+import { ReleasePublishError } from "../../releases/github.ts";
+import { ReleaseConflictError, type Release, type ReleaseCandidate } from "../../storage/releases.ts";
 import { ScmReadError, type ScmIssuePage } from "../../scm/index.ts";
 import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type TokenStatus } from "../../storage/tokens.ts";
 import {
@@ -150,6 +153,19 @@ type AdminSource = {
   view(target: SourceTarget, input: { branch?: string | null; path?: string | null }): Promise<SourceView>;
 };
 
+type AdminReleases = {
+  candidates(repositoryId: string): ReleaseCandidate[];
+  history(repositoryId: string, limit?: number): Release[];
+  last(repositoryId: string): Release | null;
+  record(input: { repositoryId: string; version: string; notes: string; url: string | null; jobIds: string[] }): Release;
+};
+
+type ReleasePublisher = {
+  merged(owner: string, name: string, number: number): Promise<boolean>;
+  create(owner: string, name: string, input: { tag: string; target: string; title: string; notes: string }):
+    Promise<string | null>;
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
@@ -170,6 +186,9 @@ type Dependencies = {
   decisions?: AdminDecisions;
   // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
   source?: AdminSource;
+  // Releases cut from merged jobs. The publisher is null when no GitHub publish token is set.
+  releases?: AdminReleases;
+  releasePublisher?: () => ReleasePublisher | null;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -204,6 +223,8 @@ type AdminAction =
   | "listAudit"
   | "listDecisions"
   | "getSource"
+  | "getReleases"
+  | "publishRelease"
   | "createDecision"
   | "archiveDecision"
   | "listPlaybooks"
@@ -272,7 +293,7 @@ const deliveryWords: Record<string, string> = {
 
 export function createAdminApi(
   { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
-    source, isIdempotencyConflict }: Dependencies,
+    source, releases, releasePublisher, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -309,6 +330,7 @@ export function createAdminApi(
         || action === "listAudit"
         || action === "listDecisions"
         || action === "getSource"
+        || action === "getReleases"
         || action === "listPlaybooks"
         || action === "listGoals"
         || action === "getGoal"
@@ -437,6 +459,92 @@ export function createAdminApi(
         }).strict().parse(await readJson(request, 8_192));
         const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getReleases" || action === "publishRelease") {
+        if (!releases) {
+          throw new RequestError(409, "releases_unavailable", "Releases are not available on this server");
+        }
+
+        const repository = repositories.get(z.string().uuid().parse(params.id));
+
+        if (!repository) {
+          throw new RequestError(404, "not_found", "Repository not found");
+        }
+
+        const last = releases.last(repository.id);
+
+        if (action === "getReleases") {
+          const candidates = releases.candidates(repository.id);
+          const bump = bumpFor(candidates);
+          const version = bump ? nextVersion(last?.version ?? null, bump) : null;
+
+          return Response.json({
+            candidates,
+            history: releases.history(repository.id),
+            next: version ? { version, bump, notes: releaseNotes(version, new Date(), candidates) } : null,
+            canPublish: repository.provider === "github" && Boolean(releasePublisher?.()),
+          }, { headers: { "cache-control": "no-store" } });
+        }
+
+        const input = z.object({ major: z.boolean().optional() }).strict().parse(await readJson(request, 1_024));
+
+        if (repository.provider !== "github") {
+          throw new RequestError(409, "release_unsupported", "Releases can only be published to GitHub for now.");
+        }
+
+        const publisher = releasePublisher?.();
+
+        if (!publisher) {
+          throw new RequestError(409, "release_token_missing",
+            "Add a GitHub publish token in Settings to publish releases.");
+        }
+
+        try {
+          const confirmed: ReleaseCandidate[] = [];
+
+          for (const candidate of releases.candidates(repository.id)) {
+            if (candidate.merged || await publisher.merged(repository.owner, repository.name, candidate.pullRequestNumber!)) {
+              confirmed.push(candidate);
+            }
+          }
+
+          const bump = input.major && confirmed.length ? "major" : bumpFor(confirmed);
+
+          if (!bump) {
+            throw new RequestError(409, "nothing_to_release",
+              "Nothing to release: no merged feature or fix since the last release.");
+          }
+
+          const version = nextVersion(last?.version ?? null, bump);
+          const notes = releaseNotes(version, new Date(), confirmed);
+          const url = await publisher.create(repository.owner, repository.name, {
+            tag: `v${version}`,
+            target: repository.defaultBranch,
+            title: `v${version}`,
+            notes,
+          });
+          const release = releases.record({
+            repositoryId: repository.id, version, notes, url, jobIds: confirmed.map((item) => item.jobId),
+          });
+          log({
+            action: "release.published",
+            summary: `Released v${version} of ${repository.owner}/${repository.name} with ${confirmed.length} job`
+              + (confirmed.length === 1 ? "" : "s"),
+            repositoryId: repository.id,
+          });
+          return Response.json({ release }, { status: 201, headers: { "cache-control": "no-store" } });
+        } catch (error) {
+          if (error instanceof ReleasePublishError) {
+            throw new RequestError(502, "release_failed", error.message);
+          }
+
+          if (error instanceof ReleaseConflictError) {
+            throw new RequestError(409, "release_conflict", error.message);
+          }
+
+          throw error;
+        }
       }
 
       if (action === "getSource") {
