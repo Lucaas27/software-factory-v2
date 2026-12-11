@@ -245,3 +245,10 @@
   (at most 12 jobs, dependencies by position, no loops), retries once, and reports it with `ready`. Goal progress is
   derived from the planner and, later, the goal's jobs. API only; the goal page and approval come in 2b. Tested end
   to end through the real worker API with a fake agent. The plan's gate, one real agent run, is still not done.
+- 2b goal page and live chat. Work shows "Active goals" cards with progress bars and a New goal button; an Assistant
+  drawer on every page lists goals being planned and starts new ones. The goal page (`/goals/{id}`) shows the plan as
+  an ordered list the person can edit (title, what to do, kind of change, done-when checks, move, remove, "waits for"
+  chips), Approve plan (optionally holding the jobs) and Cancel goal, next to a chat with the planner. A message queues
+  the planner again with the conversation; its new plan's summary is its reply. The page updates live over a
+  server-sent event stream (no WebSocket) and falls back to reading every 20 seconds. Schema 25 adds `goal_messages`.
+  Checked with Playwright on a local-mode server with a seeded planner; no real agent run yet.

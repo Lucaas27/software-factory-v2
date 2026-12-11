@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { AuditStore } from "../src/storage/audit.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
@@ -13,7 +14,7 @@ import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { executeOneJob } from "../src/workers/execution.ts";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 
-const plan = {
+const plan_ = {
   summary: "Add sign-in, then a profile page.",
   jobs: [
     { title: "Add sign-in", acceptanceCriteria: ["A user can sign in"] },
@@ -21,7 +22,7 @@ const plan = {
   ],
 };
 
-async function run(writes: ((file: string) => void)[]) {
+async function setup() {
   const dir = mkdtempSync(join(tmpdir(), "factory-goals-"));
   const path = join(dir, "factory.sqlite");
   const stores = {
@@ -31,6 +32,7 @@ async function run(writes: ((file: string) => void)[]) {
     repositories: new RepositoryStore(path),
     settings: new SettingsStore(path),
     goals: new GoalStore(path),
+    audit: new AuditStore(path),
   };
   const admin = createAdminApi({
     auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
@@ -48,45 +50,71 @@ async function run(writes: ((file: string) => void)[]) {
     stores.workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
   );
   const prompts: string[] = [];
-  let call = 0;
-  const result = await executeOneJob({
-    apiUrl: "https://factory.example",
-    credential,
-    repositories: new Map([[repository.id, { repositoryPath: "/repo", workspaceRoot: dir, baseCommit: "a".repeat(40) }]]),
-    runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
-    supportedProviders: ["claude"],
-    platform: "linux",
-    fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-      const action = String(input).split("/").pop() as Parameters<typeof workerApi>[0];
-      return workerApi(action, new Request(String(input), init));
-    }) as typeof fetch,
-    start: async (config: RunnerConfiguration, prompt: string): Promise<AgentRun> => {
-      prompts.push(prompt);
-      writes[call++]?.(config.env.FACTORY_PLAN_FILE!);
-      return {
-        completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
-        stop: async () => {},
-      };
-    },
-    createWorkspace: async () => ({ path: join(dir, "job"), branch: "chore/x", commit: "a".repeat(40) }),
-    verify: async () => {
-      throw new Error("A planner is never verified");
-    },
-    listCommits: async () => [],
-    inspectRepositoryConfig: async () => [],
-    safetyMarginMs: 100,
-  });
-  const fetched = await admin("getGoal", new Request(`https://f.example/api/v1/goals/${goal.id}`), { id: goal.id });
-  const body = await fetched.json() as { goal: { progress: string }; plan: { plan: typeof plan } | null };
+
+  async function plan(writes: ((file: string) => void)[]) {
+    let call = 0;
+    return executeOneJob({
+      apiUrl: "https://factory.example",
+      credential,
+      repositories: new Map([[repository.id, { repositoryPath: "/repo", workspaceRoot: dir, baseCommit: "a".repeat(40) }]]),
+      runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
+      supportedProviders: ["claude"],
+      platform: "linux",
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const action = String(input).split("/").pop() as Parameters<typeof workerApi>[0];
+        return workerApi(action, new Request(String(input), init));
+      }) as typeof fetch,
+      start: async (config: RunnerConfiguration, prompt: string): Promise<AgentRun> => {
+        prompts.push(prompt);
+        writes[call++]?.(config.env.FACTORY_PLAN_FILE!);
+        return {
+          completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
+          stop: async () => {},
+        };
+      },
+      createWorkspace: async () => ({ path: join(dir, `job-${prompts.length}`), branch: "chore/x", commit: "a".repeat(40) }),
+      verify: async () => {
+        throw new Error("A planner is never verified");
+      },
+      listCommits: async () => [],
+      inspectRepositoryConfig: async () => [],
+      safetyMarginMs: 100,
+    });
+  }
+
+  async function read() {
+    const fetched = await admin("getGoal", new Request(`https://f.example/api/v1/goals/${goal.id}`), { id: goal.id });
+    return await fetched.json() as {
+      goal: { progress: string; state: string; jobs: { total: number } };
+      plan: { plan: typeof plan_ } | null;
+      messages: { author: string; text: string }[];
+    };
+  }
+
+  function post(action: "sendGoalMessage" | "approveGoal" | "cancelGoal", body?: unknown) {
+    const name = action === "sendGoalMessage" ? "messages" : action === "approveGoal" ? "approve" : "cancel";
+    return admin(action, new Request(`https://f.example/api/v1/goals/${goal.id}/${name}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), { id: goal.id });
+  }
+
   const close = () => {
     Object.values(stores).forEach((store) => store.close());
     rmSync(dir, { recursive: true, force: true });
   };
-  return { goal, result, body, prompts, close };
+  return { goal, stores, repository, prompts, plan, read, post, close };
+}
+
+async function run(writes: ((file: string) => void)[]) {
+  const context = await setup();
+  const result = await context.plan(writes);
+  return { ...context, result, body: await context.read() };
 }
 
 test("a goal queues a read-only planner whose valid plan is stored with the goal", async () => {
-  const { goal, result, body, prompts, close } = await run([(file) => writeFileSync(file, JSON.stringify(plan))]);
+  const { goal, result, body, prompts, close } = await run([(file) => writeFileSync(file, JSON.stringify(plan_))]);
 
   try {
     expect(goal.progress).toBe("planning");
@@ -116,5 +144,86 @@ test("an invalid plan gets one more try, then the planner job fails", async () =
     expect(body.plan).toBeNull();
   } finally {
     close();
+  }
+});
+
+test("approving the plan creates its jobs with their dependencies, once", async () => {
+  const { goal, stores, result, post, read, close } = await run([(file) => writeFileSync(file, JSON.stringify(plan_))]);
+
+  try {
+    expect(result.status).toBe("ready");
+    expect(stores.jobs.get(goal.plannerJobId)?.state).toBe("done");
+    const invalid = await post("approveGoal", { plan: { summary: "s", jobs: [] } });
+    expect(invalid.status).toBe(400);
+    expect((await invalid.json() as { error: { code: string } }).error.code).toBe("invalid_plan");
+
+    const edited = { ...plan_, jobs: [...plan_.jobs, { title: "Add sign-out", dependsOn: [0] }] };
+    const approved = await post("approveGoal", { plan: edited, held: true });
+    expect(approved.status).toBe(200);
+    const { jobIds } = await approved.json() as { jobIds: string[] };
+    expect(jobIds).toHaveLength(3);
+
+    const jobs = jobIds.map((id) => stores.jobs.get(id)!);
+    expect(jobs.map((job) => job.title)).toEqual(["Add sign-in", "Add a profile page", "Add sign-out"]);
+    expect(jobs[0].description).toContain("- A user can sign in");
+    expect(jobs[0].description).toContain('Part of the goal "Accounts" (job 1 of 3).');
+    expect(stores.jobs.heldIds(jobIds).size).toBe(3);
+    expect(stores.jobs.dependencyIds(jobIds[1])).toEqual([jobIds[0]]);
+    expect(stores.jobs.dependencyIds(jobIds[2])).toEqual([jobIds[0]]);
+
+    const body = await read();
+    expect(body.goal).toMatchObject({ state: "approved", progress: "running", jobs: { total: 3 } });
+    expect((await post("approveGoal", { plan: edited })).status).toBe(409);
+    expect((await post("sendGoalMessage", { text: "More" })).status).toBe(409);
+
+    const summaries = stores.audit.timeline({ limit: 50 }).map((entry) => entry.summary);
+    expect(summaries).toContain('Approved the plan for "Accounts": 3 jobs, held');
+    expect(summaries).toContain("Wrote the plan: Plan: Accounts");
+  } finally {
+    close();
+  }
+});
+
+test("a message asks the planner again with the conversation, and its new plan replies", async () => {
+  const context = await setup();
+
+  try {
+    expect((await context.post("sendGoalMessage", { text: "Too early" })).status).toBe(201);
+    await context.plan([(file) => writeFileSync(file, JSON.stringify(plan_))]);
+    let body = await context.read();
+    expect(body.messages.map((message) => message.author)).toEqual(["you", "planner"]);
+    expect(body.messages[1].text).toBe(plan_.summary);
+
+    const sent = await context.post("sendGoalMessage", { text: "Use magic links instead of passwords" });
+    expect(await sent.json()).toMatchObject({ replanning: true });
+    expect((await context.read()).goal.progress).toBe("planning");
+    expect((await context.post("approveGoal", { plan: plan_ })).status).toBe(409);
+
+    const second = { summary: "Magic links, then a profile page.", jobs: [{ title: "Add magic links" }] };
+    const result = await context.plan([(file) => writeFileSync(file, JSON.stringify(second))]);
+    expect(result.status).toBe("ready");
+    expect(context.prompts[1]).toContain("Person: Use magic links instead of passwords");
+    expect(context.prompts[1]).toContain(`You (planner): ${plan_.summary}`);
+
+    body = await context.read();
+    expect(body.goal.progress).toBe("plan_ready");
+    expect(body.plan?.plan.jobs.map((job) => job.title)).toEqual(["Add magic links"]);
+    expect(body.messages.at(-1)).toMatchObject({ author: "planner", text: second.summary });
+  } finally {
+    context.close();
+  }
+});
+
+test("cancelling a goal stops a planner that has not started", async () => {
+  const context = await setup();
+
+  try {
+    const cancelled = await context.post("cancelGoal");
+    expect(cancelled.status).toBe(200);
+    expect((await context.read()).goal.progress).toBe("cancelled");
+    expect(context.stores.jobs.get(context.goal.plannerJobId)?.state).toBe("stopped");
+    expect((await context.post("sendGoalMessage", { text: "Wait" })).status).toBe(409);
+  } finally {
+    context.close();
   }
 });

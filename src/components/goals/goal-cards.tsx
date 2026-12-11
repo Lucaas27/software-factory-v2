@@ -1,0 +1,213 @@
+"use client";
+
+import { Target } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { Repository } from "../../repositories/model";
+import { createGoal, listGoals, type GoalSummary } from "../dashboard/api";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
+import { Field, Input, Select, Textarea } from "../ui/field";
+
+export const progressWords: Record<GoalSummary["progress"], string> = {
+  planning: "Planning",
+  plan_ready: "Plan ready for you",
+  plan_failed: "Planning failed",
+  running: "Building",
+  needs_review: "Needs your review",
+  done: "Done",
+  cancelled: "Cancelled",
+};
+
+export function progressTone(progress: GoalSummary["progress"]) {
+  return progress === "plan_ready" || progress === "needs_review"
+    ? "warning" as const
+    : progress === "plan_failed"
+      ? "danger" as const
+      : progress === "done"
+        ? "success" as const
+        : progress === "cancelled" ? "default" as const : "info" as const;
+}
+
+export function goalHref(goal: Pick<GoalSummary, "id">): string {
+  return `/goals/${encodeURIComponent(goal.id)}`;
+}
+
+/** Goals for the chosen repository; refreshes every 15 seconds while shown. */
+export function useGoals(repositoryId: string) {
+  const [goals, setGoals] = useState<GoalSummary[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    try {
+      setGoals(await listGoals(repositoryId || undefined));
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The goals could not be read.");
+    } finally {
+      setLoaded(true);
+    }
+  }, [repositoryId]);
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
+  return { goals, loaded, error, refresh };
+}
+
+export function GoalProgressBar({ goal }: { goal: GoalSummary }) {
+  const share = goal.jobs.total === 0 ? 0 : Math.round((goal.jobs.done / goal.jobs.total) * 100);
+
+  return (
+    <div
+      className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+      role="progressbar"
+      aria-label={`${goal.title}: ${goal.jobs.done} of ${goal.jobs.total} jobs done`}
+      aria-valuenow={share}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${share}%` }} />
+    </div>
+  );
+}
+
+/** "Active goals" on the Work page: one card per goal that is not finished, with its progress. */
+export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; repositories: Repository[] }) {
+  const active = goals.filter((goal) => goal.progress !== "done" && goal.progress !== "cancelled");
+
+  if (active.length === 0) {
+    return null;
+  }
+
+  return (
+    <section aria-labelledby="active-goals" className="mb-6">
+      <h2 id="active-goals" className="m-0 mb-3 font-mono text-sm font-semibold text-muted-foreground">
+        Active goals
+      </h2>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {active.map((goal) => {
+          const repository = repositories.find((item) => item.id === goal.repositoryId);
+
+          return (
+            <Link
+              key={goal.id}
+              href={goalHref(goal)}
+              className={"flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground "
+                + "no-underline hover:border-primary/60"}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2 font-medium">
+                  <Target className="size-4 shrink-0 text-primary" aria-hidden />
+                  <span className="truncate">{goal.title}</span>
+                </span>
+                <Badge tone={progressTone(goal.progress)}>{progressWords[goal.progress]}</Badge>
+              </div>
+              <GoalProgressBar goal={goal} />
+              <span className="text-xs text-muted-foreground">
+                {goal.state === "draft"
+                  ? "No jobs yet: the plan needs your approval"
+                  : `${goal.jobs.done} of ${goal.jobs.total} jobs done`}
+                {repository ? ` · ${repository.owner}/${repository.name}` : ""}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function NewGoalDialog({
+  open,
+  onOpenChange,
+  repositories,
+  defaultRepositoryId,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  repositories: Repository[];
+  defaultRepositoryId: string | null;
+  onCreated: (goal: GoalSummary) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setPending(true);
+    setMessage(null);
+
+    try {
+      const goal = await createGoal({
+        repositoryId: String(form.get("repositoryId") ?? ""),
+        title: String(form.get("title") ?? "").trim(),
+        description: String(form.get("description") ?? "").trim(),
+        provider: String(form.get("provider") ?? "claude") as "claude" | "codex" | "copilot",
+      });
+      onOpenChange(false);
+      onCreated(goal);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "The goal could not be saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New goal</DialogTitle>
+          <DialogDescription>
+            Describe what you want. An agent reads the repository and proposes a list of jobs. Nothing is built until
+            you approve the plan.
+          </DialogDescription>
+        </DialogHeader>
+        <form id="new-goal" className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+          <Field label="Repository">
+            <Select name="repositoryId" required defaultValue={defaultRepositoryId ?? ""} disabled={pending}>
+              <option value="" disabled>Choose a repository</option>
+              {repositories.map((repository) => (
+                <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Goal">
+            <Input name="title" required maxLength={300} placeholder="Let people export their data" disabled={pending} />
+          </Field>
+          <Field label="Details" hint="What it should do, for whom, and anything the planner must know.">
+            <Textarea name="description" maxLength={20_000} rows={6} disabled={pending} />
+          </Field>
+          <Field label="Planning agent">
+            <Select name="provider" defaultValue="claude" disabled={pending}>
+              <option value="claude">Claude Code</option>
+              <option value="codex">Codex</option>
+              <option value="copilot">Copilot CLI</option>
+            </Select>
+          </Field>
+          {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
+        </form>
+        <DialogFooter>
+          <Button variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="submit" form="new-goal" disabled={pending || repositories.length === 0}>
+            {pending ? "Saving…" : "Start planning"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,0 +1,304 @@
+"use client";
+
+import { ArrowLeft, Send } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { goalPlan } from "../../goals/plan";
+import { approveGoal, cancelGoal, sendGoalMessage, type GoalDetail, type GoalPlan } from "../dashboard/api";
+import { GoalProgressBar, progressTone, progressWords } from "../goals/goal-cards";
+import { PlanEditor } from "../goals/plan-editor";
+import { useGoal } from "../goals/use-goal";
+import { PageHeader } from "../shell/app-shell";
+import { useProject } from "../shell/project-context";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/field";
+
+function firstProblem(plan: GoalPlan): string | null {
+  const checked = goalPlan.safeParse(plan);
+
+  if (checked.success) {
+    return null;
+  }
+
+  const issue = checked.error.issues[0];
+  const job = issue?.path[0] === "jobs" && typeof issue.path[1] === "number" ? `Job ${issue.path[1] + 1}: ` : "";
+  return `${job}${issue?.message ?? "the plan is not valid"}`;
+}
+
+export function GoalPage({ id }: { id: string }) {
+  const { detail, error, live } = useGoal(id);
+  const { repositories } = useProject();
+
+  if (!detail) {
+    return (
+      <>
+        <BackLink />
+        {error
+          ? <p role="alert" className="text-sm text-danger">Could not load the goal. {error}</p>
+          : <p role="status" className="text-sm text-muted-foreground">Loading the goal…</p>}
+      </>
+    );
+  }
+
+  const repository = repositories.items.find((item) => item.id === detail.goal.repositoryId);
+
+  return (
+    <>
+      <BackLink />
+      <PageHeader
+        title={detail.goal.title}
+        description={`${repository ? `${repository.owner}/${repository.name} · ` : ""}${
+          live ? "live" : "refreshing every 20 seconds"
+        }`}
+        actions={<Badge tone={progressTone(detail.goal.progress)}>{progressWords[detail.goal.progress]}</Badge>}
+      />
+      {detail.goal.description && (
+        <p className="m-0 mb-6 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{detail.goal.description}</p>
+      )}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <PlanSection key={detail.goal.id} detail={detail} />
+        <GoalChat detail={detail} />
+      </div>
+    </>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link href="/work" className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground no-underline">
+      <ArrowLeft className="size-4" aria-hidden />Work
+    </Link>
+  );
+}
+
+function PlanSection({ detail }: { detail: GoalDetail }) {
+  const stored = detail.plan;
+  const [draft, setDraft] = useState<GoalPlan | null>(stored?.plan ?? null);
+  const [basedOn, setBasedOn] = useState<number | null>(stored?.id ?? null);
+  const [edited, setEdited] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [approved, setApproved] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const { goal } = detail;
+  const editable = goal.state === "draft" && goal.progress === "plan_ready" && !approved;
+  const newer = stored !== null && stored.id !== basedOn;
+
+  // A new plan from the planner replaces the shown one, unless the person has edited it.
+  useEffect(() => {
+    if (stored && stored.id !== basedOn && !edited) {
+      setDraft(stored.plan);
+      setBasedOn(stored.id);
+    }
+  }, [stored, basedOn, edited]);
+
+  function change(plan: GoalPlan) {
+    setDraft(plan);
+    setEdited(true);
+  }
+
+  async function approve() {
+    if (!draft) {
+      return;
+    }
+
+    setPending(true);
+    setMessage(null);
+
+    try {
+      const ids = await approveGoal(goal.id, draft, held);
+      setApproved(true);
+      setMessage(`Approved. ${ids.length} job${ids.length === 1 ? " was" : "s were"} added to Work${
+        held ? " and held until you release them" : ""}.`);
+      setEdited(false);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "The plan could not be approved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function cancel() {
+    setPending(true);
+    setMessage(null);
+
+    try {
+      await cancelGoal(goal.id);
+      setConfirmCancel(false);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "The goal could not be cancelled.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const problem = draft ? firstProblem(draft) : null;
+
+  return (
+    <section aria-labelledby="plan-heading" className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="plan-heading" className="m-0 font-mono text-base font-semibold">Plan</h2>
+        {goal.state === "approved" && (
+          <span className="flex min-w-48 flex-1 items-center gap-2 text-xs text-muted-foreground sm:max-w-xs">
+            <GoalProgressBar goal={goal} />
+            <span className="shrink-0">{goal.jobs.done}/{goal.jobs.total} done</span>
+          </span>
+        )}
+      </div>
+      {!draft && goal.progress === "planning" && (
+        <p role="status" className="m-0 rounded-lg border border-dashed border-border p-6 text-sm text-muted-foreground">
+          The planner is reading the repository and writing a plan. It shows up here as soon as it is ready.
+        </p>
+      )}
+      {!draft && goal.progress === "plan_failed" && (
+        <p role="alert" className="m-0 rounded-lg border border-danger/40 p-6 text-sm">
+          The planner stopped without a plan. Send it a message to try again, or cancel the goal.
+        </p>
+      )}
+      {draft && (
+        <>
+          {newer && edited && (
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-info/40 p-3 text-sm">
+              The planner wrote a new plan. Your edits are kept until you load it.
+              <Button size="sm" variant="outline" onClick={() => {
+                setDraft(stored.plan);
+                setBasedOn(stored.id);
+                setEdited(false);
+              }}
+              >
+                Load the new plan
+              </Button>
+            </div>
+          )}
+          {goal.state === "draft" && goal.progress === "planning" && (
+            <p role="status" className="m-0 text-sm text-muted-foreground">The planner is rewriting this plan.</p>
+          )}
+          <p className="m-0 whitespace-pre-wrap text-sm">{draft.summary}</p>
+          <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
+        </>
+      )}
+      {message && <p role="status" className="m-0 text-sm">{message}</p>}
+      {goal.state === "draft" && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+          {draft && (
+            <>
+              <Button disabled={!editable || pending || problem !== null} onClick={() => void approve()}>
+                Approve plan
+              </Button>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={held} onChange={(event) => setHeld(event.target.checked)} />
+                Hold the jobs until I release them
+              </label>
+            </>
+          )}
+          <span className="ml-auto flex items-center gap-2">
+            {confirmCancel ? (
+              <>
+                <span className="text-sm">Cancel this goal?</span>
+                <Button size="sm" variant="danger" disabled={pending} onClick={() => void cancel()}>Yes, cancel</Button>
+                <Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirmCancel(false)}>No</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => setConfirmCancel(true)}>
+                Cancel goal
+              </Button>
+            )}
+          </span>
+          {problem && editable && <p role="alert" className="m-0 w-full text-sm text-danger">{problem}</p>}
+        </div>
+      )}
+      {goal.state === "approved" && (
+        <p className="m-0 text-sm text-muted-foreground">
+          The jobs are on the <Link href="/work">Work</Link> board. Finished jobs wait in
+          the <Link href="/review">Review Queue</Link>.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function GoalChat({ detail }: { detail: GoalDetail }) {
+  const [text, setText] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const open = detail.goal.state === "draft";
+  const count = detail.messages.length;
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [count]);
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = text.trim();
+
+    if (!value) {
+      return;
+    }
+
+    setPending(true);
+    setError(null);
+
+    try {
+      await sendGoalMessage(detail.goal.id, value);
+      setText("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The message could not be sent.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <aside aria-labelledby="chat-heading" className="flex min-h-80 flex-col rounded-lg border border-border bg-card">
+      <h2 id="chat-heading" className="m-0 border-b border-border px-4 py-3 font-mono text-sm font-semibold">
+        Talk to the planner
+      </h2>
+      <div className="flex max-h-[28rem] flex-1 flex-col gap-3 overflow-y-auto p-4" aria-live="polite">
+        {detail.messages.length === 0 && (
+          <p className="m-0 text-sm text-muted-foreground">
+            Ask for changes in plain words. The planner writes a new plan after each message.
+          </p>
+        )}
+        {detail.messages.map((message) => (
+          <div
+            key={message.id}
+            className={message.author === "you"
+              ? "ml-6 rounded-lg bg-primary/15 p-3 text-sm"
+              : "mr-6 rounded-lg bg-muted p-3 text-sm"}
+          >
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">
+              {message.author === "you" ? "You" : "Planner"}
+            </span>
+            <span className="whitespace-pre-wrap">{message.text}</span>
+          </div>
+        ))}
+        <div ref={end} />
+      </div>
+      {open ? (
+        <form className="flex flex-col gap-2 border-t border-border p-3" onSubmit={(event) => void send(event)}>
+          <Textarea
+            aria-label="Message to the planner"
+            value={text}
+            rows={3}
+            maxLength={4_000}
+            disabled={pending}
+            placeholder="Split the export into CSV first, JSON later"
+            onChange={(event) => setText(event.target.value)}
+          />
+          {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+          <Button type="submit" size="sm" className="self-end" disabled={pending || !text.trim()}>
+            <Send />{pending ? "Sending…" : "Send"}
+          </Button>
+        </form>
+      ) : (
+        <p className="m-0 border-t border-border p-3 text-xs text-muted-foreground">
+          The chat closes once the plan is approved or the goal is cancelled.
+        </p>
+      )}
+    </aside>
+  );
+}

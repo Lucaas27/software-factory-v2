@@ -37,6 +37,17 @@ export type GoalSummary = Goal & {
   jobs: { total: number; done: number; ready: number; failed: number };
 };
 
+export type GoalMessage = { id: number; author: "you" | "planner"; text: string; createdAt: number };
+
+export class GoalStateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GoalStateError";
+  }
+}
+
+const activeStates = ["claimed", "working", "waiting", "verifying"];
+
 export class GoalNotFoundError extends Error {
   constructor() {
     super("Goal not found");
@@ -158,7 +169,7 @@ export class GoalStore {
       ? "cancelled"
       : goal.state === "approved"
         ? jobs.total > 0 && jobs.done === jobs.total ? "done" : jobs.ready > 0 ? "needs_review" : "running"
-        : plannerState === "ready" && hasPlan
+        : (plannerState === "ready" || plannerState === "done") && hasPlan
           ? "plan_ready"
           : plannerState && ["failed", "stopped", "interrupted"].includes(plannerState)
             ? "plan_failed"
@@ -167,18 +178,195 @@ export class GoalStore {
     return { ...goal, progress, plannerState, jobs };
   }
 
+  messages(goalId: string, after = 0): GoalMessage[] {
+    return this.db.prepare(`
+      SELECT id, author, text, created_at FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
+    `).all(goalId, after).map((value) => {
+      const row = z.object({
+        id: z.number().int(), author: z.enum(["you", "planner"]), text: z.string(), created_at: z.number().int(),
+      }).parse(value);
+      return { id: row.id, author: row.author, text: row.text, createdAt: row.created_at };
+    });
+  }
+
+  /**
+   * Adds the person's message to a draft goal's chat. When the planner is not running, its job is queued again so it
+   * replies with a new plan; a queued or running planner reads the message on its next run.
+   */
+  say(goalId: string, text: string, now = Date.now()): { message: GoalMessage; replanning: boolean } {
+    const body = z.string().trim().min(1).max(4_000).parse(text);
+
+    return this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state !== "draft") {
+        throw new GoalStateError("The plan was already approved or the goal was cancelled");
+      }
+
+      const id = Number(this.db.prepare(`
+        INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'you', ?, ?)
+      `).run(goalId, body, now).lastInsertRowid);
+      let replanning = false;
+
+      if (goal.plannerJobId) {
+        const job = z.object({ state: z.string(), version: z.number().int() })
+          .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(goal.plannerJobId));
+
+        if (["ready", "failed", "stopped", "interrupted", "done"].includes(job.state)) {
+          this.moveJob(goal.plannerJobId, job.state, job.version, "queued", now);
+          replanning = true;
+        } else {
+          replanning = job.state === "queued" || activeStates.includes(job.state);
+        }
+      }
+
+      this.touch(goalId, now);
+      return { message: { id, author: "you" as const, text: body, createdAt: now }, replanning };
+    });
+  }
+
+  /**
+   * Turns the plan the person approved (possibly edited) into queued jobs with their dependencies, in one step.
+   * Jobs are held when `held` is set, so they wait for a release on the board.
+   */
+  approve(goalId: string, input: unknown, options: { held?: boolean } = {}, now = Date.now()): string[] {
+    const plan = goalPlan.parse(input);
+
+    return this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state !== "draft") {
+        throw new GoalStateError("This goal's plan was already approved or the goal was cancelled");
+      }
+
+      const planner = goal.plannerJobId
+        ? z.object({ state: z.string() }).parse(this.db.prepare("SELECT state FROM jobs WHERE id = ?")
+          .get(goal.plannerJobId)).state
+        : null;
+
+      if (planner && (planner === "queued" || activeStates.includes(planner))) {
+        throw new GoalStateError("The planner is still working on this goal; wait for its plan");
+      }
+
+      const ids = plan.jobs.map(() => randomUUID());
+      plan.jobs.forEach((job, index) => {
+        const description = [
+          job.description,
+          job.acceptanceCriteria.length
+            ? `Acceptance criteria:\n${job.acceptanceCriteria.map((item) => `- ${item}`).join("\n")}`
+            : "",
+          `Part of the goal "${goal.title}" (job ${index + 1} of ${plan.jobs.length}).`,
+        ].filter(Boolean).join("\n\n");
+        this.insertJob({
+          id: ids[index],
+          repositoryId: goal.repositoryId,
+          title: job.title,
+          description,
+          provider: goal.provider,
+          changeType: job.changeType,
+          held: options.held === true,
+          goalId: goal.id,
+        }, now + index);
+      });
+      plan.jobs.forEach((job, index) => {
+        for (const dependency of job.dependsOn) {
+          this.db.prepare("INSERT INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+            .run(ids[index], ids[dependency]);
+        }
+      });
+      this.db.prepare("UPDATE goals SET state = 'approved', updated_at = ? WHERE id = ?").run(now, goalId);
+
+      return ids;
+    });
+  }
+
+  /** Cancels a goal. A planner that has not started is stopped; jobs already created stay as they are. */
+  cancel(goalId: string, now = Date.now()): Goal {
+    return this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state === "cancelled") {
+        return goal;
+      }
+
+      if (goal.plannerJobId) {
+        const job = z.object({ state: z.string(), version: z.number().int() })
+          .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(goal.plannerJobId));
+
+        if (job.state === "queued") {
+          this.moveJob(goal.plannerJobId, job.state, job.version, "stopped", now);
+        }
+      }
+
+      this.db.prepare("UPDATE goals SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now, goalId);
+      return this.get(goalId)!;
+    });
+  }
+
+  private touch(goalId: string, now: number): void {
+    this.db.prepare("UPDATE goals SET updated_at = ? WHERE id = ?").run(now, goalId);
+  }
+
+  private moveJob(id: string, from: string, version: number, to: string, now: number): void {
+    const changed = this.db.prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND version = ? AND state = ?")
+      .run(to, version + 1, id, version, from);
+
+    if (Number(changed.changes) !== 1) {
+      throw new GoalStateError("The planner job changed at the same time; try again");
+    }
+
+    this.db.prepare(`
+      INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
+    `).run(id, version + 1, JSON.stringify({ from, to }), new Date(now).toISOString());
+  }
+
   private insertPlannerJob(goal: z.output<typeof goalInput>, now: number): string {
     const id = randomUUID();
+    this.insertJob({
+      id,
+      repositoryId: goal.repositoryId,
+      title: `Plan: ${goal.title}`.slice(0, 300),
+      description: goal.description,
+      provider: goal.provider,
+      changeType: "chore",
+      held: false,
+      goalId: null,
+    }, now);
+    return id;
+  }
+
+  private insertJob(job: {
+    id: string;
+    repositoryId: string;
+    title: string;
+    description: string;
+    provider: string;
+    changeType: string;
+    held: boolean;
+    goalId: string | null;
+  }, now: number): void {
     const createdAt = new Date(now).toISOString();
     this.db.prepare(`
       INSERT INTO jobs (id, repository_id, title, description, provider, worker_id, change_type, state, version,
-        created_at, held)
-      VALUES (?, ?, ?, ?, ?, NULL, 'chore', 'queued', 1, ?, 0)
-    `).run(id, goal.repositoryId, `Plan: ${goal.title}`.slice(0, 300), goal.description, goal.provider, createdAt);
+        created_at, held, goal_id)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, 'queued', 1, ?, ?, ?)
+    `).run(job.id, job.repositoryId, job.title.slice(0, 300), job.description, job.provider, job.changeType, createdAt,
+      job.held ? 1 : 0, job.goalId);
     this.db.prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, 1, 'created', 'null', ?)
-    `).run(id, createdAt);
-    return id;
+    `).run(job.id, createdAt);
   }
 
   private transaction<T>(operation: () => T): T {
