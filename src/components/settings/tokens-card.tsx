@@ -77,14 +77,14 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
         <span className="ml-auto flex gap-2">
           {/* The account is connected by signing in, never by pasting. */}
           {!editing && token.name !== "github_account" && (
-            <Button size="sm" variant={token.source ? "outline" : "default"} onClick={() => setEditing(true)}>
+            <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               {token.source === "settings" ? "Replace" : "Add token"}
             </Button>
           )}
           {token.source === "settings" && !editing && (
             <Button
               size="sm"
-              variant="ghost"
+              variant="outline"
               disabled={pending}
               onClick={() => void run(() => removeToken(token.name))}
             >
