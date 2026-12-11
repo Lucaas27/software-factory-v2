@@ -214,6 +214,8 @@ export function NewGoalDialog({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [provider, setProvider, providerOptions] = useProviderChoice("claude");
+  const [ownPlanner, setOwnPlanner] = useState(false);
+  const [plannerProvider, setPlannerProvider] = useState("claude");
   const [repositoryId, setRepositoryId] = useState(defaultRepositoryId ?? "");
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
   const [chosen, setChosen] = useState<number[]>([]);
@@ -227,6 +229,7 @@ export function NewGoalDialog({
       setIssues(null);
       setChosen([]);
       setMessage(null);
+      setOwnPlanner(false);
     }
   }, [open, defaultRepositoryId]);
 
@@ -263,6 +266,15 @@ export function NewGoalDialog({
         provider: String(form.get("provider") ?? "claude") as "claude" | "codex" | "copilot",
         ...(form.get("model") ? { model: String(form.get("model")) } : {}),
         ...(form.get("effort") ? { effort: String(form.get("effort")) } : {}),
+        ...(ownPlanner
+          ? {
+            planner: {
+              provider: plannerProvider as "claude" | "codex" | "copilot",
+              ...(form.get("plannermodel") ? { model: String(form.get("plannermodel")) } : {}),
+              ...(form.get("plannereffort") ? { effort: String(form.get("plannereffort")) } : {}),
+            },
+          }
+          : {}),
         ...(chosen.length ? { issues: chosen } : {}),
       });
       onOpenChange(false);
@@ -344,7 +356,7 @@ export function NewGoalDialog({
           <Field label="Details" hint="What it should do, for whom, and anything the planner must know.">
             <Textarea name="description" maxLength={20_000} rows={6} disabled={pending} />
           </Field>
-          <Field label="Planning agent">
+          <Field label="Agent" hint="Builds the jobs, and plans them too unless you choose a separate planner below.">
             <Select
               name="provider"
               value={provider}
@@ -355,6 +367,28 @@ export function NewGoalDialog({
             </Select>
           </Field>
           <ModelFields provider={provider} disabled={pending} />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={ownPlanner}
+              disabled={pending}
+              onChange={(event) => {
+                setOwnPlanner(event.target.checked);
+                setPlannerProvider(provider);
+              }}
+            />
+            Plan with a different agent or model
+          </label>
+          {ownPlanner && (
+            <>
+              <Field label="Planner agent">
+                <Select value={plannerProvider} disabled={pending} onChange={(event) => setPlannerProvider(event.target.value)}>
+                  <ProviderOptions options={providerOptions} />
+                </Select>
+              </Field>
+              <ModelFields key={plannerProvider} provider={plannerProvider} prefix="planner" disabled={pending} />
+            </>
+          )}
           {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}
         </form>
         <DialogFooter>

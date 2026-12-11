@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 41;
+const CURRENT_VERSION = 42;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -688,6 +688,15 @@ export function openDatabase(path: string): DatabaseSync {
 
       if (!hasAutoRelease) {
         db.exec("ALTER TABLE repositories ADD COLUMN auto_release INTEGER NOT NULL DEFAULT 0 CHECK (auto_release IN (0, 1))");
+      }
+    }
+
+    if (version < 42) {
+      // A goal's planner can be a different agent from the one that builds its jobs. Null means the same one.
+      for (const column of ["planner_provider", "planner_model", "planner_effort"]) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('goals') WHERE name = ?").get(column)) {
+          db.exec(`ALTER TABLE goals ADD COLUMN ${column} TEXT`);
+        }
       }
     }
 

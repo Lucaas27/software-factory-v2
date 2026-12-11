@@ -18,6 +18,8 @@ export const goalInput = z.object({
   // Used by the planner and by every job of the approved plan.
   model: jobInput.shape.model,
   effort: jobInput.shape.effort,
+  // A different agent to plan with. Left out, the planner is the agent above.
+  planner: agentChoice.optional(),
 }).strict();
 
 export type GoalState = "draft" | "approved" | "cancelled";
@@ -30,6 +32,8 @@ export type Goal = {
   provider: "claude" | "codex" | "copilot";
   model?: string;
   effort?: string;
+  // Set only when the planner is not the agent above.
+  planner?: { provider: "claude" | "codex" | "copilot"; model?: string; effort?: string };
   state: GoalState;
   plannerJobId: string | null;
   // A project with no repository until its plan is approved; `repositoryId` is a placeholder until then.
@@ -97,6 +101,9 @@ const goalRow = z.object({
   provider: jobInput.shape.provider,
   model: z.string().nullable(),
   effort: z.string().nullable(),
+  planner_provider: jobInput.shape.provider.nullable().default(null),
+  planner_model: z.string().nullable().default(null),
+  planner_effort: z.string().nullable().default(null),
   state: z.enum(["draft", "approved", "cancelled"]),
   planner_job_id: z.string().nullable(),
   created_at: z.number().int(),
@@ -116,6 +123,15 @@ function toGoal(value: unknown): Goal {
     provider: row.provider,
     ...(row.model ? { model: row.model } : {}),
     ...(row.effort ? { effort: row.effort } : {}),
+    ...(row.planner_provider
+      ? {
+        planner: {
+          provider: row.planner_provider,
+          ...(row.planner_model ? { model: row.planner_model } : {}),
+          ...(row.planner_effort ? { effort: row.planner_effort } : {}),
+        },
+      }
+      : {}),
     state: row.state,
     plannerJobId: row.planner_job_id,
     ...(row.archived ? { archived: true } : {}),
@@ -143,10 +159,11 @@ export class GoalStore {
       const plannerJobId = this.insertPlannerJob(data, now);
       this.db.prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
-          model, effort)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+          model, effort, planner_provider, planner_model, planner_effort)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, data.repositoryId, data.title, data.description, data.provider, plannerJobId, now, now,
-        data.model ?? null, data.effort ?? null);
+        data.model ?? null, data.effort ?? null,
+        data.planner?.provider ?? null, data.planner?.model ?? null, data.planner?.effort ?? null);
 
       if (data.repositoryId === NEW_PROJECT_ID) {
         this.db.prepare("UPDATE goals SET new_project = 1, discussing = 1 WHERE id = ?").run(id);
@@ -188,9 +205,45 @@ export class GoalStore {
       this.db.prepare("UPDATE goals SET provider = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?")
         .run(...values, now, goalId);
 
-      if (goal.plannerJobId) {
+      // A planner that was chosen separately stays as it is.
+      if (goal.plannerJobId && !goal.planner) {
         this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
           .run(...values, goal.plannerJobId);
+      }
+    });
+  }
+
+  /** Chooses the agent that plans a draft goal, or null to plan with the agent that builds its jobs. */
+  setPlanner(goalId: string, input: z.input<typeof agentChoice> | null, now = Date.now()): void {
+    const choice = input === null ? null : agentChoice.parse(input);
+
+    this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (goal.state !== "draft") {
+        throw new GoalStateError("This goal's plan is settled");
+      }
+
+      const planner = goal.plannerJobId
+        ? this.db.prepare("SELECT state FROM jobs WHERE id = ?").get(goal.plannerJobId)
+        : undefined;
+
+      if (planner && activeStates.includes(z.object({ state: z.string() }).parse(planner).state)) {
+        throw new GoalStateError("The planner is working; change it when it has finished");
+      }
+
+      this.db.prepare(`
+        UPDATE goals SET planner_provider = ?, planner_model = ?, planner_effort = ?, updated_at = ? WHERE id = ?
+      `).run(choice?.provider ?? null, choice?.model ?? null, choice?.effort ?? null, now, goalId);
+
+      if (goal.plannerJobId) {
+        const used = choice ?? goal;
+        this.db.prepare("UPDATE jobs SET provider = ?, model = ?, effort = ? WHERE id = ?")
+          .run(used.provider, used.model ?? null, used.effort ?? null, goal.plannerJobId);
       }
     });
   }
@@ -661,9 +714,10 @@ export class GoalStore {
       repositoryId: goal.repositoryId,
       title: `Plan: ${goal.title}`.slice(0, 300),
       description: goal.description,
-      provider: goal.provider,
-      model: goal.model,
-      effort: goal.effort,
+      // The planner's own choice when there is one, else the agent that will build the jobs.
+      provider: goal.planner?.provider ?? goal.provider,
+      model: goal.planner ? goal.planner.model : goal.model,
+      effort: goal.planner ? goal.planner.effort : goal.effort,
       changeType: "chore",
       held: false,
       goalId: null,

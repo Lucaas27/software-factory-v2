@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { setAgent } from "../dashboard/api";
+import { setAgent, setGoalPlanner } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/field";
 import { enabledOf, ProviderOptions, useEnabledProviders } from "../worker-settings/enabled-providers";
@@ -10,12 +10,17 @@ import { ModelFields } from "./model-fields";
 
 type Current = { id: string; provider: string; model?: string; effort?: string };
 
-/** "Change agent or model" for a job or goal that has not run, or will run again. */
-export function AgentChange({ kind, current, onChanged }: {
-  kind: "jobs" | "goals";
+/**
+ * "Change agent or model" for a job or goal that has not run, or will run again. For a goal's planner, `planner` is
+ * its own choice (if any) and the form can also put it back to following the goal's agent.
+ */
+export function AgentChange({ kind, current, onChanged, planner }: {
+  kind: "jobs" | "goals" | "planner";
   current: Current;
   onChanged: () => void | Promise<void>;
+  planner?: { provider: string; model?: string; effort?: string } | null;
 }) {
+  const isPlanner = kind === "planner";
   const [open, setOpen] = useState(false);
   const enabled = useEnabledProviders();
   const [provider, setProvider] = useState<string>(current.provider);
@@ -34,7 +39,8 @@ export function AgentChange({ kind, current, onChanged }: {
     setMessage(null);
 
     try {
-      await setAgent(kind, current.id, { provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      const choice = { provider, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+      await (isPlanner ? setGoalPlanner(current.id, choice) : setAgent(kind, current.id, choice));
       await onChanged();
       setOpen(false);
     } catch (reason) {
@@ -52,7 +58,7 @@ export function AgentChange({ kind, current, onChanged }: {
           setOpen(true);
         }}
         >
-          Change agent or model
+          {isPlanner ? "Change the planner" : "Change agent or model"}
         </Button>
       </div>
     );
@@ -73,6 +79,23 @@ export function AgentChange({ kind, current, onChanged }: {
       />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={pending}>{pending ? "Saving…" : "Save"}</Button>
+        {isPlanner && planner && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              setPending(true);
+              setMessage(null);
+              setGoalPlanner(current.id, null).then(onChanged).then(() => setOpen(false)).catch((reason: unknown) => {
+                setMessage(reason instanceof Error ? reason.message : "Could not change the planner.");
+              }).finally(() => setPending(false));
+            }}
+          >
+            Same as the jobs
+          </Button>
+        )}
         <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
       </div>
       {message && <p role="alert" className="m-0 text-sm text-danger">{message}</p>}

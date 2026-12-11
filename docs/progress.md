@@ -375,3 +375,6 @@
 - Repositories can release by themselves (Repositories, "Release automatically", off by default, GitHub only): after
   an approved goal has all its jobs done, and when finished work has waited a week. The version, notes and checking
   of unmerged pull requests are the Release dialog's, now one shared function. Schema 41 adds the setting.
+- A goal can be planned by a different agent, model and effort from the one that builds its jobs: "Plan with a
+  different agent or model" in New goal, and "Change the planner" on a draft goal (with "Same as the jobs" to undo).
+  Left alone, the same agent plans it as before. Schema 42 adds the planner columns to goals.

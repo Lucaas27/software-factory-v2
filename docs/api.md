@@ -204,6 +204,15 @@ job's missing choice from the default; a job that names its own model keeps the 
 - `GET /api/v1/storage` returns `{ bytes, freeBytes }`: the database file's size and the part of it that deleted rows
   left free. Needs a signed-in owner. The server also trims and compacts the database (see Storage upkeep below).
 
+## Planner agent
+
+A goal's `provider`, `model` and `effort` are the agent that builds its jobs. By default the same agent plans it.
+`POST /api/v1/goals` also accepts `planner: { provider, model?, effort? }` to plan with another one. While a goal is a
+draft and its planner is not working, `PUT /api/v1/goals/{id}/planner` (same body as `/agent`) sets it and
+`DELETE /api/v1/goals/{id}/planner` puts it back to following the goal's agent. Both give `204`, or `409` once the plan is
+settled or the planner is working, or when the agent is switched off in Settings. A goal in the API shows `planner` only
+when one was chosen. Changing the goal's own agent leaves a chosen planner alone.
+
 ## Automatic releases
 
 `PUT /api/v1/repositories/{provider}/{owner}/{name}` accepts `autoRelease` (boolean, default false, GitHub only). A

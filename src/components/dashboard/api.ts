@@ -704,6 +704,8 @@ export async function createGoal(goal: ({ repositoryId: string } | { newProject:
   provider: "claude" | "codex" | "copilot";
   model?: string;
   effort?: string;
+  // A different agent to plan with; left out, the agent above plans too.
+  planner?: { provider: "claude" | "codex" | "copilot"; model?: string; effort?: string };
   // Open GitHub issues for the planner to refine into jobs.
   issues?: number[];
 }): Promise<GoalSummary> {
@@ -876,6 +878,16 @@ export async function setAgent(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(choice),
   });
+}
+
+/** Choose the agent that plans a draft goal, or (null) have the goal's own agent plan. */
+export async function setGoalPlanner(
+  id: string,
+  choice: { provider: string; model?: string; effort?: string } | null,
+): Promise<void> {
+  await request(`/api/v1/goals/${encodeURIComponent(id)}/planner`, choice
+    ? { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(choice) }
+    : { method: "DELETE" });
 }
 
 export type StorageSize = { bytes: number; freeBytes: number };
