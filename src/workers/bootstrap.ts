@@ -424,8 +424,11 @@ export async function runVerifier(
   signal: AbortSignal,
   start: typeof startSupervisedCommand = startSupervisedCommand,
   credential?: string,
+  resolvedBaseCommits: ReadonlyMap<string, string> = new Map(),
 ): Promise<boolean> {
-  const mapping = config.repositories.find((repository) => repository.repositoryId === input.job.repositoryId);
+  const resolvedBase = resolvedBaseCommits.get(input.job.repositoryId);
+  const mapping = config.repositories.find((repository) => repository.repositoryId === input.job.repositoryId)
+    ?? (resolvedBase ? { repositoryId: input.job.repositoryId, baseCommit: resolvedBase } : undefined);
   if (!mapping) {
     throw new WorkerBootstrapError("No trusted repository mapping for verification");
   }
@@ -563,6 +566,8 @@ export async function runWorker(
     signal: AbortSignal;
     fetch?: typeof fetch;
     execute?: typeof executeOneJob;
+    // Finds a trusted checkout for a repository that is not in the config (used by local mode).
+    resolveRepository?: WorkerExecutionOptions["resolveRepository"];
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -598,6 +603,18 @@ export async function runWorker(
   const wait = options.wait ?? delay;
   const random = options.random ?? Math.random;
   const fetcher = options.fetch ?? fetch;
+  const resolvedBaseCommits = new Map<string, string>();
+  const resolveRepository: WorkerExecutionOptions["resolveRepository"] = options.resolveRepository
+    ? async (target, repositoryId) => {
+      const repository = await options.resolveRepository!(target, repositoryId);
+
+      if (repository) {
+        resolvedBaseCommits.set(repositoryId, repository.baseCommit);
+      }
+
+      return repository;
+    }
+    : undefined;
   let activeJobId: string | undefined;
   const trackClaim: typeof fetch = async (input, init) => {
     const response = await fetcher(input, init);
@@ -630,6 +647,7 @@ export async function runWorker(
         apiUrl: config.apiUrl,
         credential,
         repositories,
+        resolveRepository,
         runners,
         providerCredentials: providerAuth,
         commitIdentity: config.commitIdentity,
@@ -641,6 +659,7 @@ export async function runWorker(
             signal,
             options.startVerifier,
             credential,
+            resolvedBaseCommits,
           );
           return activeVerification;
         },

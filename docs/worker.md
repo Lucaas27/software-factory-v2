@@ -32,6 +32,16 @@ worker checks it again before every agent starts and fails the job instead of
 running. This keeps ambient logins away; it is not a sandbox. Network access
 and same-user files are still reachable, so keep using a dedicated account.
 
+## Local worker (no config file, no enrolment)
+
+`npm run local` runs a worker inside the launcher. It registers itself in the local database, keeps its credential in
+`.factory-data/worker/worker.credential` (mode 0600), and uses separate empty HOME folders for each agent, the checker
+and Git. Repositories are not listed anywhere: when a job is claimed, the server's description of its repository
+(provider, owner, name, default branch, checked against a strict pattern) is cloned into
+`.factory-data/worker/repositories/` or fetched, and the job starts from the newest commit of that branch. The check
+after each run passes when the agent left commits or uncommitted changes. If the worker stops after an error, the
+launcher restarts it after five seconds. The configuration file below is for a worker on another machine.
+
 ## 2. Configure
 
 Create an operator-managed JSON file. Use an HTTPS origin trusted by the

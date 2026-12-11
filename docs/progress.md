@@ -194,3 +194,8 @@
   API URL; TLS is the reverse proxy's concern (identity providers stay https). Checked against a real built server
   with curl (page, API, write with right and wrong Origin, forwarded and foreign Host refused); not yet clicked in a
   browser. The worker still needs the enrolment flow; a self-registering worker is the next slice.
+- Local worker (no enrolment, no repository config). The launcher registers the worker straight in the database and
+  runs it in process. The worker may now ask `resolveRepository` for a repository that is not in its list; local mode
+  answers by cloning or fetching from the provider, using the repository the server sent with the claim. Ran for real:
+  built server, a real clone of a public GitHub repository, a fake agent CLI, job reached `ready` and its usage showed
+  on the dashboard API. Not run: a real Claude or Codex login, a private repository, opening a pull request.
