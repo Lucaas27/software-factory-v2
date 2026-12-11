@@ -50,7 +50,12 @@ export function DashboardPage() {
       {jobs.error && <p className="m-0 mb-4 text-sm text-danger" role="alert">Could not load jobs. {jobs.error}</p>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {cards.map((card) => (
-          <Link key={card.id} href="/work" className="text-inherit no-underline">
+          <Link
+            key={card.id}
+            href="/work"
+            // Seven cards: the last one fills the row it would otherwise leave half empty.
+            className={cn("text-inherit no-underline", card.id === "attention" && "col-span-2 xl:col-span-1")}
+          >
             <Card className="h-full transition-colors hover:border-primary">
               <CardHeader><CardTitle className="font-sans text-xs font-normal text-muted-foreground">{card.label}</CardTitle></CardHeader>
               <CardContent>

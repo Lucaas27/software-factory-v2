@@ -286,18 +286,22 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
 
             return (
               <section key={stage.id} aria-label={stage.label} className="flex min-w-0 flex-col gap-2">
-                <header className="flex items-center gap-2 px-1" title={stage.hint}>
+                {/* A fixed height, so a button in one column's heading cannot push its list below the others. */}
+                <header className="flex h-8 items-center gap-2 px-1" title={stage.hint}>
                   <span className={cn("size-2 rounded-full", stageColours[stage.id])} aria-hidden />
                   <h2 className="m-0 font-mono text-xs font-semibold uppercase tracking-wide">{stage.label}</h2>
                   <span className="ml-auto rounded-full bg-muted px-2 text-xs text-muted-foreground">
                     {items.length}
                   </span>
+                  {stage.id === "done" && items.length > 0 && onArchiveDone && (
+                    <Button size="icon" variant="outline" className="size-7" title="Archive all done jobs" aria-label="Archive all done jobs" onClick={onArchiveDone}>
+                      <Archive />
+                    </Button>
+                  )}
                 </header>
-                <p className="m-0 px-1 text-xs text-muted-foreground">{stage.hint}</p>
-                {stage.id === "done" && items.length > 0 && onArchiveDone && (
-                  <Button size="sm" variant="outline" onClick={onArchiveDone}><Archive />Archive all</Button>
-                )}
-                <div className="flex min-h-24 flex-col gap-2 rounded-lg bg-muted/40 p-2">
+                {/* Room for two lines, so every list starts at the same height. */}
+                <p className="m-0 min-h-8 px-1 text-xs text-muted-foreground">{stage.hint}</p>
+                <div className="flex min-h-24 flex-1 flex-col gap-2 rounded-lg bg-muted/40 p-2">
                   {items.map((job) => (
                     <JobCard
                       key={job.id}
