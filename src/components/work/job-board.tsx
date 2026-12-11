@@ -277,6 +277,8 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               <StateBadge job={job} />
               <Badge>{agentNames[job.provider]}</Badge>
               {job.changeType && <Badge tone="info">{job.changeType}</Badge>}
+              {job.model && <Badge>{job.model}</Badge>}
+              {job.effort && <Badge>{job.effort} effort</Badge>}
             </div>
             <DialogTitle className="text-lg">{job.title}</DialogTitle>
             <DialogDescription>

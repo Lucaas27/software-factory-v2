@@ -19,6 +19,7 @@ import {
   type JobWaitsFor,
   type ListJobsInput,
   type ManualJobInput,
+  modelChoice,
 } from "../jobs/model.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import { fingerprint, seal } from "../secrets/crypto.ts";
@@ -34,6 +35,8 @@ const jobRow = z.object({
   provider: jobInput.shape.provider,
   worker_id: z.string().nullable(),
   change_type: jobInput.shape.changeType,
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
   state: jobState,
   version: z.number(),
   created_at: z.string(),
@@ -48,6 +51,8 @@ const jobSnapshot = z.object({
   workerId: z.string().nullable(),
   // Snapshots written before change types existed omit it.
   changeType: jobInput.shape.changeType.optional().default("chore"),
+  model: z.string().optional(),
+  effort: z.string().optional(),
   state: jobState,
   version: z.number(),
   createdAt: z.string(),
@@ -182,6 +187,8 @@ export function toJob(value: unknown): Job {
     provider: row.provider,
     workerId: row.worker_id,
     changeType: row.change_type,
+    ...(row.model ? { model: row.model } : {}),
+    ...(row.effort ? { effort: row.effort } : {}),
     state: row.state,
     version: row.version,
     createdAt: row.created_at,
@@ -229,6 +236,8 @@ export class JobStore {
       // Left out when empty, so a request made before dependencies existed still replays.
       ...(data.dependsOn.length ? { dependsOn: [...data.dependsOn].sort() } : {}),
       ...(data.held ? { held: true } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.effort ? { effort: data.effort } : {}),
       // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
       ...(environment.length && this.secretKey
         ? {
@@ -317,6 +326,8 @@ export class JobStore {
       }
     }
 
+    modelChoice.parse(data);
+
     const job: Job = {
       id: randomUUID(),
       repositoryId: data.repositoryId,
@@ -325,6 +336,8 @@ export class JobStore {
       provider: data.provider,
       workerId: data.workerId,
       changeType: data.changeType,
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.effort ? { effort: data.effort } : {}),
       state: "queued",
       version: 1,
       createdAt: new Date().toISOString(),
@@ -332,9 +345,10 @@ export class JobStore {
 
     this.db.prepare(`
       INSERT INTO jobs (
-        id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held
+        id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held,
+        model, effort
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       job.id,
       job.repositoryId,
@@ -347,6 +361,8 @@ export class JobStore {
       job.version,
       job.createdAt,
       data.held ? 1 : 0,
+      job.model ?? null,
+      job.effort ?? null,
     );
 
     if (data.externalIssue) {

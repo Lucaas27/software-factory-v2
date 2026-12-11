@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { parseUsage, type RunUsage } from "../usage/model.ts";
+import { effortName, modelName } from "./model-names.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
 
@@ -14,6 +15,9 @@ export type RunnerConfiguration = {
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
   maxOutputBytes: number;
+  // Claude only; left out, the CLI uses its own default.
+  model?: string;
+  effort?: string;
 };
 
 export type SupervisedCommandConfiguration = {
@@ -323,8 +327,18 @@ export async function startAgent(
   let input = "";
   let expectedSession: string | undefined = sessionId;
   if (config.provider === "claude") {
-    await verifyHelp(config, ["--help"], ["--print", "--output-format", ...(sessionId ? ["--resume"] : [])], signal);
-    args = ["--print", "--output-format", "json", ...(sessionId ? ["--resume", sessionId] : [])];
+    const choice = [
+      ...(config.model ? ["--model", modelName.parse(config.model)] : []),
+      ...(config.effort ? ["--effort", effortName.parse(config.effort)] : []),
+    ];
+    const options = choice.filter((_, index) => index % 2 === 0);
+    await verifyHelp(
+      config,
+      ["--help"],
+      ["--print", "--output-format", ...(sessionId ? ["--resume"] : []), ...options],
+      signal,
+    );
+    args = ["--print", "--output-format", "json", ...choice, ...(sessionId ? ["--resume", sessionId] : [])];
     input = prompt;
   } else if (config.provider === "codex") {
     await verifyHelp(config, ["exec", "--help"], ["--json", "--cd", ...(sessionId ? ["resume"] : [])], signal);

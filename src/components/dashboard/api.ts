@@ -1,3 +1,4 @@
+import type { AgentModel } from "../../agents/model-names";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
@@ -14,6 +15,8 @@ export type NewJob = {
   provider: "claude" | "codex" | "copilot";
   workerId: null;
   changeType: ChangeType;
+  model?: string;
+  effort?: string;
   // Jobs that must be done before a worker may claim this one.
   dependsOn?: string[];
   // Held in memory until the job is created. The server seals them and never returns a value.
@@ -135,6 +138,13 @@ function isRepository(value: unknown): value is Repository {
     && !Number.isNaN(Date.parse(value.createdAt))
     && (value.deliveryMode === undefined || value.deliveryMode === null
       || ["manual", "open_pr", "auto_merge"].includes(value.deliveryMode as string));
+}
+
+export async function listModels(): Promise<AgentModel[]> {
+  const body = await (await request("/api/v1/models")).json().catch(() => null) as unknown;
+  const list = isRecord(body) && isRecord(body.models) ? body.models.claude : undefined;
+
+  return Array.isArray(list) ? list as AgentModel[] : [];
 }
 
 export async function setRepositoryChecks(repository: Repository, checks: string[]): Promise<void> {
@@ -556,6 +566,8 @@ export async function createGoal(goal: {
   title: string;
   description: string;
   provider: "claude" | "codex" | "copilot";
+  model?: string;
+  effort?: string;
 }): Promise<GoalSummary> {
   const response = await request("/api/v1/goals", {
     method: "POST",

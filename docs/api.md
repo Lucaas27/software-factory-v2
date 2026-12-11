@@ -81,6 +81,13 @@ retryable flag as guidance for the same logical operation, including its
 original idempotency key. Retrying enrollment and state reporting is not safe
 without reconciliation. These APIs do not yet constitute a running worker.
 
+## Model and effort
+
+- `POST /api/v1/jobs` and `POST /api/v1/goals` accept optional `model` and `effort` for `claude`. Left out, Claude
+  uses its default. A goal's choice applies to its planner and its jobs, and a retried job keeps its own.
+- `GET /api/v1/models` → `{ models: { claude: [{ value, label, description, efforts }] } }`, as Claude Code last
+  reported it to the local worker. It is empty until then.
+
 ## Job environment variables
 
 - `POST /api/v1/jobs` accepts `environment: [{ name, value }]` (up to 20).

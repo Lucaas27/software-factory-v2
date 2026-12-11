@@ -1,6 +1,7 @@
 import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
+import type { AgentModelStore } from "../../storage/agent-models.ts";
 import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
 import {
@@ -191,6 +192,7 @@ type Dependencies = {
   // Releases cut from merged jobs. The publisher is null when no GitHub publish token is set.
   releases?: AdminReleases;
   releasePublisher?: () => ReleasePublisher | null;
+  agentModels?: Pick<AgentModelStore, "list">;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -217,6 +219,7 @@ type AdminAction =
   | "listRepositories"
   | "listWorkers"
   | "getSettings"
+  | "listModels"
   | "updateSettings"
   | "putRepository"
   | "enrollWorker"
@@ -295,7 +298,7 @@ const deliveryWords: Record<string, string> = {
 
 export function createAdminApi(
   { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
-    source, releases, releasePublisher, isIdempotencyConflict }: Dependencies,
+    source, releases, releasePublisher, agentModels, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -328,6 +331,7 @@ export function createAdminApi(
         || action === "listRepositories"
         || action === "listWorkers"
         || action === "getSettings"
+        || action === "listModels"
         || action === "listTokens"
         || action === "listAudit"
         || action === "listDecisions"
@@ -777,6 +781,10 @@ export function createAdminApi(
           ...(cursor !== null ? { cursor: z.string().uuid().parse(cursor) } : {}),
         });
         return Response.json(page, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listModels") {
+        return Response.json({ models: agentModels?.list() ?? {} }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "getSettings") {

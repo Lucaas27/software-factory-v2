@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
+import { AgentModelStore } from "../../storage/agent-models.ts";
 import { AuditStore } from "../../storage/audit.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
@@ -85,6 +86,7 @@ function adminApi(): AdminApi {
       goals,
       decisions,
       releases,
+      agentModels: new AgentModelStore(databasePath),
       releasePublisher: () => {
         const token = storedTokens.read("github_publish");
         return token ? githubReleases({ token }) : null;

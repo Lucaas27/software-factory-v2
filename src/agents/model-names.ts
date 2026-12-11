@@ -1,0 +1,14 @@
+import { z } from "zod";
+
+// Browser code imports this file, so it must not use anything from Node.
+// What a job may ask for. Neither may start with "-", so a value can never be read as another option.
+export const modelName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/, "Not a model name");
+export const effortName = z.string().regex(/^[a-z]{1,20}$/, "Not an effort level");
+
+export type AgentModel = {
+  // Passed to the agent as it is. "default" stands for passing nothing.
+  value: string;
+  label: string;
+  description: string;
+  efforts: string[];
+};

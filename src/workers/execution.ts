@@ -16,6 +16,7 @@ import {
   commitMessageProblems,
   type ChangeType,
 } from "../delivery/conventional.ts";
+import { effortName, modelName } from "../agents/model-names.ts";
 import type { Job } from "../jobs/model.ts";
 import { readAgentNotes } from "../progress/notes.ts";
 import type { RunUsage } from "../usage/model.ts";
@@ -113,6 +114,8 @@ const jobSchema = z.object({
   provider: z.enum(["claude", "codex", "copilot"]),
   workerId: z.string().nullable(),
   changeType,
+  model: modelName.optional(),
+  effort: effortName.optional(),
   state: z.literal("claimed"),
   version: z.number().int(),
   createdAt: z.string(),
@@ -1022,6 +1025,8 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         },
         cwd: workspace.path,
         provider: lease.job.provider,
+        ...(lease.job.model ? { model: lease.job.model } : {}),
+        ...(lease.job.effort ? { effort: lease.job.effort } : {}),
       };
       const start = options.start
         ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));

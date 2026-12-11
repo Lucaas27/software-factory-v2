@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { ModelFields } from "./model-fields";
 
 type JobAttempt = { key: string; input: NewJob };
 
@@ -66,6 +67,7 @@ export function NewJobDialog({
   const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [provider, setProvider] = useState("claude");
   const busy = useRef(false);
   const waitable = jobs.filter((job) => job.state !== "done");
   const shown = waitable
@@ -79,6 +81,7 @@ export function NewJobDialog({
     setDependsOn([]);
     setFilter("");
     setAdvanced(false);
+    setProvider("claude");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -110,6 +113,8 @@ export function NewJobDialog({
         provider: String(data.get("provider")) as NewJob["provider"],
         workerId: null,
         changeType: String(data.get("changeType")) as NewJob["changeType"],
+        ...(data.get("model") ? { model: String(data.get("model")) } : {}),
+        ...(data.get("effort") ? { effort: String(data.get("effort")) } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
         ...(environment.success && environment.data.length ? { environment: environment.data } : {}),
       },
@@ -181,11 +186,12 @@ export function NewJobDialog({
                 </Select>
               </Field>
               <Field label="Agent">
-                <Select name="provider" defaultValue="claude">
+                <Select name="provider" value={provider} onChange={(event) => setProvider(event.target.value)}>
                   {agents.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </Field>
             </div>
+            <ModelFields provider={provider} />
             <button
               type="button"
               className="cursor-pointer self-start border-0 bg-transparent p-0 text-sm text-primary hover:underline"

@@ -3,8 +3,10 @@ import { constants } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { listClaudeModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
+import { AgentModelStore } from "../storage/agent-models.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
 import { localRepositories } from "./local-repositories.ts";
@@ -308,6 +310,44 @@ export async function runLocalWorker(options: {
     tokens,
   });
 
+  // The list the dashboard offers when creating a Claude job. A failure keeps the previous list.
+  const refreshModels = async () => {
+    const claude = runners.claude;
+    const token = tokenStore.read("claude_oauth");
+
+    if (!claude) {
+      return;
+    }
+
+    try {
+      const models = await listClaudeModels({
+        executable: claude.executable,
+        cwd: join(root, "tmp"),
+        env: {
+          ...agentEnvironment("claude", homes.claude, path),
+          ...Object.fromEntries(agentVariables.claude.flatMap((name) =>
+            environment[name] ? [[name, environment[name]]] : [])),
+          ...(token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}),
+        } as NodeJS.ProcessEnv,
+      });
+
+      if (models.length && !options.signal.aborted) {
+        const store = new AgentModelStore(options.databasePath);
+
+        try {
+          store.set("claude", models);
+        } finally {
+          store.close();
+        }
+      }
+    } catch (error) {
+      options.log(`Could not list Claude's models: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+  };
+  // Not awaited: a slow or silent CLI must not delay jobs.
+  void refreshModels();
+  const modelTimer = setInterval(() => void refreshModels(), 6 * 60 * 60 * 1000);
+
   try {
     await runWorker(config, {
       signal: options.signal,
@@ -328,6 +368,7 @@ export async function runLocalWorker(options: {
       },
     });
   } finally {
+    clearInterval(modelTimer);
     tokenStore.close();
   }
 }
