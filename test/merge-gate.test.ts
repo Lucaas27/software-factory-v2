@@ -2,12 +2,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { createAdminApi } from "../src/server/admin/api.ts";
 import { startClaimMaintenance } from "../src/server/claim-maintenance.ts";
+import { githubReleases } from "../src/releases/github.ts";
 import { markMergedDependencies } from "../src/server/merge-watch.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
+import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 async function withFactory(run: (factory: ReturnType<typeof open>) => void | Promise<void>): Promise<void> {
@@ -107,14 +110,14 @@ test("once GitHub says the pull request is merged, the waiting job can be claime
     const asked: string[] = [];
 
     await markMergedDependencies(jobs, {
-      merged: async (owner, name, number) => {
+      pullState: async (owner, name, number) => {
         asked.push(`${owner}/${name}#${number}`);
 
         if (number === 9) {
           throw new Error("GitHub is down");
         }
 
-        return number === 7;
+        return number === 7 ? "merged" : "open";
       },
     });
 
@@ -134,11 +137,74 @@ test("GitHub is not asked about pull requests nothing is waiting for", () => wit
 
 test("the server's housekeeping notices a merge on its own", () => withFactory(async ({ jobs, pair, path }) => {
   const { second } = pair("pull_request_open", 7);
-  const maintenance = startClaimMaintenance(path, () => ({ merged: async () => true }));
+  const maintenance = startClaimMaintenance(path, () => ({ pullState: async () => "merged" as const }));
 
   try {
     await vi.waitFor(() => expect(jobs.waitsFor([second.id]).size).toBe(0));
   } finally {
     maintenance.stop();
+  }
+}));
+
+test("a pull request closed without merging is pointed out, until it is reopened", () =>
+  withFactory(async ({ jobs, pair, claimedId }) => {
+    const { first, second } = pair("pull_request_open", 7);
+    const waiting = { id: first.id, title: "First", state: "done", unmergedPullRequest: 7 };
+
+    await markMergedDependencies(jobs, { pullState: async () => "closed" });
+    expect(jobs.waitsFor([second.id]).get(second.id)).toEqual([{ ...waiting, pullRequestClosed: true }]);
+    expect(claimedId()).toBeNull();
+
+    await markMergedDependencies(jobs, { pullState: async () => "open" });
+    expect(jobs.waitsFor([second.id]).get(second.id)).toEqual([waiting]);
+  }));
+
+test("dropping one dependency lets the job start and keeps the others", () => withFactory(({ jobs, pair, claimedId }) => {
+  const stuck = pair("pull_request_open", 7);
+  const kept = pair("merged", 8);
+  jobs.setDependencies(stuck.second.id, [stuck.first.id, kept.first.id]);
+  jobs.setDependencies(kept.second.id, [stuck.first.id]);
+
+  jobs.dropDependency(stuck.second.id, stuck.first.id);
+
+  expect(jobs.dependencyIds(stuck.second.id)).toEqual([kept.first.id]);
+  expect(claimedId()).toBe(stuck.second.id);
+}));
+
+test.each([
+  [{ merged: true, state: "closed" }, 200, "merged"],
+  [{ merged: false, state: "closed" }, 200, "closed"],
+  [{ merged: false, state: "open" }, 200, "open"],
+  // Not found can mean the token lost access, so it is not reported as closed.
+  [{ message: "Not Found" }, 404, "open"],
+])("GitHub's answer %o (%i) reads as %s", async (body, status, expected) => {
+  const github = githubReleases({ token: "token", fetcher: async () => Response.json(body, { status }) });
+
+  expect(await github.pullState("acme", "app", 7)).toBe(expected);
+});
+
+test("the API removes one dependency of a queued job", () => withFactory(async ({ jobs, pair, path }) => {
+  const { first, second } = pair("pull_request_open", 7);
+  const stores = { workers: new WorkerCredentialStore(path), repositories: new RepositoryStore(path), settings: new SettingsStore(path) };
+  const admin = createAdminApi({
+    auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
+    jobs,
+    ...stores,
+    isIdempotencyConflict: () => false,
+  });
+  const drop = () => admin(
+    "dropJobDependency",
+    new Request("https://f.example/api/v1/jobs/x/dependencies/y", { method: "DELETE" }),
+    { id: second.id, dependencyId: first.id },
+  );
+
+  try {
+    expect((await drop()).status).toBe(204);
+    expect(jobs.dependencyIds(second.id)).toEqual([]);
+    expect((await drop()).status).toBe(404);
+  } finally {
+    stores.workers.close();
+    stores.repositories.close();
+    stores.settings.close();
   }
 }));

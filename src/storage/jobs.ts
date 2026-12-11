@@ -465,6 +465,28 @@ export class JobStore {
     });
   }
 
+  /** Stop a queued job waiting for one other job, keeping the rest of its list. */
+  dropDependency(id: string, dependencyId: string): void {
+    this.transaction(() => {
+      const current = this.get(z.string().uuid().parse(id));
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.state !== "queued") {
+        throw new DependenciesLockedError();
+      }
+
+      const result = this.db.prepare("DELETE FROM job_dependencies WHERE job_id = ? AND depends_on_job_id = ?")
+        .run(id, z.string().uuid().parse(dependencyId));
+
+      if (!result.changes) {
+        throw new DependencyNotFoundError();
+      }
+    });
+  }
+
   /** Which of these jobs a person has not released yet. */
   heldIds(ids: readonly string[]): Set<string> {
     if (ids.length === 0) {
@@ -521,7 +543,8 @@ export class JobStore {
     const placeholders = ids.map(() => "?").join(", ");
     const rows = this.db.prepare(`
       SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state,
-        CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request
+        CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request,
+        (SELECT closed FROM job_deliveries WHERE job_id = dep.id ORDER BY generation DESC LIMIT 1) AS closed
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
       WHERE d.job_id IN (${placeholders}) AND ${dependencyUnmet}
       ORDER BY dep.created_at, dep.rowid
@@ -530,6 +553,7 @@ export class JobStore {
     for (const row of rows) {
       const parsed = z.object({
         job_id: z.string(), id: z.string(), title: z.string(), state: jobState, pull_request: z.number().int().nullable(),
+        closed: z.number().int().nullable(),
       }).parse(row);
       const list = result.get(parsed.job_id) ?? [];
       list.push({
@@ -537,6 +561,7 @@ export class JobStore {
         title: parsed.title,
         state: parsed.state,
         ...(parsed.pull_request === null ? {} : { unmergedPullRequest: parsed.pull_request }),
+        ...(parsed.pull_request !== null && parsed.closed ? { pullRequestClosed: true } : {}),
       });
       result.set(parsed.job_id, list);
     }
@@ -569,6 +594,11 @@ export class JobStore {
       UPDATE job_deliveries SET status = 'merged', detail = 'Pull request merged.'
       WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
     `).run(jobId, generation);
+  }
+
+  markClosed(jobId: string, generation: number, closed: boolean): void {
+    this.db.prepare("UPDATE job_deliveries SET closed = ? WHERE job_id = ? AND generation = ?")
+      .run(closed ? 1 : 0, jobId, generation);
   }
 
   get(id: string): Job | null {

@@ -3,15 +3,22 @@
 type MergeStore = {
   unmergedDependencies(): { jobId: string; generation: number; owner: string; name: string; number: number }[];
   markMerged(jobId: string, generation: number): void;
+  markClosed(jobId: string, generation: number, closed: boolean): void;
 };
 
-export type MergeChecker = { merged(owner: string, name: string, number: number): Promise<boolean> };
+export type MergeChecker = {
+  pullState(owner: string, name: string, number: number): Promise<"open" | "merged" | "closed">;
+};
 
 export async function markMergedDependencies(store: MergeStore, checker: MergeChecker): Promise<void> {
   for (const item of store.unmergedDependencies()) {
     try {
-      if (await checker.merged(item.owner, item.name, item.number)) {
+      const state = await checker.pullState(item.owner, item.name, item.number);
+
+      if (state === "merged") {
         store.markMerged(item.jobId, item.generation);
+      } else {
+        store.markClosed(item.jobId, item.generation, state === "closed");
       }
     } catch {
       // One unreadable pull request must not hold up the others; it is asked about again on the next round.

@@ -277,6 +277,12 @@ export async function releaseJob(id: string): Promise<void> {
   await request(`/api/v1/jobs/${encodeURIComponent(id)}/release`, { method: "POST" });
 }
 
+export async function dropJobDependency(id: string, dependencyId: string): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(id)}/dependencies/${encodeURIComponent(dependencyId)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function createJob(job: NewJob, key: string): Promise<void> {
   await request("/api/v1/jobs", {
     method: "POST",

@@ -98,6 +98,7 @@ type AdminJobs = {
   setEnvironment(id: string, environment: JobEnvironmentInput): string[];
   waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
   setDependencies(id: string, dependsOn: readonly string[]): string[];
+  dropDependency(id: string, dependencyId: string): void;
   heldIds(ids: readonly string[]): Set<string>;
   release(id: string): boolean;
   jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
@@ -213,6 +214,7 @@ type AdminAction =
   | "answerJobQuestion"
   | "setJobEnvironment"
   | "setJobDependencies"
+  | "dropJobDependency"
   | "releaseJob"
   | "listRepositoryIssues"
   | "importRepositoryIssues"
@@ -242,7 +244,7 @@ type AdminAction =
   | "cancelGoal"
   | "setToken"
   | "removeToken";
-type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
+type Params = { id?: string; dependencyId?: string; proofId?: string; provider?: string; owner?: string; name?: string };
 
 function query(request: Request, allowed: string[]): URLSearchParams {
   const search = new URL(request.url).searchParams;
@@ -346,7 +348,7 @@ export function createAdminApi(
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
           || action === "setJobDependencies" || action === "answerJobQuestion" || action === "setToken"
           ? "PUT"
-          : action === "revokeWorker" || action === "removeToken"
+          : action === "revokeWorker" || action === "removeToken" || action === "dropJobDependency"
             ? "DELETE"
             : action === "setJobState"
               ? "PATCH"
@@ -1116,6 +1118,23 @@ export function createAdminApi(
         return Response.json({ dependsOn }, {
           headers: { "cache-control": "no-store" },
         });
+      }
+
+      if (action === "dropJobDependency") {
+        const id = z.string().uuid().parse(params.id);
+        jobs.dropDependency(id, z.string().uuid().parse(params.dependencyId));
+        const job = jobs.get(id);
+
+        if (job) {
+          log({
+            action: "job.dependencies",
+            summary: `Stopped waiting for another job: ${job.title}`,
+            jobId: id,
+            repositoryId: job.repositoryId,
+          });
+        }
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
       if (action === "enrollWorker") {

@@ -291,3 +291,5 @@
   the fixes above, and a backup of the database and key was checked. `docs/HANDOFF.md` lists what is still untried.
 - Dependencies wait for the merge. A job started as soon as the one before it was approved, so it was written without
   that work while the pull request was still open. It now also waits until GitHub reports the pull request merged.
+- Closed pull requests. A job waiting on a pull request that was closed unmerged would wait for ever. The board now says
+  so, with a button to start without that work (schema 29).
