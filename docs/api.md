@@ -217,6 +217,13 @@ job's missing choice from the default; a job that names its own model keeps the 
   first commit, before creating the jobs. Jobs that wait for nothing else wait for the first one. A taken name or a
   GitHub refusal is `409 repository_not_created` and the plan stays open.
 
+## Agent connections
+
+- `GET /api/v1/agents` → `{ agents: [{ provider, canSignIn, installed, ready, method, pending, error }] }`. `method` is
+  `token`, `sign-in` or null; `pending` is `{ url, code, expiresAt }` while a sign-in waits.
+- `POST /api/v1/agents/{codex|copilot}/sign-in` starts the tool's device sign-in and returns `{ pending }`; `DELETE`
+  cancels it. `POST /api/v1/agents/{codex|copilot}/sign-out` removes the login. Only on the machine that runs the jobs.
+
 ## Agent questions
 
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.
