@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { AppShell } from "../../components/shell/app-shell";
 import { SignIn } from "../../components/sign-in";
@@ -14,5 +15,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     return <SignIn auth={auth} />;
   }
 
-  return <AppShell local={identity.provider === "local"}>{children}</AppShell>;
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
+  return <AppShell local={identity.provider === "local"} nonce={nonce}>{children}</AppShell>;
 }

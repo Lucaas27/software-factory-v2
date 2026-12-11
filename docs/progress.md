@@ -209,3 +209,11 @@
   ready the local worker now waits instead of failing in a loop, and starts within ten seconds of a sign-in. Node
   engine relaxed to `>=24`. On Lucas's Mac the folder login for Claude failed ("unable to save to keychain"), so
   `login claude` now runs `claude setup-token` and seals the pasted token (`claude_oauth`, given only to Claude).
+- Dashboard rebuild (Lucas wants the layout and feel of diraigent, built with Tailwind and shadcn-style components;
+  no code copied). UI-1: sidebar with a repository picker and a page per section, dark and light themes (Catppuccin
+  colours, MIT). UI-2: the Work page is a six-stage board (or a list) with search and an agent filter; a card opens a
+  side panel with the job's controls, progress, proof, variables and handoff. New job and Import issues are dialogs.
+  A Review Queue page lists jobs ready for review (approve and mark done, pull request link) and agents waiting for
+  an answer; the sidebar shows how many need you, counted from the newest page of jobs. The scroll lock of dialogs
+  gets the page's CSP nonce (`x-nonce` request header, `get-nonce`). Checked with Playwright on a local-mode server:
+  create a job from the dialog, release a held job, open a job, both themes.

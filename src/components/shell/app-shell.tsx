@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   FolderGit2,
+  Inbox,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -14,6 +15,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { setNonce } from "get-nonce";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -27,11 +29,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { useJobs } from "../pages/use-jobs";
 import { ProjectProvider, useProject } from "./project-context";
 
 const navigation = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/work", label: "Work", icon: ListTodo },
+  { href: "/review", label: "Review Queue", icon: Inbox },
   { href: "/repositories", label: "Repositories", icon: FolderGit2 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -96,8 +100,15 @@ function ProjectPicker() {
   );
 }
 
+// Jobs that need you: ready for review, or waiting for an answer. Counted from the newest page of jobs.
+export function needsReview(job: { state: string }): boolean {
+  return job.state === "ready" || job.state === "waiting";
+}
+
 function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
+  const jobs = useJobs();
+  const reviewCount = jobs.items.filter(needsReview).length;
   const { repositories } = useProject();
   const theme = useTheme();
   const connected = !repositories.accessDenied && !repositories.error;
@@ -117,6 +128,7 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
       <ProjectPicker />
       <nav aria-label="Main navigation" className="flex flex-col gap-0.5">
         {navigation.map(({ href, label, icon: Icon }) => {
+          const count = href === "/review" ? reviewCount : 0;
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
 
           return (
@@ -132,6 +144,11 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
               )}
             >
               <Icon />{label}
+              {count > 0 && (
+                <span className="ml-auto rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground">
+                  {count}
+                </span>
+              )}
             </Link>
           );
         })}
@@ -161,8 +178,13 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
   );
 }
 
-export function AppShell({ children, local }: { children: ReactNode; local: boolean }) {
+export function AppShell({ children, local, nonce }: { children: ReactNode; local: boolean; nonce?: string }) {
   const [open, setOpen] = useState(false);
+
+  // Dialogs and menus lock page scrolling with a small style element; the content policy needs its nonce.
+  if (nonce) {
+    setNonce(nonce);
+  }
 
   return (
     <ProjectProvider>

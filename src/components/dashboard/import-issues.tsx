@@ -1,11 +1,28 @@
-import { useState } from "react";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import type { Repository } from "../../repositories/model";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
+import { Field, Select } from "../ui/field";
 import { DashboardApiError, importRepositoryIssues, listRepositoryIssues, type RepositoryIssue } from "./api";
 
 type Provider = "claude" | "codex" | "copilot";
 
 // Lists a GitHub repository's open issues and imports the chosen ones as held jobs.
-export function ImportIssues({ repository, onImported }: { repository: Repository; onImported: () => void }) {
+export function ImportIssuesDialog({ repository, open, onOpenChange, onImported }: {
+  repository: Repository;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onImported: () => void;
+}) {
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [chosen, setChosen] = useState<number[]>([]);
@@ -13,6 +30,15 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [needsToken, setNeedsToken] = useState(false);
+  const loadedOnce = useRef(false);
+
+  // The first time the dialog opens, list the issues straight away.
+  useEffect(() => {
+    if (open && !loadedOnce.current) {
+      loadedOnce.current = true;
+      void load();
+    }
+  });
 
   async function load() {
     setPending(true);
@@ -38,7 +64,7 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
 
     try {
       const result = await importRepositoryIssues(repository, { issues: chosen, provider, changeType: "feat" });
-      setMessage(`Imported ${result.imported}, skipped ${result.skipped}. They are held in Plan until you release them.`);
+      setMessage(`Imported ${result.imported}, skipped ${result.skipped}. They wait in Plan until you release them.`);
       onImported();
       const refreshed = await listRepositoryIssues(repository);
       setIssues(refreshed.issues);
@@ -57,61 +83,70 @@ export function ImportIssues({ repository, onImported }: { repository: Repositor
   }
 
   return (
-    <section className="import-issues" aria-label="Import GitHub issues">
-      <h2>Import GitHub issues</h2>
-      <p>Imported issues become held jobs in Plan. Nothing runs until you release it.</p>
-      <button type="button" className="secondary-button" disabled={pending} onClick={() => void load()}>
-        {issues ? "Reload open issues" : "Load open issues"}
-      </button>
-      {issues && issues.length === 0 && <p>No open issues.</p>}
-      {issues && issues.length > 0 && (
-        <>
-          <ul>
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Import GitHub issues</DialogTitle>
+          <DialogDescription>
+            From {repository.owner}/{repository.name}. Imported issues wait in Plan; nothing runs until you release
+            them.
+          </DialogDescription>
+        </DialogHeader>
+        {pending && issues === null && <p className="m-0 text-sm text-muted-foreground">Loading open issues…</p>}
+        {issues && issues.length === 0 && <p className="m-0 text-sm text-muted-foreground">No open issues.</p>}
+        {issues && issues.length > 0 && (
+          <ul className="m-0 max-h-72 list-none overflow-y-auto rounded-md border border-border p-1">
             {issues.map((issue) => (
               <li key={issue.number}>
-                <label>
+                <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
                   <input
                     type="checkbox"
+                    className="accent-primary"
                     disabled={issue.jobId !== null || pending}
                     checked={chosen.includes(issue.number)}
                     onChange={() => toggle(issue.number)}
-                  />{" "}
-                  #{issue.number} {issue.title}
+                  />
+                  <span className="font-mono text-xs text-muted-foreground">#{issue.number}</span>
+                  <span className="truncate">{issue.title}</span>
+                  {issue.jobId !== null && <span className="ml-auto text-xs text-muted-foreground">imported</span>}
                 </label>
-                {issue.jobId !== null && <span> already imported</span>}
               </li>
             ))}
           </ul>
-          {truncated && <p>Only the newest open issues are listed.</p>}
-          <label>
-            Agent{" "}
-            <select value={provider} onChange={(event) => setProvider(event.target.value as Provider)}>
-              <option value="claude">Claude</option>
+        )}
+        {truncated && <p className="m-0 text-xs text-muted-foreground">Only the newest open issues are listed.</p>}
+        {issues && issues.length > 0 && (
+          <Field label="Agent">
+            <Select value={provider} onChange={(event) => setProvider(event.target.value as Provider)}>
+              <option value="claude">Claude Code</option>
               <option value="codex">Codex</option>
-              <option value="copilot">Copilot</option>
-            </select>
-          </label>{" "}
-          <button
-            type="button"
-            className="primary-button"
-            disabled={pending || chosen.length === 0}
-            onClick={() => void runImport()}
-          >
+              <option value="copilot">Copilot CLI</option>
+            </Select>
+          </Field>
+        )}
+        {message && (
+          <p role="status" className="m-0 text-sm">
+            {message}
+            {needsToken && (
+              <>
+                {" "}
+                <a href="/settings#tokens" className="text-primary">Add token</a>
+              </>
+            )}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" disabled={pending} onClick={() => void load()}>
+            {issues ? "Reload" : "Load open issues"}
+          </Button>
+          <Button disabled={pending || chosen.length === 0} onClick={() => void runImport()}>
             Import {chosen.length} {chosen.length === 1 ? "issue" : "issues"}
-          </button>
-        </>
-      )}
-      {message && (
-        <p role="status">
-          {message}
-          {needsToken && (
-            <>
-              {" "}
-              <a href="/settings#tokens">Add token</a>
-            </>
-          )}
-        </p>
-      )}
-    </section>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

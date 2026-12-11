@@ -47,6 +47,8 @@ export function proxy(request: NextRequest) {
   const policy = directives.join("; ");
   const headers = new Headers(request.headers);
   headers.set("Content-Security-Policy", policy);
+  // Read by the page so that dialogs' scroll lock can add its small style element under this policy.
+  headers.set("x-nonce", nonce);
 
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", policy);
