@@ -267,6 +267,10 @@ async function writeDecisionFiles(
   return written;
 }
 
+function knowledgeSection(knowledge: string): string {
+  return `## Decisions and notes for this repository\n\n${knowledge.trim()}`;
+}
+
 /**
  * The factory's playbook, the PStack reference for the change type, the instructions written for this repository on
  * the Playbooks page, then the repository's own `.factory/playbook.md`, if it has one.
@@ -289,7 +293,7 @@ async function loadPlaybook(
     reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
     fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
-    knowledge.trim() && `## Decisions and notes for this repository\n\n${knowledge.trim()}`,
+    knowledge.trim() && knowledgeSection(knowledge),
   ].filter(Boolean).join("\n\n");
 }
 
@@ -333,8 +337,16 @@ function taskPrompt(
   ].filter(Boolean).join("\n\n");
 }
 
-function conflictPrompt(title: string, description: string, defaultBranch: string, files: string[], reviewFile: string): string {
+function conflictPrompt(
+  title: string,
+  description: string,
+  defaultBranch: string,
+  files: string[],
+  reviewFile: string,
+  knowledge = "",
+): string {
   return [
+    knowledge.trim() && knowledgeSection(knowledge),
     "Report progress as you go: append one short plain sentence per line to the file named in the "
       + "FACTORY_PROGRESS_FILE environment variable. Anyone can read these lines later, so never write secrets.",
     `The pull request for this task conflicts with ${defaultBranch}. A merge of ${defaultBranch} into the pull request's `
@@ -948,7 +960,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }
   }
 
-  async function finishPlan(plan: GoalPlan) {
+  async function finishPlan(plan: GoalPlan, decisions?: AgentDecision[]) {
     terminal = true;
     if (heartbeatTimer) {
       clock.clearTimeout(heartbeatTimer);
@@ -957,7 +969,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await guard(heartbeat);
     }
 
-    await report("ready", undefined, undefined, undefined, plan);
+    await report("ready", undefined, undefined, undefined, plan, decisions);
   }
 
   async function finish(
@@ -1086,7 +1098,8 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
           FACTORY_REVIEW_FILE: reviewFile,
-          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : { FACTORY_DECISIONS_FILE: decisionsFile }),
+          FACTORY_DECISIONS_FILE: decisionsFile,
+          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : {}),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
@@ -1180,8 +1193,15 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         conflictFiles = merge.files;
       }
 
+      if (lease.repository?.knowledge.trim()) {
+        say("Gave the agent the decisions and notes from the Reference page.");
+      }
+
       let outcome = await runAgent(conflict
-        ? conflictPrompt(lease.job.title, lease.job.description, lease.repository!.defaultBranch, conflictFiles, reviewFile)
+        ? conflictPrompt(
+          lease.job.title, lease.job.description, lease.repository!.defaultBranch, conflictFiles, reviewFile,
+          lease.repository?.knowledge,
+        )
         : lease.plan
         ? [
             playbook && `# Playbook\n\n${playbook}`,
@@ -1190,6 +1210,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
             "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
               + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
             plannerPrompt(lease.plan, lease.plan.conversation),
+            `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
           ].filter(Boolean).join("\n\n")
         : taskPrompt(
           lease.job.changeType,
@@ -1253,7 +1274,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         await report("verifying");
         if (plan) {
           say(`The planner wrote a plan with ${plan.jobs.length} job${plan.jobs.length === 1 ? "" : "s"}.`);
-          await finishPlan(plan);
+          await finishPlan(plan, await guard(readDecisions()));
           return { status: "ready", jobId: lease.job.id, workspace };
         }
         await finish("failed");

@@ -319,3 +319,7 @@
   "Select all".
 - Markdown is rendered wherever issues, plans, chats, decisions, playbooks and release notes appear (HTML dropped,
   pictures shown as links). A job that is not running or done, and a draft goal, can be given another agent or model.
+- The Assistant button stays at the bottom of the screen again; pages leave room under their last item.
+- Agents use the Reference page more: the planner records the choices its plan relies on, build agents are asked to
+  record before finishing, the conflict fixer reads the entries, and a job's progress says when they were handed over.
+  A newer agent entry replaces an agent's older one with the same title.
