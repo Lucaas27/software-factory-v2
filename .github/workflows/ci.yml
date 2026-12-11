@@ -41,6 +41,27 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the application image
+        run: docker build -t factory:ci .
+      - name: Build the worker base image
+        run: docker build --target worker-base -t factory-worker-base:ci .
+      - name: Check the image has compiled styles and the playbooks
+        run: |
+          docker run --rm factory:ci sh -ec '
+            test -s playbook/default.md
+            test -s playbook/vendor/pstack/SOURCE.md
+            find .next/static -name "*.css" -exec cat {} + > /tmp/all.css
+            grep -qF ".flex{" /tmp/all.css
+            if grep -qF "@tailwind" /tmp/all.css; then exit 1; fi
+          '
+
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 5

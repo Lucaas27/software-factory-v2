@@ -37,7 +37,8 @@ npm run local -- login codex              # optional: Codex login into the facto
 - Hosted (not local) mode uses GitHub OAuth or OIDC sign-in and enrolled workers: see `docs/deployment.md` and
   `docs/worker.md`. HTTPS is the reverse proxy's job.
 - Checks: `npm run typecheck`, `npm test` (Vitest), `npm run build`, `node scripts/smoke-local.mjs`. CI
-  (`.github/workflows/ci.yml`) runs all four plus a secret scan and a PR-title check.
+  (`.github/workflows/ci.yml`) runs all four, builds both Docker images, and runs a secret scan and a PR-title
+  check.
 
 ## Where things are
 
