@@ -2,6 +2,7 @@ import { githubReleases } from "../releases/github.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { ClaimStore } from "../storage/claims.ts";
 import { JobStore } from "../storage/jobs.ts";
+import { StorageMaintenance } from "../storage/maintenance.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { markMergedDependencies, type MergeChecker } from "./merge-watch.ts";
 
@@ -9,6 +10,8 @@ const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
 const intervalMs = 30_000;
 // Pull requests nothing waits for are only checked for conflicts, so every tenth round (five minutes) is enough.
 const fullCheckEvery = 10;
+// Old job detail is dropped and the file compacted at start and then every six hours.
+const tidyEveryMs = 6 * 60 * 60 * 1_000;
 
 type Maintenance = {
   databasePath: string;
@@ -30,6 +33,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
 
   const claims = new ClaimStore(databasePath);
   const jobs = new JobStore(databasePath);
+  const storage = new StorageMaintenance(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
   const checker = mergeChecker ?? (() => {
@@ -60,6 +64,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
   const close = () => {
     tokens?.close();
+    storage.close();
     jobs.close();
     claims.close();
   };
@@ -73,11 +78,27 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     void checkMerges();
   };
 
+  const tidy = () => {
+    try {
+      const trimmed = storage.pruneFinishedJobs();
+      const compacted = storage.compactIfWasteful();
+
+      if (trimmed > 0 || compacted) {
+        console.log(`[storage] trimmed ${trimmed} old job${trimmed === 1 ? "" : "s"}${compacted ? ", compacted the file" : ""}`);
+      }
+    } catch {
+      console.error("Storage maintenance failed");
+    }
+  };
+
   let timer: ReturnType<typeof setInterval>;
+  let tidyTimer: ReturnType<typeof setInterval>;
 
   try {
     timer = setInterval(sweep, intervalMs);
     timer.unref();
+    tidyTimer = setInterval(tidy, tidyEveryMs);
+    tidyTimer.unref();
   } catch (error) {
     close();
     throw error;
@@ -89,11 +110,13 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       if (state[maintenanceKey] === maintenance) {
         delete state[maintenanceKey];
         clearInterval(timer);
+        clearInterval(tidyTimer);
         close();
       }
     },
   };
   state[maintenanceKey] = maintenance;
   sweep();
+  tidy();
   return maintenance;
 }

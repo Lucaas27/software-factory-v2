@@ -869,3 +869,16 @@ export async function setAgent(
     body: JSON.stringify(choice),
   });
 }
+
+export type StorageSize = { bytes: number; freeBytes: number };
+
+export async function getStorage(): Promise<StorageSize> {
+  const response = await request("/api/v1/storage");
+  const body: unknown = await response.json().catch(() => null);
+
+  if (!isRecord(body) || typeof body.bytes !== "number" || typeof body.freeBytes !== "number") {
+    throw new DashboardApiError(null, "The storage size could not be read.");
+  }
+
+  return { bytes: body.bytes, freeBytes: body.freeBytes };
+}
