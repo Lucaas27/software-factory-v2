@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DeliveryMode } from "../delivery/policy.ts";
+import { maxRepositoryPlaybookLength } from "../playbook/catalog.ts";
 
 const owner = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/);
 const name = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._-]+$/)
@@ -28,6 +29,9 @@ export const repositoryInput = z.object({
 
 export const repositoryId = z.string().uuid();
 
+export const repositoryPlaybook = z.string().max(maxRepositoryPlaybookLength)
+  .refine((value) => !value.includes("\u0000"), "No NUL characters");
+
 // Shell commands a worker runs in the job's checkout after the agent finishes, for example "npm ci && npm test".
 export const repositoryChecks = z.array(
   z.string().trim().min(1).max(500).refine((value) => !/[\u0000\r\n]/.test(value), "One line per command"),
@@ -51,6 +55,8 @@ export type Repository = z.output<typeof repositoryInput> & {
   enabled: boolean;
   // Quality gates: every command must exit 0 before a job reaches Review.
   checks: string[];
+  // Instructions from the Playbooks page for every job in this repository.
+  playbook: string;
 };
 
 export type RepositoryPage = {

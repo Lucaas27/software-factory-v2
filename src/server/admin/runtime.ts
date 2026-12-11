@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { AuditStore } from "../../storage/audit.ts";
@@ -69,6 +71,7 @@ function adminApi(): AdminApi {
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,
       audit,
+      builtInPlaybooks: () => readBuiltInPlaybooks(join(process.cwd(), "playbook")),
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });
     startClaimMaintenance(databasePath);

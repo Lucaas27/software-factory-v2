@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 22;
+const CURRENT_VERSION = 23;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -402,6 +402,15 @@ export function openDatabase(path: string): DatabaseSync {
         );
         CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log (at);
       `);
+    }
+
+    if (version < 23) {
+      // Instructions written for a repository on the Playbooks page, added to every job's playbook there.
+      const columns = db.prepare("PRAGMA table_info(repositories)").all() as { name: string }[];
+
+      if (!columns.some((column) => column.name === "playbook")) {
+        db.exec("ALTER TABLE repositories ADD COLUMN playbook TEXT NOT NULL DEFAULT ''");
+      }
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

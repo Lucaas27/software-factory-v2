@@ -158,3 +158,6 @@ without reconciliation. These APIs do not yet constitute a running worker.
   (repositories, settings, tokens by name only, releases, answers, job variables by name only, workers). `before` is
   a time in milliseconds for older pages. Each entry has `id`, `at`, `actor` (you, worker or factory), `action`,
   `summary`, `jobId` and `repositoryId`.
+- `GET /api/v1/playbooks` returns `{ playbooks }`: the built-in playbooks (`id`, `title`, `appliesTo`, `content`,
+  `source`). `PUT /api/v1/repositories/{provider}/{owner}/{name}` also accepts `playbook` (up to 20,000 characters,
+  empty removes it); repositories return it as `playbook`.

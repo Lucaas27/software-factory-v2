@@ -157,7 +157,7 @@ test("the worker uses resolveRepository for a repository that is not in its list
     };
 
     await expect(executeOneJob(options)).resolves.toMatchObject({ status: "ready" });
-    expect(resolveRepository).toHaveBeenCalledWith({ ...target, checks: [] }, "repo-1");
+    expect(resolveRepository).toHaveBeenCalledWith({ ...target, checks: [], playbook: "" }, "repo-1");
     expect(createWorkspace).toHaveBeenCalledWith(
       { repositoryPath: "/repo", workspaceRoot: root },
       expect.objectContaining({ commit: sha }),

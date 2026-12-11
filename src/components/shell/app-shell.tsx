@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  BookOpen,
   Check,
   ChevronDown,
   FolderGit2,
@@ -38,6 +39,7 @@ const navigation = [
   { href: "/work", label: "Work", icon: ListTodo },
   { href: "/review", label: "Review Queue", icon: Inbox },
   { href: "/audit", label: "Audit", icon: History },
+  { href: "/playbooks", label: "Playbooks", icon: BookOpen },
   { href: "/repositories", label: "Repositories", icon: FolderGit2 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

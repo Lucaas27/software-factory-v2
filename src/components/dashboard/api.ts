@@ -453,3 +453,37 @@ export async function listAudit(options: { before?: number; repositoryId?: strin
 
   return entries;
 }
+
+export type PlaybookDocument = {
+  id: string;
+  title: string;
+  appliesTo: string;
+  content: string;
+  source: string | null;
+};
+
+export async function listPlaybooks(): Promise<PlaybookDocument[]> {
+  const response = await request("/api/v1/playbooks");
+  const body = await response.json().catch(() => null) as unknown;
+  const playbooks = isRecord(body) ? body.playbooks : null;
+
+  if (!Array.isArray(playbooks) || !playbooks.every((entry) => isRecord(entry)
+    && typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.appliesTo === "string"
+    && typeof entry.content === "string" && (entry.source === null || typeof entry.source === "string"))) {
+    throw new DashboardApiError(null, "The playbooks could not be read.");
+  }
+
+  return playbooks as PlaybookDocument[];
+}
+
+export async function setRepositoryPlaybook(repository: Repository, playbook: string): Promise<void> {
+  await request(
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}`
+      + `/${encodeURIComponent(repository.name)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ defaultBranch: repository.defaultBranch, playbook }),
+    },
+  );
+}
