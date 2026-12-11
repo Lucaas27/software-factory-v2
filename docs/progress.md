@@ -58,6 +58,7 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 
 - The admin API is split into one handler file per area (`src/server/admin`); goal detail has one shared function.
 - Biome lints and formats; rules that need case-by-case fixes are off in `biome.jsonc`.
+- Dead code removed: the worker listing, unused delivery constants, the old sidebar styles in `legacy.css` (503 to 22 lines).
 
 ## How it was checked
 

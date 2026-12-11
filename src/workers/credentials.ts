@@ -30,11 +30,6 @@ export type WorkerIdentity = {
   providers: z.infer<typeof providers>;
 };
 
-export type WorkerSummary = WorkerIdentity & {
-  status: "pending" | "active" | "expired" | "revoked";
-  enrollmentExpiresAt: number;
-};
-
 export class EnrollmentRejectedError extends Error {
   constructor() {
     super("Worker enrollment is invalid, expired or already used");
@@ -162,57 +157,6 @@ export class WorkerCredentialStore {
 
   authenticate(input: string): WorkerIdentity | null {
     return authenticateWorker(this.db, input);
-  }
-
-  listPage(input: { limit?: number; cursor?: string } = {}): {
-    workers: WorkerSummary[];
-    nextCursor: string | null;
-  } {
-    const { limit, cursor } = z
-      .object({
-        limit: z.number().int().min(1).max(100).default(50),
-        cursor: z.string().uuid().optional(),
-      })
-      .strict()
-      .parse(input);
-    const now = this.clock();
-    const values = this.db
-      .prepare(`
-      SELECT workers.id, workers.name, workers.providers,
-             workers.credential_hash IS NOT NULL AS has_credential,
-             workers.revoked_at, worker_enrollments.expires_at
-      FROM workers JOIN worker_enrollments ON worker_enrollments.worker_id = workers.id
-      WHERE (? IS NULL OR workers.id > ?)
-      ORDER BY workers.id LIMIT ?
-    `)
-      .all(cursor ?? null, cursor ?? null, limit + 1);
-    const workers = values.slice(0, limit).map((value): WorkerSummary => {
-      const row = workerRow
-        .extend({
-          has_credential: z.number().int().min(0).max(1),
-          revoked_at: z.number().int().nullable(),
-          expires_at: z.number().int(),
-        })
-        .parse(value);
-
-      return {
-        ...identity(row),
-        status:
-          row.revoked_at !== null
-            ? "revoked"
-            : row.has_credential === 1
-              ? "active"
-              : row.expires_at <= now
-                ? "expired"
-                : "pending",
-        enrollmentExpiresAt: row.expires_at,
-      };
-    });
-
-    return {
-      workers,
-      nextCursor: values.length > limit ? workers.at(-1)!.id : null,
-    };
   }
 
   revoke(workerId: string): boolean {

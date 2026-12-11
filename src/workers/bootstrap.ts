@@ -16,7 +16,6 @@ const providers = ["claude", "codex", "copilot"] as const satisfies readonly Age
 const safeEnvironmentNames = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ"] as const;
 const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const workerCredential = /^worker_[A-Za-z0-9_-]{43}$/;
-const _enrollmentToken = /^enroll_[A-Za-z0-9_-]{43}$/;
 const maxHttpTimeout = 2_147_483_647;
 
 const commandSchema = z

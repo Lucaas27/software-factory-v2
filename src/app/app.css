@@ -1,6 +1,6 @@
 /*
- * Tailwind without its reset (preflight): the older hand-written styles in legacy.css still style the parts of the
- * dashboard that have not been rebuilt yet. Layer order lets Tailwind utilities win over them.
+ * Tailwind without its reset (preflight): legacy.css now holds only the element defaults that stand in for it.
+ * Layer order lets Tailwind utilities win over them.
  */
 @layer theme, legacy, base, utilities;
 @import "tailwindcss/theme.css" layer(theme);

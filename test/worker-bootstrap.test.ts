@@ -14,7 +14,6 @@ import type { WorkerExecutionOptions } from "../src/workers/execution.ts";
 import { WorkerExecutionError } from "../src/workers/execution.ts";
 
 const credential = `worker_${"w".repeat(43)}`;
-const _token = `enroll_${"e".repeat(43)}`;
 const job = {
   id: "00000000-0000-4000-8000-000000000001",
   repositoryId: "github:example/project",

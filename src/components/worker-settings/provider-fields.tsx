@@ -21,7 +21,7 @@ export function ProviderFields({
     <fieldset disabled={disabled}>
       <legend>{legend}</legend>
       {providers.map((provider) => (
-        <label key={provider} className="worker-settings-option">
+        <label key={provider} className="inline-flex min-h-11 items-center gap-2">
           <input
             type="checkbox"
             checked={value.includes(provider)}

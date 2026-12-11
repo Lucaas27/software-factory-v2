@@ -24,13 +24,6 @@ test("enrollment is single-use, stores only hashes and produces revocable worker
       name: "VPS worker",
       providers: ["claude", "codex"],
     });
-    expect(store.listPage().workers).toEqual([
-      {
-        ...enrollment.worker,
-        status: "pending",
-        enrollmentExpiresAt: enrollment.expiresAt,
-      },
-    ]);
     const db = new DatabaseSync(path);
 
     try {
@@ -43,10 +36,6 @@ test("enrollment is single-use, stores only hashes and produces revocable worker
     now += 1_000;
     const redeemed = store.redeemEnrollment(enrollment.token);
     expect(redeemed.worker).toEqual(enrollment.worker);
-    expect(store.listPage().workers[0].status).toBe("active");
-    const listed = JSON.stringify(store.listPage());
-    expect(listed).not.toContain(enrollment.token);
-    expect(listed).not.toContain(redeemed.credential);
     expect(otherConnection.authenticate(redeemed.credential)).toEqual(enrollment.worker);
     expect(() => otherConnection.redeemEnrollment(enrollment.token)).toThrow(EnrollmentRejectedError);
 
@@ -61,7 +50,6 @@ test("enrollment is single-use, stores only hashes and produces revocable worker
 
     expect(store.authenticate("worker_invalid")).toBeNull();
     expect(otherConnection.revoke(enrollment.worker.id)).toBe(true);
-    expect(store.listPage().workers[0].status).toBe("revoked");
     expect(store.authenticate(redeemed.credential)).toBeNull();
     expect(store.revoke(enrollment.worker.id)).toBe(false);
   } finally {
@@ -78,7 +66,6 @@ test("expired or revoked enrollment cannot issue credentials", () => {
   try {
     const expired = store.issueEnrollment({ name: "worker", providers: ["copilot"] });
     now = expired.expiresAt;
-    expect(store.listPage().workers[0].status).toBe("expired");
     expect(() => store.redeemEnrollment(expired.token)).toThrow(EnrollmentRejectedError);
 
     const revoked = store.issueEnrollment({ name: "worker", providers: ["claude"] });
@@ -86,28 +73,6 @@ test("expired or revoked enrollment cannot issue credentials", () => {
     expect(() => store.redeemEnrollment(revoked.token)).toThrow(EnrollmentRejectedError);
     expect(() => store.redeemEnrollment("bad-token")).toThrow(EnrollmentRejectedError);
     expect(() => store.issueEnrollment({ name: "worker", providers: ["claude", "claude"] })).toThrow();
-  } finally {
-    store.close();
-  }
-});
-
-test("worker listing uses a stable bounded cursor without exposing secrets", () => {
-  const store = new WorkerCredentialStore(":memory:");
-
-  try {
-    const enrollments = Array.from({ length: 3 }, (_, index) =>
-      store.issueEnrollment({ name: `worker ${index}`, providers: ["claude"] }),
-    );
-    const first = store.listPage({ limit: 2 });
-    expect(first.workers).toHaveLength(2);
-    expect(first.nextCursor).toBe(first.workers[1].id);
-    const second = store.listPage({ limit: 2, cursor: first.nextCursor! });
-    expect(second.workers).toHaveLength(1);
-    expect(second.nextCursor).toBeNull();
-    expect([...first.workers, ...second.workers].map((worker) => worker.id).sort()).toEqual(
-      enrollments.map(({ worker }) => worker.id).sort(),
-    );
-    expect(() => store.listPage({ limit: 101 })).toThrow();
   } finally {
     store.close();
   }
