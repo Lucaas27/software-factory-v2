@@ -77,7 +77,7 @@ test.each(["pull_request_open", "not_merged"])(
     const { first, second } = pair(status, 7);
 
     expect(jobs.waitsFor([second.id]).get(second.id)).toEqual([
-      { id: first.id, title: "First", state: "done", unmergedPullRequest: 7 },
+      { id: first.id, number: 1, title: "First", state: "done", unmergedPullRequest: 7 },
     ]);
     expect(claimedId()).toBeNull();
   }),
@@ -149,7 +149,7 @@ test("the server's housekeeping notices a merge on its own", () => withFactory(a
 test("a pull request closed without merging is pointed out, until it is reopened", () =>
   withFactory(async ({ jobs, pair, claimedId }) => {
     const { first, second } = pair("pull_request_open", 7);
-    const waiting = { id: first.id, title: "First", state: "done", unmergedPullRequest: 7 };
+    const waiting = { id: first.id, number: 1, title: "First", state: "done", unmergedPullRequest: 7 };
 
     await markMergedDependencies(jobs, { pullState: async () => "closed" });
     expect(jobs.waitsFor([second.id]).get(second.id)).toEqual([{ ...waiting, pullRequestClosed: true }]);

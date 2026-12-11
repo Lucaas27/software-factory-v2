@@ -32,6 +32,7 @@ import { readSettings } from "./settings.ts";
 
 const jobRow = z.object({
   id: z.string(),
+  number: z.number().int().nullable().default(null),
   repository_id: z.string(),
   title: z.string(),
   description: z.string(),
@@ -48,6 +49,7 @@ const jobRow = z.object({
 
 const jobSnapshot = z.object({
   id: z.string(),
+  number: z.number().int().optional(),
   repositoryId: z.string(),
   title: z.string(),
   description: z.string(),
@@ -202,6 +204,7 @@ export function toJob(value: unknown): Job {
 
   return {
     id: row.id,
+    ...(row.number === null ? {} : { number: row.number }),
     repositoryId: row.repository_id,
     title: row.title,
     description: row.description,
@@ -425,6 +428,9 @@ export class JobStore {
       `).run(job.repositoryId, data.externalIssue.provider, data.externalIssue.id, data.externalIssue.url, job.id);
     }
 
+    job.number = z.object({ number: z.number().int() })
+      .parse(this.db.prepare("SELECT number FROM jobs WHERE id = ?").get(job.id)).number;
+
     // A new job has no dependents, so it cannot close a circle.
     this.insertDependencies(job.id, data.dependsOn);
 
@@ -620,7 +626,7 @@ export class JobStore {
 
     const placeholders = ids.map(() => "?").join(", ");
     const rows = this.db.prepare(`
-      SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state,
+      SELECT d.job_id AS job_id, dep.id AS id, dep.number AS number, dep.title AS title, dep.state AS state,
         CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request,
         (SELECT closed FROM job_deliveries WHERE job_id = dep.id ORDER BY generation DESC LIMIT 1) AS closed
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
@@ -630,12 +636,13 @@ export class JobStore {
 
     for (const row of rows) {
       const parsed = z.object({
-        job_id: z.string(), id: z.string(), title: z.string(), state: jobState, pull_request: z.number().int().nullable(),
-        closed: z.number().int().nullable(),
+        job_id: z.string(), id: z.string(), number: z.number().int(), title: z.string(), state: jobState,
+        pull_request: z.number().int().nullable(), closed: z.number().int().nullable(),
       }).parse(row);
       const list = result.get(parsed.job_id) ?? [];
       list.push({
         id: parsed.id,
+        number: parsed.number,
         title: parsed.title,
         state: parsed.state,
         ...(parsed.pull_request === null ? {} : { unmergedPullRequest: parsed.pull_request }),
