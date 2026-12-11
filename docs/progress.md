@@ -350,3 +350,8 @@
   into one `<workspace>.factory/` folder. Checked with the real programs against a stand-in model, not a real account.
 - Fixed: with Copilot installed, the worker refused its own login-folder setting and restarted over and over, so no
   agent ran any job. A test now passes the worker's environment for all three agents to the real execution.
+- Switching an agent off under Enabled providers now hides it everywhere: new job, goal and import forms, change agent,
+  the job filter, Settings (Agents, Default models, Tokens) and the usage card. The server refuses it too
+  (`provider_disabled`, 409). A job that already has it keeps it in its own form. "Default" for effort now says which
+  effort it stands for when the agent tells (Codex does). Model and effort can be chosen for Codex and Copilot; the
+  server had only allowed them for Claude.

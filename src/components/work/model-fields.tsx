@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { defaultModelLabel, fallbackEfforts, type AgentModel, type ModelDefault } from "../../agents/model-names";
+import { defaultEffortLabel, defaultModelLabel, fallbackEfforts, type AgentModel, type ModelDefault } from "../../agents/model-names";
 import { getModelDefaults } from "../dashboard/api";
 import { Field, Select } from "../ui/field";
 
@@ -84,7 +84,7 @@ export function ModelChoice({ provider, disabled, initial, models, saved }: Choi
           disabled={disabled || efforts.length === 0}
         >
           {/* The saved effort goes only with the saved model. */}
-          <option value="">{!model && saved?.effort ? `Default (${saved.effort})` : "Default"}</option>
+          <option value="">{defaultEffortLabel(models, model || undefined, saved)}</option>
           {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
         </Select>
       </Field>

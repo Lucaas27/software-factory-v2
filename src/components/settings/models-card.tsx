@@ -2,11 +2,13 @@
 
 import { Cpu } from "lucide-react";
 import { useEffect, useState } from "react";
-import { defaultModelLabel, fallbackEfforts, type AgentModel, type ModelDefault } from "../../agents/model-names";
+import { defaultEffortLabel, defaultModelLabel, fallbackEfforts, type AgentModel, type ModelDefault } from "../../agents/model-names";
 import { getModelDefaults, saveModelDefault } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { Field, Select } from "../ui/field";
+import { providers } from "../worker-settings/api";
+import { enabledOf, useEnabledProviders } from "../worker-settings/enabled-providers";
 
 type Provider = "claude" | "codex" | "copilot";
 
@@ -62,7 +64,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
             disabled={pending || efforts.length === 0}
             onChange={(event) => setValue({ ...value, effort: event.target.value || null })}
           >
-            <option value="">Default</option>
+            <option value="">{defaultEffortLabel(models, value.model ?? undefined, null)}</option>
             {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
           </Select>
         </Field>
@@ -82,6 +84,7 @@ export function ProviderDefault({ provider, saved, models }: { provider: Provide
 export function ModelsCard() {
   const [state, setState] = useState<{ models: Partial<Record<Provider, AgentModel[]>>; defaults: Record<string, ModelDefault> } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const enabled = useEnabledProviders();
 
   useEffect(() => {
     getModelDefaults().then(setState, (reason) => setError(reason instanceof Error ? reason.message : "Could not load."));
@@ -96,7 +99,7 @@ export function ModelsCard() {
       <CardContent className="flex flex-col gap-4">
         {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
         {!state && !error && <p role="status" className="m-0 text-sm text-muted-foreground">Loading…</p>}
-        {state && (["claude", "codex", "copilot"] as const).map((provider) => (
+        {state && enabledOf(enabled, providers).map((provider) => (
           <ProviderDefault
             key={provider}
             provider={provider}

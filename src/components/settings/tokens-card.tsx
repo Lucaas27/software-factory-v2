@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { claudeExpiry } from "../../secrets/expiry";
 import { listTokens, removeToken, saveToken, type TokenName, type TokenStatus } from "../dashboard/api";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -146,11 +147,25 @@ export function ClaudeExpiryNotice({ tokens, now = Date.now() }: { tokens: Token
   );
 }
 
-export function TokenList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+const tokenAgents: Partial<Record<ShownToken, string>> = {
+  claude_oauth: "claude", codex_api_key: "codex", copilot_token: "copilot",
+};
+
+/** Tokens of an agent that is switched off are left out. `enabled` is null until that is known. */
+export function TokenList({ tokens, onChanged, enabled = null }: {
+  tokens: TokenStatus[];
+  onChanged: () => void;
+  enabled?: readonly string[] | null;
+}) {
   return (
     <ul className="m-0 list-none p-0">
       {tokens
         .filter((token): token is TokenStatus & { name: ShownToken } => token.name in labels)
+        .filter((token) => {
+          const agent = tokenAgents[token.name];
+
+          return !agent || enabled === null || enabled.includes(agent);
+        })
         .map((token) => <TokenRow key={token.name} token={token} onChanged={onChanged} />)}
     </ul>
   );
@@ -159,6 +174,7 @@ export function TokenList({ tokens, onChanged }: { tokens: TokenStatus[]; onChan
 // The factory's connections: Claude, GitHub and Bitbucket.
 export function TokensCard() {
   const [tokens, setTokens] = useState<TokenStatus[] | null>(null);
+  const enabled = useEnabledProviders();
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
     listTokens().then(setTokens, (reason: unknown) => {
@@ -181,7 +197,7 @@ export function TokensCard() {
         {error && <p role="status" className="m-0 text-sm text-danger">{error}</p>}
         {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
         {tokens && (
-          <TokenList tokens={tokens} onChanged={load} />
+          <TokenList tokens={tokens} onChanged={load} enabled={enabled} />
         )}
       </CardContent>
     </Card>

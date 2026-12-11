@@ -336,6 +336,12 @@ function decodeCursor(value: string) {
 
 const jobProviders = z.enum(["claude", "codex", "copilot"]);
 
+function assertEnabled(settings: Pick<SettingsStore, "get">, provider: string): void {
+  if (!(settings.get().enabledProviders as string[]).includes(provider)) {
+    throw new RequestError(409, "provider_disabled", "That agent is switched off in Settings");
+  }
+}
+
 const deliveryWords: Record<string, string> = {
   inherit: "the default",
   manual: "keep the branch",
@@ -844,6 +850,7 @@ export function createAdminApi(
         if (body && typeof body === "object" && "newProject" in body) {
           const { newProject: _, ...input } = goalInput.omit({ repositoryId: true })
             .extend({ newProject: z.literal(true) }).parse(body);
+          assertEnabled(settings, input.provider);
           const goal = goals.create({ ...input, repositoryId: NEW_PROJECT_ID });
           log({ action: "goal.created", summary: `Set a goal for a new project: ${goal.title}`, jobId: goal.plannerJobId });
           return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
@@ -853,6 +860,7 @@ export function createAdminApi(
           issues: z.array(z.number().int().positive().safe()).min(1).max(maxGoalIssues)
             .refine((values) => new Set(values).size === values.length).optional(),
         }).parse(body);
+        assertEnabled(settings, input.provider);
         const repository = repositories.get(input.repositoryId);
 
         if (!repository) {
@@ -1017,6 +1025,7 @@ export function createAdminApi(
       if (action === "setJobAgent" || action === "setGoalAgent") {
         const id = z.string().uuid().parse(params.id);
         const choice = agentChoice.parse(await readJson(request, 1_024));
+        assertEnabled(settings, choice.provider);
         const named = `${choice.provider}${choice.model ? `, ${choice.model}` : ""}`;
 
         if (action === "setJobAgent") {
@@ -1244,6 +1253,7 @@ export function createAdminApi(
           provider: jobProviders,
           changeType: changeType.optional(),
         }).strict().parse(await readJson(request, 8_192));
+        assertEnabled(settings, body.provider);
         const open = new Map(page.issues.map((issue) => [issue.number, issue]));
         const missing = body.issues.filter((number) => !open.has(number));
 
@@ -1538,6 +1548,7 @@ export function createAdminApi(
       const { environment: environmentInput, ...jobFields } = z.record(z.string(), z.unknown())
         .parse(await readJson(request, 512 * 1_024));
       const input = manualJobInput.parse(jobFields);
+      assertEnabled(settings, input.provider);
       const environment = jobEnvironmentInput.parse(environmentInput ?? []);
       const repositoryId = z.string().uuid().parse(input.repositoryId);
 

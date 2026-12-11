@@ -74,11 +74,11 @@ test("a waiting job can be given another agent or model, and runs with it", () =
     expect(changed).not.toHaveProperty("effort");
   }));
 
-test("a running job keeps its agent, and a model is only chosen for Claude", () =>
+test("a running job keeps its agent", () =>
   withFactory(async ({ jobs, job, claim, change }) => {
     const { id } = job();
 
-    expect((await change("setJobAgent", id, { provider: "codex", model: "gpt-6" })).status).toBe(400);
+    expect((await change("setJobAgent", id, { provider: "codex", model: "--help" })).status).toBe(400);
     claim();
     expect((await change("setJobAgent", id, { provider: "codex" })).status).toBe(409);
     expect(jobs.get(id)).toMatchObject({ provider: "claude", model: "opus" });

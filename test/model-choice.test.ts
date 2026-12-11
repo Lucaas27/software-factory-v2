@@ -57,13 +57,13 @@ test("a job keeps its model and effort, and the worker's lease carries them", ()
   }
 });
 
-test("a choice that could be read as an option, or is for another agent, is refused", () => {
+test("a choice that could be read as an option is refused", () => {
   const jobs = new JobStore(path);
 
   try {
     expect(() => jobs.create({ ...base, provider: "claude", model: "--dangerously-skip-permissions" })).toThrow();
     expect(() => jobs.create({ ...base, provider: "claude", effort: "high; rm" })).toThrow();
-    expect(() => jobs.create({ ...base, provider: "codex", model: "opus" })).toThrow("only be chosen for Claude");
+    expect(() => jobs.create({ ...base, provider: "codex", model: "gpt 5" })).toThrow();
     expect(jobs.list({ limit: 10 }).jobs).toHaveLength(0);
   } finally {
     jobs.close();
@@ -123,9 +123,9 @@ test("Codex's models and effort levels come from its app server", async () => {
       if (text.includes('"model/list","params":{}')) {
         console.log(JSON.stringify({ id: 1, result: {} }));
         console.log(JSON.stringify({ id: 2, result: { data: [
-          { id: "gpt-b", displayName: "GPT B", description: "Deep", isDefault: false,
+          { id: "gpt-b", displayName: "GPT B", description: "Deep", isDefault: false, defaultReasoningEffort: "high",
             supportedReasoningEfforts: [{ reasoningEffort: "high" }] },
-          { id: "gpt-a", displayName: "GPT A", description: "Everyday", isDefault: true,
+          { id: "gpt-a", displayName: "GPT A", description: "Everyday", isDefault: true, defaultReasoningEffort: "low",
             supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }] },
           { id: "old", displayName: "Old", hidden: true },
           { id: "--bad", displayName: "Bad" },
@@ -136,9 +136,9 @@ test("Codex's models and effort levels come from its app server", async () => {
   const models = await listCodexModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv, timeoutMs: 3_000 });
 
   expect(models).toEqual([
-    { value: "default", label: "Default", description: "GPT A · Everyday", efforts: ["low", "high"] },
-    { value: "gpt-b", label: "GPT B", description: "Deep", efforts: ["high"] },
-    { value: "gpt-a", label: "GPT A", description: "Everyday", efforts: ["low", "high"] },
+    { value: "default", label: "Default", description: "GPT A · Everyday", efforts: ["low", "high"], defaultEffort: "low" },
+    { value: "gpt-b", label: "GPT B", description: "Deep", efforts: ["high"], defaultEffort: "high" },
+    { value: "gpt-a", label: "GPT A", description: "Everyday", efforts: ["low", "high"], defaultEffort: "low" },
   ]);
 });
 

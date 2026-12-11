@@ -89,6 +89,9 @@ without reconciliation. These APIs do not yet constitute a running worker.
   each tool last reported it to the local worker. An agent is missing until then. Copilot's list is every model its
   version knows; which ones an account may use depends on its plan.
 
+- Creating a job or goal, importing issues and changing the agent return 409 `provider_disabled` for an agent that is
+  switched off in Settings.
+
 ## Job environment variables
 
 - `POST /api/v1/jobs` accepts `environment: [{ name, value }]` (up to 20).

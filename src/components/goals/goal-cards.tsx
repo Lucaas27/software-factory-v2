@@ -16,6 +16,7 @@ import {
 } from "../dashboard/api";
 import { IssuePicker } from "../dashboard/import-issues";
 import { ModelFields } from "../work/model-fields";
+import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -212,7 +213,7 @@ export function NewGoalDialog({
 }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [provider, setProvider] = useState("claude");
+  const [provider, setProvider, providerOptions] = useProviderChoice("claude");
   const [repositoryId, setRepositoryId] = useState(defaultRepositoryId ?? "");
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
   const [chosen, setChosen] = useState<number[]>([]);
@@ -350,9 +351,7 @@ export function NewGoalDialog({
               disabled={pending}
               onChange={(event) => setProvider(event.target.value)}
             >
-              <option value="claude">Claude Code</option>
-              <option value="codex">Codex</option>
-              <option value="copilot">Copilot CLI</option>
+              <ProviderOptions options={providerOptions} />
             </Select>
           </Field>
           <ModelFields provider={provider} disabled={pending} />

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import type { ProviderLimits } from "../../storage/limits";
+import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { listLimits } from "./api";
 
@@ -80,5 +81,9 @@ export function UsageLimits() {
     return () => window.clearInterval(timer);
   }, []);
 
-  return limits && <UsageLimitsView limits={limits} />;
+  const enabled = useEnabledProviders();
+
+  return limits && (
+    <UsageLimitsView limits={limits.filter((agent) => enabled === null || (enabled as string[]).includes(agent.provider))} />
+  );
 }

@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
+import { ProviderOptions, useProviderChoice } from "../worker-settings/enabled-providers";
 import { ModelFields } from "./model-fields";
 import { JobNumber } from "./job-number";
 
@@ -34,12 +35,6 @@ export const changeTypes = [
   ["chore", "Maintenance"],
   ["style", "Formatting"],
   ["revert", "Revert"],
-] as const;
-
-const agents = [
-  ["claude", "Claude Code"],
-  ["codex", "Codex"],
-  ["copilot", "Copilot CLI"],
 ] as const;
 
 export function NewJobDialog({
@@ -68,7 +63,7 @@ export function NewJobDialog({
   const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [advanced, setAdvanced] = useState(false);
-  const [provider, setProvider] = useState("claude");
+  const [provider, setProvider, providerOptions] = useProviderChoice("claude");
   const busy = useRef(false);
   const waitable = jobs.filter((job) => job.state !== "done");
   const shown = waitable
@@ -188,7 +183,7 @@ export function NewJobDialog({
               </Field>
               <Field label="Agent">
                 <Select name="provider" value={provider} onChange={(event) => setProvider(event.target.value)}>
-                  {agents.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  <ProviderOptions options={providerOptions} />
                 </Select>
               </Field>
             </div>

@@ -16,6 +16,8 @@ import { Button } from "../ui/button";
 import { Input, Select } from "../ui/field";
 import { JobBoard, JobList, JobSheet } from "../work/job-board";
 import { NewJobDialog } from "../work/new-job-dialog";
+import { providers } from "../worker-settings/api";
+import { enabledOf, ProviderOptions, useEnabledProviders } from "../worker-settings/enabled-providers";
 import { useJobs } from "./use-jobs";
 
 type View = "board" | "list";
@@ -35,6 +37,7 @@ export function WorkPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<"" | Job["provider"]>("");
+  const enabledProviders = useEnabledProviders();
   const live = useLiveJobs(jobs.items, !jobs.accessDenied, () => void jobs.refresh(), () => jobs.invalidate());
   const refresh = () => jobs.refresh();
   const archiveDone = async () => {
@@ -123,9 +126,7 @@ export function WorkPage() {
           className="w-auto"
         >
           <option value="">All agents</option>
-          <option value="claude">Claude</option>
-          <option value="codex">Codex</option>
-          <option value="copilot">Copilot</option>
+          <ProviderOptions options={enabledOf(enabledProviders, providers, agent)} />
         </Select>
         <Button
           size="sm"
