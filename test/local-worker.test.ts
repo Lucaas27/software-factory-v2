@@ -170,3 +170,37 @@ test("the worker uses resolveRepository for a repository that is not in its list
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("signing an agent in for the factory uses its own folder and none of your environment", async () => {
+  const { chmodSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { signInLocalAgent, localAgentHome } = await import("../src/workers/local.ts");
+  const root = mkdtempSync(join(tmpdir(), "factory-local-login-"));
+  const bin = join(root, "bin");
+  const out = join(root, "seen.json");
+  mkdirSync(bin);
+  const seenJson = "JSON.stringify({ args: process.argv.slice(2), env: process.env })";
+  const record = `require("fs").writeFileSync(process.argv[1], ${seenJson})`;
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nnode -e '${record}' "${out}" "$@"\n`);
+  chmodSync(join(bin, "claude"), 0o755);
+
+  try {
+    const code = await signInLocalAgent({
+      dataDir: join(root, "data"),
+      provider: "claude",
+      environment: { PATH: `${bin}:${process.env.PATH}`, SECRET_THING: "zzqq-secret-2", CLAUDE_CODE_OAUTH_TOKEN: "x" },
+    });
+    const seen = JSON.parse(readFileSync(out, "utf8")) as { args: string[]; env: Record<string, string> };
+    const home = localAgentHome(join(root, "data"), "claude");
+
+    expect(code).toBe(0);
+    expect(seen.args).toEqual(["auth", "login"]);
+    expect(seen.env.HOME).toBe(home);
+    expect(seen.env.CLAUDE_CONFIG_DIR).toBe(join(home, ".claude"));
+    expect(JSON.stringify(seen.env)).not.toContain("zzqq-secret-2");
+    expect(seen.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    await expect(signInLocalAgent({ dataDir: join(root, "data"), provider: "copilot" }))
+      .rejects.toThrow(/not "copilot"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

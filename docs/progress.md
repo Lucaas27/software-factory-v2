@@ -199,3 +199,7 @@
   answers by cloning or fetching from the provider, using the repository the server sent with the claim. Ran for real:
   built server, a real clone of a public GitHub repository, a fake agent CLI, job reached `ready` and its usage showed
   on the dashboard API. Not run: a real Claude or Codex login, a private repository, opening a pull request.
+- No token needed for agents in local mode. `npm run local -- login claude|codex` signs the agent in through the
+  browser into the factory's own folder for it; the worker checks `auth status` at start. Agents now always get
+  `CLAUDE_CONFIG_DIR` / `CODEX_HOME` inside their isolated HOME. Checked with a fake CLI (login lands in the factory's
+  folder, worker reports Claude ready with no token). Not checked with the real Claude or Codex CLI, nor on macOS.

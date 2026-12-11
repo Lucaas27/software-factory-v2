@@ -1,3 +1,4 @@
+import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -5,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { AgentProvider } from "../agents/runner.ts";
 import { WorkerCredentialStore } from "./credentials.ts";
 import { localRepositories } from "./local-repositories.ts";
-import { runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
+import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstrap.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 const agentVariables: Record<AgentProvider, readonly string[]> = {
@@ -31,6 +32,83 @@ async function findExecutable(name: string, path: string): Promise<string | unde
   return undefined;
 }
 
+// Commands that sign an agent CLI in and report whether it is signed in (exit code 0 means yes).
+const loginCommands: Partial<Record<AgentProvider, { login: string[]; status: string[] }>> = {
+  claude: { login: ["auth", "login"], status: ["auth", "status"] },
+  codex: { login: ["login"], status: ["login", "status"] },
+};
+
+export function localAgentHome(dataDir: string, provider: AgentProvider): string {
+  return join(dataDir, "worker", "home", provider);
+}
+
+// The environment an agent CLI sees for this machine's worker: its own HOME and sign-in folder, and nothing else.
+function agentEnvironment(provider: AgentProvider, home: string, path: string): Record<string, string> {
+  const login = loginDirectory(provider, home);
+
+  return { PATH: path, HOME: home, ...(login ? { [login.name]: login.path } : {}) };
+}
+
+async function signedIn(provider: AgentProvider, executable: string, home: string, path: string): Promise<boolean> {
+  const command = loginCommands[provider];
+
+  if (!command) {
+    return false;
+  }
+
+  const env = agentEnvironment(provider, home, path) as NodeJS.ProcessEnv;
+
+  return new Promise((resolve) => {
+    execFile(executable, command.status, { env, timeout: 20_000 }, (error) => {
+      resolve(!error);
+    });
+  });
+}
+
+/**
+ * Signs an agent CLI in for the factory, in the browser, the same way as signing it in for yourself. The sign-in is
+ * kept in the worker's own folder for that agent, apart from your personal one, so no token has to be copied anywhere.
+ */
+export async function signInLocalAgent(options: {
+  dataDir: string;
+  provider: string;
+  environment?: Record<string, string | undefined>;
+}): Promise<number> {
+  const provider = options.provider as AgentProvider;
+  const command = Object.hasOwn(loginCommands, provider) ? loginCommands[provider] : undefined;
+
+  if (!command) {
+    throw new Error(`Sign-in works for ${Object.keys(loginCommands).join(" and ")}, not "${options.provider}".`);
+  }
+
+  const path = options.environment?.PATH ?? process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+  const executable = await findExecutable(provider, path);
+
+  if (!executable) {
+    throw new Error(`${provider} is not installed, or not on PATH.`);
+  }
+
+  const home = localAgentHome(options.dataDir, provider);
+  const login = loginDirectory(provider, home);
+  await mkdir(home, { recursive: true, mode: 0o700 });
+
+  if (login) {
+    await mkdir(login.path, { recursive: true, mode: 0o700 });
+  }
+
+  const environment = {
+    ...agentEnvironment(provider, home, path),
+    ...(options.environment?.TERM ? { TERM: options.environment.TERM } : {}),
+    ...(options.environment?.LANG ? { LANG: options.environment.LANG } : {}),
+  };
+
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, command.login, { env: environment as NodeJS.ProcessEnv, stdio: "inherit" });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code ?? 1));
+  });
+}
+
 /**
  * Registers a worker for this machine without a token or an enrolment step, then runs it. The control plane's
  * database is opened directly, which is only possible because both run here. Repositories are downloaded when the
@@ -50,8 +128,15 @@ export async function runLocalWorker(options: {
   const homes = Object.fromEntries(
     [...providers, "verifier", "git"].map((name) => [name, join(root, "home", name)]),
   ) as Record<string, string>;
+  const directories = [
+    ...Object.values(homes),
+    ...providers.flatMap((provider) => loginDirectory(provider, homes[provider])?.path ?? []),
+    join(root, "tmp"),
+    join(root, "repositories"),
+    join(root, "workspaces"),
+  ];
 
-  for (const directory of [...Object.values(homes), join(root, "tmp"), join(root, "repositories"), join(root, "workspaces")]) {
+  for (const directory of directories) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
   }
 
@@ -84,7 +169,8 @@ export async function runLocalWorker(options: {
 
   for (const provider of providers) {
     const executable = await findExecutable(provider, path);
-    const hasLogin = agentVariables[provider].some((name) => Boolean(environment[name]));
+    const hasLogin = agentVariables[provider].some((name) => Boolean(environment[name])) ||
+      (executable !== undefined && await signedIn(provider, executable, homes[provider], path));
 
     if (executable && hasLogin) {
       runners[provider] = {
@@ -95,7 +181,9 @@ export async function runLocalWorker(options: {
         maxOutputBytes: 10 * 1024 * 1024,
       };
     } else if (provider !== "copilot") {
-      missing.push(!executable ? `${provider} is not installed` : `${provider} has no login (${agentVariables[provider][0]})`);
+      missing.push(!executable
+        ? `${provider} is not installed`
+        : `${provider} is not signed in (run: npm run local -- login ${provider})`);
     }
   }
 

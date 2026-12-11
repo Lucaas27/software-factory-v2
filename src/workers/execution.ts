@@ -127,6 +127,8 @@ const safePlatforms = new Set(["linux", "darwin", "freebsd", "openbsd", "netbsd"
 const allowedEnvironment = new Set([
   "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ",
 ]);
+// Folders where an agent CLI keeps its own sign-in; paths, not secrets.
+const loginDirectoryVariables = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
 const providerVariables: Record<AgentProvider, ReadonlySet<string>> = {
   claude: new Set(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]),
   codex: new Set(["OPENAI_API_KEY", "CODEX_API_KEY"]),
@@ -278,10 +280,11 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
 
     const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
     for (const [key, value] of Object.entries(runner.env)) {
-      if (!allowedEnvironment.has(key) || typeof value !== "string" || value.includes(options.credential)) {
+      if ((!allowedEnvironment.has(key) && !loginDirectoryVariables.has(key)) || typeof value !== "string" ||
+          value.includes(options.credential)) {
         throw new WorkerExecutionError("Agent environment contains a disallowed variable or credential");
       }
-      if (key === "HOME" && (!isAbsolute(value) || /[\0\r\n]/.test(value))) {
+      if ((key === "HOME" || loginDirectoryVariables.has(key)) && (!isAbsolute(value) || /[\0\r\n]/.test(value))) {
         throw new WorkerExecutionError("Agent HOME must be an absolute isolated directory");
       }
       env[key] = value;

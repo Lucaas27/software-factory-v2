@@ -86,6 +86,9 @@ test("rejects unsafe configuration before claiming", async () => {
   f.options.verify = f.verify;
   f.options.runner!.env = { WORKER_TOKEN: credential };
   await expect(executeOneJob(f.options)).rejects.toThrow("environment");
+  // A sign-in folder must be an absolute path, like HOME.
+  f.options.runner!.env = { PATH: "/bin", CLAUDE_CONFIG_DIR: "relative/.claude" };
+  await expect(executeOneJob(f.options)).rejects.toThrow("absolute");
   expect(f.handler).not.toHaveBeenCalled();
 });
 
@@ -242,7 +245,12 @@ test("selects only the job provider's runner and scoped credentials", async () =
   f.options.runner = undefined;
   f.options.supportedProviders = undefined;
   f.options.runners = {
-    claude: { executable: "claude", env: { HOME: "/isolated", PATH: "/bin" }, timeoutMs: 1000, maxOutputBytes: 1000 },
+    claude: {
+      executable: "claude",
+      env: { HOME: "/isolated", CLAUDE_CONFIG_DIR: "/isolated/.claude", PATH: "/bin" },
+      timeoutMs: 1000,
+      maxOutputBytes: 1000,
+    },
     codex: { executable: "codex", env: { PATH: "/bin" }, timeoutMs: 1000, maxOutputBytes: 1000 },
   };
   f.options.providerCredentials = {
@@ -253,7 +261,8 @@ test("selects only the job provider's runner and scoped credentials", async () =
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   expect(f.calls[0].body.providers).toEqual(["claude", "codex"]);
   expect(f.start.mock.calls[0][0]).toMatchObject({
-    executable: "claude", env: { HOME: "/isolated", ANTHROPIC_API_KEY: "claude-secret" },
+    executable: "claude",
+    env: { HOME: "/isolated", CLAUDE_CONFIG_DIR: "/isolated/.claude", ANTHROPIC_API_KEY: "claude-secret" },
   });
   expect(f.start.mock.calls[0][0].env.OPENAI_API_KEY).toBeUndefined();
   expect(JSON.stringify(f.start.mock.calls)).not.toContain(credential);
