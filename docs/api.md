@@ -183,3 +183,8 @@ without reconciliation. These APIs do not yet constitute a running worker.
   `decision`). `POST /api/v1/decisions/{id}/archive` with `{ archived }` archives or restores one; agents stop reading
   archived entries. Worker reports with `ready` may carry `decisions` (at most 5), stored with the job, values of the
   job's variables hidden. Claims carry `repository.knowledge`: the newest entries as text, at most 24 KB.
+- `GET /api/v1/source/{repositoryId}?branch=&path=` is a read-only view of the copy of the repository the local
+  worker downloaded (local mode sets `FACTORY_SOURCE_DIR` to the worker's folder). It returns `{ available: false,
+  reason }` when there is no such copy, or `{ available: true, branches, branch, path }` with `entries` for a folder or
+  `file` (`text`, or `binary` / `tooLarge` over 512 KB) for a file. Branches are the default branch, then job branches,
+  then other remote branches. A path outside the repository, or one not on the branch, answers `source_not_found`.

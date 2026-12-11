@@ -258,3 +258,7 @@
   entries (24 KB) and the worker adds them to the playbook. The Reference page (sidebar) lists decisions and notes per
   repository, adds them and archives them; changes are in the audit timeline. Tested with fakes and checked with
   Playwright on a local-mode server; no real agent run yet.
+- S1 Source page. Browse the chosen repository's files and job branches, read only, from the local worker's own
+  clone (`src/source/browse.ts`: `for-each-ref`, `ls-tree`, `cat-file` only, hooks and fsmonitor off, no global or
+  system Git config). Paths are checked and must exist in the branch's tree. Only in local mode, where the worker shares
+  the machine (`FACTORY_SOURCE_DIR`); elsewhere the page says why it is empty. Checked with Playwright.
