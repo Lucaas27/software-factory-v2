@@ -165,7 +165,8 @@ without reconciliation. These APIs do not yet constitute a running worker.
   planner job (title "Plan: ..."). `GET /api/v1/goals?repositoryId=` lists goals with `progress` (planning,
   plan_ready, plan_failed, running, needs_review, done, cancelled), the planner job's state and job counts.
   `GET /api/v1/goals/{id}` returns `{ goal, plan, messages }`, where `plan` is the latest plan the planner wrote, or
-  null, and `messages` is the goal chat (`author` you or planner).
+  null, `messages` is the goal chat (`author` you or planner), and `jobs` lists the jobs an approved plan created, in
+  plan order, with `state`, `held` and `dependsOn` (job ids).
 - `GET /api/v1/goals/{id}/messages?after=` lists chat messages after an id. `POST /api/v1/goals/{id}/messages` with
   `{ text }` (up to 4,000 characters) adds a message to a draft goal and queues the planner again; it returns
   `{ message, replanning }`. The planner's new plan summary becomes its reply.

@@ -37,6 +37,9 @@ export type GoalSummary = Goal & {
   jobs: { total: number; done: number; ready: number; failed: number };
 };
 
+// One job the approved plan created, in plan order, with the jobs it waits for.
+export type GoalJob = { id: string; title: string; state: JobState; held: boolean; dependsOn: string[] };
+
 export type GoalMessage = { id: number; author: "you" | "planner"; text: string; createdAt: number };
 
 export class GoalStateError extends Error {
@@ -176,6 +179,24 @@ export class GoalStore {
             : "planning";
 
     return { ...goal, progress, plannerState, jobs };
+  }
+
+  jobsOf(goalId: string): GoalJob[] {
+    const rows = this.db.prepare(`
+      SELECT id, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, id LIMIT 50
+    `).all(goalId);
+    const waits = this.db.prepare("SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY rowid");
+
+    return rows.map((value) => {
+      const row = z.object({ id: z.string(), title: z.string(), state: z.string(), held: z.number() }).parse(value);
+      return {
+        id: row.id,
+        title: row.title,
+        state: jobState.parse(row.state),
+        held: row.held === 1,
+        dependsOn: waits.all(row.id).map((item) => z.object({ depends_on_job_id: z.string() }).parse(item).depends_on_job_id),
+      };
+    });
   }
 
   messages(goalId: string, after = 0): GoalMessage[] {

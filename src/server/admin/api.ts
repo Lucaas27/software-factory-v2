@@ -7,6 +7,7 @@ import {
   goalInput,
   GoalStateError,
   type Goal,
+  type GoalJob,
   type GoalMessage,
   type GoalSummary,
   type StoredPlan,
@@ -137,6 +138,7 @@ type AdminGoals = {
   summary(id: string): GoalSummary | null;
   latestPlan(id: string): StoredPlan | null;
   messages(id: string, after?: number): GoalMessage[];
+  jobsOf(id: string): GoalJob[];
   say(id: string, text: string): { message: GoalMessage; replanning: boolean };
   approve(id: string, plan: unknown, options?: { held?: boolean }): string[];
   cancel(id: string): Goal;
@@ -650,7 +652,7 @@ export function createAdminApi(
             throw new RequestError(404, "not_found", "Goal not found");
           }
 
-          return Response.json({ goal, plan: goals.latestPlan(id), messages: goals.messages(id) }, {
+          return Response.json({ goal, plan: goals.latestPlan(id), messages: goals.messages(id), jobs: goals.jobsOf(id) }, {
             headers: { "cache-control": "no-store" },
           });
         }

@@ -173,6 +173,9 @@ test("approving the plan creates its jobs with their dependencies, once", async 
 
     const body = await read();
     expect(body.goal).toMatchObject({ state: "approved", progress: "running", jobs: { total: 3 } });
+    const listed = (body as unknown as { jobs: { id: string; held: boolean; state: string; dependsOn: string[] }[] }).jobs;
+    expect(listed.map((job) => job.id)).toEqual(jobIds);
+    expect(listed[2]).toMatchObject({ held: true, state: "queued", dependsOn: [jobIds[0]] });
     expect((await post("approveGoal", { plan: edited })).status).toBe(409);
     expect((await post("sendGoalMessage", { text: "More" })).status).toBe(409);
 

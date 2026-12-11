@@ -85,17 +85,31 @@ export function GoalProgressBar({ goal }: { goal: GoalSummary }) {
 
 /** "Active goals" on the Work page: one card per goal that is not finished, with its progress. */
 export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; repositories: Repository[] }) {
-  const active = goals.filter((goal) => goal.progress !== "done" && goal.progress !== "cancelled");
+  const [showFinished, setShowFinished] = useState(false);
+  const finished = goals.filter((goal) => goal.progress === "done" || goal.progress === "cancelled");
+  const active = showFinished ? goals : goals.filter((goal) => !finished.includes(goal));
 
-  if (active.length === 0) {
+  if (goals.length === 0) {
     return null;
   }
 
   return (
     <section aria-labelledby="active-goals" className="mb-6">
-      <h2 id="active-goals" className="m-0 mb-3 font-mono text-sm font-semibold text-muted-foreground">
-        Active goals
-      </h2>
+      <div className="mb-3 flex items-center gap-3">
+        <h2 id="active-goals" className="m-0 font-mono text-sm font-semibold text-muted-foreground">
+          {showFinished ? "All goals" : "Active goals"}
+        </h2>
+        {finished.length > 0 && (
+          <button
+            type="button"
+            className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary"
+            onClick={() => setShowFinished(!showFinished)}
+          >
+            {showFinished ? "Hide finished" : `Show ${finished.length} finished`}
+          </button>
+        )}
+      </div>
+      {active.length === 0 && <p className="m-0 text-sm text-muted-foreground">No active goals.</p>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {active.map((goal) => {
           const repository = repositories.find((item) => item.id === goal.repositoryId);
