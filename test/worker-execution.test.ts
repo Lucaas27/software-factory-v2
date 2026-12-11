@@ -240,6 +240,19 @@ test("a repository config that carries credentials stops the job before any agen
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["failed"]);
 });
 
+test("a job that fails before the agent starts reports why", async () => {
+  const f = fixture();
+  f.options.repositories = new Map();
+  f.options.resolveRepository = async () => {
+    throw new Error(`Could not download owner/repo.\nfatal: details ${credential}`);
+  };
+
+  await expect(executeOneJob(f.options)).rejects.toThrow("Could not download owner/repo.");
+  const failed = f.calls.find((call) => call.action === "report" && call.body.state === "failed");
+  // Only the first line is sent, so command output after it never reaches the job.
+  expect(failed?.body.notes).toEqual({ worker: ["The job failed: Could not download owner/repo."] });
+});
+
 test("selects only the job provider's runner and scoped credentials", async () => {
   const f = fixture();
   f.options.runner = undefined;

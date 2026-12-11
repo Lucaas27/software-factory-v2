@@ -278,3 +278,5 @@
   lists, worker claims and release candidates. Ties now follow the order the jobs were made in.
 - Sign-in with the built-in worker. `npm run local -- --sign-in` requires GitHub or OIDC sign-in and keeps the
   self-registering worker. Covered by the launcher smoke test with dummy settings; a real sign-in is untried.
+- Failure reasons. A job that failed during setup (for example a repository that could not be downloaded) showed
+  nothing under "What happened". The worker now sends the first line of the error as a progress note.
