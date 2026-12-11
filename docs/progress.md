@@ -348,3 +348,5 @@
   sandbox with only what a commit and the factory's files need, and Copilot with a screening model. Their closing
   message, token counts, model and effort choices and model lists work as Claude's do. The factory's per-job files moved
   into one `<workspace>.factory/` folder. Checked with the real programs against a stand-in model, not a real account.
+- Fixed: with Copilot installed, the worker refused its own login-folder setting and restarted over and over, so no
+  agent ran any job. A test now passes the worker's environment for all three agents to the real execution.

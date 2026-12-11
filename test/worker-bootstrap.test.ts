@@ -227,6 +227,39 @@ test("polls at a bounded delay, scopes provider auth, and stops before another c
   expect(waits).toEqual([100]);
 });
 
+test("the execution accepts the environment the worker builds for every agent", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const base = config(root);
+  await Promise.all(["codex-home", "copilot-home"].map((name) => mkdir(join(root, name))));
+  const settings: WorkerBootstrapConfig = {
+    ...base,
+    runners: {
+      claude: base.runners.claude,
+      codex: { ...base.runners.claude!, executable: "/usr/bin/codex", home: join(root, "codex-home") },
+      copilot: { ...base.runners.claude!, executable: "/usr/bin/copilot", home: join(root, "copilot-home") },
+    },
+  };
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const controller = new AbortController();
+  const claims: string[][] = [];
+  const fetcher = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+    claims.push(JSON.parse(String(init?.body)).providers);
+    return Response.json({ lease: null, serverNow: Date.now() });
+  });
+
+  // The real execution, not a stand-in: it checks every runner before it asks for a job.
+  await runWorker(settings, {
+    signal: controller.signal,
+    fetch: fetcher as typeof fetch,
+    wait: async () => { controller.abort(); },
+  });
+
+  expect(claims).toEqual([["claude", "codex", "copilot"]]);
+});
+
 test("treats a verified cancellation as a clean shutdown", async () => {
   if (process.platform === "win32") {
     return;
