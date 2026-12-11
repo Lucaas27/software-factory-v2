@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 19;
+const CURRENT_VERSION = 20;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -360,6 +360,21 @@ export function openDatabase(path: string): DatabaseSync {
           hint TEXT NOT NULL,
           updated_at INTEGER NOT NULL
         );
+      `);
+    }
+
+    if (version < 20) {
+      // Why a job is in review: what the agent was unsure about, and the feedback a person sent back with.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS job_review_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+          generation INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('unsure', 'rework')),
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS job_review_notes_job ON job_review_notes (job_id, id);
       `);
     }
 

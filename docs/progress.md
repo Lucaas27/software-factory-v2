@@ -217,3 +217,9 @@
   an answer; the sidebar shows how many need you, counted from the newest page of jobs. The scroll lock of dialogs
   gets the page's CSP nonce (`x-nonce` request header, `get-nonce`). Checked with Playwright on a local-mode server:
   create a job from the dialog, release a held job, open a job, both themes.
+- R1 review reasons. `GET /api/v1/jobs/{id}/review` says why a job is in Review, built from the latest attempt:
+  delivery outcome (merged, pull request waiting, checks failed, merge conflict, delivery failed, no changes, manual
+  delivery), what the agent wrote to `FACTORY_REVIEW_FILE`, questions asked, missing proof, earlier send-backs.
+  `POST /api/v1/jobs/{id}/rework` sends a ready job back to the queue with feedback (a person's choice, so the
+  attempt limit does not apply); the next attempt's prompt includes it. Schema 20 adds `job_review_notes`. Review
+  Queue cards show the reasons and a Send back form. Tested with fakes only.
