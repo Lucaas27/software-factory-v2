@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentsCard } from "../settings/agents-card";
+import { GitIdentityCard } from "../settings/git-identity-card";
 import { ModelsCard } from "../settings/models-card";
 import { StorageCard } from "../settings/storage-card";
 import { TokensCard } from "../settings/tokens-card";
@@ -15,6 +16,7 @@ export function SettingsPage() {
         <AgentsCard />
         <TokensCard />
         <ModelsCard />
+        <GitIdentityCard />
         <ExecutionSettings />
         <StorageCard />
       </div>

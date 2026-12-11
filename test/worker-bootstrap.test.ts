@@ -485,3 +485,28 @@ test("runs a quality check with sh in the checkout, with job variables and no pr
   expect(leaked.passed).toBe(false);
   expect(start).toHaveBeenCalledOnce();
 });
+
+test("commits as the identity read for the job, falling back to the configured one", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = { ...config(root), commitIdentity: { name: "Configured", email: "configured@example.com" } };
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const seen: Array<{ name: string; email: string } | undefined> = [];
+
+  for (const identity of [{ name: "Lucas", email: "lucas@users.noreply.github.com" }, undefined]) {
+    const controller = new AbortController();
+    const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
+
+    await runWorker(settings, {
+      signal: controller.signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      commitIdentity: () => identity,
+      wait: async () => controller.abort(),
+    });
+    seen.push(execute.mock.calls[0][0].commitIdentity);
+  }
+
+  expect(seen).toEqual([{ name: "Lucas", email: "lucas@users.noreply.github.com" }, settings.commitIdentity]);
+});

@@ -483,6 +483,8 @@ export async function runWorker(
     resolveRepository?: WorkerExecutionOptions["resolveRepository"];
     // Publishing tokens, read for each job (Settings or the GitHub sign-in).
     publishTokens?: () => Partial<Record<"github" | "bitbucket", string>>;
+    /** Read for every job, so a change in Settings applies to the next one. */
+    commitIdentity?: () => { name: string; email: string } | undefined;
     // Agent logins, read for each job (Settings).
     agentCredentials?: () => Partial<Record<AgentProvider, Record<string, string>>>;
     // The configured agents that can run a job right now. Absent: all of them.
@@ -599,7 +601,7 @@ export async function runWorker(
         runners,
         ...(options.writableDirectories?.length ? { extraWritableDirectories: options.writableDirectories } : {}),
         providerCredentials: providerAuth(),
-        commitIdentity: config.commitIdentity,
+        commitIdentity: options.commitIdentity?.() ?? config.commitIdentity,
         publish: { tokens: { ...options.publishTokens?.() } },
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
