@@ -7,7 +7,10 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 
-const labels: Record<TokenName, { title: string; use: string }> = {
+// GitHub has no token to paste: signing in connects the account.
+type ShownToken = Exclude<TokenName, "github_read" | "github_publish">;
+
+const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {
     title: "Claude token",
     use: "Lets Claude run jobs on your subscription. Run `claude setup-token` in a terminal and paste what it prints, "
@@ -15,17 +18,8 @@ const labels: Record<TokenName, { title: string; use: string }> = {
   },
   github_account: {
     title: "GitHub account",
-    use: "Filled in when you sign in with GitHub, and covers the two GitHub tokens below. It can read and write every "
-      + "repository you can. If you were already signed in, sign out and in again.",
-  },
-  github_read: {
-    title: "GitHub read token",
-    use: "Lists open issues so you can import them as jobs. Read-only access to issues is enough.",
-  },
-  github_publish: {
-    title: "GitHub publish token",
-    use: "Downloads private repositories, pushes job branches and opens pull requests. "
-      + "Needs read and write on contents and pull requests.",
+    use: "Connects when you sign in with GitHub, and is used to import issues, push branches and open pull requests. "
+      + "It can read and write every repository you can. If you were already signed in, sign out and in again.",
   },
   bitbucket_publish: {
     title: "Bitbucket publish token",
@@ -33,7 +27,7 @@ const labels: Record<TokenName, { title: string; use: string }> = {
   },
 };
 
-function TokenRow({ token, signedIn, onChanged }: { token: TokenStatus; signedIn: boolean; onChanged: () => void }) {
+function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToken }; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
@@ -61,9 +55,12 @@ function TokenRow({ token, signedIn, onChanged }: { token: TokenStatus; signedIn
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{label.title}</span>
         {token.source === "environment" && <Badge tone="info">Set in environment</Badge>}
-        {token.source === "settings" && <Badge tone="success">Saved, ends in {token.hint}</Badge>}
-        {token.source === "sign-in" && <Badge tone="success">From your GitHub sign-in</Badge>}
-        {token.source === null && <Badge tone="warning">Not set</Badge>}
+        {token.source === "settings" && (
+          <Badge tone="success">{token.name === "github_account" ? "Connected" : `Saved, ends in ${token.hint}`}</Badge>
+        )}
+        {token.source === null && (
+          <Badge tone="warning">{token.name === "github_account" ? "Not connected" : "Not set"}</Badge>
+        )}
         <span className="ml-auto flex gap-2">
           {/* The account is connected by signing in, never by pasting. */}
           {!editing && token.name !== "github_account" && (
@@ -86,8 +83,6 @@ function TokenRow({ token, signedIn, onChanged }: { token: TokenStatus; signedIn
       <p className="m-0 text-xs text-muted-foreground">
         {label.use}
         {token.source === "environment" && ` ${token.variable} wins over a token saved here.`}
-        {signedIn && token.source === "settings" && (token.name === "github_read" || token.name === "github_publish")
-          && " This saved token is used instead of your sign-in; remove it to use the sign-in."}
       </p>
       {editing && (
         <form
@@ -116,7 +111,17 @@ function TokenRow({ token, signedIn, onChanged }: { token: TokenStatus; signedIn
   );
 }
 
-// Tokens the factory uses for GitHub and Bitbucket, entered here instead of in environment variables.
+export function TokenList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+  return (
+    <ul className="m-0 list-none p-0">
+      {tokens
+        .filter((token): token is TokenStatus & { name: ShownToken } => token.name in labels)
+        .map((token) => <TokenRow key={token.name} token={token} onChanged={onChanged} />)}
+    </ul>
+  );
+}
+
+// The factory's connections: Claude, GitHub and Bitbucket.
 export function TokensCard() {
   const [tokens, setTokens] = useState<TokenStatus[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,16 +146,7 @@ export function TokensCard() {
         {error && <p role="status" className="m-0 text-sm text-danger">{error}</p>}
         {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
         {tokens && (
-          <ul className="m-0 list-none p-0">
-            {tokens.map((token) => (
-              <TokenRow
-                key={token.name}
-                token={token}
-                signedIn={tokens.some((item) => item.name === "github_account" && item.source !== null)}
-                onChanged={load}
-              />
-            ))}
-          </ul>
+          <TokenList tokens={tokens} onChanged={load} />
         )}
       </CardContent>
     </Card>

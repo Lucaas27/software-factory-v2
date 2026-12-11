@@ -41,10 +41,9 @@ in the environment (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, `OPENAI_AP
 still works and wins. While no agent is signed in, the dashboard runs and jobs wait; the worker starts by itself
 within ten seconds of a sign-in.
 
-GitHub and Bitbucket tokens are optional and go in **Settings › Tokens** (stored encrypted, never shown again):
-a read token to import issues, and a publish token for private repositories and pull requests. The environment
-variables `FACTORY_GITHUB_READ_TOKEN`, `FACTORY_GITHUB_PUBLISH_TOKEN` and `FACTORY_BITBUCKET_PUBLISH_TOKEN` still work
-and win. The check after each job only confirms that the agent left changes; the playbook
+GitHub access is optional. With GitHub sign-in (`--sign-in`, below), signing in provides it. Without sign-in, set
+`FACTORY_GITHUB_READ_TOKEN` (to import issues) and `FACTORY_GITHUB_PUBLISH_TOKEN` (for private repositories and pull
+requests). A Bitbucket token goes in **Settings › Tokens** or `FACTORY_BITBUCKET_PUBLISH_TOKEN`. The check after each job only confirms that the agent left changes; the playbook
 asks the agent to run the project's tests.
 
 To open it from another device, require sign-in with `npm run local -- --sign-in` (see

@@ -133,7 +133,7 @@ export function ImportIssuesDialog({ repository, open, onOpenChange, onImported 
             {needsToken && (
               <>
                 {" "}
-                <a href="/settings#tokens" className="text-primary">Add token</a>
+                <a href="/settings#tokens" className="text-primary">Check the connection</a>
               </>
             )}
           </p>

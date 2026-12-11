@@ -106,7 +106,7 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
             {!overview.canPublish && (
               <p className="m-0 text-sm text-warning">
                 {repository.provider === "github"
-                  ? "Add a GitHub publish token in Settings to publish releases."
+                  ? "Sign out and sign in with GitHub again to publish releases."
                   : "Releases can only be published to GitHub for now."}
               </p>
             )}

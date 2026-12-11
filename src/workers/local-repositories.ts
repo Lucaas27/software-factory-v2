@@ -95,7 +95,9 @@ export function localRepositories(options: {
         throw new Error(
           `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. `
           + `Check the name and your network. `
-          + `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`,
+          + (target.provider === "github"
+            ? `For a private repository, sign out and sign in with GitHub again (or set ${hint}).`
+            : `For a private repository, add a publish token in Settings › Tokens (or set ${hint}).`),
         );
       }
 
