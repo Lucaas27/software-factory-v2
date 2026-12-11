@@ -276,3 +276,5 @@
   behind HTTPS is still untried.
 - Creation order fix. Jobs made in the same millisecond were ordered by their random IDs in dependency lists, goal job
   lists, worker claims and release candidates. Ties now follow the order the jobs were made in.
+- Sign-in with the built-in worker. `npm run local -- --sign-in` requires GitHub or OIDC sign-in and keeps the
+  self-registering worker. Covered by the launcher smoke test with dummy settings; a real sign-in is untried.
