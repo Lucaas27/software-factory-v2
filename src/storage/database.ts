@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 34;
+const CURRENT_VERSION = 35;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -583,6 +583,20 @@ export function openDatabase(path: string): DatabaseSync {
         INSERT INTO stored_tokens_next SELECT name, sealed, hint, updated_at FROM stored_tokens;
         DROP TABLE stored_tokens;
         ALTER TABLE stored_tokens_next RENAME TO stored_tokens;
+      `);
+    }
+
+    if (version < 35 && !db.prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'number'").get()) {
+      // A short number people can point at. Existing jobs are numbered oldest first.
+      db.exec(`
+        ALTER TABLE jobs ADD COLUMN number INTEGER;
+        WITH ranked AS (SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, rowid) AS position FROM jobs)
+        UPDATE jobs SET number = ranked.position FROM ranked WHERE jobs.id = ranked.id;
+        CREATE UNIQUE INDEX jobs_number_unique ON jobs (number);
+        CREATE TRIGGER jobs_number AFTER INSERT ON jobs WHEN NEW.number IS NULL
+        BEGIN
+          UPDATE jobs SET number = (SELECT COALESCE(MAX(number), 0) + 1 FROM jobs) WHERE id = NEW.id;
+        END;
       `);
     }
 

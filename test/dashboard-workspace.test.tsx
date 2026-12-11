@@ -22,12 +22,15 @@ describe("work board", () => {
       id: "11111111-1111-4111-8111-111111111111",
       title: "Second",
       state: "queued" as const,
-      waitsFor: [{ id: "22222222-2222-4222-8222-222222222222", title: "First", state: "working" as const }],
+      number: 8,
+      waitsFor: [{ id: "22222222-2222-4222-8222-222222222222", number: 7, title: "First", state: "working" as const }],
     };
     const free = { ...job, id: "33333333-3333-4333-8333-333333333333", title: "Free", waitsFor: [] };
     const output = renderToStaticMarkup(<JobBoard {...common} jobs={[job, free]} />);
 
-    expect(output).toContain("Waits for First");
+    expect(output).toContain("Waits for #7");
+    expect(output).not.toContain("First");
+    expect(output).toContain("#8");
     expect(output.match(/Waits for/g)).toHaveLength(1);
   });
 

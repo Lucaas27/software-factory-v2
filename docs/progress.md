@@ -323,3 +323,5 @@
 - Agents use the Reference page more: the planner records the choices its plan relies on, build agents are asked to
   record before finishing, the conflict fixer reads the entries, and a job's progress says when they were handed over.
   A newer agent entry replaces an agent's older one with the same title.
+- Every job has a short number (#12), given oldest first (schema 35). Cards, lists, search and the goal page
+  show it, and a dependency is listed by number alone. Pull requests are written "PR #7" beside them.

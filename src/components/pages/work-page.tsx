@@ -66,7 +66,7 @@ export function WorkPage() {
     const words = query.trim().toLowerCase();
 
     return jobs.items.filter((job) => (!agent || job.provider === agent)
-      && (!words || `${job.title} ${job.description}`.toLowerCase().includes(words)));
+      && (!words || `#${job.number} ${job.title} ${job.description}`.toLowerCase().includes(words)));
   }, [jobs.items, query, agent]);
   const openJob = openId ? jobs.items.find((job) => job.id === openId) ?? null : null;
 

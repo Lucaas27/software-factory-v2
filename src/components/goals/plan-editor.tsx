@@ -149,13 +149,15 @@ function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
                 type="button"
                 disabled={readOnly}
                 aria-pressed={on}
+                aria-label={`Job ${at + 1}: ${title || "Untitled"}`}
+                title={title || "Untitled"}
                 onClick={() => onChange(toggleDependency(plan, index, at))}
                 className={cn(
-                  "max-w-56 cursor-pointer truncate rounded-full border px-2 py-0.5 text-xs disabled:cursor-default",
+                  "min-w-8 cursor-pointer rounded-full border px-2 py-0.5 text-xs disabled:cursor-default",
                   on ? "border-primary bg-primary/15 text-foreground" : "border-border bg-transparent text-muted-foreground",
                 )}
               >
-                {at + 1}. {title || "Untitled"}
+                {at + 1}
               </button>
             );
           })}

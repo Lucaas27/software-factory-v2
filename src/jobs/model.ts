@@ -94,6 +94,7 @@ export function canTransition(from: JobState, to: JobState): boolean {
 /** A job another job is still waiting for. Shown in the dashboard; never part of the stored job. */
 export type JobWaitsFor = {
   id: string;
+  number: number;
   title: string;
   state: JobState;
   // Set when the job is done and only its pull request still has to be merged.
@@ -104,6 +105,8 @@ export type JobWaitsFor = {
 
 export type Job = {
   id: string;
+  // The short number shown to people. Given by the database when the job is saved.
+  number?: number;
   repositoryId: string;
   title: string;
   description: string;
@@ -149,3 +152,8 @@ export type JobPage = {
   jobs: Job[];
   nextCursor: { createdAt: string; id: string } | null;
 };
+
+/** How a job is referred to in short: "#12", or its title when it has no number yet. */
+export function jobRef(job: { number?: number; title: string }): string {
+  return job.number ? `#${job.number}` : job.title;
+}

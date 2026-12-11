@@ -10,6 +10,7 @@ import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { useJobs } from "./use-jobs";
+import { JobNumber } from "../work/job-number";
 
 const tones: Record<string, string> = {
   plan: "text-muted-foreground",
@@ -93,7 +94,7 @@ function RecentJobs() {
         <ul className="m-0 flex list-none flex-col p-0">
           {recent.map((job) => (
             <li key={job.id} className="flex items-center gap-3 border-t border-border py-2 first:border-t-0">
-              <span className="min-w-0 flex-1 truncate text-sm">{job.title}</span>
+              <span className="min-w-0 flex-1 truncate text-sm"><JobNumber number={job.number} />{job.title}</span>
               <span className="font-mono text-xs text-muted-foreground">{job.provider}</span>
               <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{job.state}</span>
             </li>

@@ -18,6 +18,7 @@ import {
 } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
 import { ModelFields } from "./model-fields";
+import { JobNumber } from "./job-number";
 
 type JobAttempt = { key: string; input: NewJob };
 
@@ -71,7 +72,7 @@ export function NewJobDialog({
   const busy = useRef(false);
   const waitable = jobs.filter((job) => job.state !== "done");
   const shown = waitable
-    .filter((job) => job.title.toLowerCase().includes(filter.trim().toLowerCase()))
+    .filter((job) => `#${job.number} ${job.title}`.toLowerCase().includes(filter.trim().toLowerCase()))
     .slice(0, 50);
   const locked = pending || attempt !== null;
 
@@ -237,7 +238,7 @@ export function NewJobDialog({
                                 onChange={() => toggle(job.id)}
                                 className="accent-primary"
                               />
-                              <span className="truncate">{job.title}</span>
+                              <span className="truncate"><JobNumber number={job.number} />{job.title}</span>
                               <span className="ml-auto text-xs text-muted-foreground">{job.state}</span>
                             </label>
                           </li>

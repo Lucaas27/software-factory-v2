@@ -4,7 +4,7 @@ import { AgentChange } from "./agent-change";
 import { Markdown, plainText } from "../ui/markdown";
 import { Archive, Clock, GitBranch, Link2, Pause } from "lucide-react";
 import { useState } from "react";
-import type { Job, JobWaitsFor } from "../../jobs/model";
+import { jobRef, Job, JobWaitsFor } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages, type StageId } from "../work/stages";
@@ -13,6 +13,7 @@ import { JobActions } from "../job-actions/job-actions";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle, SheetContent } from "../ui/dialog";
+import { JobNumber } from "./job-number";
 
 export const sideExits = ["failed", "stopped", "interrupted"] as const;
 
@@ -142,7 +143,7 @@ function StartWithout({ job, waiting, onRefresh }: { job: Job; waiting: JobWaits
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm">
       <span>
-        Pull request #{waiting.unmergedPullRequest} for “{waiting.title}” was closed without being merged, so this job
+        Pull request #{waiting.unmergedPullRequest} for job {jobRef(waiting)} was closed without being merged, so this job
         will not start on its own.
         {confirming && " Started now, it will not have that work."}
       </span>
@@ -232,7 +233,7 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
         onClick={() => onOpen(job)}
         className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
       >
-        {job.title}
+        <JobNumber number={job.number} />{job.title}
       </button>
       {job.description && (
         <p className="m-0 line-clamp-2 text-xs text-muted-foreground">{plainText(job.description)}</p>
@@ -246,8 +247,9 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
         <span className="flex items-center gap-1 text-xs text-warning">
           <Link2 className="size-3" aria-hidden />
           Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
-            ? `${waiting.title} to be merged (#${waiting.unmergedPullRequest}${waiting.pullRequestClosed ? ", closed" : ""})`
-            : waiting.title).join(", ")}
+            ? `${jobRef(waiting)} to be merged (PR #${waiting.unmergedPullRequest}`
+              + `${waiting.pullRequestClosed ? ", closed" : ""})`
+            : jobRef(waiting)).join(", ")}
         </span>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -375,7 +377,7 @@ export function JobList({ jobs, repositories, onOpen }: {
                   onClick={() => onOpen(job)}
                   className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
                 >
-                  {job.title}
+                  <JobNumber number={job.number} />{job.title}
                 </button>
               </td>
               <td className="px-3 py-2 text-muted-foreground">{repositoryLabel(job, repositories)}</td>
@@ -409,7 +411,7 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               {job.model && <Badge>{job.model}</Badge>}
               {job.effort && <Badge>{job.effort} effort</Badge>}
             </div>
-            <DialogTitle className="text-lg">{job.title}</DialogTitle>
+            <DialogTitle className="text-lg"><JobNumber number={job.number} />{job.title}</DialogTitle>
             <DialogDescription>
               {repositoryLabel(job, repositories)} · created {ago(job.createdAt)}
             </DialogDescription>
@@ -427,8 +429,8 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
           {job.waitsFor && job.waitsFor.length > 0 && (
             <p className="m-0 text-sm text-warning">
               Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
-                ? `${waiting.title}: pull request #${waiting.unmergedPullRequest} is not merged yet`
-                : `${waiting.title} (${waiting.state})`).join(", ")}
+                ? `${jobRef(waiting)} (PR #${waiting.unmergedPullRequest} is not merged yet)`
+                : `${jobRef(waiting)} (${waiting.state})`).join(", ")}
             </p>
           )}
           {job.description && (

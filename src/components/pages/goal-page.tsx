@@ -16,6 +16,7 @@ import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/field";
+import { jobRef } from "../../jobs/model";
 
 function firstProblem(plan: GoalPlan): string | null {
   const checked = goalPlan.safeParse(plan);
@@ -253,19 +254,19 @@ const stateWords: Record<string, string> = {
 
 /** After approval: the goal's jobs in plan order, with where each one is and what it waits for. */
 function GoalJobs({ jobs }: { jobs: GoalJob[] }) {
-  const titles = new Map(jobs.map((job) => [job.id, job.title]));
+  const refs = new Map(jobs.map((job) => [job.id, jobRef(job)]));
 
   return (
     <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Jobs of this goal">
-      {jobs.map((job, index) => (
+      {jobs.map((job) => (
         <li key={job.id}>
           <Link
             href={`/work#job-${job.id}`}
             className="flex flex-col gap-1 rounded-lg border border-border bg-card p-3 text-sm no-underline hover:border-primary/60"
           >
             <span className="flex items-center gap-2">
-              <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs">
-                {index + 1}
+              <span className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-muted px-1.5 font-mono text-xs">
+                #{job.number}
               </span>
               <span className="min-w-0 flex-1 truncate font-medium">{job.title}</span>
               <Badge tone={job.state === "done" ? "success" : job.state === "ready" || job.state === "waiting"
@@ -276,7 +277,7 @@ function GoalJobs({ jobs }: { jobs: GoalJob[] }) {
             </span>
             {job.dependsOn.length > 0 && (
               <span className="pl-8 text-xs text-muted-foreground">
-                Waits for {job.dependsOn.map((id) => titles.get(id) ?? "another job").join(", ")}
+                Waits for {job.dependsOn.map((id) => refs.get(id) ?? "another job").join(", ")}
               </span>
             )}
           </Link>

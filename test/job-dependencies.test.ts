@@ -78,17 +78,17 @@ test("waitsFor lists only unfinished dependencies", () => withDatabase((path) =>
     const third = jobs.create({ ...base, title: "Third", dependsOn: [first.id, second.id] }).job;
 
     expect(jobs.waitsFor([third.id, first.id]).get(third.id)).toEqual([
-      { id: first.id, title: "First", state: "queued" },
-      { id: second.id, title: "Second", state: "queued" },
+      { id: first.id, number: 1, title: "First", state: "queued" },
+      { id: second.id, number: 2, title: "Second", state: "queued" },
     ]);
     expect(jobs.waitsFor([first.id]).has(first.id)).toBe(false);
     expect(jobs.waitsFor([]).size).toBe(0);
 
     setState(path, first.id, "done");
-    expect(jobs.waitsFor([third.id]).get(third.id)).toEqual([{ id: second.id, title: "Second", state: "queued" }]);
+    expect(jobs.waitsFor([third.id]).get(third.id)).toEqual([{ id: second.id, number: 2, title: "Second", state: "queued" }]);
 
     setState(path, second.id, "failed");
-    expect(jobs.waitsFor([third.id]).get(third.id)).toEqual([{ id: second.id, title: "Second", state: "failed" }]);
+    expect(jobs.waitsFor([third.id]).get(third.id)).toEqual([{ id: second.id, number: 2, title: "Second", state: "failed" }]);
 
     setState(path, second.id, "done");
     expect(jobs.waitsFor([third.id]).has(third.id)).toBe(false);

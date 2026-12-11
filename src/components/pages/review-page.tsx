@@ -17,6 +17,7 @@ import { Textarea } from "../ui/field";
 import { ago, JobSheet, repositoryLabel } from "../work/job-board";
 import { useJobs } from "./use-jobs";
 import "../job-actions/job-actions.css";
+import { JobNumber } from "../work/job-number";
 
 type Tab = "review" | "questions";
 
@@ -161,7 +162,7 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
             onClick={onOpen}
             className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium text-foreground hover:text-primary"
           >
-            {job.title}
+            <JobNumber number={job.number} />{job.title}
           </button>
           <span className="text-xs text-muted-foreground">{label} · {ago(job.createdAt)}</span>
         </div>
@@ -303,7 +304,7 @@ export function ReviewPage() {
                       onClick={() => setOpenId(job.id)}
                       className="cursor-pointer border-0 bg-transparent p-0 text-left font-medium hover:text-primary"
                     >
-                      {job.title}
+                      <JobNumber number={job.number} />{job.title}
                     </button>
                     <span className="text-xs text-muted-foreground">{label(job)} · {ago(job.createdAt)}</span>
                   </div>
