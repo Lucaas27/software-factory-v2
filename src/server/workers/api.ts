@@ -18,9 +18,10 @@ import {
 } from "../../workers/credentials.ts";
 import { usageInput } from "../../usage/model.ts";
 import { progressNotes } from "../../progress/notes.ts";
+import { agentLimits } from "../../usage/limits.ts";
 import { errorResponse, readJson, RequestError } from "../http.ts";
 
-type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof" | "usage";
+type WorkerAction = "enroll" | "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
 type Dependencies = {
   claims: ClaimStore;
   workers: WorkerCredentialStore;
@@ -56,6 +57,7 @@ const proofSchema = leaseSchema.extend({
   data: z.string().max(1_450_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 }).strict();
 const usageSchema = leaseSchema.extend(usageInput.shape).strict();
+const limitsSchema = leaseSchema.extend({ limits: agentLimits }).strict();
 const MAX_PROOF_BODY_BYTES = 1_500_000;
 const MAX_BODY_BYTES = 8_192;
 const MAX_PROGRESS_BODY_BYTES = 16_384;
@@ -138,6 +140,12 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       if (action === "usage") {
         const { attemptId, generation, ...usage } = usageSchema.parse(body);
         claims.addUsageForCredential(credential, { attemptId, generation }, usage);
+        return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "limits") {
+        const { limits, ...lease } = limitsSchema.parse(body);
+        claims.reportLimitsForCredential(credential, lease, limits);
         return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
       }
 

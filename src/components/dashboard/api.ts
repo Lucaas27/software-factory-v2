@@ -427,6 +427,16 @@ function isTokenStatus(value: unknown): value is TokenStatus {
     && (value.updatedAt === null || Number.isSafeInteger(value.updatedAt));
 }
 
+export async function listLimits(): Promise<import("../../storage/limits").ProviderLimits[]> {
+  const body = await (await request("/api/v1/limits")).json() as { limits?: unknown };
+
+  if (!Array.isArray(body.limits)) {
+    throw new DashboardApiError(null, "The server sent limits in an unexpected shape.");
+  }
+
+  return body.limits as import("../../storage/limits").ProviderLimits[];
+}
+
 export async function listTokens(): Promise<TokenStatus[]> {
   const body = await (await request("/api/v1/settings/tokens")).json() as { tokens?: unknown };
 

@@ -24,6 +24,7 @@ import type { RunUsage } from "../usage/model.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
+import { AgentLimitError, type AgentLimits } from "../usage/limits.ts";
 import {
   goalIssue,
   goalPlan,
@@ -406,7 +407,7 @@ export class WorkerExecutionError extends Error {
  * the default claim subset. A supplied list may narrow the configured providers.
  */
 export async function executeOneJob(options: WorkerExecutionOptions): Promise<
-  { status: "empty" } | { status: "ready" | "failed"; jobId: string; workspace: LocalWorkspace }
+  { status: "empty" } | { status: "ready" | "failed" | "limited"; jobId: string; workspace: LocalWorkspace }
 > {
   if (typeof options.verify !== "function") {
     throw new WorkerExecutionError("An explicit verifier is required");
@@ -676,6 +677,19 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await post("usage", { ...reference, ...usage, costUsd }, Math.max(1, deadline - clock.now()));
     } catch {
       say("Could not save how much this run used.");
+    }
+  }
+
+  /** Tells the factory what the agent says about its limits. Losing this never fails the job. */
+  async function reportLimits(limits: AgentLimits | undefined): Promise<void> {
+    if (!limits) {
+      return;
+    }
+
+    try {
+      await post("limits", { ...reference, limits }, Math.max(1, deadline - clock.now()));
+    } catch {
+      say("Could not save the agent's usage limits.");
     }
   }
 
@@ -1160,7 +1174,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           throw lostError ?? error;
         }
         activeRun = run;
-        let result: { sessionId: string; stdout: string; usage?: RunUsage };
+        let result: { sessionId: string; stdout: string; usage?: RunUsage; limits?: AgentLimits };
         try {
           result = await guard(run.completion);
         } catch (error) {
@@ -1181,6 +1195,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         runFinished = true;
         activeRun = undefined;
         await guard(reportUsage(result.sessionId, result.usage));
+        await guard(reportLimits(result.limits));
 
         return result;
       }
@@ -1383,6 +1398,18 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       await finish(verified ? "ready" : "failed", delivery, review, decisions);
       return { status: verified ? "ready" : "failed", jobId: lease.job.id, workspace };
     } catch (error) {
+      if (!lostError && error instanceof AgentLimitError) {
+        // Not the job's fault: the factory puts it back in the queue and holds the agent until the limit resets.
+        terminal = true;
+        if (heartbeatTimer) {
+          clock.clearTimeout(heartbeatTimer);
+        }
+        if (heartbeat) {
+          await guard(heartbeat);
+        }
+        await post("limits", { ...reference, limits: error.limits }, Math.max(1, deadline - clock.now()));
+        return { status: "limited" as const, jobId: lease.job.id, workspace: workspace! };
+      }
       if (!lostError) {
         // Without this the job shows "failed" and nothing else; the reason would only be in the worker's log.
         const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];

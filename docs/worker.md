@@ -224,6 +224,13 @@ agent logs. Heartbeat or report ambiguity is an error, not a blind retry.
    This uses the configured HTTPS origin and does not automatically start
    Caddy. Keep credentials out of build arguments and image layers.
 
+## Usage limits
+
+Claude is run with `--output-format stream-json --verbose`, which reports the subscription's 5-hour and 7-day usage
+during a run. Only the result and those reports are kept from the stream. Codex is asked through `codex app-server`
+every 5 minutes; a run that hits its limit is recognised by Codex's own error event. Copilot is recognised by its
+error output and gives no figures or reset time. A run stopped by a limit is queued again and starts from the beginning.
+
 ## 4. Review and hand off
 
 For job `J` and generation `G`, the workspace is `workspaceRoot/J-G` and the

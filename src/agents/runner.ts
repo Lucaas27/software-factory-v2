@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { AgentLimitError, jsonLines, parseLimits, type AgentLimits } from "../usage/limits.ts";
 import { parseUsage, type RunUsage } from "../usage/model.ts";
 import { effortName, modelName } from "./model-names.ts";
 
@@ -48,6 +49,7 @@ export type RunResult = {
   stdout: string;
   stderr: string;
   usage?: RunUsage;
+  limits?: AgentLimits;
 };
 
 export type AgentRun = {
@@ -108,6 +110,8 @@ function launch(
   maxOutputBytes: number,
   requireInput = false,
   signal?: AbortSignal,
+  // Keeps only the stdout lines it accepts, so a long stream does not count against the output limit.
+  keepLine?: (line: string) => boolean,
 ): SupervisedCommand {
   signal?.throwIfAborted();
   const child = spawn(process.execPath, ["-e", supervisorScript], {
@@ -197,7 +201,9 @@ function launch(
       target.push(chunk);
     }
   };
-  child.stdout!.on("data", (chunk: Buffer) => collect(stdout, chunk));
+  const filtered = keepLine && lineFilter(maxOutputBytes, keepLine, (line) => collect(stdout, Buffer.from(line)));
+  child.stdout!.on("data", (chunk: Buffer) => filtered ? filtered.write(chunk) : collect(stdout, chunk));
+  child.stdout!.on("end", () => filtered?.end());
   child.stderr!.on("data", (chunk: Buffer) => collect(stderr, chunk));
   child.on("message", (message: { type: string; code: number | null; signal: NodeJS.Signals | null }) => {
     if (message.type === "exit") {
@@ -246,6 +252,71 @@ function launch(
       await terminate();
     },
   };
+}
+
+// The streamed messages, which may be any length and are never needed.
+const streamedMessage = /^\{"type":"(assistant|user|system|stream_event)"/;
+
+/**
+ * Splits a stream into lines and passes on those `keep` accepts. A streamed message longer than `limit` is dropped
+ * whole; anything else that long is passed on, so the output limit still stops a runaway process.
+ */
+function lineFilter(limit: number, keep: (line: string) => boolean, pass: (line: string) => void) {
+  let held: Buffer[] = [];
+  let size = 0;
+  let dropping = false;
+  const finishLine = () => {
+    const line = Buffer.concat(held).toString("utf8");
+
+    if (!dropping && line && keep(line)) {
+      pass(`${line}\n`);
+    }
+
+    held = [];
+    size = 0;
+    dropping = false;
+  };
+  const add = (part: Buffer) => {
+    if (dropping) {
+      return;
+    }
+
+    size += part.length;
+    held.push(part);
+
+    if (size > limit) {
+      const text = Buffer.concat(held).toString("utf8");
+
+      if (!streamedMessage.test(text)) {
+        pass(text);
+      }
+
+      held = [];
+      dropping = true;
+    }
+  };
+
+  return {
+    write(chunk: Buffer) {
+      let start = 0;
+
+      for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+        add(chunk.subarray(start, end));
+        finishLine();
+        start = end + 1;
+      }
+
+      add(chunk.subarray(start));
+    },
+    end: finishLine,
+  };
+}
+
+/** Claude streams every message; only its result and its limit reports are needed. */
+function keepClaudeLine(line: string): boolean {
+  const [event] = jsonLines(line);
+
+  return event !== undefined && (event.type === undefined || event.type === "result" || event.type === "rate_limit_event");
 }
 
 async function verifyHelp(
@@ -341,7 +412,7 @@ export async function startAgent(
     // Nobody is there to approve anything, and without a mode every edit is refused. In auto mode Claude Code
     // screens each action and blocks risky ones. It is not a sandbox.
     args = [
-      "--print", "--output-format", "json", "--permission-mode", "auto",
+      "--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
       ...choice,
       ...(sessionId ? ["--resume", sessionId] : []),
     ];
@@ -386,20 +457,34 @@ export async function startAgent(
     config.maxOutputBytes,
     config.provider === "copilot",
     signal,
+    config.provider === "claude" ? keepClaudeLine : undefined,
   );
   const completion = processCompletion.then((result) => {
-    if (result.code !== 0) {
-      throw new Error(`Agent process failed (exit ${result.code}, signal ${result.signal})`);
+    const limits = parseLimits(config.provider, result.stdout, result.stderr);
+    // Claude's result is the one line of the stream that is not a limit report.
+    const stdout = config.provider === "claude"
+      ? result.stdout.split("\n").filter((line) => jsonLines(line)[0]?.type !== "rate_limit_event").join("\n").trim()
+      : result.stdout;
+    let actualSession: string;
+
+    try {
+      if (result.code !== 0) {
+        throw new Error(`Agent process failed (exit ${result.code}, signal ${result.signal})`);
+      }
+      actualSession = sessionFromOutput(config.provider, stdout, expectedSession);
+    } catch (error) {
+      // A run that failed because the limit was reached is not the job's fault.
+      throw limits?.reached ? new AgentLimitError(limits) : error;
     }
-    const actualSession = sessionFromOutput(config.provider, result.stdout, expectedSession);
     if (sessionId && actualSession.toLowerCase() !== sessionId.toLowerCase()) {
       throw new Error("Agent resumed a different session");
     }
     return {
       sessionId: actualSession,
-      stdout: result.stdout,
+      stdout,
       stderr: result.stderr,
-      usage: parseUsage(config.provider, result.stdout),
+      usage: parseUsage(config.provider, stdout),
+      limits,
     };
   });
 

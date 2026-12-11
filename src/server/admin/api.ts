@@ -211,6 +211,7 @@ type Dependencies = {
   releases?: AdminReleases;
   releasePublisher?: () => ReleasePublisher | null;
   agentModels?: Pick<AgentModelStore, "list" | "defaults" | "setDefault">;
+  limits?: { list(): unknown[] };
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -253,6 +254,7 @@ type AdminAction =
   | "enrollWorker"
   | "revokeWorker"
   | "listTokens"
+  | "getLimits"
   | "listAudit"
   | "listDecisions"
   | "getSource"
@@ -328,7 +330,7 @@ const deliveryWords: Record<string, string> = {
 
 export function createAdminApi(
   { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, decisions,
-    source, releases, releasePublisher, agentModels, isIdempotencyConflict }: Dependencies,
+    source, releases, releasePublisher, agentModels, limits, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   /** The open issues of a GitHub repository, read with the person's connection. */
@@ -378,6 +380,7 @@ export function createAdminApi(
         || action === "getSettings"
         || action === "listModels"
         || action === "listTokens"
+        || action === "getLimits"
         || action === "listAudit"
         || action === "listDecisions"
         || action === "getSource"
@@ -820,6 +823,10 @@ export function createAdminApi(
           repositoryId: repository.id,
         });
         return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getLimits") {
+        return Response.json({ limits: limits?.list() ?? [] }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "listPlaybooks") {

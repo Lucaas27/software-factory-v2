@@ -333,3 +333,7 @@
 - Settings shows roughly when the Claude token expires (a year after it was saved), and the dashboard warns during its
   last 30 days and after. A token set in the environment has no known date, so nothing is shown for it.
 - Recent jobs on the dashboard open the job.
+- The dashboard shows each agent's 5-hour, 7-day or monthly usage and when it resets (schema 38). A run stopped by a
+  usage limit goes back to the queue, and that agent's jobs wait until the reset, or are retried every 30 minutes when
+  no time is given. Claude reports its figures during runs and Codex is asked every 5 minutes. Copilot has no supported
+  way to read figures, so it only pauses. Codex and Copilot are tested against fake CLIs only.
