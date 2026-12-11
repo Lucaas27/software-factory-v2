@@ -232,6 +232,20 @@ the login in that folder (Copilot in a plain file, as there is no keychain; the 
 user). Codex needs device code sign-in turned on in ChatGPT's security settings. The worker asks only for jobs of
 agents that are connected, and checks again every 10 seconds.
 
+## How Codex and Copilot run
+
+Nobody is there to approve anything, so each is told what it may do:
+
+- **Codex** runs commands in its own sandbox (`--approve-for-me`), with the network on. Outside the workspace it may
+  write to the job's factory folder, the agent's own HOME and the parts of the repository's Git folder a commit needs
+  (`worktrees/<name>`, `objects`, `refs`, `logs`), but not its config or hooks. Its API key is left out of the commands.
+- **Copilot** may use every tool, with a second model screening each action (`--assisted-approval`), like Claude's
+  auto mode. It has no sandbox. Its token is left out of the commands.
+
+The files the factory and an agent share (progress, question, review, decisions, plan and proof) are in
+`workspaceRoot/J-G.factory/`. Only the events needed afterwards are kept from each tool's stream. Both report a resumed
+session's tokens as a running total, so only the new part is recorded.
+
 ## Usage limits
 
 Claude is run with `--output-format stream-json --verbose`, which reports the subscription's 5-hour and 7-day usage

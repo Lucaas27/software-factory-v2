@@ -1,5 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { z } from "zod";
+import { askCodex, type CodexOptions } from "./codex-app-server.ts";
 import { effortName, modelName, type AgentModel } from "./model-names.ts";
 
 const listed = z.object({
@@ -104,4 +106,56 @@ export function listClaudeModels(options: {
       request: { subtype: "initialize" },
     })}\n`);
   });
+}
+
+const codexListed = z.object({
+  id: modelName,
+  displayName: z.string().max(200),
+  description: z.string().max(500).optional(),
+  isDefault: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  supportedReasoningEfforts: z.array(z.object({ reasoningEffort: effortName })).max(20).optional(),
+});
+
+/** Codex's own list, from its app server. It marks one model as the default. */
+export async function listCodexModels(options: CodexOptions): Promise<AgentModel[]> {
+  const { data } = z.object({ data: z.array(z.unknown()).max(100) }).parse(await askCodex(options, "model/list", {}));
+  const listed = data.flatMap((entry) => {
+    const model = codexListed.safeParse(entry);
+
+    return model.success && !model.data.hidden ? [model.data] : [];
+  });
+  const models = listed.map((model) => ({
+    value: model.id,
+    label: model.displayName,
+    description: model.description ?? "",
+    efforts: model.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort) ?? [],
+  }));
+  const standard = models[listed.findIndex((model) => model.isDefault)];
+
+  // "Default" says which model it stands for, the way Claude's list does.
+  return standard
+    ? [{ ...standard, value: "default", label: "Default", description: `${standard.label} · ${standard.description}` },
+      ...models]
+    : models;
+}
+
+// Copilot takes these for any model and says no more about each one.
+const copilotEfforts = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * The models Copilot's help lists for its `model` setting. Which of them an account may use depends on its plan, and
+ * Copilot only says that when a run starts.
+ */
+export async function listCopilotModels(options: CodexOptions): Promise<AgentModel[]> {
+  const { stdout } = await promisify(execFile)(options.executable, ["help", "config"], {
+    cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 30_000, maxBuffer: 1_000_000,
+  });
+  const section = stdout.split(/\n(?= {0,2}`)/).find((part) => part.trimStart().startsWith("`model`:")) ?? "";
+  const names = [...section.matchAll(/^\s*- "([^"]+)"\s*$/gm)].map((match) => match[1]!)
+    .filter((name) => modelName.safeParse(name).success)
+    .slice(0, 100);
+  const entry = (value: string, label: string) => ({ value, label, description: "", efforts: copilotEfforts });
+
+  return names.length ? [entry("default", "Default"), ...names.map((name) => entry(name, name))] : [];
 }

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { modelDefaultInput, type AgentModel, type ModelDefault } from "../agents/model-names.ts";
 import { openDatabase } from "./database.ts";
 
+type ModelDefaultProvider = z.input<typeof modelDefaultInput>["provider"];
+
 /** The models each agent last reported. The local worker writes them; the dashboard reads them. */
 export class AgentModelStore {
   private readonly db: DatabaseSync;
@@ -11,7 +13,7 @@ export class AgentModelStore {
     this.db = openDatabase(path);
   }
 
-  set(provider: "claude", models: AgentModel[], now = Date.now()): void {
+  set(provider: ModelDefaultProvider, models: AgentModel[], now = Date.now()): void {
     this.db.prepare(`
       INSERT INTO agent_models (provider, models, updated_at) VALUES (?, ?, ?)
       ON CONFLICT (provider) DO UPDATE SET models = excluded.models, updated_at = excluded.updated_at

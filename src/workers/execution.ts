@@ -117,6 +117,8 @@ export type WorkerExecutionOptions = {
   deliver?: typeof deliverWork;
   // Names of repository settings that carry credentials or redirect pushes. Checked before every agent starts.
   inspectRepositoryConfig?: (repositoryPath: string) => Promise<string[]>;
+  // The parts of the repository's Git data that committing in the workspace writes to.
+  gitDirectories?: (workspace: LocalWorkspace) => Promise<string[]>;
 };
 
 const uuid = z.string().uuid();
@@ -394,6 +396,21 @@ async function commitProblems(
     .map((problem) => `${commit.sha.slice(0, 8)}: ${problem}`));
 }
 
+/**
+ * What a commit in a worktree writes to. The repository's config and hooks stay out, and so does anything else in its
+ * Git folder.
+ */
+async function commitDirectories(workspace: LocalWorkspace): Promise<string[]> {
+  const [own, common] = (await runGit(workspace.path, [
+    "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
+  ])).split("\n");
+  const candidates = [own, ...["objects", "refs", "logs"].map((name) => join(common!, name))];
+  const found = await Promise.all(candidates.map((path) =>
+    stat(path!).then((info) => info.isDirectory() ? path! : undefined, () => undefined)));
+
+  return found.filter((path) => path !== undefined);
+}
+
 export class WorkerExecutionError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -662,12 +679,37 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
   // A resumed Claude session reports the whole session's cost, so only the part since the last run is new.
   const reportedCosts = new Map<string, number>();
 
+  // Codex and Copilot report the whole session's tokens when they resume it.
+  const reportedTokens = new Map<string, RunUsage>();
+
+  function newTokens(sessionId: string, usage: RunUsage): RunUsage {
+    const before = reportedTokens.get(sessionId);
+    reportedTokens.set(sessionId, usage);
+
+    if (!before) {
+      return usage;
+    }
+
+    return {
+      inputTokens: Math.max(0, usage.inputTokens - before.inputTokens),
+      outputTokens: Math.max(0, usage.outputTokens - before.outputTokens),
+      cacheReadTokens: Math.max(0, usage.cacheReadTokens - before.cacheReadTokens),
+      cacheWriteTokens: Math.max(0, usage.cacheWriteTokens - before.cacheWriteTokens),
+      costUsd: usage.costUsd,
+    };
+  }
+
   /** Sends what an agent run used. Never a reason to fail the job. */
-  async function reportUsage(sessionId: string, usage: RunUsage | undefined): Promise<void> {
-    if (!usage) {
+  async function reportUsage(
+    provider: AgentProvider,
+    sessionId: string,
+    reported: RunUsage | undefined,
+  ): Promise<void> {
+    if (!reported) {
       return;
     }
 
+    const usage = provider === "claude" ? reported : newTokens(sessionId, reported);
     let costUsd = usage.costUsd;
 
     if (costUsd !== null) {
@@ -841,12 +883,13 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     pendingNotes.worker.push(text.slice(0, 400));
   }
 
-  // The agent's closing message often says what went wrong, so it is shown with the job. Claude only.
-  function sayReply(stdout: string) {
-    let reply: unknown;
+  // The agent's closing message often says what went wrong, so it is shown with the job.
+  function sayReply({ stdout, reply: message }: { stdout: string; reply?: string }) {
+    let reply: unknown = message;
 
     try {
-      reply = (JSON.parse(stdout) as { result?: unknown }).result;
+      // Claude puts its message in the result it prints.
+      reply ??= (JSON.parse(stdout) as { result?: unknown }).result;
     } catch {
       return;
     }
@@ -1108,22 +1151,33 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           commit: startCommit,
         },
       ));
-      progressFile = `${workspace.path}.progress`;
-      questionFile = `${workspace.path}.question`;
-      reviewFile = `${workspace.path}.review`;
-      const planFile = `${workspace.path}.plan.json`;
-      const replyFile = `${workspace.path}.reply.md`;
-      decisionsFile = `${workspace.path}.decisions.json`;
+      // The files the agent and the factory share have a folder of their own, so a sandbox can be opened to it alone.
+      const factoryDirectory = `${workspace.path}.factory`;
+      await guard(mkdir(factoryDirectory, { recursive: true, mode: 0o700 }).then(() => {}, () => {}));
+      progressFile = join(factoryDirectory, "progress");
+      questionFile = join(factoryDirectory, "question");
+      reviewFile = join(factoryDirectory, "review");
+      const planFile = join(factoryDirectory, "plan.json");
+      const replyFile = join(factoryDirectory, "reply.md");
+      decisionsFile = join(factoryDirectory, "decisions.json");
       // Proof files are optional: a job still runs when the folder for them cannot be made.
-      const proofPath = `${workspace.path}.proof`;
+      const proofPath = join(factoryDirectory, "proof");
       proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
       say(`Started work on branch ${workspace.branch}.`);
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}\n${lease.feedback ?? ""}`.includes(options.credential)) {
         throw new WorkerExecutionError("Job prompt contains the worker credential");
       }
+      // Claude screens each action itself. Codex and Copilot are also told which folders they may write to.
+      const writableDirectories = lease.job.provider === "claude" ? undefined : [
+        factoryDirectory,
+        // Tools keep their package caches in the agent's own home folder.
+        ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
+        ...await guard((options.gitDirectories ?? commitDirectories)(workspace)),
+      ];
       const config: RunnerConfiguration = {
         ...selectedRunner,
+        ...(writableDirectories ? { writableDirectories } : {}),
         env: {
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
@@ -1151,7 +1205,10 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         lease.repository?.knowledge,
       ));
 
-      async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string; stdout: string }> {
+      async function runAgent(
+        prompt: string,
+        sessionId?: string,
+      ): Promise<{ sessionId: string; stdout: string; reply?: string }> {
         activeRun = undefined;
         stopPromise = undefined;
         runFinished = false;
@@ -1180,7 +1237,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           throw lostError ?? error;
         }
         activeRun = run;
-        let result: { sessionId: string; stdout: string; usage?: RunUsage; limits?: AgentLimits };
+        let result: { sessionId: string; stdout: string; usage?: RunUsage; limits?: AgentLimits; reply?: string };
         try {
           result = await guard(run.completion);
         } catch (error) {
@@ -1200,7 +1257,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         }
         runFinished = true;
         activeRun = undefined;
-        await guard(reportUsage(result.sessionId, result.usage));
+        await guard(reportUsage(config.provider, result.sessionId, result.usage));
         await guard(reportLimits(result.limits));
 
         return result;
@@ -1340,7 +1397,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         await finish("failed");
         return { status: "failed", jobId: lease.job.id, workspace };
       }
-      sayReply(outcome.stdout);
+      sayReply(outcome);
       await guard(uploadProofs());
       const review = await guard(readReview());
       // Commits that arrived with the default branch are not the agent's, so the commit rules do not apply to them.

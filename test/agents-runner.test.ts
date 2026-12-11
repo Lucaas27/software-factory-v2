@@ -41,12 +41,22 @@ for (const provider of ["claude", "codex", "copilot"] as const) {
       assert.deepEqual(second.args, ["--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--resume", sessionId]);
       assert.equal(first.input, prompt);
     } else if (provider === "codex") {
-      assert.deepEqual(first.args, ["exec", "--json", "-C", cwd, "-"]);
-      assert.deepEqual(second.args, ["exec", "--json", "-C", cwd, "resume", sessionId, "-"]);
+      const options = [
+        "exec", "--json", "-C", cwd, "--approve-for-me",
+        "-c", "sandbox_workspace_write.network_access=true",
+        "-c", 'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+      ];
+      assert.deepEqual(first.args, [...options, "-"]);
+      assert.deepEqual(second.args, [...options, "resume", sessionId, "-"]);
       assert.equal(first.input, prompt);
     } else {
-      assert.deepEqual(first.args, [`--session-id=${started.sessionId}`]);
-      assert.deepEqual(second.args, [`--resume=${sessionId}`]);
+      const options = [
+        "--output-format=json", "--no-ask-user", "--allow-all-tools", "--assisted-approval",
+        "--secret-env-vars=COPILOT_GITHUB_TOKEN",
+      ];
+      const usageFile = (args: string[]) => args.find((value) => value.startsWith("--usage-output-file="));
+      assert.deepEqual(first.args, [`--session-id=${started.sessionId}`, ...options, usageFile(first.args)]);
+      assert.deepEqual(second.args, [`--resume=${sessionId}`, ...options, usageFile(second.args)]);
       assert.equal(first.input, prompt);
       assert.equal(second.input, prompt);
       assert.equal(second.disableResumeAutoCd, "1");
@@ -65,6 +75,46 @@ for (const provider of ["claude", "codex", "copilot"] as const) {
     await assert.rejects(startAgent(config(provider), "prompt", "--last"), /full UUID/);
   });
 }
+
+posixTest("the folders a job writes to are opened to Codex and Copilot, and nothing else", async () => {
+  const writable = ["/tmp/job.factory", "/tmp/repo/.git/objects"];
+  const codex = await (await startAgent({ ...config("codex"), writableDirectories: writable }, "prompt")).completion;
+  const copilot = await (await startAgent({ ...config("copilot"), writableDirectories: writable }, "prompt")).completion;
+  const codexArgs: string[] = JSON.parse(codex.stdout.split("\n")[0]!).args;
+  const copilotArgs: string[] = JSON.parse(copilot.stdout.split("\n")[0]!).args;
+
+  assert.ok(codexArgs.includes(`sandbox_workspace_write.writable_roots=${JSON.stringify(writable)}`));
+  assert.deepEqual(
+    copilotArgs.filter((value) => value.startsWith("--add-dir=")),
+    writable.map((directory) => `--add-dir=${directory}`),
+  );
+});
+
+posixTest("a chosen Copilot model and effort are passed on", async () => {
+  const run = await startAgent({ ...config("copilot"), model: "gpt-5.4", effort: "high" }, "prompt");
+  const args: string[] = JSON.parse((await run.completion).stdout.split("\n")[0]!).args;
+
+  assert.ok(args.includes("--model=gpt-5.4"));
+  assert.ok(args.includes("--reasoning-effort=high"));
+});
+
+for (const provider of ["codex", "copilot"] as const) {
+  posixTest(`${provider}'s long stream of events does not count against the output limit`, async () => {
+    const run = await startAgent(config(provider, "chatty"), "prompt");
+    const result = await run.completion;
+
+    assert.equal(result.reply, "All done.");
+    assert.ok(!result.stdout.includes("noise"));
+  });
+}
+
+posixTest("Copilot's token counts are read from its usage file", async () => {
+  const result = await (await startAgent(config("copilot", "chatty"), "prompt")).completion;
+
+  assert.deepEqual(result.usage, {
+    inputTokens: 60, outputTokens: 7, cacheReadTokens: 40, cacheWriteTokens: 5, costUsd: null,
+  });
+});
 
 posixTest("Copilot refuses to start when piped prompt support is not advertised", async () => {
   const settings = config("copilot");

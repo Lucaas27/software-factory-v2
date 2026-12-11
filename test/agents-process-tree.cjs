@@ -72,8 +72,8 @@ for (const provider of ["claude", "codex", "copilot"]) {
     assert.equal(first.args.some((arg) => arg.includes(prompt)), false);
     assert.equal(second.args.some((arg) => arg.includes(prompt)), false);
     if (provider === "copilot") {
-      assert.deepEqual(first.args, [`--session-id=${started.sessionId}`]);
-      assert.deepEqual(second.args, [`--resume=${sessionId}`]);
+      assert.equal(first.args[0], `--session-id=${started.sessionId}`);
+      assert.equal(second.args[0], `--resume=${sessionId}`);
     }
   });
 

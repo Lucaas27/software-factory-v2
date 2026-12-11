@@ -83,10 +83,11 @@ without reconciliation. These APIs do not yet constitute a running worker.
 
 ## Model and effort
 
-- `POST /api/v1/jobs` and `POST /api/v1/goals` accept optional `model` and `effort` for `claude`. Left out, Claude
-  uses its default. A goal's choice applies to its planner and its jobs, and a retried job keeps its own.
-- `GET /api/v1/models` → `{ models: { claude: [{ value, label, description, efforts }] } }`, as Claude Code last
-  reported it to the local worker. It is empty until then.
+- `POST /api/v1/jobs` and `POST /api/v1/goals` accept optional `model` and `effort` for every agent. Left out, the
+  agent uses its default. A goal's choice applies to its planner and its jobs, and a retried job keeps its own.
+- `GET /api/v1/models` → `{ models: { claude?, codex?, copilot?: [{ value, label, description, efforts }] } }`, as
+  each tool last reported it to the local worker. An agent is missing until then. Copilot's list is every model its
+  version knows; which ones an account may use depends on its plan.
 
 ## Job environment variables
 
@@ -283,5 +284,5 @@ job's missing choice from the default; a job that names its own model keeps the 
 ## Changing the agent
 
 `PUT /api/v1/jobs/{id}/agent` and `PUT /api/v1/goals/{id}/agent` with `{ provider, model?, effort? }` (204). Model and
-effort are for Claude only; left out they are the default. A job must not be running or done; a goal must be a draft
+effort are optional; left out they are the default. A job must not be running or done; a goal must be a draft
 whose planner is not working (409).
