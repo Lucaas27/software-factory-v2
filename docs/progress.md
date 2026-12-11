@@ -311,3 +311,4 @@
 - The connection dot sits beside the app name; the phone menu's close button covered it.
 - Signing in with GitHub connects the account: the factory keeps that token for issues, branches and pull requests, so
   no GitHub token needs pasting (built-in worker only; schema 34).
+- The GitHub sign-in also asks for `workflow`, so jobs that change Actions workflows can be pushed.

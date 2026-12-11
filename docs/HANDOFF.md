@@ -29,7 +29,7 @@ npm run local -- login codex              # optional: Codex login into the facto
   proxied or foreign-Host requests refused. Data in `.factory-data/` (`FACTORY_DATA_DIR`, `PORT` to change).
 - `npm run local -- --sign-in` keeps that worker but requires sign-in, for use behind an HTTPS proxy.
 - The worker runs as many jobs at once as Settings allows, and the dashboard hides worker enrolment.
-- With GitHub sign-in, the sign-in token (`github_account`, `repo` scope) stands in for both GitHub tokens.
+- With GitHub sign-in, the sign-in token (`github_account`, `repo` and `workflow` scopes) stands in for both GitHub tokens.
 - The worker registers itself (no enrolment) and clones or fetches the repository when it claims a job.
 - Tokens go in **Settings › Tokens** (sealed in `stored_tokens`, never shown again): Claude OAuth, GitHub read
   (issue import), GitHub publish (push, pull requests, releases), Bitbucket publish. The env variables

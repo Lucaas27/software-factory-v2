@@ -21,7 +21,7 @@ const accessToken = "gho_zzqqSignInToken9876";
 async function signIn(options: { userId?: number; scope?: string; keep?: boolean; failing?: boolean }) {
   const kept: string[] = [];
   const fetcher: typeof fetch = async (input) => Response.json(String(input).includes("access_token")
-    ? { access_token: accessToken, scope: options.scope ?? "read:user,repo" }
+    ? { access_token: accessToken, scope: options.scope ?? "read:user,repo,workflow" }
     : { id: options.userId ?? 12345 });
   const sessions = new SessionStore(":memory:");
 
@@ -49,7 +49,7 @@ async function signIn(options: { userId?: number; scope?: string; keep?: boolean
 }
 
 test("signing in asks for repository access and keeps the token", async () => {
-  expect(await signIn({})).toEqual({ kept: [accessToken], signedIn: true, scope: "read:user repo" });
+  expect(await signIn({})).toEqual({ kept: [accessToken], signedIn: true, scope: "read:user repo workflow" });
 });
 
 test("without somewhere to keep it, signing in asks for no more than before", async () => {
