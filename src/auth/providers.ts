@@ -167,7 +167,17 @@ export class AuthProviders {
   private readonly now: () => number;
   private readonly transactions = new Map<string, Transaction>();
 
-  constructor(config: AuthConfig, sessions: VerifiedSessionStore, fetcher: Fetch = fetch, now: () => number = Date.now) {
+  // Given when this server can use GitHub on the owner's behalf: signing in then asks for repository access.
+  private readonly keepRepositoryToken: ((accessToken: string) => void) | undefined;
+
+  constructor(
+    config: AuthConfig,
+    sessions: VerifiedSessionStore,
+    fetcher: Fetch = fetch,
+    now: () => number = Date.now,
+    keepRepositoryToken?: (accessToken: string) => void,
+  ) {
+    this.keepRepositoryToken = keepRepositoryToken;
     this.config = parseAuthConfig(config);
     this.sessions = sessions;
     this.fetcher = fetcher;
@@ -203,7 +213,8 @@ export class AuthProviders {
     url.searchParams.set("client_id", this.config[provider]!.clientId);
     url.searchParams.set("redirect_uri", this.callbackUrl(provider));
     url.searchParams.set("response_type", "code");
-    url.searchParams.set("scope", provider === "oidc" ? "openid" : "read:user");
+    const githubScope = this.keepRepositoryToken ? "read:user repo" : "read:user";
+    url.searchParams.set("scope", provider === "oidc" ? "openid" : githubScope);
     url.searchParams.set("state", state);
     url.searchParams.set("code_challenge", challenge);
     url.searchParams.set("code_challenge_method", "S256");
@@ -239,20 +250,34 @@ export class AuthProviders {
     }
 
     let identity: VerifiedIdentity;
+    let repositoryToken: string | undefined;
     try {
-      identity = provider === "github"
-        ? await this.githubIdentity(input.code, transaction)
-        : await this.oidcIdentity(input.code, transaction);
+      if (provider === "github") {
+        ({ identity, repositoryToken } = await this.githubIdentity(input.code, transaction));
+      } else {
+        identity = await this.oidcIdentity(input.code, transaction);
+      }
     } catch {
       throw new AuthenticationError();
     }
     if (!isAllowedVerifiedIdentity(this.config, identity)) {
       throw new AuthenticationError();
     }
+    // Only ever the allowed user's token.
+    if (repositoryToken) {
+      try {
+        this.keepRepositoryToken?.(repositoryToken);
+      } catch {
+        console.error("The GitHub token from signing in could not be saved");
+      }
+    }
     return this.sessions.createForVerifiedIdentity(this.config, identity);
   }
 
-  private async githubIdentity(code: string, transaction: Transaction): Promise<VerifiedIdentity> {
+  private async githubIdentity(
+    code: string,
+    transaction: Transaction,
+  ): Promise<{ identity: VerifiedIdentity; repositoryToken?: string }> {
     const config = this.config.github!;
     const body = new URLSearchParams({
       client_id: config.clientId,
@@ -261,7 +286,7 @@ export class AuthProviders {
       redirect_uri: this.callbackUrl("github"),
       code_verifier: transaction.verifier,
     });
-    const token = z.object({ access_token: z.string().min(1).max(8192) }).parse(
+    const token = z.object({ access_token: z.string().min(1).max(8192), scope: z.string().max(1024).optional() }).parse(
       await requestJson(this.fetcher, GITHUB_TOKEN, {
         method: "POST",
         headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
@@ -273,7 +298,12 @@ export class AuthProviders {
         headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token.access_token}` },
       }),
     );
-    return { provider: "github", subject: String(user.id) };
+    const granted = token.scope?.split(/[\s,]+/).includes("repo");
+
+    return {
+      identity: { provider: "github", subject: String(user.id) },
+      ...(granted ? { repositoryToken: token.access_token } : {}),
+    };
   }
 
   private async oidcIdentity(code: string, transaction: Transaction): Promise<VerifiedIdentity> {

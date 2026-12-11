@@ -29,6 +29,7 @@ npm run local -- login codex              # optional: Codex login into the facto
   proxied or foreign-Host requests refused. Data in `.factory-data/` (`FACTORY_DATA_DIR`, `PORT` to change).
 - `npm run local -- --sign-in` keeps that worker but requires sign-in, for use behind an HTTPS proxy.
 - The worker runs as many jobs at once as Settings allows, and the dashboard hides worker enrolment.
+- With GitHub sign-in, the sign-in token (`github_account`, `repo` scope) stands in for both GitHub tokens.
 - The worker registers itself (no enrolment) and clones or fetches the repository when it claims a job.
 - Tokens go in **Settings › Tokens** (sealed in `stored_tokens`, never shown again): Claude OAuth, GitHub read
   (issue import), GitHub publish (push, pull requests, releases), Bitbucket publish. The env variables
@@ -76,9 +77,9 @@ The agent talks to the worker through files whose paths it gets in env variables
   without asking, then tell him.
 - Code the worker loads must be Node type-strip safe: no enums, no constructor parameter properties, no
   namespaces.
-- Migrations are idempotent and bump `PRAGMA user_version`. The schema is at **33**. Tests hard-code it:
-  `test/repositories.test.ts`, `test/settings.test.ts`, `test/storage-job-idempotency.test.ts` (33) and
-  `test/sessions.test.ts` (future version 34). Update all four with a new migration.
+- Migrations are idempotent and bump `PRAGMA user_version`. The schema is at **34**. Tests hard-code it:
+  `test/repositories.test.ts`, `test/settings.test.ts`, `test/storage-job-idempotency.test.ts` (34) and
+  `test/sessions.test.ts` (future version 35). Update all four with a new migration.
 - Lease shape changes break `toEqual` checks in `test/delivery.test.ts` and `test/local-worker.test.ts` (the lease
   repository currently carries `knowledge: ""`).
 - Secrets only from the environment or the sealed store; never log or return them. Agent output is masked.

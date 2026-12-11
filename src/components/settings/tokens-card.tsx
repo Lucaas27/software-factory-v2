@@ -13,6 +13,11 @@ const labels: Record<TokenName, { title: string; use: string }> = {
     use: "Lets Claude run jobs on your subscription. Run `claude setup-token` in a terminal and paste what it prints, "
       + "or run `npm run local -- login claude`, which does both.",
   },
+  github_account: {
+    title: "GitHub account",
+    use: "Filled in when you sign in with GitHub, and covers the two GitHub tokens below. It can read and write every "
+      + "repository you can. If you were already signed in, sign out and in again.",
+  },
   github_read: {
     title: "GitHub read token",
     use: "Lists open issues so you can import them as jobs. Read-only access to issues is enough.",
@@ -28,7 +33,7 @@ const labels: Record<TokenName, { title: string; use: string }> = {
   },
 };
 
-function TokenRow({ token, onChanged }: { token: TokenStatus; onChanged: () => void }) {
+function TokenRow({ token, signedIn, onChanged }: { token: TokenStatus; signedIn: boolean; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
@@ -57,9 +62,11 @@ function TokenRow({ token, onChanged }: { token: TokenStatus; onChanged: () => v
         <span className="font-medium">{label.title}</span>
         {token.source === "environment" && <Badge tone="info">Set in environment</Badge>}
         {token.source === "settings" && <Badge tone="success">Saved, ends in {token.hint}</Badge>}
+        {token.source === "sign-in" && <Badge tone="success">From your GitHub sign-in</Badge>}
         {token.source === null && <Badge tone="warning">Not set</Badge>}
         <span className="ml-auto flex gap-2">
-          {!editing && (
+          {/* The account is connected by signing in, never by pasting. */}
+          {!editing && token.name !== "github_account" && (
             <Button size="sm" variant={token.source ? "outline" : "default"} onClick={() => setEditing(true)}>
               {token.source === "settings" ? "Replace" : "Add token"}
             </Button>
@@ -79,6 +86,8 @@ function TokenRow({ token, onChanged }: { token: TokenStatus; onChanged: () => v
       <p className="m-0 text-xs text-muted-foreground">
         {label.use}
         {token.source === "environment" && ` ${token.variable} wins over a token saved here.`}
+        {signedIn && token.source === "settings" && (token.name === "github_read" || token.name === "github_publish")
+          && " This saved token is used instead of your sign-in; remove it to use the sign-in."}
       </p>
       {editing && (
         <form
@@ -133,7 +142,14 @@ export function TokensCard() {
         {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
         {tokens && (
           <ul className="m-0 list-none p-0">
-            {tokens.map((token) => <TokenRow key={token.name} token={token} onChanged={load} />)}
+            {tokens.map((token) => (
+              <TokenRow
+                key={token.name}
+                token={token}
+                signedIn={tokens.some((item) => item.name === "github_account" && item.source !== null)}
+                onChanged={load}
+              />
+            ))}
           </ul>
         )}
       </CardContent>

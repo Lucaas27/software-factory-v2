@@ -394,11 +394,11 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
   return body as UsageSummary;
 }
 
-export type TokenName = "claude_oauth" | "github_read" | "github_publish" | "bitbucket_publish";
+export type TokenName = "claude_oauth" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish";
 export type TokenStatus = {
   name: TokenName;
   variable: string;
-  source: "environment" | "settings" | null;
+  source: "environment" | "settings" | "sign-in" | null;
   hint: string | null;
   updatedAt: number | null;
 };
@@ -406,9 +406,9 @@ export type TokenStatus = {
 function isTokenStatus(value: unknown): value is TokenStatus {
   return isRecord(value)
     && typeof value.name === "string"
-    && ["claude_oauth", "github_read", "github_publish", "bitbucket_publish"].includes(value.name)
+    && ["claude_oauth", "github_account", "github_read", "github_publish", "bitbucket_publish"].includes(value.name)
     && typeof value.variable === "string"
-    && (value.source === null || value.source === "environment" || value.source === "settings")
+    && (value.source === null || value.source === "environment" || value.source === "settings" || value.source === "sign-in")
     && (value.hint === null || typeof value.hint === "string")
     && (value.updatedAt === null || Number.isSafeInteger(value.updatedAt));
 }
