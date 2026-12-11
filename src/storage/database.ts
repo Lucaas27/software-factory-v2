@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 28;
+const CURRENT_VERSION = 29;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -520,6 +520,12 @@ export function openDatabase(path: string): DatabaseSync {
           updated_at INTEGER NOT NULL
         );
       `);
+    }
+
+    if (version < 29
+        && !db.prepare("SELECT 1 FROM pragma_table_info('job_deliveries') WHERE name = 'closed'").get()) {
+      // The pull request was closed on its host without being merged.
+      db.exec("ALTER TABLE job_deliveries ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1))");
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

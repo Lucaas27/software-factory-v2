@@ -92,6 +92,8 @@ export type JobWaitsFor = {
   state: JobState;
   // Set when the job is done and only its pull request still has to be merged.
   unmergedPullRequest?: number;
+  // That pull request was closed without being merged, so the wait will not end on its own.
+  pullRequestClosed?: boolean;
 };
 
 export type Job = {

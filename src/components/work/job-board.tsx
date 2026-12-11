@@ -2,11 +2,11 @@
 
 import { Clock, GitBranch, Link2, Pause } from "lucide-react";
 import { useState } from "react";
-import type { Job } from "../../jobs/model";
+import type { Job, JobWaitsFor } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages, type StageId } from "../work/stages";
-import { releaseJob } from "../dashboard/api";
+import { dropJobDependency, releaseJob } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -62,6 +62,54 @@ export function ago(iso: string, now = Date.now()): string {
 
 export function StateBadge({ job }: { job: Job }) {
   return <Badge tone={job.held ? "default" : stateTones[job.state]}>{job.held ? "held" : job.state}</Badge>;
+}
+
+/** Shown when the pull request a job waits for was closed unmerged, so the wait would never end. */
+function StartWithout({ job, waiting, onRefresh }: { job: Job; waiting: JobWaitsFor; onRefresh: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm">
+      <span>
+        Pull request #{waiting.unmergedPullRequest} for “{waiting.title}” was closed without being merged, so this job
+        will not start on its own.
+        {confirming && " Started now, it will not have that work."}
+      </span>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={async () => {
+            if (!confirming) {
+              setConfirming(true);
+              return;
+            }
+
+            setPending(true);
+            setError(null);
+
+            try {
+              await dropJobDependency(job.id, waiting.id);
+              await onRefresh();
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Could not change the job.");
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          {pending ? "Starting…" : confirming ? "Yes, start without it" : "Start without it"}
+        </Button>
+        {confirming && !pending && (
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Keep waiting</Button>
+        )}
+        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      </span>
+    </div>
+  );
 }
 
 function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
@@ -129,7 +177,7 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
         <span className="flex items-center gap-1 text-xs text-warning">
           <Link2 className="size-3" aria-hidden />
           Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
-            ? `${waiting.title} to be merged (#${waiting.unmergedPullRequest})`
+            ? `${waiting.title} to be merged (#${waiting.unmergedPullRequest}${waiting.pullRequestClosed ? ", closed" : ""})`
             : waiting.title).join(", ")}
         </span>
       )}
@@ -294,6 +342,9 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               <span className="ml-auto"><ReleaseButton job={job} onRefresh={onRefresh} /></span>
             </div>
           )}
+          {job.waitsFor?.filter((waiting) => waiting.pullRequestClosed).map((waiting) => (
+            <StartWithout key={waiting.id} job={job} waiting={waiting} onRefresh={onRefresh} />
+          ))}
           {job.waitsFor && job.waitsFor.length > 0 && (
             <p className="m-0 text-sm text-warning">
               Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest

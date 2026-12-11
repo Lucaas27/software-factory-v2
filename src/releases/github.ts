@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-// The two GitHub calls a release needs: whether a pull request was merged, and creating the release (GitHub makes the
-// tag on the default branch's head). The token is the publish token, never logged or returned.
+// GitHub calls for releases and waiting jobs: where a pull request stands, and creating a release (GitHub makes the tag
+// on the default branch's head). The token is the publish token, never logged or returned.
 
 const API_ROOT = "https://api.github.com/";
 const segment = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
@@ -35,6 +35,27 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
   }
 
   return {
+    /** "open" also covers a pull request that cannot be found, which can just mean the token lost access. */
+    async pullState(owner: string, name: string, number: number): Promise<"open" | "merged" | "closed"> {
+      const response = await call("GET", `${base(owner, name)}/pulls/${z.number().int().positive().parse(number)}`);
+
+      if (response.status === 404) {
+        return "open";
+      }
+
+      if (!response.ok) {
+        throw new ReleasePublishError(`GitHub answered ${response.status} when checking pull request #${number}.`);
+      }
+
+      const body = z.object({ merged: z.boolean(), state: z.string() }).safeParse(await response.json().catch(() => null));
+
+      if (!body.success) {
+        return "open";
+      }
+
+      return body.data.merged ? "merged" : body.data.state === "closed" ? "closed" : "open";
+    },
+
     async merged(owner: string, name: string, number: number): Promise<boolean> {
       const response = await call("GET", `${base(owner, name)}/pulls/${z.number().int().positive().parse(number)}`);
 

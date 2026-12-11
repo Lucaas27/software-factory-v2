@@ -72,6 +72,7 @@ test("publishing releases merged jobs once, checking pull requests the factory d
     expect((await publish()).status).toBe(409);
 
     publisher = {
+      pullState: async () => "open",
       merged: async (_owner, _name, number) => merged.has(number),
       create: async (owner, _name, input) => {
         created.push({ owner, tag: input.tag, notes: input.notes });
