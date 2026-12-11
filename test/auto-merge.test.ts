@@ -110,6 +110,32 @@ test("waits while checks run and merges when they finish", async () => {
   expect(polls).toBe(3);
 });
 
+test("GitHub lags a moment behind the last check: a branch that reads unstable is looked at again", async () => {
+  let reads = 0;
+  const fetcher = vi.fn(async (url: URL) => {
+    const path = url.pathname;
+    if (path.endsWith("/merge")) return Response.json({});
+    if (path.includes("/check-runs")) return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
+    if (path.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
+    reads++;
+    return Response.json({ state: "open", draft: false, mergeable_state: reads < 3 ? "unstable" : "clean", head: { sha } });
+  }) as unknown as typeof fetch;
+  let time = 0;
+  const outcome = await new PullRequestClient(token, fetcher)
+    .mergeWhenChecksPass(target, pull, { pollMs: 10, waitMs: 1_000, sleep: async () => { time += 10; }, now: () => time });
+
+  expect(outcome).toEqual({ merged: true });
+  expect(reads).toBe(3);
+});
+
+test("a branch that stays unstable is not merged, and says so", async () => {
+  const { client, calls } = github({ pull: { mergeable_state: "unstable" } });
+  const outcome = await client.mergeWhenChecksPass(target, pull, { pollMs: 10, waitMs: 100_000, sleep: async () => {}, now: () => 0 });
+
+  expect((outcome as { reason: string }).reason).toContain("(unstable)");
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+});
+
 test("a refused merge (the branch moved at the last moment) is reported, not thrown", async () => {
   const { client } = github({ mergeStatus: 409 });
   const outcome = await client.mergeWhenChecksPass(target, pull, fast);

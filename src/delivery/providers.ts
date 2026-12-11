@@ -77,6 +77,9 @@ export function remoteUrl(target: PublishTarget): string {
  * Minimal write client for opening pull requests. Hosts are fixed, redirects are errors, responses are bounded,
  * and error messages carry the status only, never a response body or the token.
  */
+// How many times a branch that reads unstable after every check passed is looked at again before giving up.
+const maxUnstableReads = 6;
+
 export class PullRequestClient {
   private readonly token: string;
   private readonly fetcher: typeof fetch;
@@ -156,6 +159,7 @@ export class PullRequestClient {
     const deadline = now() + waitMs;
     const repo = `repos/${owner}/${name}`;
     let lastWait = "Checks were still running";
+    let unstableReads = 0;
 
     for (;;) {
       const state = githubPullState.parse((await this.call("github", "GET", `${repo}/pulls/${pull.number}`)).json);
@@ -216,6 +220,9 @@ export class PullRequestClient {
         return { merged: true };
       } else if (state.mergeable_state === "unknown") {
         lastWait = "GitHub was still working out whether the branch can merge";
+      } else if (state.mergeable_state === "unstable" && unstableReads++ < maxUnstableReads) {
+        // GitHub updates this a moment after the last check finishes, so it can still read unstable.
+        lastWait = "GitHub was still updating the branch's status";
       } else {
         return {
           merged: false,
