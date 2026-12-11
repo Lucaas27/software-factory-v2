@@ -2,10 +2,11 @@
 
 import { ArrowLeft, Send } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { goalPlan } from "../../goals/plan";
 import { approveGoal, cancelGoal, sendGoalMessage, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
-import { GoalProgressBar, progressTone, progressWords } from "../goals/goal-cards";
+import { ArchiveGoalButton, GoalProgressBar, isFinished, progressTone, progressWords } from "../goals/goal-cards";
 import { PlanEditor } from "../goals/plan-editor";
 import { useGoal } from "../goals/use-goal";
 import { PageHeader } from "../shell/app-shell";
@@ -29,6 +30,7 @@ function firstProblem(plan: GoalPlan): string | null {
 export function GoalPage({ id }: { id: string }) {
   const { detail, error, live } = useGoal(id);
   const { repositories } = useProject();
+  const router = useRouter();
 
   if (!detail) {
     return (
@@ -51,7 +53,14 @@ export function GoalPage({ id }: { id: string }) {
         description={`${repository ? `${repository.owner}/${repository.name} · ` : ""}${
           live ? "live" : "refreshing every 20 seconds"
         }`}
-        actions={<Badge tone={progressTone(detail.goal.progress)}>{progressWords[detail.goal.progress]}</Badge>}
+        actions={(
+          <>
+            <Badge tone={progressTone(detail.goal.progress)}>{progressWords[detail.goal.progress]}</Badge>
+            {(detail.goal.archived || isFinished(detail.goal)) && (
+              <ArchiveGoalButton goal={detail.goal} onChanged={() => router.push("/work")} />
+            )}
+          </>
+        )}
       />
       {detail.goal.description && (
         <p className="m-0 mb-6 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{detail.goal.description}</p>

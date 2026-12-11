@@ -1,10 +1,11 @@
 "use client";
 
-import { Download, LayoutGrid, List, Plus, RefreshCw, Rocket, Search, Target } from "lucide-react";
+import { Archive, Download, LayoutGrid, List, Plus, RefreshCw, Rocket, Search, Target } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
+import { archiveDoneJobs } from "../dashboard/api";
 import { ImportIssuesDialog } from "../dashboard/import-issues";
 import { ReleaseDialog } from "../releases/release-dialog";
 import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
@@ -21,19 +22,32 @@ type View = "board" | "list";
 
 export function WorkPage() {
   const { selected, enabled, repositories, repoId } = useProject();
-  const jobs = useJobs();
+  const [archived, setArchived] = useState(false);
+  const jobs = useJobs(archived);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [view, setView] = useState<View>("board");
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [releasing, setReleasing] = useState(false);
-  const goals = useGoals(repoId);
+  const goals = useGoals(repoId, archived);
   const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<"" | Job["provider"]>("");
   const live = useLiveJobs(jobs.items, !jobs.accessDenied, () => void jobs.refresh(), () => jobs.invalidate());
   const refresh = () => jobs.refresh();
+  const archiveDone = async () => {
+    setArchiveError(null);
+
+    try {
+      await archiveDoneJobs(repoId || undefined);
+      await refresh();
+      void goals.refresh();
+    } catch (reason) {
+      setArchiveError(reason instanceof Error ? reason.message : "Could not archive the done jobs.");
+    }
+  };
 
   // Links to /work#create-job (from the dashboard) open the new-job dialog; #job-<id> opens a job.
   useEffect(() => {
@@ -81,7 +95,16 @@ export function WorkPage() {
           </>
         )}
       />
-      <ActiveGoals goals={goals.goals} repositories={repositories.items} />
+      <ActiveGoals
+        goals={goals.goals}
+        repositories={repositories.items}
+        archived={archived}
+        onChanged={() => {
+          void goals.refresh();
+          void refresh();
+        }}
+      />
+      {archiveError && <p role="alert" className="m-0 mb-3 text-sm text-danger">{archiveError}</p>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1 sm:max-w-sm">
           <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
@@ -104,23 +127,34 @@ export function WorkPage() {
           <option value="codex">Codex</option>
           <option value="copilot">Copilot</option>
         </Select>
-        <div className="ml-auto inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Layout">
-          {(["board", "list"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={view === option}
-              onClick={() => setView(option)}
-              className={cn(
-                "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs "
-                  + "text-muted-foreground [&_svg]:size-3.5",
-                view === option && "bg-muted text-foreground",
-              )}
-            >
-              {option === "board" ? <LayoutGrid /> : <List />}{option === "board" ? "Board" : "List"}
-            </button>
-          ))}
-        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          aria-pressed={archived}
+          onClick={() => setArchived(!archived)}
+        >
+          <Archive />{archived ? "Back to current" : "Show archived"}
+        </Button>
+        {!archived && (
+          <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Layout">
+            {(["board", "list"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={view === option}
+                onClick={() => setView(option)}
+                className={cn(
+                  "flex cursor-pointer items-center gap-1.5 rounded border-0 bg-transparent px-2.5 py-1 text-xs "
+                    + "text-muted-foreground [&_svg]:size-3.5",
+                  view === option && "bg-muted text-foreground",
+                )}
+              >
+                {option === "board" ? <LayoutGrid /> : <List />}{option === "board" ? "Board" : "List"}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {!jobs.loaded && jobs.loading && <p className="text-sm text-muted-foreground" role="status">Loading jobs…</p>}
       {jobs.error && (
@@ -133,16 +167,17 @@ export function WorkPage() {
         <>
           {jobs.items.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-10 text-center">
-              <p className="m-0 text-sm text-muted-foreground">No jobs yet.</p>
-              <Button size="sm" onClick={() => setCreating(true)}><Plus />Create the first job</Button>
+              <p className="m-0 text-sm text-muted-foreground">{archived ? "Nothing is archived." : "No current jobs."}</p>
+              {!archived && <Button size="sm" onClick={() => setCreating(true)}><Plus />New job</Button>}
             </div>
-          ) : view === "board" ? (
+          ) : view === "board" && !archived ? (
             <JobBoard
               jobs={shown}
               repositories={repositories.items}
               showRepository={!repoId}
               onOpen={(job) => setOpenId(job.id)}
               onRefresh={refresh}
+              onArchiveDone={() => void archiveDone()}
             />
           ) : (
             <JobList jobs={shown} repositories={repositories.items} onOpen={(job) => setOpenId(job.id)} />

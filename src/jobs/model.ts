@@ -111,6 +111,8 @@ export type Job = {
   createdAt: string;
   // Added by the API when listing or reading a job. Empty or absent when nothing is unmet.
   waitsFor?: JobWaitsFor[];
+  // True once a person has put the finished job away.
+  archived?: boolean;
   // Added by the API. True while a person has not released the job; workers do not claim it.
   held?: boolean;
 };
@@ -125,6 +127,8 @@ export type JobEvent = {
 export const listJobsInput = z.object({
   limit: z.number().int().min(1).max(100).default(50),
   repositoryId: z.string().min(1).max(200).optional(),
+  // False lists current jobs, true the archived ones.
+  archived: z.boolean().default(false),
   cursor: z.object({
     createdAt: z.iso.datetime({ precision: 3 }),
     id: z.string().uuid(),

@@ -41,6 +41,7 @@ const jobRow = z.object({
   state: jobState,
   version: z.number(),
   created_at: z.string(),
+  archived: z.number().int().default(0),
 });
 
 const jobSnapshot = z.object({
@@ -177,6 +178,16 @@ const ownerTransitions: Partial<Record<JobState, readonly JobState[]>> = {
   interrupted: ["queued"],
 };
 
+/** States a job can be put away in: it is finished, one way or another. */
+export const archivableStates = ["done", "failed", "stopped", "interrupted"] as const;
+
+export class JobNotArchivableError extends Error {
+  constructor() {
+    super("Only finished jobs and goals can be archived");
+    this.name = "JobNotArchivableError";
+  }
+}
+
 export function toJob(value: unknown): Job {
   const row = jobRow.parse(value);
 
@@ -190,6 +201,7 @@ export function toJob(value: unknown): Job {
     changeType: row.change_type,
     ...(row.model ? { model: row.model } : {}),
     ...(row.effort ? { effort: row.effort } : {}),
+    ...(row.archived ? { archived: true } : {}),
     state: row.state,
     version: row.version,
     createdAt: row.created_at,
@@ -485,6 +497,32 @@ export class JobStore {
         throw new DependencyNotFoundError();
       }
     });
+  }
+
+  /** Put a finished job away, or bring it back. Nothing is deleted. */
+  setArchived(id: string, archived: boolean): void {
+    this.transaction(() => {
+      const current = this.get(z.string().uuid().parse(id));
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (archived && !(archivableStates as readonly string[]).includes(current.state)) {
+        throw new JobNotArchivableError();
+      }
+
+      this.db.prepare("UPDATE jobs SET archived = ? WHERE id = ?").run(archived ? 1 : 0, id);
+    });
+  }
+
+  /** Put away every done job, of one repository or all. Returns how many. */
+  archiveDone(repositoryId?: string): number {
+    const result = this.db.prepare(`
+      UPDATE jobs SET archived = 1 WHERE state = 'done' AND archived = 0 ${repositoryId ? "AND repository_id = ?" : ""}
+    `).run(...(repositoryId ? [repositoryId] : []));
+
+    return Number(result.changes);
   }
 
   /** Which of these jobs a person has not released yet. */
@@ -837,18 +875,18 @@ export class JobStore {
   }
 
   list(input: ListJobsInput = {}): JobPage {
-    const { limit, cursor, repositoryId } = listJobsInput.parse(input);
+    const { limit, cursor, repositoryId, archived } = listJobsInput.parse(input);
     const scope = repositoryId === undefined ? "" : "repository_id = ? AND ";
-    const scoped = repositoryId === undefined ? [] : [repositoryId];
+    const scoped = [...(repositoryId === undefined ? [] : [repositoryId]), archived ? 1 : 0];
     const rows = cursor
       ? this.db.prepare(`
           SELECT * FROM jobs
-          WHERE ${scope}(created_at < ? OR (created_at = ? AND id < ?))
+          WHERE ${scope}archived = ? AND (created_at < ? OR (created_at = ? AND id < ?))
           ORDER BY created_at DESC, id DESC LIMIT ?
         `).all(...scoped, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
       : this.db.prepare(`
           SELECT * FROM jobs
-          ${repositoryId === undefined ? "" : "WHERE repository_id = ?"}
+          WHERE ${scope}archived = ?
           ORDER BY created_at DESC, id DESC LIMIT ?
         `).all(...scoped, limit + 1);
     const jobs = rows.slice(0, limit).map(toJob);
@@ -1002,7 +1040,7 @@ export class JobStore {
   private updateStateInside(current: Job, state: JobState): Job {
     const version = current.version + 1;
     const update = this.db.prepare(`
-      UPDATE jobs SET state = ?, version = ?
+      UPDATE jobs SET state = ?, version = ?, archived = 0
       WHERE id = ? AND version = ? AND state = ?
     `).run(state, version, current.id, current.version, current.state);
 

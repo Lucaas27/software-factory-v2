@@ -293,3 +293,5 @@
   that work while the pull request was still open. It now also waits until GitHub reports the pull request merged.
 - Closed pull requests. A job waiting on a pull request that was closed unmerged would wait for ever. The board now says
   so, with a button to start without that work (schema 29).
+- Archiving. Done jobs piled up on the board with no way to put them away. Finished jobs and goals can now be archived
+  (or every done job at once), viewed with Show archived, and restored (schema 30).

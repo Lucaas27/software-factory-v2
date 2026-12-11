@@ -4,7 +4,7 @@ import { Target } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
-import { createGoal, listGoals, type GoalSummary } from "../dashboard/api";
+import { createGoal, listGoals, type GoalSummary, setGoalArchived } from "../dashboard/api";
 import { ModelFields } from "../work/model-fields";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -43,20 +43,20 @@ export function goalHref(goal: Pick<GoalSummary, "id">): string {
 }
 
 /** Goals for the chosen repository; refreshes every 15 seconds while shown. */
-export function useGoals(repositoryId: string) {
+export function useGoals(repositoryId: string, archived = false) {
   const [goals, setGoals] = useState<GoalSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const refresh = useCallback(async () => {
     try {
-      setGoals(await listGoals(repositoryId || undefined));
+      setGoals(await listGoals(repositoryId || undefined, archived));
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The goals could not be read.");
     } finally {
       setLoaded(true);
     }
-  }, [repositoryId]);
+  }, [repositoryId, archived]);
 
   useEffect(() => {
     void refresh();
@@ -84,11 +84,51 @@ export function GoalProgressBar({ goal }: { goal: GoalSummary }) {
   );
 }
 
+export function isFinished(goal: GoalSummary): boolean {
+  return goal.progress === "done" || goal.progress === "cancelled";
+}
+
+export function ArchiveGoalButton({ goal, onChanged }: { goal: GoalSummary; onChanged: () => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={pending}
+        onClick={async () => {
+          setPending(true);
+          setError(null);
+
+          try {
+            await setGoalArchived(goal.id, !goal.archived);
+            onChanged();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "Could not change the goal.");
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        {goal.archived ? "Restore" : "Archive"}
+      </Button>
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+    </span>
+  );
+}
+
 /** "Active goals" on the Work page: one card per goal that is not finished, with its progress. */
-export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; repositories: Repository[] }) {
+export function ActiveGoals({ goals, repositories, archived = false, onChanged }: {
+  goals: GoalSummary[];
+  repositories: Repository[];
+  archived?: boolean;
+  onChanged: () => void;
+}) {
   const [showFinished, setShowFinished] = useState(false);
-  const finished = goals.filter((goal) => goal.progress === "done" || goal.progress === "cancelled");
-  const active = showFinished ? goals : goals.filter((goal) => !finished.includes(goal));
+  const finished = goals.filter(isFinished);
+  const active = archived || showFinished ? goals : goals.filter((goal) => !finished.includes(goal));
 
   if (goals.length === 0) {
     return null;
@@ -98,9 +138,9 @@ export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; rep
     <section aria-labelledby="active-goals" className="mb-6">
       <div className="mb-3 flex items-center gap-3">
         <h2 id="active-goals" className="m-0 font-mono text-sm font-semibold text-muted-foreground">
-          {showFinished ? "All goals" : "Active goals"}
+          {archived ? "Archived goals" : showFinished ? "All goals" : "Active goals"}
         </h2>
-        {finished.length > 0 && (
+        {!archived && finished.length > 0 && (
           <button
             type="button"
             className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary"
@@ -116,10 +156,10 @@ export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; rep
           const repository = repositories.find((item) => item.id === goal.repositoryId);
 
           return (
+            <div key={goal.id} className="flex flex-col items-start gap-1">
             <Link
-              key={goal.id}
               href={goalHref(goal)}
-              className={"flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground "
+              className={"flex w-full flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground "
                 + "no-underline hover:border-primary/60"}
             >
               <div className="flex items-start justify-between gap-2">
@@ -137,6 +177,8 @@ export function ActiveGoals({ goals, repositories }: { goals: GoalSummary[]; rep
                 {repository ? ` · ${repository.owner}/${repository.name}` : ""}
               </span>
             </Link>
+              {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
+            </div>
           );
         })}
       </div>

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { goalPlan, type GoalPlan } from "../goals/plan.ts";
 import { jobInput, jobState, type JobState, modelChoice } from "../jobs/model.ts";
 import { openDatabase } from "./database.ts";
+import { archivableStates, JobNotArchivableError } from "./jobs.ts";
 
 export const goalInput = z.object({
   repositoryId: z.string().uuid(),
@@ -27,6 +28,7 @@ export type Goal = {
   effort?: string;
   state: GoalState;
   plannerJobId: string | null;
+  archived?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -75,6 +77,7 @@ const goalRow = z.object({
   planner_job_id: z.string().nullable(),
   created_at: z.number().int(),
   updated_at: z.number().int(),
+  archived: z.number().int().default(0),
 });
 
 function toGoal(value: unknown): Goal {
@@ -89,6 +92,7 @@ function toGoal(value: unknown): Goal {
     ...(row.effort ? { effort: row.effort } : {}),
     state: row.state,
     plannerJobId: row.planner_job_id,
+    ...(row.archived ? { archived: true } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -152,13 +156,36 @@ export class GoalStore {
     };
   }
 
-  list(input: { repositoryId?: string } = {}): GoalSummary[] {
+  list(input: { repositoryId?: string; archived?: boolean } = {}): GoalSummary[] {
     const repositoryId = input.repositoryId === undefined ? undefined : z.string().uuid().parse(input.repositoryId);
     const rows = this.db.prepare(`
-      SELECT * FROM goals ${repositoryId ? "WHERE repository_id = ?" : ""} ORDER BY created_at DESC LIMIT 200
-    `).all(...(repositoryId ? [repositoryId] : []));
+      SELECT * FROM goals WHERE archived = ? ${repositoryId ? "AND repository_id = ?" : ""}
+      ORDER BY created_at DESC LIMIT 200
+    `).all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []));
 
     return rows.map((row) => this.summarize(toGoal(row)));
+  }
+
+  /** Put a finished or cancelled goal away with its finished jobs, or bring them all back. */
+  setArchived(id: string, archived: boolean): void {
+    this.transaction(() => {
+      const goal = this.summary(z.string().uuid().parse(id));
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (archived && goal.progress !== "done" && goal.progress !== "cancelled") {
+        throw new JobNotArchivableError();
+      }
+
+      const value = archived ? 1 : 0;
+      this.db.prepare("UPDATE goals SET archived = ? WHERE id = ?").run(value, id);
+      this.db.prepare(`
+        UPDATE jobs SET archived = ? WHERE (goal_id = ? OR id = ?)
+          ${archived ? `AND state IN (${archivableStates.map((state) => `'${state}'`).join(", ")})` : ""}
+      `).run(value, id, goal.plannerJobId);
+    });
   }
 
   summary(id: string): GoalSummary | null {
