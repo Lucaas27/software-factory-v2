@@ -6,6 +6,7 @@ import { newProjectPlanRules, projectRepository } from "./new-project.ts";
 // jobs in the same list by their position (0 is the first job). Loaded by the worker, so keep it type-strip safe.
 
 export const maxPlanJobs = 30;
+export const maxPlanPhases = 8;
 export const maxGoalIssues = 30;
 export const maxIssueBody = 6_000;
 
@@ -31,12 +32,30 @@ export const plannedJob = z.object({
   issues: z.array(issueNumber).max(maxGoalIssues).default([]),
 }).strict();
 
+/** One stage of a goal too large for one plan: a goal of its own, planned in detail once the one before it is done. */
+export const plannedPhase = z.object({
+  title: z.string().trim().min(1).max(300),
+  description: z.string().trim().min(1).max(20_000),
+}).strict();
+
 export const goalPlan = z.object({
   summary: z.string().trim().min(1).max(2_000),
-  jobs: z.array(plannedJob).min(1).max(maxPlanJobs),
+  // Either the jobs to build, or (for a goal too large for one plan) the phases to plan one after another.
+  jobs: z.array(plannedJob).max(maxPlanJobs).default([]),
+  phases: z.array(plannedPhase).min(2).max(maxPlanPhases).optional(),
   // Only for a new project: the repository approving will create.
   repository: projectRepository.optional(),
 }).strict().superRefine((plan, context) => {
+  if (plan.phases && plan.jobs.length > 0) {
+    context.addIssue({ code: "custom", path: ["phases"], message: "A plan lists jobs or phases, not both" });
+  } else if (!plan.phases && plan.jobs.length === 0) {
+    context.addIssue({ code: "custom", path: ["jobs"], message: "The plan needs at least one job" });
+  }
+
+  if (plan.phases && plan.repository) {
+    context.addIssue({ code: "custom", path: ["phases"], message: "A new project cannot be split into phases" });
+  }
+
   plan.jobs.forEach((job, index) => {
     for (const dependency of job.dependsOn) {
       if (dependency >= plan.jobs.length || dependency === index) {
@@ -98,11 +117,19 @@ function issueSection(issues: readonly GoalIssue[]): string {
   ].join("\n\n");
 }
 
+const splitRules = "Most goals fit one plan of jobs: prefer that. But if the goal is too large to review as one plan "
+  + `(more than about 15 jobs, or separate areas that are better planned once the earlier ones are built), do not list `
+  + `jobs. Split it into 2 to ${maxPlanPhases} phases that are built one after the other, each a goal of its own that is `
+  + "planned in detail after the one before it is merged. Write the plan file as "
+  + "{\"summary\": \"...\", \"phases\": [{\"title\": \"...\", \"description\": \"...\"}]} with no \"jobs\". "
+  + "Each description must stand alone: what the phase delivers and what it relies on from earlier phases.";
+
 export function plannerPrompt(
   goal: { title: string; description: string },
   conversation = "",
   issues: readonly GoalIssue[] = [],
   newProject = false,
+  phase = false,
 ): string {
   return [
     "You are planning, not building. " + (newProject ? "Read the goal below" : "Read this repository and the goal below")
@@ -124,6 +151,9 @@ export function plannerPrompt(
     "changeType is one of feat, fix, perf, refactor, docs, test, build, ci, chore, style. dependsOn lists the "
       + "positions (0 is the first job) of jobs that must be done first. Keep each job small enough for one review. "
       + "No loops between jobs.",
+    phase
+      ? "This goal is one phase of a larger goal. Plan only this phase, as jobs. Do not split it into phases."
+      : newProject ? "" : splitRules,
     `# Goal: ${goal.title}`,
     goal.description,
     issues.length && issueSection(issues),

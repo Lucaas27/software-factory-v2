@@ -378,3 +378,7 @@
 - A goal can be planned by a different agent, model and effort from the one that builds its jobs: "Plan with a
   different agent or model" in New goal, and "Change the planner" on a draft goal (with "Same as the jobs" to undo).
   Left alone, the same agent plans it as before. Schema 42 adds the planner columns to goals.
+- A goal too large for one plan can be split. The planner may return phases instead of jobs; approving the split makes
+  one goal per phase. The first is planned at once, each later one when the phase before it is finished (or with
+  "Start planning now"), so its plan is made on the real code. A phase is told to plan jobs and cannot be split again.
+  Schema 43.

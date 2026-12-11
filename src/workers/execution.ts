@@ -171,6 +171,7 @@ const claimSchema = z.object({
       issues: z.array(goalIssue).max(maxGoalIssues).default([]),
       newProject: z.boolean().default(false),
       discussing: z.boolean().default(false),
+      phase: z.boolean().default(false),
     }).nullable().default(null),
     issues: z.array(z.object({ number: z.number().int().positive(), closes: z.boolean() })).max(maxGoalIssues)
       .default([]),
@@ -1307,7 +1308,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
               + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
             "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
               + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
-            plannerPrompt(lease.plan, lease.plan.conversation, lease.plan.issues, lease.plan.newProject),
+            plannerPrompt(
+              lease.plan, lease.plan.conversation, lease.plan.issues, lease.plan.newProject, lease.plan.phase,
+            ),
             `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
           ].filter(Boolean).join("\n\n")
         : taskPrompt(

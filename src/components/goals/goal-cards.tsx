@@ -30,6 +30,7 @@ import {
 import { Field, Input, Select, Textarea } from "../ui/field";
 
 export const progressWords: Record<GoalSummary["progress"], string> = {
+  waiting: "Waiting for the phase before",
   discussing: "Waiting for your reply",
   planning: "Planning",
   plan_ready: "Plan ready for you",
@@ -79,14 +80,20 @@ export function useGoals(repositoryId: string, archived = false) {
   return { goals, loaded, error, refresh };
 }
 
+/** How far a goal is: its jobs, or for a goal that was split, its phases. */
+export function goalCount(goal: GoalSummary): { done: number; total: number; unit: "jobs" | "phases" } {
+  return goal.phases ? { ...goal.phases, unit: "phases" } : { done: goal.jobs.done, total: goal.jobs.total, unit: "jobs" };
+}
+
 export function GoalProgressBar({ goal }: { goal: GoalSummary }) {
-  const share = goal.jobs.total === 0 ? 0 : Math.round((goal.jobs.done / goal.jobs.total) * 100);
+  const { done, total, unit } = goalCount(goal);
+  const share = total === 0 ? 0 : Math.round((done / total) * 100);
 
   return (
     <div
       className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
       role="progressbar"
-      aria-label={`${goal.title}: ${goal.jobs.done} of ${goal.jobs.total} jobs done`}
+      aria-label={`${goal.title}: ${done} of ${total} ${unit} done`}
       aria-valuenow={share}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -185,7 +192,7 @@ export function ActiveGoals({ goals, repositories, archived = false, onChanged }
               <span className="text-xs text-muted-foreground">
                 {goal.state === "draft"
                   ? goal.discussing ? "Being talked through" : "No jobs yet: the plan needs your approval"
-                  : `${goal.jobs.done} of ${goal.jobs.total} jobs done`}
+                  : `${goalCount(goal).done} of ${goalCount(goal).total} ${goalCount(goal).unit} done`}
                 {repository ? ` · ${repository.owner}/${repository.name}` : goal.newProject ? " · New project" : ""}
               </span>
             </Link>

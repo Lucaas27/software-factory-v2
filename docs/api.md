@@ -204,6 +204,18 @@ job's missing choice from the default; a job that names its own model keeps the 
 - `GET /api/v1/storage` returns `{ bytes, freeBytes }`: the database file's size and the part of it that deleted rows
   left free. Needs a signed-in owner. The server also trims and compacts the database (see Storage upkeep below).
 
+## Phases (goals too large for one plan)
+
+A planner may return `{ summary, phases: [{ title, description }] }` (2 to 8 phases, no `jobs`) instead of jobs; a plan
+has jobs or phases, never both, and a new project or a phase cannot be split. `POST /api/v1/goals/{id}/approve` with
+such a plan creates one draft goal per phase (`{ jobIds: [], goalIds, goal }`) and the split goal becomes approved. The
+first phase is planned at once. The planner job of each later phase is held, so its goal's progress is `waiting`, until
+the phase before it is approved and all its jobs are done (checked every 30 seconds), or until
+`POST /api/v1/goals/{id}/start` (`204`; `409` unless it is a waiting phase). A phase's description carries the phase,
+the outline and the whole goal, so its planner sees them. `GET /api/v1/goals/{id}` and the goal stream also give
+`children` (`id`, `title`, `phase`, `progress`, `jobs`), and a goal shows `parent` (`id`, `title`, `phase`, `of`) when it
+is a phase, or `phases` (`total`, `done`) when it was split. Schema 43 adds `parent_goal_id` and `phase` to goals.
+
 ## Planner agent
 
 A goal's `provider`, `model` and `effort` are the agent that builds its jobs. By default the same agent plans it.

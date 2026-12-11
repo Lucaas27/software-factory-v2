@@ -648,6 +648,9 @@ export type GoalDetail = {
   messages: GoalMessage[];
   jobs?: GoalJob[];
   issues?: import("../../storage/goals").GoalIssueSummary[];
+  // The phases of a goal that was split, in order.
+  children?: { id: string; title: string; phase?: number; progress: GoalSummary["progress"];
+    jobs: { total: number; done: number } }[];
 };
 
 function isGoalSummary(value: unknown): value is GoalSummary {
@@ -732,15 +735,30 @@ export async function sendGoalMessage(id: string, text: string): Promise<void> {
 }
 
 export async function approveGoal(id: string, plan: GoalPlan, held: boolean): Promise<string[]> {
+  return (await approveGoalPlan(id, plan, held)).jobIds;
+}
+
+/** Approves a plan: the jobs it made, or, for a plan split into phases, the goals made from its phases. */
+export async function approveGoalPlan(
+  id: string,
+  plan: GoalPlan,
+  held: boolean,
+): Promise<{ jobIds: string[]; goalIds: string[] }> {
   const response = await request(`/api/v1/goals/${encodeURIComponent(id)}/approve`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ plan, held }),
   });
   const body = await response.json().catch(() => null) as unknown;
-  const ids = isRecord(body) ? body.jobIds : null;
+  const strings = (value: unknown) => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 
-  return Array.isArray(ids) ? ids.filter((value): value is string => typeof value === "string") : [];
+  return { jobIds: strings(isRecord(body) ? body.jobIds : null), goalIds: strings(isRecord(body) ? body.goalIds : null) };
+}
+
+export async function startGoalPhase(id: string): Promise<void> {
+  await request(`/api/v1/goals/${encodeURIComponent(id)}/start`, { method: "POST" });
 }
 
 export async function writeGoalPlan(id: string): Promise<void> {

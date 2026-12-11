@@ -40,6 +40,9 @@ export type Goal = {
   newProject?: boolean;
   // Still being talked through: no plan is written until the person asks for one.
   discussing?: boolean;
+  // The goal this is a phase of, and its place among the phases.
+  parentId?: string;
+  phase?: number;
   archived?: boolean;
   createdAt: number;
   updatedAt: number;
@@ -48,9 +51,13 @@ export type Goal = {
 export type StoredPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
 
 // Progress is derived from the goal and its jobs, never stored.
-export type GoalProgress = "discussing" | "planning" | "plan_ready" | "plan_failed" | "running" | "needs_review" | "done" | "cancelled";
+export type GoalProgress = "waiting" | "discussing" | "planning" | "plan_ready" | "plan_failed" | "running" | "needs_review" | "done" | "cancelled";
 
 export type GoalSummary = Goal & {
+  // Set on a phase: the goal that was split, and which phase this is.
+  parent?: { id: string; title: string; phase: number; of: number };
+  // Set on a goal that was split: how many of its phases are done.
+  phases?: { total: number; done: number };
   progress: GoalProgress;
   plannerState: JobState | null;
   jobs: { total: number; done: number; ready: number; failed: number };
@@ -111,6 +118,8 @@ const goalRow = z.object({
   archived: z.number().int().default(0),
   new_project: z.number().int().default(0),
   discussing: z.number().int().default(0),
+  parent_goal_id: z.string().nullable().default(null),
+  phase: z.number().int().nullable().default(null),
 });
 
 function toGoal(value: unknown): Goal {
@@ -137,6 +146,7 @@ function toGoal(value: unknown): Goal {
     ...(row.archived ? { archived: true } : {}),
     ...(row.new_project ? { newProject: true } : {}),
     ...(row.discussing ? { discussing: true } : {}),
+    ...(row.parent_goal_id ? { parentId: row.parent_goal_id, phase: row.phase ?? 1 } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -331,9 +341,20 @@ export class GoalStore {
       failed: states.filter((state) => ["failed", "stopped", "interrupted"].includes(state)).length,
     };
     const hasPlan = Boolean(this.db.prepare("SELECT 1 FROM goal_plans WHERE goal_id = ? LIMIT 1").get(goal.id));
+    const children = this.childrenOf(goal.id);
+    const waiting = goal.state === "draft" && Boolean(goal.parentId && goal.plannerJobId
+      && this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND held = 1 AND state = 'queued'").get(goal.plannerJobId));
     const failed = Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
     const progress: GoalProgress = goal.state === "cancelled"
       ? "cancelled"
+      : waiting
+        ? "waiting"
+      : children.length > 0 && goal.state === "approved"
+        ? children.every((child) => child.progress === "done")
+          ? "done"
+          : children.some((child) => child.progress === "needs_review" || child.progress === "plan_ready")
+            ? "needs_review"
+            : "running"
       : goal.state === "draft" && goal.discussing
         ? plannerState === "done" ? "discussing" : failed ? "plan_failed" : "planning"
       : goal.state === "approved"
@@ -344,7 +365,35 @@ export class GoalStore {
             ? "plan_failed"
             : "planning";
 
-    return { ...goal, progress, plannerState, jobs };
+    const parent = goal.parentId ? this.get(goal.parentId) : null;
+    const siblings = goal.parentId
+      ? Number((this.db.prepare("SELECT count(*) c FROM goals WHERE parent_goal_id = ?").get(goal.parentId) as { c: number }).c)
+      : 0;
+
+    return {
+      ...goal,
+      ...(parent ? { parent: { id: parent.id, title: parent.title, phase: goal.phase ?? 1, of: siblings } } : {}),
+      ...(children.length
+        ? { phases: { total: children.length, done: children.filter((child) => child.progress === "done").length } }
+        : {}),
+      progress,
+      plannerState,
+      jobs,
+    };
+  }
+
+  /** The phases a split goal was made into, as the goal page lists them. */
+  phasesOf(goalId: string): { id: string; title: string; phase: number | undefined; progress: GoalProgress;
+    jobs: { total: number; done: number } }[] {
+    return this.childrenOf(goalId).map((child) => ({
+      id: child.id, title: child.title, phase: child.phase, progress: child.progress, jobs: child.jobs,
+    }));
+  }
+
+  /** The phases a split goal was made into, in order. */
+  childrenOf(goalId: string): GoalSummary[] {
+    return this.db.prepare("SELECT * FROM goals WHERE parent_goal_id = ? ORDER BY phase, created_at")
+      .all(goalId).map((row) => this.summarize(toGoal(row)));
   }
 
   /**
@@ -534,6 +583,10 @@ export class GoalStore {
   ): string[] {
     const plan = goalPlan.parse(input);
 
+    if (plan.phases) {
+      throw new GoalStateError("This plan is a split into phases; approve it as a split");
+    }
+
     return this.transaction(() => {
       this.assertApprovable(goalId);
       const goal = this.get(goalId)!;
@@ -587,6 +640,118 @@ export class GoalStore {
 
       return ids;
     });
+  }
+
+  /**
+   * Approves a plan that splits the goal into phases: each becomes a goal of its own, in order. The first is planned
+   * now; each later one waits until the one before it is finished (or is started by hand). Returns the new goals.
+   */
+  approvePhases(goalId: string, input: unknown, now = Date.now()): string[] {
+    const plan = goalPlan.parse(input);
+
+    if (!plan.phases) {
+      throw new GoalStateError("This plan lists jobs, not phases");
+    }
+
+    const phases = plan.phases;
+
+    return this.transaction(() => {
+      this.assertApprovable(goalId);
+      const goal = this.get(goalId)!;
+
+      if (goal.parentId) {
+        throw new GoalStateError("A phase cannot be split again; plan its jobs");
+      }
+
+      if (goal.repositoryId === NEW_PROJECT_ID) {
+        throw new GoalStateError("A new project cannot be split into phases");
+      }
+
+      const outline = phases.map((phase, index) => `${index + 1}. ${phase.title}`).join("\n");
+      const ids = phases.map((phase, index) => {
+        const id = randomUUID();
+        const description = [
+          phase.description,
+          `This is phase ${index + 1} of ${phases.length} of the goal "${goal.title}". Plan only this phase; the others `
+            + "are planned after it is finished.",
+          `The phases:\n${outline}`,
+          goal.description && `The whole goal:\n${goal.description}`,
+        ].filter(Boolean).join("\n\n");
+        const plannerJobId = this.insertPlannerJob({
+          repositoryId: goal.repositoryId, title: phase.title, description, provider: goal.provider, model: goal.model,
+          effort: goal.effort, planner: goal.planner,
+        }, now + index, index > 0);
+
+        this.db.prepare(`
+          INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at,
+            updated_at, model, effort, planner_provider, planner_model, planner_effort, parent_goal_id, phase)
+          VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(id, goal.repositoryId, phase.title.slice(0, 300), description, goal.provider, plannerJobId, now + index,
+          now + index, goal.model ?? null, goal.effort ?? null, goal.planner?.provider ?? null,
+          goal.planner?.model ?? null, goal.planner?.effort ?? null, goalId, index + 1);
+        return id;
+      });
+
+      this.db.prepare("UPDATE goals SET state = 'approved', updated_at = ? WHERE id = ?").run(now, goalId);
+      return ids;
+    });
+  }
+
+  /** Plans the phases whose turn has come: the one before them is finished. Returns the goals started. */
+  startReadyPhases(now = Date.now()): string[] {
+    const waiting = this.db.prepare(`
+      SELECT g.id, g.planner_job_id, g.parent_goal_id, g.phase FROM goals g
+      JOIN jobs p ON p.id = g.planner_job_id AND p.held = 1 AND p.state = 'queued'
+      WHERE g.parent_goal_id IS NOT NULL AND g.state = 'draft'
+    `).all().map((row) => z.object({
+      id: z.string(), planner_job_id: z.string(), parent_goal_id: z.string(), phase: z.number().int(),
+    }).parse(row));
+    const started: string[] = [];
+
+    for (const phase of waiting) {
+      const before = this.db.prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND phase = ?")
+        .get(phase.parent_goal_id, phase.phase - 1);
+
+      if (before && this.isFinished(z.object({ id: z.string() }).parse(before).id)) {
+        this.db.prepare("UPDATE jobs SET held = 0 WHERE id = ?").run(phase.planner_job_id);
+        this.touch(phase.id, now);
+        started.push(phase.id);
+      }
+    }
+
+    return started;
+  }
+
+  /** Plans a waiting phase now, without waiting for the one before it. */
+  startPhase(goalId: string, now = Date.now()): void {
+    this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      const released = goal.state === "draft" && goal.plannerJobId
+        ? this.db.prepare("UPDATE jobs SET held = 0 WHERE id = ? AND held = 1 AND state = 'queued'")
+          .run(goal.plannerJobId).changes > 0
+        : false;
+
+      if (!released) {
+        throw new GoalStateError("This goal is not a phase that is waiting");
+      }
+
+      this.touch(goalId, now);
+    });
+  }
+
+  /** An approved goal whose jobs are all done. */
+  private isFinished(goalId: string): boolean {
+    const row = this.db.prepare(`
+      SELECT (SELECT state FROM goals WHERE id = ?) state, count(*) total, sum(state = 'done') done
+      FROM jobs WHERE goal_id = ?
+    `).get(goalId, goalId) as { state: string | null; total: number; done: number | null };
+
+    return row.state === "approved" && row.total > 0 && Number(row.done ?? 0) === Number(row.total);
   }
 
   /**
@@ -707,7 +872,8 @@ export class GoalStore {
     `).run(id, version + 1, JSON.stringify({ from, to }), new Date(now).toISOString());
   }
 
-  private insertPlannerJob(goal: z.output<typeof goalInput>, now: number): string {
+  private insertPlannerJob(goal: Pick<z.output<typeof goalInput>,
+    "repositoryId" | "title" | "description" | "provider" | "model" | "effort" | "planner">, now: number, held = false): string {
     const id = randomUUID();
     this.insertJob({
       id,
@@ -719,7 +885,7 @@ export class GoalStore {
       model: goal.planner ? goal.planner.model : goal.model,
       effort: goal.planner ? goal.planner.effort : goal.effort,
       changeType: "chore",
-      held: false,
+      held,
       goalId: null,
     }, now);
     return id;
