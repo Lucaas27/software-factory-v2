@@ -301,3 +301,6 @@
   be removed; its history is archived, and adding it again brings it back (schema 32).
 - Default models. Settings now holds a model and effort for each agent, used by any job that names none. Codex and
   Copilot receive them as command-line options; neither is installed here, so that is untried (schema 33).
+- No workers to set up where the factory runs jobs itself. The built-in worker now runs as many jobs at once as
+  "Jobs at once" allows (before, it ran one at a time whatever the number), and Settings no longer shows worker
+  enrollment there. Servers that rely on separate workers keep it.

@@ -26,6 +26,7 @@ job variables live in `.factory-data/` (set `FACTORY_DATA_DIR` to move it, `PORT
 `npm run local` also starts a worker for this machine. There is no enrol step: it registers itself on first start. Add a
 repository in the dashboard (provider, owner, name, branch) and create a job; the worker downloads the repository when
 it claims the first job and fetches before each one, so there is no checkout or commit ID to set up.
+It runs as many jobs at once as **Jobs at once** in Settings allows.
 
 Agents need their CLI on your PATH and a sign-in. Sign in once, with no environment variable to set:
 

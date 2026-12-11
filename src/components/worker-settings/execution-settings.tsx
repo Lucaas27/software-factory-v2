@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { getSettings, saveSettings, SettingsApiError, type Provider, type Settings } from "./api";
-import { ProviderFields } from "./provider-fields";
+import { Button } from "../ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
+import { Field, Input, Select } from "../ui/field";
+import { getSettings, providers, saveSettings, SettingsApiError, type Provider, type Settings } from "./api";
+import { providerLabels } from "./provider-fields";
 
 export function ExecutionSettings() {
   const headingId = useId();
@@ -54,7 +57,7 @@ export function ExecutionSettings() {
     }
 
     if (!Number.isInteger(count) || count < 1 || count > 32) {
-      setMessage("Maximum concurrent attempts must be a whole number from 1 to 32.");
+      setMessage("Jobs at once must be a whole number from 1 to 32.");
       return;
     }
 
@@ -103,67 +106,100 @@ export function ExecutionSettings() {
     }
   }
 
+  const disabled = loading || saving;
+
   return (
     <section id="execution-settings" aria-labelledby={headingId}>
-      <h2 id={headingId}>Execution settings</h2>
-      <p>Changes do not stop active attempts. They apply to attempts claimed from now on.</p>
-      <p>Choose no providers to pause new claims.</p>
-      {loading && <p role="status">Loading execution settings…</p>}
-      {settings && (
-        <form onSubmit={submit}>
-          <label>
-            Maximum concurrent attempts
-            <input
-              type="number"
-              min="1"
-              max="32"
-              step="1"
-              required
-              value={maxConcurrent}
-              onChange={(event) => setMaxConcurrent(event.target.value)}
-              disabled={loading || saving}
-            />
-          </label>
-          <label>
-            Attempts per job before a retry needs "Retry anyway"
-            <input
-              type="number"
-              min="1"
-              max="20"
-              step="1"
-              required
-              value={maxAttempts}
-              onChange={(event) => setMaxAttempts(event.target.value)}
-              disabled={loading || saving}
-            />
-          </label>
-          <label>
-            Finished work (default for all repositories)
-            <select
-              value={delivery}
-              onChange={(event) => setDelivery(event.target.value as "manual" | "open_pr" | "auto_merge")}
-              disabled={loading || saving}
+      <Card>
+        <CardHeader>
+          <CardTitle id={headingId}>Execution settings</CardTitle>
+          <p className="m-0 text-xs text-muted-foreground">
+            Changes do not stop active attempts. They apply to attempts claimed from now on.
+          </p>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {loading && <p role="status" className="m-0 text-sm text-muted-foreground">Loading execution settings…</p>}
+          {!settings && <p className="m-0 text-xs text-muted-foreground">Choose no providers to pause new claims.</p>}
+          {settings && (
+            <form onSubmit={submit} className="flex flex-col gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Jobs at once" hint="How many jobs may run at the same time.">
+                  <Input
+                    type="number"
+                    min="1"
+                    max="32"
+                    step="1"
+                    required
+                    value={maxConcurrent}
+                    onChange={(event) => setMaxConcurrent(event.target.value)}
+                    disabled={disabled}
+                  />
+                </Field>
+                <Field label="Attempts per job" hint={'After this many, a retry needs "Retry anyway".'}>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="20"
+                    step="1"
+                    required
+                    value={maxAttempts}
+                    onChange={(event) => setMaxAttempts(event.target.value)}
+                    disabled={disabled}
+                  />
+                </Field>
+              </div>
+              <Field label="Finished work (default for all repositories)">
+                <Select
+                  value={delivery}
+                  onChange={(event) => setDelivery(event.target.value as "manual" | "open_pr" | "auto_merge")}
+                  disabled={disabled}
+                >
+                  <option value="manual">Off: I review and push myself</option>
+                  <option value="open_pr">Open a pull request only</option>
+                  <option value="auto_merge">Open a pull request and merge it when checks pass (GitHub only)</option>
+                </Select>
+              </Field>
+              <fieldset className="m-0 min-w-0 border-0 p-0" disabled={disabled}>
+                <legend className="mb-1 p-0 text-sm font-medium">Enabled providers</legend>
+                <div className="flex flex-wrap gap-x-5">
+                  {providers.map((provider) => (
+                    <label key={provider} className="flex min-h-11 items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        className="size-4"
+                        checked={selected.includes(provider)}
+                        onChange={(event) => setSelected(event.target.checked
+                          ? [...selected, provider]
+                          : selected.filter((item) => item !== provider))}
+                      />
+                      {providerLabels[provider]}
+                    </label>
+                  ))}
+                </div>
+                <p className="m-0 text-xs text-muted-foreground">Choose no providers to pause new claims.</p>
+              </fieldset>
+              <div>
+                <Button type="submit" size="sm" disabled={disabled || conflict}>
+                  {saving ? "Saving…" : "Save execution settings"}
+                </Button>
+              </div>
+            </form>
+          )}
+          {!loading && (!settings || conflict) && (
+            <div>
+              <Button variant="outline" size="sm" onClick={() => void reload()}>Reload execution settings</Button>
+            </div>
+          )}
+          {message && (
+            <p
+              role={message === "Execution settings saved." ? "status" : "alert"}
+              className="m-0 text-sm text-muted-foreground"
             >
-              <option value="manual">Off: I review and push myself</option>
-              <option value="open_pr">Open a pull request only</option>
-              <option value="auto_merge">Open a pull request and merge it when checks pass (GitHub only)</option>
-            </select>
-          </label>
-          <ProviderFields
-            legend="Enabled providers"
-            value={selected}
-            onChange={setSelected}
-            disabled={loading || saving}
-          />
-          <button type="submit" disabled={loading || saving || conflict}>
-            {saving ? "Saving…" : "Save execution settings"}
-          </button>
-        </form>
-      )}
-      {!loading && (!settings || conflict) && (
-        <button type="button" onClick={() => void reload()}>Reload execution settings</button>
-      )}
-      {message && <p role={message === "Execution settings saved." ? "status" : "alert"}>{message}</p>}
+              {message}
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }
