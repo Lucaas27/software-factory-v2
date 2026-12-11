@@ -37,6 +37,7 @@ export function ReleaseDialog({ repository, open, onOpenChange }: {
 
   useEffect(() => {
     if (open) {
+      setOverview(null);
       setMessage(null);
       setMajor(false);
       void load();
