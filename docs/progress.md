@@ -330,3 +330,5 @@
 - A goal can be given GitHub issues (up to 30). The planner refines them into jobs and says which issues each covers; a
   plan may now hold 30 jobs. Approving links jobs to issues, replaces held jobs made from them, and starts with "Hold"
   ticked. Pull requests say "Closes #5", or "Part of #5" for all but the last job of a split issue (schema 37).
+- Settings shows roughly when the Claude token expires (a year after it was saved), and the dashboard warns during its
+  last 30 days and after. A token set in the environment has no known date, so nothing is shown for it.

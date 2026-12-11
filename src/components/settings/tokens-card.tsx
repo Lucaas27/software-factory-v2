@@ -2,6 +2,8 @@
 
 import { KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { cn } from "../../lib/cn";
+import { claudeExpiry } from "../../secrets/expiry";
 import { listTokens, removeToken, saveToken, type TokenName, type TokenStatus } from "../dashboard/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -33,6 +35,7 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const label = labels[token.name];
+  const expiry = claudeExpiry([token], Date.now());
 
   async function run(action: () => Promise<void>) {
     setPending(true);
@@ -80,6 +83,12 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
           )}
         </span>
       </div>
+      {expiry && (
+        <p className={cn("m-0 text-xs", expiry.state === "ok" ? "text-muted-foreground" : "text-warning")}>
+          {expiry.state === "expired" ? "Expired about" : "Expires about"}{" "}
+          {new Date(expiry.expiresAt).toLocaleDateString()}.
+        </p>
+      )}
       <p className="m-0 text-xs text-muted-foreground">
         {label.use}
         {token.source === "environment" && ` ${token.variable} wins over a token saved here.`}
@@ -108,6 +117,24 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
       )}
       {message && <p role="status" className="m-0 text-xs text-danger">{message}</p>}
     </li>
+  );
+}
+
+/** A warning shown outside Settings while the Claude token is about to expire, or has. */
+export function ClaudeExpiryNotice({ tokens, now = Date.now() }: { tokens: TokenStatus[]; now?: number }) {
+  const expiry = claudeExpiry(tokens, now);
+
+  if (!expiry || expiry.state === "ok") {
+    return null;
+  }
+
+  return (
+    <p role="alert" className="m-0 mb-4 rounded-md border border-warning/50 bg-card p-3 text-sm">
+      {expiry.state === "expired"
+        ? "The Claude token has probably expired, so Claude jobs will fail."
+        : `The Claude token expires in about ${expiry.daysLeft} day${expiry.daysLeft === 1 ? "" : "s"}.`}{" "}
+      <a href="/settings#tokens" className="text-primary">Replace it in Settings</a>
+    </p>
   );
 }
 

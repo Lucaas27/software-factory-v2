@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { listTokens, type TokenStatus } from "../dashboard/api";
+import { ClaudeExpiryNotice } from "../settings/tokens-card";
 import { cn } from "../../lib/cn";
 import { stageOf, stages } from "../work/stages";
 import { UsageStats } from "../dashboard/usage-stats";
@@ -48,6 +51,7 @@ export function DashboardPage() {
           </Button>
         )}
       />
+      <ClaudeExpiry />
       {jobs.error && <p className="m-0 mb-4 text-sm text-danger" role="alert">Could not load jobs. {jobs.error}</p>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {cards.map((card) => (
@@ -76,6 +80,17 @@ export function DashboardPage() {
       <RecentJobs />
     </>
   );
+}
+
+function ClaudeExpiry() {
+  const [tokens, setTokens] = useState<TokenStatus[]>([]);
+
+  useEffect(() => {
+    // Only a reminder: if the tokens cannot be read, the Settings page says why.
+    listTokens().then(setTokens, () => {});
+  }, []);
+
+  return <ClaudeExpiryNotice tokens={tokens} />;
 }
 
 function RecentJobs() {
