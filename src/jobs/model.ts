@@ -113,6 +113,8 @@ export type Job = {
   waitsFor?: JobWaitsFor[];
   // True once a person has put the finished job away.
   archived?: boolean;
+  // Added by the API: the number of the job's pull request while it conflicts with the default branch.
+  conflictingPullRequest?: number;
   // Added by the API. True while a person has not released the job; workers do not claim it.
   held?: boolean;
 };

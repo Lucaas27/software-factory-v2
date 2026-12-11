@@ -223,6 +223,10 @@ export function setGoalArchived(id: string, archived: boolean): Promise<void> {
   return postJson(`/api/v1/goals/${encodeURIComponent(id)}/archive`, { archived });
 }
 
+export function fixJobConflicts(job: Pick<Job, "id" | "version">): Promise<void> {
+  return postJson(`/api/v1/jobs/${encodeURIComponent(job.id)}/fix-conflicts`, { version: job.version });
+}
+
 export function archiveDoneJobs(repositoryId?: string): Promise<void> {
   return postJson("/api/v1/jobs/archive-done", repositoryId ? { repositoryId } : {});
 }

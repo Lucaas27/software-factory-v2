@@ -188,6 +188,13 @@ export class JobNotArchivableError extends Error {
   }
 }
 
+export class NoConflictError extends Error {
+  constructor() {
+    super("This job's pull request has no conflicts to fix");
+    this.name = "NoConflictError";
+  }
+}
+
 export function toJob(value: unknown): Job {
   const row = jobRow.parse(value);
 
@@ -632,6 +639,83 @@ export class JobStore {
       UPDATE job_deliveries SET status = 'merged', detail = 'Pull request merged.'
       WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
     `).run(jobId, generation);
+  }
+
+  /** The latest pull requests of jobs in Review or Done that are neither merged nor archived, plus any waited for. */
+  openPullRequests(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
+    const rows = this.db.prepare(`
+      SELECT j.id AS jobId, delivery.generation, repository.owner, repository.name,
+        delivery.pull_request_number AS number
+      FROM jobs j
+      JOIN repositories repository ON repository.id = j.repository_id AND repository.provider = 'github'
+      JOIN job_deliveries delivery ON delivery.job_id = j.id
+        AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id)
+      WHERE j.state IN ('ready', 'done') AND j.archived = 0
+        AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.pull_request_number IS NOT NULL
+      ORDER BY delivery.created_at DESC
+      LIMIT 100
+    `).all();
+    const found = rows.map((row) => z.object({
+      jobId: z.string(), generation: z.number().int(), owner: z.string(), name: z.string(), number: z.number().int(),
+    }).parse(row));
+    const listed = new Set(found.map((item) => item.jobId));
+
+    return [...found, ...this.unmergedDependencies().filter((item) => !listed.has(item.jobId))];
+  }
+
+  markConflicting(jobId: string, generation: number, conflicting: boolean): void {
+    this.db.prepare("UPDATE job_deliveries SET conflicting = ? WHERE job_id = ? AND generation = ?")
+      .run(conflicting ? 1 : 0, jobId, generation);
+  }
+
+  /** For each of these jobs in Review or Done whose pull request conflicts, the pull request number. */
+  conflicting(ids: readonly string[]): Map<string, number> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+
+    const rows = this.db.prepare(`
+      SELECT j.id, delivery.pull_request_number AS number
+      FROM jobs j
+      JOIN job_deliveries delivery ON delivery.job_id = j.id
+        AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id)
+      WHERE j.id IN (${ids.map(() => "?").join(", ")}) AND j.state IN ('ready', 'done')
+        AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.conflicting = 1 AND delivery.closed = 0
+    `).all(...ids);
+
+    return new Map(rows.map((row) => {
+      const value = z.object({ id: z.string(), number: z.number().int() }).parse(row);
+      return [value.id, value.number];
+    }));
+  }
+
+  /** Queue the job again to have its pull request's conflicts resolved on the same branch. */
+  fixConflicts(id: string, expectedVersion: number): Job {
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(z.string().uuid().parse(id));
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      if (!this.conflicting([id]).has(id)) {
+        throw new NoConflictError();
+      }
+
+      this.db.prepare(`
+        INSERT OR REPLACE INTO conflict_fixes (job_id, branch, pull_request_url, pull_request_number)
+        SELECT job_id, branch, pull_request_url, pull_request_number FROM job_deliveries
+        WHERE job_id = ? ORDER BY generation DESC LIMIT 1
+      `).run(id);
+
+      return this.updateStateInside(current, "queued");
+    });
   }
 
   markClosed(jobId: string, generation: number, closed: boolean): void {

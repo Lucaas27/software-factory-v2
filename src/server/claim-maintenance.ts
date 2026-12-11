@@ -7,6 +7,8 @@ import { markMergedDependencies, type MergeChecker } from "./merge-watch.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
 const intervalMs = 30_000;
+// Pull requests nothing waits for are only checked for conflicts, so every tenth round (five minutes) is enough.
+const fullCheckEvery = 10;
 
 type Maintenance = {
   databasePath: string;
@@ -36,6 +38,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     return token ? githubReleases({ token }) : null;
   });
   let checking = false;
+  let round = 0;
   const checkMerges = async () => {
     if (checking) {
       return;
@@ -47,7 +50,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       const current = checker();
 
       if (current) {
-        await markMergedDependencies(jobs, current);
+        await markMergedDependencies(jobs, current, { everything: round++ % fullCheckEvery === 0 });
       }
     } catch {
       console.error("Merge check maintenance failed");

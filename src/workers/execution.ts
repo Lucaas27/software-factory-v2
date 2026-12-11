@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { startAgent, type AgentProvider, type AgentRun, type RunnerConfiguration } from "../agents/runner.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
+import { finishMerge, startMerge } from "../delivery/conflicts.ts";
 import { deliverWork } from "../delivery/publish.ts";
 import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
 import type { DeliveryReport } from "../delivery/report.ts";
@@ -36,6 +37,7 @@ import {
   createLocalWorkspace,
   isWorkspaceUnchanged,
   listWorkspaceCommits,
+  runGit,
   type LocalWorkspace,
   type WorkspaceCommit,
 } from "../workspaces/local.ts";
@@ -98,7 +100,7 @@ export type WorkerExecutionOptions = {
   platform?: NodeJS.Platform;
   // Author and committer for commits the agent makes.
   commitIdentity?: { name: string; email: string };
-  listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
+  listCommits?: (workspace: LocalWorkspace, exclude?: string) => Promise<WorkspaceCommit[]>;
   isUnchanged?: (workspace: LocalWorkspace) => Promise<boolean>;
   // Publishing credentials stay in the worker. Agents never receive them.
   publish?: { tokens: Partial<Record<"github" | "bitbucket", string>> };
@@ -140,6 +142,12 @@ const claimSchema = z.object({
       knowledge: z.string().max(maxKnowledgeBytes * 2).default(""),
     }).nullable().default(null),
     feedback: z.string().nullable().default(null),
+    // Present when this attempt resolves the conflicts of an open pull request.
+    conflict: z.object({
+      branch: z.string().max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/).refine((value) => !value.includes("..")),
+      pullRequestUrl: z.string().url(),
+      pullRequestNumber: z.number().int().positive(),
+    }).nullable().default(null),
     // Present when this job plans a goal instead of changing code.
     plan: z.object({
       goalId: uuid,
@@ -325,15 +333,35 @@ function taskPrompt(
   ].filter(Boolean).join("\n\n");
 }
 
+function conflictPrompt(title: string, description: string, defaultBranch: string, files: string[], reviewFile: string): string {
+  return [
+    "Report progress as you go: append one short plain sentence per line to the file named in the "
+      + "FACTORY_PROGRESS_FILE environment variable. Anyone can read these lines later, so never write secrets.",
+    `The pull request for this task conflicts with ${defaultBranch}. A merge of ${defaultBranch} into the pull request's `
+      + "branch has been started in this workspace.",
+    files.length
+      ? `Resolve the conflicts in these files:\n${files.map((file) => `- ${file}`).join("\n")}`
+      : "Git merged it without conflicts. Check that the result still works.",
+    "Keep what both sides intended. Never drop the other side's work just to make the markers go away. Change only what "
+      + "the merge needs, remove every conflict marker, and do not commit, abort, rebase or push: the factory commits "
+      + "the merge itself.",
+    "If you cannot resolve a conflict safely, leave its markers in place and say why in the file named in the "
+      + "FACTORY_REVIEW_FILE environment variable.",
+    reviewFile && "Also write there anything about your resolution that a reviewer should check.",
+    `The task of this pull request, for context:\n\n${title}\n\n${description}`,
+  ].filter(Boolean).join("\n\n");
+}
+
 function resumePrompt(answer: string): string {
   return `The person answered your question:\n\n${answer}\n\nContinue the task with this answer.`;
 }
 
 async function commitProblems(
-  list: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>,
+  list: (workspace: LocalWorkspace, exclude?: string) => Promise<WorkspaceCommit[]>,
   workspace: LocalWorkspace,
+  exclude?: string,
 ): Promise<string[]> {
-  const commits = await list(workspace);
+  const commits = await list(workspace, exclude);
 
   return commits.flatMap((commit) => commitMessageProblems(commit.message)
     .map((problem) => `${commit.sha.slice(0, 8)}: ${problem}`));
@@ -983,6 +1011,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       token,
       askpass: join(hooksPath, "askpass"),
       identity: options.commitIdentity,
+      ...(current.conflict ? { existing: current.conflict } : {}),
     });
   }
 
@@ -1020,9 +1049,22 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         );
       }
       const name = `${lease.job.id}-${lease.generation}`;
+      const conflict = lease.conflict;
+      // A conflict fix starts from the pull request's own branch, under a local name of its own.
+      const startCommit = conflict
+        ? await guard(runGit(repository.repositoryPath, [
+          "rev-parse", "--verify", `refs/remotes/origin/${conflict.branch}^{commit}`,
+        ]).catch(() => {
+          throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
+        }))
+        : repository.baseCommit;
       workspace = await guard((options.createWorkspace ?? createLocalWorkspace)(
         { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
-        { jobId: name, branch: branchName(lease.job, lease.generation), commit: repository.baseCommit },
+        {
+          jobId: name,
+          branch: conflict ? `${conflict.branch}-fix-${lease.generation}` : branchName(lease.job, lease.generation),
+          commit: startCommit,
+        },
       ));
       progressFile = `${workspace.path}.progress`;
       questionFile = `${workspace.path}.question`;
@@ -1119,7 +1161,28 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         return result;
       }
 
-      let outcome = await runAgent(lease.plan
+      // A conflict fix that cannot be completed pushes nothing and hands the job back to a person.
+      const leaveAsItWas = async (reason: string, review?: string) => {
+        say(`${reason} Nothing was pushed, so the pull request is unchanged.`);
+        await report("verifying");
+        await finish("ready", undefined, review);
+        return { status: "ready" as const, jobId: lease.job.id, workspace };
+      };
+      let conflictFiles: string[] = [];
+      if (conflict) {
+        if (lease.deliveryMode === "manual" || !lease.repository) {
+          return await leaveAsItWas("Delivery is switched off for this repository.");
+        }
+        const merge = await guard(startMerge(workspace, repository.baseCommit, options.commitIdentity));
+        if ("unsupported" in merge) {
+          return await leaveAsItWas(merge.unsupported);
+        }
+        conflictFiles = merge.files;
+      }
+
+      let outcome = await runAgent(conflict
+        ? conflictPrompt(lease.job.title, lease.job.description, lease.repository!.defaultBranch, conflictFiles, reviewFile)
+        : lease.plan
         ? [
             playbook && `# Playbook\n\n${playbook}`,
             "Report progress as you go: append one short plain sentence per line to the file named in the "
@@ -1199,7 +1262,17 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       sayReply(outcome.stdout);
       await guard(uploadProofs());
       const review = await guard(readReview());
-      const problems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
+      // Commits that arrived with the default branch are not the agent's, so the commit rules do not apply to them.
+      const merged = conflict ? repository.baseCommit : undefined;
+      if (conflict) {
+        const unresolved = await guard(finishMerge(
+          workspace, repository.baseCommit, conflictFiles, lease.repository!.defaultBranch, options.commitIdentity,
+        ));
+        if (unresolved) {
+          return await leaveAsItWas(unresolved, review);
+        }
+      }
+      const problems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace, merged));
       if (problems.length) {
         throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${problems.join(" ")}`);
       }
@@ -1241,14 +1314,17 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           say(`The check "${failed.command}" failed. Asking the agent to fix it.`);
           await report("working");
           outcome = await runAgent(checkFixPrompt(failed.command, failed.output), outcome.sessionId);
-          const fixProblems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace));
+          const fixProblems = await guard(commitProblems(options.listCommits ?? listWorkspaceCommits, workspace, merged));
           if (fixProblems.length) {
             throw new WorkerExecutionError(`Agent commits do not follow the commit rules: ${fixProblems.join(" ")}`);
           }
           await report("verifying");
         }
       }
-      const decisions = verified ? await guard(readDecisions()) : [];
+      if (conflict && !verified) {
+        return await leaveAsItWas("The checks did not pass after resolving the conflicts.", review);
+      }
+      const decisions = verified && !conflict ? await guard(readDecisions()) : [];
       if (decisions.length) {
         const written = await guard(writeDecisionFiles(workspace.path, decisions, lease.job.id, clock.now()));
         say(`Recorded ${decisions.length} decision${decisions.length === 1 ? "" : "s"}`
@@ -1257,6 +1333,9 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
+      }
+      if (conflict && delivery?.status !== "pull_request_open") {
+        return await leaveAsItWas(delivery?.detail ?? "The result could not be delivered.", review);
       }
       const unchanged = !verified
         && await guard((options.isUnchanged ?? isWorkspaceUnchanged)(workspace).catch(() => false));

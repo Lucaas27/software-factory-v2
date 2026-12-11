@@ -120,6 +120,15 @@ without reconciliation. These APIs do not yet constitute a running worker.
 
 Archiving deletes nothing: releases, dependencies, the audit log and usage totals still include archived work.
 
+## Pull request conflicts
+
+For GitHub repositories the server checks the open pull requests of jobs in Review or Done every five minutes. While
+one conflicts with the default branch, `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` add `conflictingPullRequest`, its
+number.
+
+- `POST /api/v1/jobs/{id}/fix-conflicts` with `{ version }` queues the job to have them resolved (204; 409 `no_conflict`
+  when there are none). `docs/worker.md` says what the worker does.
+
 ## Held jobs, repositories and GitHub issue import
 
 - `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`

@@ -7,6 +7,7 @@ import type { DeliveryReport } from "./report.ts";
 export type DeliveryJob = { id: string; title: string; description: string; changeType: ChangeType };
 
 export type DeliveryRequest = {
+  existing?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   job: DeliveryJob;
   generation: number;
   workspace: LocalWorkspace;
@@ -75,8 +76,10 @@ function body(job: DeliveryJob, generation: number): string {
 export async function deliverWork(request: DeliveryRequest): Promise<DeliveryReport> {
   const git = request.git ?? runGit;
   const list = request.listCommits ?? listWorkspaceCommits;
-  const { workspace, job } = request;
-  const base = { branch: workspace.branch, headSha: null, pullRequestUrl: null, pullRequestNumber: null };
+  const { workspace, job, existing } = request;
+  // Conflict fixes are pushed to the branch of a pull request that is already open, not to the workspace's own branch.
+  const branch = existing?.branch ?? workspace.branch;
+  const base = { branch, headSha: null, pullRequestUrl: null, pullRequestNumber: null };
   const identity: Record<string, string> = request.identity
     ? {
         GIT_AUTHOR_NAME: request.identity.name,
@@ -125,7 +128,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         "push",
         "--no-verify",
         remoteUrl(request.target),
-        `HEAD:refs/heads/${workspace.branch}`,
+        `HEAD:refs/heads/${branch}`,
       ], {
         timeoutMs: 120_000,
         env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
@@ -136,6 +139,18 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         headSha,
         status: "failed",
         detail: "Pushing the branch failed. The work is kept on the worker; push it yourself.",
+      };
+    }
+
+    if (existing) {
+      // Never merged automatically: a person should look at how the conflicts were resolved.
+      return {
+        ...base,
+        headSha,
+        status: "pull_request_open",
+        pullRequestUrl: existing.pullRequestUrl,
+        pullRequestNumber: existing.pullRequestNumber,
+        detail: "Conflicts resolved and pushed to the pull request. It is waiting for review.",
       };
     }
 

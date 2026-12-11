@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 30;
+const CURRENT_VERSION = 31;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -535,6 +535,22 @@ export function openDatabase(path: string): DatabaseSync {
           db.exec(`ALTER TABLE ${table} ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))`);
         }
       }
+    }
+
+    if (version < 31) {
+      // Whether the host says a pull request conflicts, and the jobs a person has asked to have that fixed for.
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('job_deliveries') WHERE name = 'conflicting'").get()) {
+        db.exec("ALTER TABLE job_deliveries ADD COLUMN conflicting INTEGER NOT NULL DEFAULT 0 CHECK (conflicting IN (0, 1))");
+      }
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS conflict_fixes (
+          job_id TEXT PRIMARY KEY REFERENCES jobs(id),
+          branch TEXT NOT NULL,
+          pull_request_url TEXT NOT NULL,
+          pull_request_number INTEGER NOT NULL
+        );
+      `);
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

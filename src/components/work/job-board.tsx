@@ -6,7 +6,7 @@ import type { Job, JobWaitsFor } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages, type StageId } from "../work/stages";
-import { dropJobDependency, setJobArchived, releaseJob } from "../dashboard/api";
+import { dropJobDependency, fixJobConflicts, setJobArchived, releaseJob } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -92,6 +92,42 @@ function ArchiveButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
       </Button>
       {error && <span role="alert" className="text-xs text-danger">{error}</span>}
     </span>
+  );
+}
+
+function FixConflicts({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-warning/40 bg-card p-3 text-sm">
+      <span>
+        Pull request #{job.conflictingPullRequest} conflicts with the main branch. The agent can merge it in and resolve the
+        conflicts on the same pull request. The job then comes back to Review for you to check.
+      </span>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          disabled={pending}
+          onClick={async () => {
+            setPending(true);
+            setError(null);
+
+            try {
+              await fixJobConflicts(job);
+              await onRefresh();
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "Could not queue the fix.");
+            } finally {
+              setPending(false);
+            }
+          }}
+        >
+          {pending ? "Queuing…" : "Fix conflicts"}
+        </Button>
+        {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+      </span>
+    </div>
   );
 }
 
@@ -215,6 +251,7 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
       <div className="flex flex-wrap items-center gap-1.5">
         <StateBadge job={job} />
         <Badge>{agentNames[job.provider]}</Badge>
+        {job.conflictingPullRequest && <Badge tone="warning">Has conflicts</Badge>}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
           <Clock className="size-3" aria-hidden />{ago(job.createdAt)}
         </span>
@@ -393,6 +430,7 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
               {job.description}
             </div>
           )}
+          {job.conflictingPullRequest && <FixConflicts job={job} onRefresh={onRefresh} />}
           <JobActions job={job} onRefresh={onRefresh} />
           {(job.archived || ["done", "failed", "stopped", "interrupted"].includes(job.state)) && (
             <div><ArchiveButton job={job} onRefresh={onRefresh} /></div>
