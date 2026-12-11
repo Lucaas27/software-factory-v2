@@ -185,7 +185,7 @@ const allowedEnvironment = new Set([
   "PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ",
 ]);
 // Folders where an agent CLI keeps its own sign-in; paths, not secrets.
-const loginDirectoryVariables = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME"]);
+const loginDirectoryVariables = new Set(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"]);
 const providerVariables: Record<AgentProvider, ReadonlySet<string>> = {
   claude: new Set(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]),
   codex: new Set(["OPENAI_API_KEY", "CODEX_API_KEY"]),
