@@ -536,7 +536,7 @@ export function createAdminApi(
 
         if (!publisher) {
           throw new RequestError(409, "release_token_missing",
-            "Add a GitHub publish token in Settings to publish releases.");
+            "Sign out and sign in with GitHub again to publish releases.");
         }
 
         try {
@@ -989,7 +989,7 @@ export function createAdminApi(
           throw new RequestError(
             409,
             "github_not_configured",
-            "Add a GitHub read token in Settings to read GitHub issues",
+            "Sign out and sign in with GitHub again to read GitHub issues",
           );
         }
 
@@ -1282,6 +1282,11 @@ export function createAdminApi(
         }
 
         const name = tokenName.parse(params.name);
+
+        if (action === "setToken" && name.startsWith("github_")) {
+          throw new RequestError(400, "invalid_input", "Connect GitHub by signing in with it; a token cannot be pasted");
+        }
+
         const token = action === "setToken"
           ? tokens.set(name, z.object({ value: tokenValue }).strict().parse(await readJson(request, 4_096)).value)
           : tokens.remove(name);
@@ -1334,7 +1339,7 @@ export function createAdminApi(
 
       if (error instanceof ScmReadError) {
         const unavailable = error.code === "unauthorized"
-          ? [502, "github_unauthorized", "GitHub did not accept the configured read token"]
+          ? [502, "github_unauthorized", "GitHub did not accept the factory's access. Sign out and sign in with GitHub again."]
           : error.code === "not_found"
             ? [404, "github_not_found", "GitHub could not find the repository, or the token cannot read it"]
             : error.code === "rate_limited"

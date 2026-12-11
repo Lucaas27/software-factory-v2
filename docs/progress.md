@@ -312,3 +312,5 @@
 - Signing in with GitHub connects the account: the factory keeps that token for issues, branches and pull requests, so
   no GitHub token needs pasting (built-in worker only; schema 34).
 - The GitHub sign-in also asks for `workflow`, so jobs that change Actions workflows can be pushed.
+- No GitHub tokens to paste: Settings shows only whether the account is connected, and signing in deletes any GitHub
+  token saved earlier. Claude and Bitbucket tokens stay.

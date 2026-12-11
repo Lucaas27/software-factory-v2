@@ -31,8 +31,8 @@ npm run local -- login codex              # optional: Codex login into the facto
 - The worker runs as many jobs at once as Settings allows, and the dashboard hides worker enrolment.
 - With GitHub sign-in, the sign-in token (`github_account`, `repo` and `workflow` scopes) stands in for both GitHub tokens.
 - The worker registers itself (no enrolment) and clones or fetches the repository when it claims a job.
-- Tokens go in **Settings › Tokens** (sealed in `stored_tokens`, never shown again): Claude OAuth, GitHub read
-  (issue import), GitHub publish (push, pull requests, releases), Bitbucket publish. The env variables
+- **Settings › Tokens** takes the Claude OAuth and Bitbucket publish tokens (sealed in `stored_tokens`, never shown
+  again). GitHub has none to paste: it connects through sign-in. The env variables
   `CLAUDE_CODE_OAUTH_TOKEN`, `FACTORY_GITHUB_READ_TOKEN`, `FACTORY_GITHUB_PUBLISH_TOKEN`,
   `FACTORY_BITBUCKET_PUBLISH_TOKEN` still work and win.
 - `FACTORY_SECRET_KEY` (32 bytes, base64url) seals job variables and tokens; local mode creates one in the data

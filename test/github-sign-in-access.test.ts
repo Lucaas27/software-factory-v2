@@ -95,6 +95,29 @@ test("the sign-in token serves both GitHub uses until a token is saved for one",
   }
 });
 
+test("connecting by signing in deletes the GitHub tokens saved by hand", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-signin-replace-"));
+
+  try {
+    const tokens = new TokenStore(join(dir, "factory.sqlite"), { secretKey: randomBytes(32), environment: {} });
+
+    try {
+      tokens.set("github_read", "ghp_oldReadToken1111");
+      tokens.set("github_publish", "ghp_oldPublishToken2222");
+      tokens.set("bitbucket_publish", "bitbucket-token-3333");
+      tokens.set("github_account", accessToken);
+
+      expect(tokens.read("github_publish")).toBe(accessToken);
+      expect(tokens.read("github_read")).toBe(accessToken);
+      expect(tokens.read("bitbucket_publish")).toBe("bitbucket-token-3333");
+    } finally {
+      tokens.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("tokens saved before the upgrade survive it", () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-signin-upgrade-"));
   const path = join(dir, "factory.sqlite");

@@ -93,7 +93,7 @@ export function githubReleases(options: { token: string; fetcher?: typeof fetch 
       }
 
       if (response.status === 401 || response.status === 403 || response.status === 404) {
-        throw new ReleasePublishError("The GitHub publish token cannot create releases in this repository.");
+        throw new ReleasePublishError("GitHub did not allow a release in this repository.");
       }
 
       if (!response.ok) {

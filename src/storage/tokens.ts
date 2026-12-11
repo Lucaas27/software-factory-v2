@@ -99,6 +99,11 @@ export class TokenStore {
       ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, hint = excluded.hint, updated_at = excluded.updated_at
     `).run(name, seal(key, token, context(name)), token.slice(-4), now);
 
+    // Signing in replaces any GitHub token saved by hand before; the app no longer shows those.
+    if (name === "github_account") {
+      this.db.prepare("DELETE FROM stored_tokens WHERE name IN ('github_read', 'github_publish')").run();
+    }
+
     return this.list().find((status) => status.name === name)!;
   }
 
