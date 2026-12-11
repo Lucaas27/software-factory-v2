@@ -31,8 +31,8 @@ npm run local -- login codex    # runs `codex login` into the factory's own fold
 ```
 
 Codex and Copilot can also be signed in from Settings. Without a signed-in agent the dashboard runs and jobs wait.
-GitHub access (importing issues, pushing, pull requests, releases) comes from signing in with GitHub, or from
-`FACTORY_GITHUB_READ_TOKEN` and `FACTORY_GITHUB_PUBLISH_TOKEN`; a Bitbucket token goes in Settings › Tokens.
+GitHub access (importing issues, pushing, pull requests, releases) comes from signing in with GitHub. Every other
+token (Claude, Codex, Copilot, Bitbucket) is entered in Settings › Tokens; none is read from the environment.
 
 To reach it from another device use `npm run local -- --sign-in` behind an HTTPS proxy
 ([deployment](docs/deployment.md)).

@@ -19,11 +19,6 @@ import { runLanes } from "./lanes.ts";
 import { localRepositories, scratchRepository } from "./local-repositories.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
-const agentVariables: Record<AgentProvider, readonly string[]> = {
-  claude: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
-  codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
-  copilot: ["COPILOT_GITHUB_TOKEN"],
-};
 /** Folders from FACTORY_AGENT_WRITABLE_DIRS (absolute paths separated by colons) that exist. */
 export function writableDirectories(value: string | undefined, log: (message: string) => void): string[] {
   return (value ?? "")
@@ -152,7 +147,7 @@ export async function signInLocalAgent(options: {
 
     const ask = options.ask ?? askLine;
     const token = (await ask("Paste the token printed above (it starts with sk-ant-): ")).trim();
-    const store = new TokenStore(options.databasePath, { secretKey: options.secretKey, environment: {} });
+    const store = new TokenStore(options.databasePath, { secretKey: options.secretKey });
 
     try {
       store.set("claude_oauth", token);
@@ -246,16 +241,14 @@ export async function runLocalWorker(options: {
     store.close();
   }
 
-  // Tokens from the environment, or else the ones entered in Settings, read again for every job.
+  // Tokens entered in Settings (or provided by the GitHub sign-in), read again for every job.
   const tokenStore = new TokenStore(options.databasePath, {
     secretKey: parseSecretKey(environment.FACTORY_SECRET_KEY),
-    environment,
   });
   const runners: WorkerBootstrapConfig["runners"] = {};
   const missing: string[] = [];
   const savedTokens = { claude: "claude_oauth", codex: "codex_api_key", copilot: "copilot_token" } as const;
   const ready = async (provider: AgentProvider, executable: string | undefined): Promise<boolean> =>
-    agentVariables[provider].some((name) => Boolean(environment[name])) ||
     tokenStore.read(savedTokens[provider]) !== undefined ||
     (executable !== undefined && (await signedIn(provider, executable, homes[provider], path)));
 
@@ -362,9 +355,6 @@ export async function runLocalWorker(options: {
 
     return {
       ...agentEnvironment(provider, homes[provider], path),
-      ...Object.fromEntries(
-        agentVariables[provider].flatMap((name) => (environment[name] ? [[name, environment[name]]] : [])),
-      ),
       ...(token ? { [tokenVariables[provider]]: token } : {}),
     } as NodeJS.ProcessEnv;
   };

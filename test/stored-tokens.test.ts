@@ -30,7 +30,7 @@ async function withDatabase(run: (path: string) => void | Promise<void>): Promis
 
 test("a stored token is sealed, shown only by its last four characters, and the environment wins", () =>
   withDatabase((path) => {
-    const tokens = new TokenStore(path, { secretKey: key, environment: {} });
+    const tokens = new TokenStore(path, { secretKey: key });
 
     try {
       expect(tokens.list().every((token) => token.source === null)).toBe(true);
@@ -47,20 +47,24 @@ test("a stored token is sealed, shown only by its last four characters, and the 
       expect(JSON.stringify(tokens.list())).not.toContain(secret);
       expect(() => tokens.set("github_publish", "has a space")).toThrow();
 
-      const withEnvironment = new TokenStore(path, {
-        secretKey: key,
-        environment: { FACTORY_GITHUB_PUBLISH_TOKEN: "ghp_fromEnvironment99" },
-      });
+      // The process environment is not a source of tokens.
+      process.env.FACTORY_GITHUB_PUBLISH_TOKEN = "ghp_fromEnvironment99";
       try {
-        expect(withEnvironment.read("github_publish")).toBe("ghp_fromEnvironment99");
-        expect(withEnvironment.list().find((token) => token.name === "github_publish")?.source).toBe("environment");
+        expect(tokens.read("github_publish")).toBe(secret);
+        const empty = new TokenStore(`${path}.empty`, { secretKey: key });
+        try {
+          expect(empty.read("github_publish")).toBeUndefined();
+          expect(empty.list().find((token) => token.name === "github_publish")?.source).toBeNull();
+        } finally {
+          empty.close();
+        }
       } finally {
-        withEnvironment.close();
+        delete process.env.FACTORY_GITHUB_PUBLISH_TOKEN;
       }
 
       // Another key cannot open it, and without a key nothing can be stored.
-      const otherKey = new TokenStore(path, { secretKey: randomBytes(32), environment: {} });
-      const noKey = new TokenStore(path, { environment: {} });
+      const otherKey = new TokenStore(path, { secretKey: randomBytes(32) });
+      const noKey = new TokenStore(path, {});
       try {
         expect(otherKey.read("github_publish")).toBeUndefined();
         expect(() => noKey.set("github_read", secret)).toThrow(TokenKeyMissingError);
@@ -109,7 +113,7 @@ test("Settings can add and remove a token through the API, never reading it back
     const repositories = new RepositoryStore(path);
     const workers = new WorkerCredentialStore(path);
     const settings = new SettingsStore(path);
-    const tokens = new TokenStore(path, { secretKey: key, environment: {} });
+    const tokens = new TokenStore(path, { secretKey: key });
     const auth = new AuthHttp(config, new AuthProviders(config, sessions), sessions);
     let reads = 0;
     const handle = createAdminApi({

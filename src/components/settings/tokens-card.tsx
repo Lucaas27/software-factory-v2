@@ -68,7 +68,6 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
     <li className="flex flex-col gap-2 border-t border-border py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{label.title}</span>
-        {token.source === "environment" && <Badge tone="info">Set in environment</Badge>}
         {token.source === "settings" && (
           <Badge tone="success">{token.name === "github_account" ? "Connected" : `Saved, ends in ${token.hint}`}</Badge>
         )}
@@ -100,10 +99,7 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
           {new Date(expiry.expiresAt).toLocaleDateString()}.
         </p>
       )}
-      <p className="m-0 text-xs text-muted-foreground">
-        {label.use}
-        {token.source === "environment" && ` ${token.variable} wins over a token saved here.`}
-      </p>
+      <p className="m-0 text-xs text-muted-foreground">{label.use}</p>
       {editing && (
         <form
           className="flex flex-wrap gap-2"
