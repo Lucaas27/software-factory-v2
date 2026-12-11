@@ -23,6 +23,7 @@ export function goalSnapshot(goals: GoalStore, goalId: string): string | null {
     plan: goals.latestPlan(goalId),
     messages: goals.messages(goalId),
     jobs: goals.jobsOf(goalId),
+    issues: goals.issuesOf(goalId),
   });
 }
 

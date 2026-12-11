@@ -12,5 +12,5 @@ test("a plan is validated: positions, duplicates, loops and size", () => {
   }
   const looped = goalPlan.safeParse({ summary: "s", jobs: [job([2]), job([0]), job([1])] });
   expect(looped.success || planProblem(looped.error)).toContain("loop");
-  expect(goalPlan.safeParse({ summary: "s", jobs: Array.from({ length: 13 }, () => job()) }).success).toBe(false);
+  expect(goalPlan.safeParse({ summary: "s", jobs: Array.from({ length: 31 }, () => job()) }).success).toBe(false);
 });

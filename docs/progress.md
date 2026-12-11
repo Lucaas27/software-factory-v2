@@ -327,3 +327,6 @@
   show it, and a dependency is listed by number alone. Pull requests are written "PR #7" beside them.
 - A job still in Plan (on hold, never run) can be deleted, from its card or panel. Jobs that waited for it are put on
   hold. Numbers are never given out twice (schema 36), and a deleted job's issue can be imported again.
+- A goal can be given GitHub issues (up to 30). The planner refines them into jobs and says which issues each covers; a
+  plan may now hold 30 jobs. Approving links jobs to issues, replaces held jobs made from them, and starts with "Hold"
+  ticked. Pull requests say "Closes #5", or "Part of #5" for all but the last job of a split issue (schema 37).

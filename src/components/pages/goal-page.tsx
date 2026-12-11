@@ -89,12 +89,42 @@ function BackLink() {
   );
 }
 
+/** What approving does to the goal's GitHub issues: which are left out, and which held jobs are replaced. */
+function PlanIssues({ issues, plan }: { issues: NonNullable<GoalDetail["issues"]>; plan: GoalPlan }) {
+  if (issues.length === 0) {
+    return null;
+  }
+
+  const covered = new Set(plan.jobs.flatMap((job) => job.issues));
+  const left = issues.filter((issue) => !covered.has(issue.number));
+  const replaced = issues.flatMap((issue) => covered.has(issue.number) && issue.replaces ? [`#${issue.replaces}`] : []);
+
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border bg-card p-3 text-sm">
+      <span>The plan covers {issues.length - left.length} of {issues.length} GitHub issues.</span>
+      {left.length > 0 && (
+        <span className="text-warning">
+          Left out:{" "}
+          {left.map((issue, at) => (
+            <span key={issue.number}>
+              {at > 0 && ", "}
+              <a href={issue.url} target="_blank" rel="noreferrer" title={issue.title}>#{issue.number}</a>
+            </span>
+          ))}
+        </span>
+      )}
+      {replaced.length > 0 && <span>Approving replaces the held jobs {replaced.join(", ")}.</span>}
+    </div>
+  );
+}
+
 function PlanSection({ detail }: { detail: GoalDetail }) {
   const stored = detail.plan;
   const [draft, setDraft] = useState<GoalPlan | null>(stored?.plan ?? null);
   const [basedOn, setBasedOn] = useState<number | null>(stored?.id ?? null);
   const [edited, setEdited] = useState(false);
-  const [held, setHeld] = useState(false);
+  // Jobs from GitHub issues start held, as imported issues do.
+  const [held, setHeld] = useState((detail.issues?.length ?? 0) > 0);
   const [pending, setPending] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [approved, setApproved] = useState(false);
@@ -193,6 +223,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
             <p role="status" className="m-0 text-sm text-muted-foreground">The planner is rewriting this plan.</p>
           )}
           <Markdown className="text-sm">{draft.summary}</Markdown>
+          {goal.state === "draft" && <PlanIssues issues={detail.issues ?? []} plan={draft} />}
           {!(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
             <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
           )}

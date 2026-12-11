@@ -4,7 +4,16 @@ import { Target } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Repository } from "../../repositories/model";
-import { createGoal, listGoals, type GoalSummary, setGoalArchived } from "../dashboard/api";
+import { maxGoalIssues } from "../../goals/plan";
+import {
+  createGoal,
+  listGoals,
+  listRepositoryIssues,
+  type GoalSummary,
+  type RepositoryIssue,
+  setGoalArchived,
+} from "../dashboard/api";
+import { IssuePicker } from "../dashboard/import-issues";
 import { ModelFields } from "../work/model-fields";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -202,6 +211,38 @@ export function NewGoalDialog({
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [provider, setProvider] = useState("claude");
+  const [repositoryId, setRepositoryId] = useState(defaultRepositoryId ?? "");
+  const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
+  const [chosen, setChosen] = useState<number[]>([]);
+  const repository = repositories.find((item) => item.id === repositoryId);
+
+  // Each opening starts afresh, on the repository being looked at.
+  useEffect(() => {
+    if (open) {
+      setRepositoryId(defaultRepositoryId ?? "");
+      setIssues(null);
+      setChosen([]);
+      setMessage(null);
+    }
+  }, [open, defaultRepositoryId]);
+
+  async function loadIssues() {
+    if (!repository) {
+      return;
+    }
+
+    setPending(true);
+    setMessage(null);
+
+    try {
+      setIssues((await listRepositoryIssues(repository)).issues);
+      setChosen([]);
+    } catch (caught) {
+      setMessage(caught instanceof Error ? caught.message : "Could not load issues.");
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -211,12 +252,14 @@ export function NewGoalDialog({
 
     try {
       const goal = await createGoal({
-        repositoryId: String(form.get("repositoryId") ?? ""),
-        title: String(form.get("title") ?? "").trim(),
+        repositoryId,
+        title: String(form.get("title") ?? "").trim()
+          || `Plan ${chosen.length} GitHub issue${chosen.length === 1 ? "" : "s"}`,
         description: String(form.get("description") ?? "").trim(),
         provider: String(form.get("provider") ?? "claude") as "claude" | "codex" | "copilot",
         ...(form.get("model") ? { model: String(form.get("model")) } : {}),
         ...(form.get("effort") ? { effort: String(form.get("effort")) } : {}),
+        ...(chosen.length ? { issues: chosen } : {}),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -239,15 +282,56 @@ export function NewGoalDialog({
         </DialogHeader>
         <form id="new-goal" className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
           <Field label="Repository">
-            <Select name="repositoryId" required defaultValue={defaultRepositoryId ?? ""} disabled={pending}>
+            <Select
+              name="repositoryId"
+              required
+              value={repositoryId}
+              disabled={pending}
+              onChange={(event) => {
+                setRepositoryId(event.target.value);
+                setIssues(null);
+                setChosen([]);
+              }}
+            >
               <option value="" disabled>Choose a repository</option>
               {repositories.map((repository) => (
                 <option key={repository.id} value={repository.id}>{repository.owner}/{repository.name}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Goal">
-            <Input name="title" required maxLength={300} placeholder="Let people export their data" disabled={pending} />
+          {repository?.provider === "github" && (
+            <div className="flex flex-col gap-2">
+              {issues === null ? (
+                <Button variant="outline" className="self-start" disabled={pending} onClick={() => void loadIssues()}>
+                  Add GitHub issues
+                </Button>
+              ) : issues.length === 0 ? (
+                <p className="m-0 text-sm text-muted-foreground">No open issues.</p>
+              ) : (
+                <>
+                  <IssuePicker
+                    any
+                    limit={maxGoalIssues}
+                    issues={issues}
+                    chosen={chosen}
+                    pending={pending}
+                    onChange={setChosen}
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {chosen.length} chosen, at most {maxGoalIssues}. The planner refines them into jobs.
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+          <Field label="Goal" hint={chosen.length ? "Optional when you add issues." : undefined}>
+            <Input
+              name="title"
+              required={chosen.length === 0}
+              maxLength={300}
+              placeholder="Let people export their data"
+              disabled={pending}
+            />
           </Field>
           <Field label="Details" hint="What it should do, for whom, and anything the planner must know.">
             <Textarea name="description" maxLength={20_000} rows={6} disabled={pending} />

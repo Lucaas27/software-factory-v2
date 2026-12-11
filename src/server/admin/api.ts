@@ -28,7 +28,7 @@ import {
   type JobPage,
   type JobWaitsFor, agentChoice } from "../../jobs/model.ts";
 import { changeType } from "../../delivery/conventional.ts";
-import { goalPlan, planProblem } from "../../goals/plan.ts";
+import { goalPlan, maxGoalIssues, maxIssueBody, planProblem, type GoalIssue } from "../../goals/plan.ts";
 import { personEntry, type Decision } from "../../storage/decisions.ts";
 import { SourcePathError, type SourceTarget, type SourceView } from "../../source/browse.ts";
 import { bumpFor, nextVersion, releaseNotes } from "../../releases/plan.ts";
@@ -150,7 +150,8 @@ type AdminAudit = {
 type AdminGoals = {
   get: GoalStore["get"];
   setAgent: GoalStore["setAgent"];
-  create(input: z.input<typeof goalInput>): Goal;
+  create(input: z.input<typeof goalInput>, now?: number, issues?: readonly GoalIssue[]): Goal;
+  issuesOf: GoalStore["issuesOf"];
   list(input: { repositoryId?: string; archived?: boolean }): GoalSummary[];
   setArchived(id: string, archived: boolean): void;
   summary(id: string): GoalSummary | null;
@@ -158,7 +159,7 @@ type AdminGoals = {
   messages(id: string, after?: number): GoalMessage[];
   jobsOf(id: string): GoalJob[];
   say(id: string, text: string): { message: GoalMessage; replanning: boolean };
-  approve(id: string, plan: unknown, options?: { held?: boolean }): string[];
+  approve(id: string, plan: unknown, options?: { held?: boolean; replaced?: number[] }): string[];
   cancel(id: string): Goal;
 };
 
@@ -330,6 +331,21 @@ export function createAdminApi(
     source, releases, releasePublisher, agentModels, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
+  /** The open issues of a GitHub repository, read with the person's connection. */
+  const openIssues = async (repository: { provider: string; owner: string; name: string }) => {
+    if (repository.provider !== "github") {
+      throw new RequestError(409, "unsupported_provider", "Importing issues works for GitHub repositories only");
+    }
+
+    const reader = typeof githubIssues === "function" ? githubIssues() : githubIssues;
+
+    if (!reader) {
+      throw new RequestError(409, "github_not_configured", "Sign out and sign in with GitHub again to read GitHub issues");
+    }
+
+    return reader.listOpenIssues(repository.owner, repository.name);
+  };
+
   const log = (entry: AuditRecord) => {
     try {
       audit?.record(entry);
@@ -702,9 +718,10 @@ export function createAdminApi(
             throw new RequestError(404, "not_found", "Goal not found");
           }
 
-          return Response.json({ goal, plan: goals.latestPlan(id), messages: goals.messages(id), jobs: goals.jobsOf(id) }, {
-            headers: { "cache-control": "no-store" },
-          });
+          return Response.json({
+            goal, plan: goals.latestPlan(id), messages: goals.messages(id), jobs: goals.jobsOf(id),
+            issues: goals.issuesOf(id),
+          }, { headers: { "cache-control": "no-store" } });
         }
 
         if (action !== "createGoal") {
@@ -744,11 +761,13 @@ export function createAdminApi(
                 throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${planProblem(checked.error)}`);
               }
 
-              const jobIds = goals.approve(id, checked.data, { held: body.held });
+              const replaced: number[] = [];
+              const jobIds = goals.approve(id, checked.data, { held: body.held, replaced });
               log({
                 action: "goal.approved",
                 summary: `Approved the plan for "${goal.title}": ${jobIds.length} job${jobIds.length === 1 ? "" : "s"}`
-                  + (body.held ? ", held" : ""),
+                  + (body.held ? ", held" : "")
+                  + (replaced.length ? `, replacing #${replaced.join(", #")}` : ""),
                 repositoryId: goal.repositoryId,
               });
               return Response.json({ jobIds, goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
@@ -766,14 +785,34 @@ export function createAdminApi(
           }
         }
 
-        const input = goalInput.parse(await readJson(request, 64 * 1_024));
+        const { issues: numbers, ...input } = goalInput.extend({
+          issues: z.array(z.number().int().positive().safe()).min(1).max(maxGoalIssues)
+            .refine((values) => new Set(values).size === values.length).optional(),
+        }).parse(await readJson(request, 64 * 1_024));
         const repository = repositories.get(input.repositoryId);
 
         if (!repository) {
           throw new RequestError(404, "not_found", "Repository not found");
         }
 
-        const goal = goals.create(input);
+        let chosen: GoalIssue[] = [];
+
+        if (numbers) {
+          const page = await openIssues(repository);
+          const open = new Map(page.issues.map((issue) => [issue.number, issue]));
+          const missing = numbers.filter((number) => !open.has(number));
+
+          if (missing.length) {
+            throw new RequestError(404, "issue_not_found", `Issue ${missing.join(", ")} is not an open issue`);
+          }
+
+          chosen = numbers.map((number) => {
+            const { title, url, body } = open.get(number)!;
+            return { number, title, url, body: body.slice(0, maxIssueBody) };
+          });
+        }
+
+        const goal = goals.create(input, Date.now(), chosen);
         log({
           action: "goal.created",
           summary: `Set a goal for ${repository.owner}/${repository.name}: ${goal.title}`,
@@ -1068,21 +1107,7 @@ export function createAdminApi(
           throw new RequestError(404, "not_found", "Repository not found");
         }
 
-        if (repository.provider !== "github") {
-          throw new RequestError(409, "unsupported_provider", "Importing issues works for GitHub repositories only");
-        }
-
-        const reader = typeof githubIssues === "function" ? githubIssues() : githubIssues;
-
-        if (!reader) {
-          throw new RequestError(
-            409,
-            "github_not_configured",
-            "Sign out and sign in with GitHub again to read GitHub issues",
-          );
-        }
-
-        const page = await reader.listOpenIssues(repository.owner, repository.name);
+        const page = await openIssues(repository);
         const existing = jobs.jobsForIssues(repository.id, "github", page.issues.map((issue) => String(issue.number)));
 
         if (action === "listRepositoryIssues") {

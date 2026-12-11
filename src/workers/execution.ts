@@ -24,7 +24,15 @@ import type { RunUsage } from "../usage/model.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
-import { goalPlan, plannerPrompt, planProblem, type GoalPlan } from "../goals/plan.ts";
+import {
+  goalIssue,
+  goalPlan,
+  maxGoalIssues,
+  plannerPrompt,
+  planProblem,
+  unknownIssues,
+  type GoalPlan,
+} from "../goals/plan.ts";
 import {
   agentDecisions,
   decisionFile,
@@ -154,7 +162,10 @@ const claimSchema = z.object({
       title: z.string().min(1),
       description: z.string(),
       conversation: z.string().default(""),
+      issues: z.array(goalIssue).max(maxGoalIssues).default([]),
     }).nullable().default(null),
+    issues: z.array(z.object({ number: z.number().int().positive(), closes: z.boolean() })).max(maxGoalIssues)
+      .default([]),
   }).nullable(),
   serverNow: z.number().int().safe(),
 });
@@ -1015,7 +1026,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     }
 
     return (options.deliver ?? deliverWork)({
-      job: current.job,
+      job: { ...current.job, issues: current.issues },
       generation: current.generation,
       workspace,
       target: { provider: target.provider, owner: target.owner, name: target.name, defaultBranch: target.defaultBranch },
@@ -1209,7 +1220,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
               + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
             "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
               + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
-            plannerPrompt(lease.plan, lease.plan.conversation),
+            plannerPrompt(lease.plan, lease.plan.conversation, lease.plan.issues),
             `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
           ].filter(Boolean).join("\n\n")
         : taskPrompt(
@@ -1254,11 +1265,14 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           if (text) {
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
-              if (parsed.success) {
+              const unknown = parsed.success ? unknownIssues(parsed.data, lease.plan.issues) : [];
+              if (parsed.success && !unknown.length) {
                 plan = parsed.data;
                 break;
               }
-              problem = `The plan is not valid: ${planProblem(parsed.error)}.`;
+              problem = parsed.success
+                ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
+                : `The plan is not valid: ${planProblem(parsed.error)}.`;
             } catch {
               problem = "The plan file is not valid JSON.";
             }

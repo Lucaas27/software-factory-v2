@@ -16,18 +16,21 @@ import { DashboardApiError, importRepositoryIssues, listRepositoryIssues, type R
 
 type Provider = "claude" | "codex" | "copilot";
 
-/** Every issue still to import, or none. */
-export function selectAll(issues: RepositoryIssue[], select: boolean): number[] {
-  return select ? issues.filter((issue) => issue.jobId === null).map((issue) => issue.number) : [];
+/** Every issue still to import (or, with `any`, every issue), or none. */
+export function selectAll(issues: RepositoryIssue[], select: boolean, any = false): number[] {
+  return select ? issues.filter((issue) => any || issue.jobId === null).map((issue) => issue.number) : [];
 }
 
-export function IssuePicker({ issues, chosen, pending, onChange }: {
+export function IssuePicker({ issues, chosen, pending, onChange, any = false, limit = Infinity }: {
   issues: RepositoryIssue[];
   chosen: number[];
   pending: boolean;
   onChange: (chosen: number[]) => void;
+  // Issues that already have a job can be chosen too.
+  any?: boolean;
+  limit?: number;
 }) {
-  const importable = selectAll(issues, true);
+  const importable = selectAll(issues, true, any).slice(0, limit);
   const every = importable.length > 0 && chosen.length === importable.length;
 
   return (
@@ -43,7 +46,7 @@ export function IssuePicker({ issues, chosen, pending, onChange }: {
               box.indeterminate = chosen.length > 0 && !every;
             }
           }}
-          onChange={() => onChange(selectAll(issues, !every))}
+          onChange={() => onChange(every ? [] : importable)}
         />
         Select all ({importable.length})
       </label>
@@ -54,7 +57,8 @@ export function IssuePicker({ issues, chosen, pending, onChange }: {
               <input
                 type="checkbox"
                 className="accent-primary"
-                disabled={issue.jobId !== null || pending}
+                disabled={pending || (!any && issue.jobId !== null)
+                  || (chosen.length >= limit && !chosen.includes(issue.number))}
                 checked={chosen.includes(issue.number)}
                 onChange={() => onChange(chosen.includes(issue.number)
                   ? chosen.filter((item) => item !== issue.number)
@@ -62,7 +66,9 @@ export function IssuePicker({ issues, chosen, pending, onChange }: {
               />
               <span className="font-mono text-xs text-muted-foreground">#{issue.number}</span>
               <span className="truncate">{issue.title}</span>
-              {issue.jobId !== null && <span className="ml-auto text-xs text-muted-foreground">imported</span>}
+              {issue.jobId !== null && (
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{any ? "has a job" : "imported"}</span>
+              )}
             </label>
           </li>
         ))}

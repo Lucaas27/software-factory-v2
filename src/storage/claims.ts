@@ -17,7 +17,7 @@ import {
 } from "../proofs/model.ts";
 import { usageInput, type RunUsage } from "../usage/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
-import { goalPlan } from "../goals/plan.ts";
+import { goalIssue, goalPlan, type GoalIssue } from "../goals/plan.ts";
 import { agentDecisions } from "../knowledge/decisions.ts";
 import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { openDatabase } from "./database.ts";
@@ -106,7 +106,9 @@ export type Lease = {
   // What a person said when they sent the previous attempt back from Review, if they did.
   feedback: string | null;
   // Set when the job plans a goal: the worker runs it read-only and returns a plan instead of a change.
-  plan: { goalId: string; title: string; description: string; conversation: string } | null;
+  plan: { goalId: string; title: string; description: string; conversation: string; issues: GoalIssue[] } | null;
+  // GitHub issues this job covers, and whether its pull request closes each one.
+  issues: { number: number; closes: boolean }[];
 };
 
 type ClaimOutcome =
@@ -231,6 +233,7 @@ export class ClaimStore {
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
           feedback: this.feedbackFor(job.id, attempt.generation),
           plan: this.planFor(job.id),
+          issues: this.issuesFor(job.id),
           ...this.conflictFor(job.id),
         },
       };
@@ -299,6 +302,7 @@ export class ClaimStore {
         repository: registered?.repository ?? null,
         feedback: this.feedbackFor(job.id, generation),
         plan: this.planFor(job.id),
+        issues: this.issuesFor(job.id),
         ...this.conflictFor(job.id),
       },
     };
@@ -352,7 +356,26 @@ export class ClaimStore {
       const message = z.object({ author: z.string(), text: z.string() }).parse(value);
       return `${message.author === "you" ? "Person" : "You (planner)"}: ${message.text}`;
     }).join("\n\n").slice(-24_000);
-    return { goalId: goal.id, title: goal.title, description: goal.description, conversation };
+    const issues = this.db.prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
+      .all(goal.id).map((value) => goalIssue.parse(value));
+
+    return { goalId: goal.id, title: goal.title, description: goal.description, conversation, issues };
+  }
+
+  private issuesFor(jobId: string): Lease["issues"] {
+    // If the job that was to close an issue is gone, whichever job covers it closes it.
+    return this.db.prepare(`
+      SELECT link.number,
+        link.closes = 1 OR NOT EXISTS (
+          SELECT 1 FROM job_issues other JOIN jobs ON jobs.id = other.job_id
+          WHERE other.number = link.number AND other.closes = 1 AND jobs.repository_id = mine.repository_id
+        ) AS closes
+      FROM job_issues link JOIN jobs mine ON mine.id = link.job_id
+      WHERE link.job_id = ? ORDER BY link.number
+    `).all(jobId).map((value) => {
+      const row = z.object({ number: z.number().int(), closes: z.number() }).parse(value);
+      return { number: row.number, closes: row.closes === 1 };
+    });
   }
 
   private feedbackFor(jobId: string, generation: number): string | null {

@@ -584,7 +584,13 @@ export type GoalPlan = import("../../goals/plan").GoalPlan;
 export type PlannedJob = GoalPlan["jobs"][number];
 export type StoredGoalPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
 export type GoalJob = import("../../storage/goals").GoalJob;
-export type GoalDetail = { goal: GoalSummary; plan: StoredGoalPlan | null; messages: GoalMessage[]; jobs?: GoalJob[] };
+export type GoalDetail = {
+  goal: GoalSummary;
+  plan: StoredGoalPlan | null;
+  messages: GoalMessage[];
+  jobs?: GoalJob[];
+  issues?: import("../../storage/goals").GoalIssueSummary[];
+};
 
 function isGoalSummary(value: unknown): value is GoalSummary {
   return isRecord(value)
@@ -641,6 +647,8 @@ export async function createGoal(goal: {
   provider: "claude" | "codex" | "copilot";
   model?: string;
   effort?: string;
+  // Open GitHub issues for the planner to refine into jobs.
+  issues?: number[];
 }): Promise<GoalSummary> {
   const response = await request("/api/v1/goals", {
     method: "POST",
