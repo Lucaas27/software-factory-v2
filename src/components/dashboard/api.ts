@@ -240,6 +240,16 @@ function repositoryPath(repository: Pick<Repository, "provider" | "owner" | "nam
     + `/${encodeURIComponent(repository.name)}`;
 }
 
+export async function removeRepository(repository: Pick<Repository, "provider" | "owner" | "name">): Promise<void> {
+  const response = await fetch(repositoryPath(repository), { method: "DELETE", credentials: "same-origin" });
+
+  if (!response.ok) {
+    // The server's reason matters here: it says how many jobs are still unfinished.
+    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new DashboardApiError(response.status, body?.error?.message);
+  }
+}
+
 export async function setRepositoryEnabled(repository: Repository, enabled: boolean): Promise<void> {
   await request(repositoryPath(repository), {
     method: "PUT",

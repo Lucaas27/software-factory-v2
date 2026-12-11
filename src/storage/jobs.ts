@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
+import { assertNotRemoved } from "./repositories.ts";
 import {
   canTransition,
   InvalidJobTransitionError,
@@ -363,6 +364,7 @@ export class JobStore {
       createdAt: new Date().toISOString(),
     };
 
+    assertNotRemoved(this.db, data.repositoryId);
     this.db.prepare(`
       INSERT INTO jobs (
         id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held,
@@ -1122,6 +1124,10 @@ export class JobStore {
   }
 
   private updateStateInside(current: Job, state: JobState): Job {
+    if (state === "queued") {
+      assertNotRemoved(this.db, current.repositoryId);
+    }
+
     const version = current.version + 1;
     const update = this.db.prepare(`
       UPDATE jobs SET state = ?, version = ?, archived = 0

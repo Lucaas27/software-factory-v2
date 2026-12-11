@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 31;
+const CURRENT_VERSION = 32;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -551,6 +551,12 @@ export function openDatabase(path: string): DatabaseSync {
           pull_request_number INTEGER NOT NULL
         );
       `);
+    }
+
+    if (version < 32
+        && !db.prepare("SELECT 1 FROM pragma_table_info('repositories') WHERE name = 'removed'").get()) {
+      // A removed repository keeps its row, so the history of its jobs and releases still makes sense.
+      db.exec("ALTER TABLE repositories ADD COLUMN removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))");
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);
