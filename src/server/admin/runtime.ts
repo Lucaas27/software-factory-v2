@@ -7,6 +7,8 @@ import { AuditStore } from "../../storage/audit.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
 import { sourceBrowser } from "../../source/browse.ts";
+import { githubReleases } from "../../releases/github.ts";
+import { ReleaseStore } from "../../storage/releases.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { SettingsStore } from "../../storage/settings.ts";
@@ -58,6 +60,7 @@ function adminApi(): AdminApi {
   let audit: AuditStore | undefined;
   let goals: GoalStore | undefined;
   let decisions: DecisionStore | undefined;
+  let releases: ReleaseStore | undefined;
 
   try {
     repositories = new RepositoryStore(databasePath);
@@ -68,6 +71,7 @@ function adminApi(): AdminApi {
     audit = new AuditStore(databasePath);
     goals = new GoalStore(databasePath);
     decisions = new DecisionStore(databasePath);
+    releases = new ReleaseStore(databasePath);
     const api = createAdminApi({
       auth,
       jobs,
@@ -80,6 +84,11 @@ function adminApi(): AdminApi {
       audit,
       goals,
       decisions,
+      releases,
+      releasePublisher: () => {
+        const token = storedTokens.read("github_publish");
+        return token ? githubReleases({ token }) : null;
+      },
       // Local mode points this at the in-process worker's folder; nothing else is ever read.
       source: sourceBrowser({ root: process.env.FACTORY_SOURCE_DIR?.trim() || null }),
       builtInPlaybooks: () => readBuiltInPlaybooks(join(process.cwd(), "playbook")),
@@ -90,6 +99,7 @@ function adminApi(): AdminApi {
 
     return api;
   } catch (error) {
+    releases?.close();
     decisions?.close();
     goals?.close();
     audit?.close();

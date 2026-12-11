@@ -188,3 +188,11 @@ without reconciliation. These APIs do not yet constitute a running worker.
   reason }` when there is no such copy, or `{ available: true, branches, branch, path }` with `entries` for a folder or
   `file` (`text`, or `binary` / `tooLarge` over 512 KB) for a file. Branches are the default branch, then job branches,
   then other remote branches. A path outside the repository, or one not on the branch, answers `source_not_found`.
+- `GET /api/v1/releases/{repositoryId}` returns `{ candidates, history, next, canPublish }`: finished jobs with a pull
+  request not yet released (`merged` true when the factory merged it), earlier releases, and the next version and
+  notes (feat raises the minor version; fix, perf and revert the patch version; the first release is 1.0.0).
+  `POST /api/v1/releases/{repositoryId}` with `{ major? }` checks each pull request the factory did not merge with
+  GitHub, leaves out unmerged ones, creates the GitHub release and tag `v<version>` on the default branch with the
+  publish token, and records it (`releases`, `release_jobs`; a job is released once). Errors: `release_token_missing`,
+  `release_unsupported` (Bitbucket), `nothing_to_release`, `release_failed` (GitHub refused, for example an existing
+  tag), `release_conflict`.

@@ -262,3 +262,8 @@
   clone (`src/source/browse.ts`: `for-each-ref`, `ls-tree`, `cat-file` only, hooks and fsmonitor off, no global or
   system Git config). Paths are checked and must exist in the branch's tree. Only in local mode, where the worker shares
   the machine (`FACTORY_SOURCE_DIR`); elsewhere the page says why it is empty. Checked with Playwright.
+- V1 releases. A Release button on Work (with a repository chosen) shows the next version and semantic-release style
+  notes built from finished jobs with pull requests since the last release, and publishes a GitHub release and tag
+  with the publish token. Pull requests the factory did not merge itself are checked with GitHub first. Major versions
+  only when the person ticks it. Schema 27 adds `releases` and `release_jobs`. GitHub only; tested with a fake GitHub
+  and checked with Playwright. The plan's gate (auto-merge used for real) is not met yet, and no real release was cut.

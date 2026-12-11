@@ -80,6 +80,12 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "invalid_plan",
           "decisions_unavailable",
           "source_not_found",
+          "releases_unavailable",
+          "release_unsupported",
+          "release_token_missing",
+          "nothing_to_release",
+          "release_failed",
+          "release_conflict",
         ].includes(body.error.code)
         && typeof body.error.message === "string"
       ) {
@@ -668,4 +674,39 @@ export async function getSource(repositoryId: string, branch?: string, path?: st
   }
 
   return body as SourceView;
+}
+
+export type ReleaseCandidate = import("../../storage/releases").ReleaseCandidate;
+export type Release = import("../../storage/releases").Release;
+export type ReleaseOverview = {
+  candidates: ReleaseCandidate[];
+  history: Release[];
+  next: { version: string; bump: "major" | "minor" | "patch"; notes: string } | null;
+  canPublish: boolean;
+};
+
+export async function getReleases(repositoryId: string): Promise<ReleaseOverview> {
+  const response = await request(`/api/v1/releases/${encodeURIComponent(repositoryId)}`);
+  const body = await response.json().catch(() => null) as unknown;
+
+  if (!isRecord(body) || !Array.isArray(body.candidates) || !Array.isArray(body.history)) {
+    throw new DashboardApiError(null, "The releases could not be read.");
+  }
+
+  return body as ReleaseOverview;
+}
+
+export async function publishRelease(repositoryId: string, major: boolean): Promise<Release> {
+  const response = await request(`/api/v1/releases/${encodeURIComponent(repositoryId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(major ? { major: true } : {}),
+  });
+  const body = await response.json().catch(() => null) as unknown;
+
+  if (!isRecord(body) || !isRecord(body.release)) {
+    throw new DashboardApiError(null, "The release was published but could not be read back. Reload the page.");
+  }
+
+  return body.release as Release;
 }
