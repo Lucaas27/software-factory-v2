@@ -44,6 +44,7 @@ const heartbeatSchema = leaseSchema.extend({ notes: notesSchema.optional() }).st
 const reportSchema = leaseSchema.extend({
   notes: notesSchema.optional(),
   question: z.string().trim().min(1).max(2_000).optional(),
+  review: z.string().trim().min(1).max(4_000).optional(),
   state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
   delivery: deliveryReport.optional(),
 }).strict();
@@ -141,9 +142,10 @@ export function createWorkerApi({ claims, workers, now = Date.now }: Dependencie
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, ...lease } = input;
+      const { state, delivery, notes, question, review, ...lease } = input;
 
-      return Response.json({ job: claims.reportForCredential(credential, lease, state, delivery, notes, question) }, {
+      const job = claims.reportForCredential(credential, lease, state, delivery, notes, question, review);
+      return Response.json({ job }, {
         headers: { "cache-control": "no-store" },
       });
     } catch (error) {

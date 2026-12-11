@@ -350,3 +350,49 @@ export async function saveToken(name: TokenName, value: string): Promise<void> {
 export async function removeToken(name: TokenName): Promise<void> {
   await request(`/api/v1/settings/tokens/${name}`, { method: "DELETE" });
 }
+
+export type ReviewReason = {
+  kind: string;
+  tone: "attention" | "info";
+  title: string;
+  detail: string | null;
+};
+
+export type JobReview = {
+  generation: number;
+  reasons: ReviewReason[];
+  feedback: { generation: number; text: string; createdAt: number }[];
+};
+
+function isReviewReason(value: unknown): value is ReviewReason {
+  return isRecord(value)
+    && typeof value.kind === "string"
+    && (value.tone === "attention" || value.tone === "info")
+    && typeof value.title === "string"
+    && (value.detail === null || typeof value.detail === "string");
+}
+
+export async function getJobReview(id: string): Promise<JobReview> {
+  const response = await request(`/api/v1/jobs/${encodeURIComponent(id)}/review`);
+  const body = await response.json().catch(() => null) as unknown;
+  const review = isRecord(body) ? body.review : null;
+
+  if (
+    !isRecord(review)
+    || typeof review.generation !== "number"
+    || !Array.isArray(review.reasons) || !review.reasons.every(isReviewReason)
+    || !Array.isArray(review.feedback)
+  ) {
+    throw new DashboardApiError(null, "The review details could not be read.");
+  }
+
+  return review as JobReview;
+}
+
+export async function sendBackJob(job: Pick<Job, "id" | "version">, feedback: string): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/rework`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: job.version, feedback }),
+  });
+}

@@ -1,9 +1,10 @@
 "use client";
 
-import { Check, ExternalLink, MessageCircleQuestion, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
+import { getJobReview, sendBackJob, type JobReview } from "../dashboard/api";
 import { getJobHandoff, transitionJob, type JobHandoff } from "../job-actions/api";
 import { JobQuestionPanel } from "../job-actions/job-question";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
@@ -11,6 +12,7 @@ import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/field";
 import { ago, JobSheet, repositoryLabel } from "../work/job-board";
 import { useJobs } from "./use-jobs";
 import "../job-actions/job-actions.css";
@@ -55,6 +57,59 @@ function PullRequestLink({ jobId }: { jobId: string }) {
   );
 }
 
+/** Why the job is here: delivery outcome, what the agent was unsure about, questions, missing proof. */
+function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
+  const [review, setReview] = useState<JobReview | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getJobReview(jobId).then((value) => {
+      if (!cancelled) {
+        setReview(value);
+        setFailed(false);
+      }
+    }, () => {
+      if (!cancelled) {
+        setFailed(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId, version]);
+
+  if (failed) {
+    return <p className="m-0 text-xs text-muted-foreground">Could not load why this job is here.</p>;
+  }
+
+  if (!review || review.reasons.length === 0) {
+    return null;
+  }
+
+  return (
+    <ul className="m-0 flex list-none flex-col gap-1.5 p-0" aria-label="Why this is in review">
+      {review.reasons.map((reason) => (
+        <li key={reason.kind} className="flex items-start gap-2 text-sm">
+          {reason.tone === "attention"
+            ? <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
+            : <Info className="mt-0.5 size-3.5 shrink-0 text-info" aria-hidden />}
+          <span className="min-w-0">
+            <span className="font-medium">{reason.title}</span>
+            {reason.detail && (
+              <span className="block whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                {reason.detail}
+              </span>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReviewCard({ job, label, onOpen, onRefresh }: {
   job: Job;
   label: string;
@@ -62,6 +117,8 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
   onRefresh: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [sendingBack, setSendingBack] = useState(false);
+  const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,6 +134,22 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
     } finally {
       setPending(false);
       setConfirming(false);
+    }
+  }
+
+  async function sendBack() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await sendBackJob(job, feedback.trim());
+      setSendingBack(false);
+      setFeedback("");
+      await onRefresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not send the job back.");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -96,8 +169,37 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
         <Badge tone="success">ready</Badge>
       </div>
       {job.description && <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{job.description}</p>}
+      <ReviewReasons jobId={job.id} version={job.version} />
       <PullRequestLink jobId={job.id} />
-      {confirming ? (
+      {sendingBack ? (
+        <form
+          className="flex flex-col gap-2 rounded-md bg-warning/10 p-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendBack();
+          }}
+        >
+          <label htmlFor={`rework-${job.id}`} className="text-sm">
+            What should the agent change? It starts a new attempt with your note.
+          </label>
+          <Textarea
+            id={`rework-${job.id}`}
+            value={feedback}
+            maxLength={4000}
+            required
+            onChange={(event) => setFeedback(event.target.value)}
+            placeholder="For example: the button is still blue on the settings page; make it match the others."
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" type="submit" disabled={pending || !feedback.trim()}>
+              {pending ? "Sending…" : "Send back to the queue"}
+            </Button>
+            <Button size="sm" type="button" variant="ghost" disabled={pending} onClick={() => setSendingBack(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : confirming ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-success/10 p-2 text-sm">
           Mark it done? It leaves the queue.
           <Button size="sm" disabled={pending} onClick={() => void markDone()}>
@@ -108,6 +210,7 @@ function ReviewCard({ job, label, onOpen, onRefresh }: {
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => setConfirming(true)}><Check />Approve and mark done</Button>
+          <Button size="sm" variant="outline" onClick={() => setSendingBack(true)}><Undo2 />Send back</Button>
           <Button size="sm" variant="outline" onClick={onOpen}>Details, proof and history</Button>
         </div>
       )}

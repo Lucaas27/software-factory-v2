@@ -81,6 +81,8 @@ export type Lease = {
   // The policy that applies to this attempt, fixed when it is claimed.
   deliveryMode: DeliveryMode;
   repository: LeaseRepository | null;
+  // What a person said when they sent the previous attempt back from Review, if they did.
+  feedback: string | null;
 };
 
 type ClaimOutcome =
@@ -203,6 +205,7 @@ export class ClaimStore {
           environment: this.environmentFor(job.id),
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
+          feedback: this.feedbackFor(job.id, attempt.generation),
         },
       };
     }
@@ -268,8 +271,17 @@ export class ClaimStore {
         environment: this.environmentFor(job.id),
         deliveryMode: mode,
         repository: registered?.repository ?? null,
+        feedback: this.feedbackFor(job.id, generation),
       },
     };
+  }
+
+  private feedbackFor(jobId: string, generation: number): string | null {
+    const row = this.db.prepare(`
+      SELECT text FROM job_review_notes WHERE job_id = ? AND generation = ? AND kind = 'rework' ORDER BY id DESC LIMIT 1
+    `).get(jobId, generation - 1);
+
+    return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
 
   private environmentFor(jobId: string): Record<string, string> {
@@ -399,6 +411,7 @@ export class ClaimStore {
     delivery?: z.input<typeof deliveryReport>,
     notes: ProgressNotesInput = {},
     question?: string,
+    review?: string,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -413,6 +426,10 @@ export class ClaimStore {
       throw new z.ZodError([{ code: "custom", path: ["delivery"], message: "Delivery needs a final state", input }]);
     }
 
+    if (review !== undefined && state !== "ready" && state !== "failed") {
+      throw new z.ZodError([{ code: "custom", path: ["review"], message: "A review note needs a final state", input }]);
+    }
+
     return this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
       const full = { ...lease, workerId: worker.id };
@@ -425,6 +442,13 @@ export class ClaimStore {
         this.db.prepare(
           "INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)",
         ).run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
+      }
+
+      if (review !== undefined && review.trim()) {
+        const secrets = Object.values(this.environmentFor(job.id));
+        this.db.prepare(
+          "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'unsure', ?, ?)",
+        ).run(job.id, lease.generation, maskNote(review.trim().slice(0, 4_000), secrets), this.clock());
       }
 
       return job;

@@ -150,6 +150,14 @@ export class RetryLimitError extends Error {
   }
 }
 
+export type ReviewNote = {
+  id: number;
+  generation: number;
+  kind: "unsure" | "rework";
+  text: string;
+  createdAt: number;
+};
+
 export type LatestJobAttempt = {
   workerId: string;
   generation: number;
@@ -800,6 +808,64 @@ export class JobStore {
       }
 
       return this.updateStateInside(current, state);
+    });
+  }
+
+  /** What the agent was unsure about and what people sent back, oldest first. */
+  reviewNotes(jobId: string, limit = 50): ReviewNote[] {
+    return this.db.prepare(`
+      SELECT id, generation, kind, text, created_at FROM (
+        SELECT id, generation, kind, text, created_at FROM job_review_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
+      ) ORDER BY id
+    `).all(jobId, limit).map((value) => {
+      const row = z.object({
+        id: z.number().int(),
+        generation: z.number().int(),
+        kind: z.enum(["unsure", "rework"]),
+        text: z.string(),
+        created_at: z.number().int(),
+      }).parse(value);
+
+      return { id: row.id, generation: row.generation, kind: row.kind, text: row.text, createdAt: row.created_at };
+    });
+  }
+
+  /** How many questions the agent asked in one attempt. */
+  questionCount(jobId: string, generation: number): number {
+    return z.object({ n: z.number().int() }).parse(this.db.prepare(
+      "SELECT COUNT(*) AS n FROM job_questions WHERE job_id = ? AND generation = ?",
+    ).get(jobId, generation)).n;
+  }
+
+  /**
+   * A person sends a job in Review back to the queue with feedback for the next attempt. It is the person's own
+   * choice to pay for another run, so the attempt limit does not apply.
+   */
+  sendBack(id: string, expectedVersion: number, feedback: string): Job {
+    const text = z.string().trim().min(1).max(4_000).parse(feedback);
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      if (current.state !== "ready") {
+        throw new InvalidJobTransitionError(current.state, "queued");
+      }
+
+      const generation = this.latestAttempt(id)?.generation ?? 0;
+      this.db.prepare(
+        "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
+      ).run(id, generation, text, Date.now());
+
+      return this.updateStateInside(current, "queued");
     });
   }
 

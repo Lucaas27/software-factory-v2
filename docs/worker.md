@@ -238,6 +238,13 @@ waits (12 hours by default, `answerTimeoutMs`). When someone answers on the job 
 next heartbeat and the worker resumes the same agent session with it, then continues to the checks. An agent may ask
 at most three times per attempt; after that the job fails. Do not put secrets in answers; use job variables.
 
+## Review notes and send-backs
+
+The worker also sets `FACTORY_REVIEW_FILE`. Before finishing, an agent writes there anything it is unsure about (a
+check it could not run, a guess it made). The worker sends that text (up to 4,000 characters, job variable values
+hidden) with the final report, and the Review Queue shows it as "Agent unsure". When a person sends a job back from
+Review, their feedback arrives in the next attempt's lease as `feedback` and is added to the agent's prompt.
+
 ## Auto-merge
 
 With `auto_merge` the worker opens the pull request as above, then waits (up to 15 minutes) for the checks on the

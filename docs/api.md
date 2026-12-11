@@ -34,6 +34,11 @@ direct access to the control-plane port.
   `PUT /api/v1/settings` (`manual`, `open_pr` or `auto_merge`). The effective mode is
   fixed per attempt when it is claimed. `GET /api/v1/jobs/{id}/handoff`
   includes the latest attempt's `delivery` result, if any.
+- `GET /api/v1/jobs/{id}/review` returns `{ review: { generation, reasons, feedback } }`: why the job is in Review
+  (each reason has `kind`, `tone` attention or info, `title`, `detail`) and earlier send-back notes.
+- `POST /api/v1/jobs/{id}/rework` accepts `{ version, feedback }` (1 to 4,000 characters) for a `ready` job and
+  moves it back to `queued`. The next attempt's prompt includes the feedback. Same-origin only; 409 if the job is
+  not ready or the version is stale. The attempt limit does not apply.
 - `PATCH /api/v1/jobs/{id}/state` accepts `{ version, state, retryAnyway? }`.
   Moving a failed, stopped or interrupted job back to `queued` is a retry. Once
   the job has used `maxAttempts` attempts (execution settings, default 3) the

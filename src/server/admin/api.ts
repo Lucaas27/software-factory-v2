@@ -1,5 +1,6 @@
 import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
+import { reviewReasons } from "../../jobs/review.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -38,6 +39,7 @@ import {
   RetryLimitError,
   SecretsNotConfiguredError,
   type LatestJobAttempt,
+  type ReviewNote,
   type StoredQuestion,
 } from "../../storage/jobs.ts";
 import { jobEnvironmentInput, type JobEnvironmentInput } from "../../secrets/env.ts";
@@ -63,6 +65,9 @@ type AdminJobs = {
   proofs(id: string): ProofSummary[];
   proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null;
   question(id: string): StoredQuestion | null;
+  questionCount(id: string, generation: number): number;
+  reviewNotes(id: string): ReviewNote[];
+  sendBack(id: string, expectedVersion: number, feedback: string): Job;
   answer(id: string, text: string): StoredQuestion;
   createIdempotent(
     input: JobInput,
@@ -118,6 +123,8 @@ type AdminAction =
   | "listJobs"
   | "getJob"
   | "getJobHandoff"
+  | "getJobReview"
+  | "sendBackJob"
   | "setJobState"
   | "createJob"
   | "getJobEnvironment"
@@ -203,6 +210,7 @@ export function createAdminApi(
       const readAction = action === "listJobs"
         || action === "getJob"
         || action === "getJobHandoff"
+        || action === "getJobReview"
         || action === "getJobEnvironment"
         || action === "getJobNotes"
         || action === "getUsage"
@@ -288,6 +296,45 @@ export function createAdminApi(
             }
           : null;
         return Response.json({ handoff }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "getJobReview") {
+        const id = z.string().uuid().parse(params.id);
+        const job = jobs.get(id);
+        if (!job) {
+          throw new RequestError(404, "not_found", "Job not found");
+        }
+
+        const attempt = jobs.latestAttempt(id);
+        const notes = jobs.reviewNotes(id);
+        const generation = attempt?.generation ?? 0;
+        const delivery = attempt ? jobs.deliveries(id).find((entry) => entry.generation === generation) ?? null : null;
+        const unsure = notes.filter((note) => note.kind === "unsure" && note.generation === generation).at(-1);
+        const reasons = attempt
+          ? reviewReasons({
+              delivery: delivery ? { status: delivery.status, detail: delivery.detail } : null,
+              unsure: unsure?.text ?? null,
+              questionsAsked: jobs.questionCount(id, generation),
+              proofs: jobs.proofs(id).filter((proof) => proof.generation === generation).length,
+              sentBack: notes.filter((note) => note.kind === "rework").length,
+            })
+          : [];
+        const feedback = notes.filter((note) => note.kind === "rework")
+          .map((note) => ({ generation: note.generation, text: note.text, createdAt: note.createdAt }));
+
+        return Response.json({ review: { generation, reasons, feedback } }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
+      if (action === "sendBackJob") {
+        const id = z.string().uuid().parse(params.id);
+        const input = z.object({
+          version: z.number().int().min(1),
+          feedback: z.string().trim().min(1).max(4_000),
+        }).strict().parse(await readJson(request, 16_384));
+        const job = jobs.sendBack(id, input.version, input.feedback);
+        return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
       if (action === "setJobState") {

@@ -61,7 +61,7 @@ const transitions: Record<JobState, readonly JobState[]> = {
   working: ["waiting", "verifying", "failed", "stopped", "interrupted"],
   waiting: ["working", "failed", "stopped", "interrupted"],
   verifying: ["working", "ready", "failed", "stopped", "interrupted"],
-  ready: ["done", "working", "stopped"],
+  ready: ["done", "working", "queued", "stopped"],
   done: [],
   failed: ["queued"],
   stopped: ["queued"],
