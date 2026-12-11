@@ -66,7 +66,8 @@ The agent talks to the worker through files whose paths it gets in env variables
 - Commits and PR titles: Conventional Commits, body lines at most 100 characters (commitlint-style check in CI).
 - Commits are authored as Lucas Gomes `<60785299+Lucaas27@users.noreply.github.com>` with no Co-Authored-By,
   Claude-Session or "Generated with" lines. The factory itself strips agent attribution from job commits.
-- Work on a fresh `claude/<topic>-<timestamp>` branch from `origin/main` for every PR. Never force-push.
+- Work on a fresh branch from `origin/main` for every PR, named like its commit: `<type>/<topic>` (for example
+  `fix/keep-job-creation-order`), with no tool or agent name in it. Never force-push.
 - Merging: Lucas's standing rule is to squash-merge a v2 PR as soon as every check is green on its head commit,
   without asking, then tell him.
 - Code the worker loads must be Node type-strip safe: no enums, no constructor parameter properties, no
