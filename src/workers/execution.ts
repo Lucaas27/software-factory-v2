@@ -21,6 +21,7 @@ import { readAgentNotes } from "../progress/notes.ts";
 import type { RunUsage } from "../usage/model.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
+import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
@@ -122,6 +123,7 @@ const claimSchema = z.object({
       name: z.string().min(1),
       defaultBranch: z.string().min(1),
       checks: z.array(z.string().min(1).max(500)).max(10).default([]),
+      playbook: z.string().max(maxRepositoryPlaybookLength).default(""),
     }).nullable().default(null),
     feedback: z.string().nullable().default(null),
   }).nullable(),
@@ -170,14 +172,6 @@ const defaultAnswerTimeoutMs = 12 * 60 * 60 * 1_000;
 const playbookDirectory = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "playbook");
 const defaultPlaybookPath = join(playbookDirectory, "default.md");
 // Pinned copies of PStack's playbooks (MIT, see playbook/vendor/pstack). One per kind of change.
-const vendoredPlaybooks: Partial<Record<ChangeType, { file: string; title: string }>> = {
-  feat: { file: "feature.md", title: "PStack feature playbook" },
-  fix: { file: "bug-fix.md", title: "PStack bug-fix playbook" },
-};
-const vendoredNote = "This is a reference from another tool. Follow the steps that make sense in this workspace. "
-  + "Skills, subagents and commands it names may not exist here: skip those parts. The factory's own rules above "
-  + "win wherever they differ.";
-
 async function readLimited(path: string): Promise<string> {
   try {
     if ((await stat(path)).size > maxPlaybookBytes) {
@@ -190,8 +184,11 @@ async function readLimited(path: string): Promise<string> {
   }
 }
 
-/** The factory's playbook, then the repository's own additions from `.factory/playbook.md`, if it has any. */
-async function loadPlaybook(workspacePath: string, type?: ChangeType): Promise<string> {
+/**
+ * The factory's playbook, the PStack reference for the change type, the instructions written for this repository on
+ * the Playbooks page, then the repository's own `.factory/playbook.md`, if it has one.
+ */
+async function loadPlaybook(workspacePath: string, type?: ChangeType, fromDashboard = ""): Promise<string> {
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
   const reference = vendored
@@ -202,6 +199,7 @@ async function loadPlaybook(workspacePath: string, type?: ChangeType): Promise<s
   return [
     base,
     reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
+    fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
   ].filter(Boolean).join("\n\n");
 }
@@ -908,7 +906,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       };
       const start = options.start
         ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
-      const playbook = await guard(loadPlaybook(workspace.path, lease.job.changeType));
+      const playbook = await guard(loadPlaybook(workspace.path, lease.job.changeType, lease.repository?.playbook));
 
       async function runAgent(prompt: string, sessionId?: string): Promise<{ sessionId: string }> {
         activeRun = undefined;

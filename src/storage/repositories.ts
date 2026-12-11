@@ -6,6 +6,7 @@ import {
   listRepositoriesInput,
   repositoryChecks,
   repositoryId,
+  repositoryPlaybook,
   repositoryInput,
   type ListRepositoriesInput,
   type Repository,
@@ -25,6 +26,7 @@ const repositoryRow = z.object({
   delivery_mode: deliveryMode.nullable(),
   enabled: z.number().int().min(0).max(1),
   checks: z.string().default("[]"),
+  playbook: z.string().default(""),
 });
 
 function toRepository(value: unknown): Repository {
@@ -40,6 +42,7 @@ function toRepository(value: unknown): Repository {
     deliveryMode: row.delivery_mode,
     enabled: row.enabled === 1,
     checks: parseChecks(row.checks),
+    playbook: row.playbook,
   };
 }
 
@@ -67,6 +70,7 @@ export class RepositoryStore {
       deliveryMode: null,
       enabled: true,
       checks: [],
+      playbook: "",
     };
     const result = this.db.prepare(`
       INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
@@ -115,6 +119,19 @@ export class RepositoryStore {
   setDeliveryMode(id: string, mode: z.infer<typeof deliveryMode> | null): Repository {
     const value = deliveryMode.nullable().parse(mode);
     const row = this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
+      .get(value, repositoryId.parse(id));
+
+    if (!row) {
+      throw new Error("Repository not found");
+    }
+
+    return toRepository(row);
+  }
+
+  /** Replaces the instructions every job in this repository reads. Empty removes them. */
+  setPlaybook(id: string, playbook: string): Repository {
+    const value = repositoryPlaybook.parse(playbook).trim();
+    const row = this.db.prepare("UPDATE repositories SET playbook = ? WHERE id = ? RETURNING *")
       .get(value, repositoryId.parse(id));
 
     if (!row) {

@@ -232,7 +232,7 @@ test("claims carry the effective policy and repository, and a delivery report is
     const lease = claims.claimForCredential(credential, randomUUID())!;
 
     expect(lease.deliveryMode).toBe("open_pr");
-    expect(lease.repository).toEqual({ provider: "github", owner: "acme", name: "app", defaultBranch: "main", checks: [] });
+    expect(lease.repository).toEqual({ provider: "github", owner: "acme", name: "app", defaultBranch: "main", checks: [], playbook: "" });
 
     // Later changes do not alter an attempt that was already claimed.
     repositories.setDeliveryMode(repository.id, "manual");

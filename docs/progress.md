@@ -235,3 +235,8 @@
   by the selected repository. Built from `job_events` and `job_deliveries` plus a new `audit_log` (schema 22, newest
   5,000 rows) that the dashboard API writes for repository, settings, token, worker, release, answer, variable and
   dependency changes. Token values and variable values are never written.
+- UI-4 Playbooks page. Shows the factory playbook and the vendored PStack playbooks (read-only, read from
+  `playbook/` by the server) and an editor for each repository's own instructions (schema 23 `repositories.playbook`,
+  up to 20,000 characters). The worker adds them to the agent's playbook after the PStack reference and before the
+  repository's `.factory/playbook.md`. Changes are in the audit timeline. The assistant drawer moves to 2b, where it
+  becomes the goal chat.

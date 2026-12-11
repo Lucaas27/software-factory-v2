@@ -55,6 +55,7 @@ const repositoryRow = z.object({
   default_branch: z.string(),
   delivery_mode: deliveryMode.nullable(),
   checks: z.string(),
+  playbook: z.string(),
 });
 export class ProofLimitError extends Error {
   constructor() {
@@ -72,6 +73,8 @@ export type LeaseRepository = {
   defaultBranch: string;
   // Commands the worker runs after the agent; all must pass before the job reaches Review.
   checks: string[];
+  // Instructions from the Playbooks page, added to the agent's playbook.
+  playbook: string;
 };
 
 function checksOf(value: string): string[] {
@@ -313,7 +316,7 @@ export class ClaimStore {
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
     const row = this.db.prepare(`
-      SELECT provider, owner, name, default_branch, delivery_mode, checks FROM repositories WHERE id = ?
+      SELECT provider, owner, name, default_branch, delivery_mode, checks, playbook FROM repositories WHERE id = ?
     `).get(id);
 
     if (!row) {
@@ -329,6 +332,7 @@ export class ClaimStore {
         name: parsed.name,
         defaultBranch: parsed.default_branch,
         checks: checksOf(parsed.checks),
+        playbook: parsed.playbook,
       },
       deliveryMode: parsed.delivery_mode,
     };

@@ -2,6 +2,7 @@ import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
 import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
+import type { PlaybookDocument } from "../../playbook/files.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -21,6 +22,7 @@ import { tokenName, tokenValue, TokenKeyMissingError, type TokenName, type Token
 import {
   repositoryChecks,
   repositoryInput,
+  repositoryPlaybook,
   RepositoryConflictError,
   type Repository,
   type RepositoryInput,
@@ -97,6 +99,7 @@ type AdminRepositories = {
   find(input: RepositoryInput): Repository | null;
   setEnabled(id: string, enabled: boolean): Repository;
   setChecks(id: string, checks: readonly string[]): Repository;
+  setPlaybook(id: string, playbook: string): Repository;
   ensure(input: RepositoryInput): Repository;
   setDeliveryMode(id: string, mode: DeliveryMode | null): Repository;
   listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
@@ -126,6 +129,8 @@ type Dependencies = {
   tokens?: AdminTokens;
   // The audit timeline. Absent in tests that do not need it.
   audit?: AdminAudit;
+  // The playbooks that ship with the factory, for the Playbooks page.
+  builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -158,6 +163,7 @@ type AdminAction =
   | "revokeWorker"
   | "listTokens"
   | "listAudit"
+  | "listPlaybooks"
   | "setToken"
   | "removeToken";
 type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
@@ -215,7 +221,7 @@ const deliveryWords: Record<string, string> = {
 };
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, isIdempotencyConflict }: Dependencies,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -249,7 +255,8 @@ export function createAdminApi(
         || action === "listWorkers"
         || action === "getSettings"
         || action === "listTokens"
-        || action === "listAudit";
+        || action === "listAudit"
+        || action === "listPlaybooks";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
@@ -376,6 +383,12 @@ export function createAdminApi(
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "listPlaybooks") {
+        return Response.json({ playbooks: builtInPlaybooks ? await builtInPlaybooks() : [] }, {
+          headers: { "cache-control": "no-store" },
+        });
+      }
+
       if (action === "listAudit") {
         const search = query(request, ["limit", "before", "repositoryId"]);
         const before = search.get("before");
@@ -448,7 +461,8 @@ export function createAdminApi(
           deliveryMode: z.union([z.literal("inherit"), selectableDeliveryMode]).optional(),
           enabled: z.boolean().optional(),
           checks: repositoryChecks.optional(),
-        }).strict().parse(await readJson(request, 16_384));
+          playbook: repositoryPlaybook.optional(),
+        }).strict().parse(await readJson(request, 96 * 1_024));
         const input = repositoryInput.parse({ ...params, defaultBranch: body.defaultBranch });
         const existed = repositories.find(input) !== null;
         let repository = repositories.ensure(input);
@@ -498,6 +512,17 @@ export function createAdminApi(
               repositoryId: repository.id,
             });
           }
+        }
+
+        if (body.playbook !== undefined && body.playbook.trim() !== repository.playbook) {
+          repository = repositories.setPlaybook(repository.id, body.playbook);
+          log({
+            action: "repository.playbook",
+            summary: repository.playbook
+              ? `Changed the playbook for ${label} (${repository.playbook.length} characters)`
+              : `Removed the playbook for ${label}`,
+            repositoryId: repository.id,
+          });
         }
 
         return Response.json({ repository }, {
