@@ -1,0 +1,265 @@
+import type { z } from "zod";
+import type { AgentSignIns } from "../../agents/sign-in.ts";
+import type { DeliveryMode } from "../../delivery/policy.ts";
+import type { StoredDelivery } from "../../delivery/report.ts";
+import type { ProjectRepository } from "../../goals/new-project.ts";
+import type { GoalIssue } from "../../goals/plan.ts";
+import type { agentChoice, Job, JobInput, JobPage, JobWaitsFor, listJobsInput } from "../../jobs/model.ts";
+import type { PlaybookDocument } from "../../playbook/files.ts";
+import type { StoredNote } from "../../progress/notes.ts";
+import type { ProofSummary } from "../../proofs/model.ts";
+import type { Repository, RepositoryInput } from "../../repositories/model.ts";
+import type { ScmIssuePage } from "../../scm/index.ts";
+import type { JobEnvironmentInput } from "../../secrets/env.ts";
+import type { SourceTarget, SourceView } from "../../source/browse.ts";
+import type { AgentModelStore } from "../../storage/agent-models.ts";
+import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
+import type { Decision, personEntry } from "../../storage/decisions.ts";
+import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
+import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
+import type { Release, ReleaseCandidate } from "../../storage/releases.ts";
+import type { SettingsStore } from "../../storage/settings.ts";
+import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
+import type { WorkerCredentialStore } from "../../workers/credentials.ts";
+
+export type AdminAuth = {
+  authenticate(request: Request): unknown | null;
+  hasTrustedOrigin(request: Request): boolean;
+};
+
+export type AdminJobs = {
+  setAgent: JobStore["setAgent"];
+  get(id: string): Job | null;
+  list(input?: z.input<typeof listJobsInput>): JobPage;
+  latestAttempt(id: string): LatestJobAttempt | null;
+  deliveries(id: string): StoredDelivery[];
+  notes(id: string): StoredNote[];
+  usageSummary(days: number, repositoryId?: string): UsageSummary;
+  proofs(id: string): ProofSummary[];
+  proof(jobId: string, id: string): { type: string; bytes: Uint8Array } | null;
+  question(id: string): StoredQuestion | null;
+  questionCount(id: string, generation: number): number;
+  reviewNotes(id: string): ReviewNote[];
+  sendBack(id: string, expectedVersion: number, feedback: string): Job;
+  answer(id: string, text: string): StoredQuestion;
+  createIdempotent(
+    input: JobInput,
+    requestId: string,
+    environment?: JobEnvironmentInput,
+  ): { job: Job; created: boolean };
+  environmentNames(id: string): string[];
+  setEnvironment(id: string, environment: JobEnvironmentInput): string[];
+  waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
+  setDependencies(id: string, dependsOn: readonly string[]): string[];
+  dropDependency(id: string, dependencyId: string): void;
+  conflicting(ids: readonly string[]): Map<string, number>;
+  fixConflicts(id: string, expectedVersion: number): Job;
+  setArchived(id: string, archived: boolean): void;
+  archiveDone(repositoryId?: string): number;
+  heldIds(ids: readonly string[]): Set<string>;
+  release(id: string): boolean;
+  delete(id: string): void;
+  jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
+  create(input: JobInput): { job: Job; imported: boolean };
+  transitionManually(id: string, expectedVersion: number, next: Job["state"], options?: { retryAnyway?: boolean }): Job;
+};
+
+export type AdminRepositories = {
+  remove(id: string): void;
+  get(id: string): Repository | null;
+  find(input: RepositoryInput): Repository | null;
+  setEnabled(id: string, enabled: boolean): Repository;
+  setAutoRelease(id: string, autoRelease: boolean): Repository;
+  setChecks(id: string, checks: readonly string[]): Repository;
+  setPlaybook(id: string, playbook: string): Repository;
+  ensure(input: RepositoryInput): Repository;
+  setDeliveryMode(id: string, mode: DeliveryMode | null): Repository;
+  listPage(input: { limit?: number; cursor?: string }): { repositories: Repository[]; nextCursor: string | null };
+};
+
+export type IssueReader = { listOpenIssues(owner: string, repository: string): Promise<ScmIssuePage> };
+export type AdminTokens = {
+  list(): TokenStatus[];
+  set(name: TokenName, value: string): TokenStatus;
+  remove(name: TokenName): TokenStatus;
+};
+
+export type AdminAudit = {
+  record(entry: AuditRecord): void;
+  timeline(input: { limit?: number; before?: number; repositoryId?: string }): AuditEntry[];
+  page: AuditStore["page"];
+};
+
+export type AdminGoals = {
+  get: GoalStore["get"];
+  setAgent: GoalStore["setAgent"];
+  setPlanner(id: string, choice: z.input<typeof agentChoice> | null): void;
+  create(input: z.input<typeof goalInput>, now?: number, issues?: readonly GoalIssue[]): Goal;
+  issuesOf: GoalStore["issuesOf"];
+  list(input: { repositoryId?: string; archived?: boolean }): GoalSummary[];
+  setArchived(id: string, archived: boolean): void;
+  summary(id: string): GoalSummary | null;
+  latestPlan(id: string): StoredPlan | null;
+  messages(id: string, after?: number): GoalMessage[];
+  jobsOf(id: string): GoalJob[];
+  writePlan: GoalStore["writePlan"];
+  assertApprovable: GoalStore["assertApprovable"];
+  assignRepository: GoalStore["assignRepository"];
+  say(id: string, text: string): { message: GoalMessage; replanning: boolean };
+  approve(id: string, plan: unknown, options?: { held?: boolean; replaced?: number[] }): string[];
+  cancel(id: string): Goal;
+  approvePhases(id: string, plan: unknown): string[];
+  startPhase(id: string): void;
+  detail: GoalStore["detail"];
+};
+
+export type AdminDecisions = {
+  list(input: { repositoryId?: string; archived?: boolean; limit?: number }): Decision[];
+  get(id: number): Decision | null;
+  add(input: z.input<typeof personEntry>): Decision;
+  setArchived(id: number, archived: boolean): Decision | null;
+};
+
+export type AdminSource = {
+  view(target: SourceTarget, input: { branch?: string | null; path?: string | null }): Promise<SourceView>;
+};
+
+export type AdminReleases = {
+  candidates(repositoryId: string): ReleaseCandidate[];
+  history(repositoryId: string, limit?: number): Release[];
+  last(repositoryId: string): Release | null;
+  record(input: {
+    repositoryId: string;
+    version: string;
+    notes: string;
+    url: string | null;
+    jobIds: string[];
+  }): Release;
+};
+
+export type ReleasePublisher = {
+  merged(owner: string, name: string, number: number): Promise<boolean>;
+  create(
+    owner: string,
+    name: string,
+    input: { tag: string; target: string; title: string; notes: string },
+  ): Promise<string | null>;
+};
+
+export type Dependencies = {
+  auth: AdminAuth;
+  jobs: AdminJobs;
+  repositories: AdminRepositories;
+  workers: WorkerCredentialStore;
+  settings: SettingsStore;
+  // Reads open issues from GitHub. Absent (or a getter returning null) when no read token is set.
+  githubIssues?: IssueReader | (() => IssueReader | null) | null;
+  // Tokens entered in Settings. Absent where the server keeps tokens only in its environment.
+  tokens?: AdminTokens;
+  // The audit timeline. Absent in tests that do not need it.
+  audit?: AdminAudit;
+  // The playbooks that ship with the factory, for the Playbooks page.
+  builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
+  // Goals and their plans. Absent in tests that do not need them.
+  goals?: AdminGoals;
+  // Signs Codex and Copilot in on this machine. Absent where jobs do not run here.
+  agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
+  // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
+  projects?: { create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }> };
+  // Decisions and notes for the Reference page. Absent in tests that do not need them.
+  decisions?: AdminDecisions;
+  // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
+  source?: AdminSource;
+  // Releases cut from merged jobs. The publisher is null when no GitHub publish token is set.
+  releases?: AdminReleases;
+  releasePublisher?: () => ReleasePublisher | null;
+  agentModels?: Pick<AgentModelStore, "list" | "defaults" | "setDefault">;
+  limits?: { list(): unknown[] };
+  // How big the database file is. Absent in tests that do not need it.
+  storageSize?: () => { bytes: number; freeBytes: number };
+  isIdempotencyConflict(error: unknown): boolean;
+};
+
+export type AdminAction =
+  | "listJobs"
+  | "getJob"
+  | "getJobHandoff"
+  | "getJobReview"
+  | "sendBackJob"
+  | "setJobState"
+  | "createJob"
+  | "getJobEnvironment"
+  | "getJobNotes"
+  | "getUsage"
+  | "listJobProofs"
+  | "getJobProof"
+  | "getJobQuestion"
+  | "answerJobQuestion"
+  | "setJobEnvironment"
+  | "setJobDependencies"
+  | "dropJobDependency"
+  | "fixJobConflicts"
+  | "setJobArchived"
+  | "archiveDoneJobs"
+  | "setGoalArchived"
+  | "writeGoalPlan"
+  | "releaseJob"
+  | "deleteJob"
+  | "listRepositoryIssues"
+  | "importRepositoryIssues"
+  | "listRepositories"
+  | "listWorkers"
+  | "getSettings"
+  | "listModels"
+  | "setModelDefault"
+  | "setJobAgent"
+  | "setGoalAgent"
+  | "setGoalPlanner"
+  | "startGoalPhase"
+  | "clearGoalPlanner"
+  | "updateSettings"
+  | "putRepository"
+  | "removeRepository"
+  | "enrollWorker"
+  | "revokeWorker"
+  | "listTokens"
+  | "getLimits"
+  | "listAgents"
+  | "signInAgent"
+  | "cancelAgentSignIn"
+  | "signOutAgent"
+  | "listAudit"
+  | "listDecisions"
+  | "getSource"
+  | "getReleases"
+  | "getStorage"
+  | "publishRelease"
+  | "createDecision"
+  | "archiveDecision"
+  | "listPlaybooks"
+  | "listGoals"
+  | "getGoal"
+  | "createGoal"
+  | "listGoalMessages"
+  | "sendGoalMessage"
+  | "approveGoal"
+  | "cancelGoal"
+  | "setToken"
+  | "removeToken";
+export type Params = {
+  id?: string;
+  dependencyId?: string;
+  proofId?: string;
+  provider?: string;
+  owner?: string;
+  name?: string;
+};
+
+/** What every group of handlers is given: the stores, plus the two helpers the whole API shares. */
+export type Context = Dependencies & {
+  log(entry: AuditRecord): void;
+  openIssues(repository: { provider: string; owner: string; name: string }): Promise<ScmIssuePage>;
+};
+
+/** One group of related actions. Returns undefined for an action that is not its own. */
+export type Handler = (action: AdminAction, request: Request, params: Params) => Promise<Response | undefined>;

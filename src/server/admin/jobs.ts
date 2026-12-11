@@ -1,0 +1,434 @@
+import { z } from "zod";
+import { branchName } from "../../delivery/conventional.ts";
+import { jobState, manualJobInput, maxDependencies } from "../../jobs/model.ts";
+import { reviewReasons } from "../../jobs/review.ts";
+import { jobEnvironmentInput } from "../../secrets/env.ts";
+import { RequestError, readJson } from "../http.ts";
+import { assertEnabled, decodeCursor, limitFrom, query } from "./request.ts";
+import type { AdminAction, Context, Handler, Params } from "./types.ts";
+
+/** Jobs: reading, changing, answering, archiving, dependencies, proofs, environment and manual creation. */
+export function jobHandlers(context: Context): Handler {
+  const { jobs, repositories, settings, goals, log } = context;
+
+  return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
+    if (action === "listJobs") {
+      const search = query(request, ["limit", "cursor", "repositoryId", "archived"]);
+      const cursor = search.get("cursor");
+      const repositoryFilter = search.get("repositoryId");
+      const page = jobs.list({
+        limit: limitFrom(search),
+        archived: search.get("archived") === "true",
+        ...(repositoryFilter !== null ? { repositoryId: z.string().uuid().parse(repositoryFilter) } : {}),
+        ...(cursor !== null ? { cursor: decodeCursor(cursor) } : {}),
+      });
+      const nextCursor = page.nextCursor ? Buffer.from(JSON.stringify(page.nextCursor)).toString("base64url") : null;
+
+      const ids = page.jobs.map((job) => job.id);
+      const waiting = jobs.waitsFor(ids);
+      const held = jobs.heldIds(ids);
+      const conflicts = jobs.conflicting(ids);
+      const listed = page.jobs.map((job) => ({
+        ...job,
+        ...(conflicts.has(job.id) ? { conflictingPullRequest: conflicts.get(job.id) } : {}),
+        waitsFor: waiting.get(job.id) ?? [],
+        held: held.has(job.id),
+      }));
+
+      return Response.json({ jobs: listed, nextCursor }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getJob") {
+      const id = z.string().uuid().parse(params.id);
+      const job = jobs.get(id);
+
+      if (!job) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      const conflict = jobs.conflicting([id]).get(id);
+
+      return Response.json(
+        {
+          job: {
+            ...job,
+            ...(conflict ? { conflictingPullRequest: conflict } : {}),
+            waitsFor: jobs.waitsFor([id]).get(id) ?? [],
+            held: jobs.heldIds([id]).has(id),
+          },
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    if (action === "getJobHandoff") {
+      const id = z.string().uuid().parse(params.id);
+      const job = jobs.get(id);
+      if (!job) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      const attempt = jobs.latestAttempt(id);
+      const handoff = attempt
+        ? {
+            ...attempt,
+            branch: branchName(job, attempt.generation),
+            delivery: jobs.deliveries(id).find((entry) => entry.generation === attempt.generation) ?? null,
+          }
+        : null;
+      return Response.json({ handoff }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getJobReview") {
+      const id = z.string().uuid().parse(params.id);
+      const job = jobs.get(id);
+      if (!job) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      const attempt = jobs.latestAttempt(id);
+      const notes = jobs.reviewNotes(id);
+      const generation = attempt?.generation ?? 0;
+      const delivery = attempt ? (jobs.deliveries(id).find((entry) => entry.generation === generation) ?? null) : null;
+      const unsure = notes.filter((note) => note.kind === "unsure" && note.generation === generation).at(-1);
+      const reasons = attempt
+        ? reviewReasons({
+            delivery: delivery ? { status: delivery.status, detail: delivery.detail } : null,
+            unsure: unsure?.text ?? null,
+            questionsAsked: jobs.questionCount(id, generation),
+            proofs: jobs.proofs(id).filter((proof) => proof.generation === generation).length,
+            sentBack: notes.filter((note) => note.kind === "rework").length,
+          })
+        : [];
+      const feedback = notes
+        .filter((note) => note.kind === "rework")
+        .map((note) => ({ generation: note.generation, text: note.text, createdAt: note.createdAt }));
+
+      return Response.json(
+        { review: { generation, reasons, feedback } },
+        {
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    if (action === "sendBackJob") {
+      const id = z.string().uuid().parse(params.id);
+      const input = z
+        .object({
+          version: z.number().int().min(1),
+          feedback: z.string().trim().min(1).max(4_000),
+        })
+        .strict()
+        .parse(await readJson(request, 16_384));
+      const job = jobs.sendBack(id, input.version, input.feedback);
+      return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "setJobState") {
+      const id = z.string().uuid().parse(params.id);
+      const input = z
+        .object({
+          version: z.number().int().min(1),
+          state: jobState,
+          retryAnyway: z.boolean().optional(),
+        })
+        .strict()
+        .parse(await readJson(request, 8_192));
+      const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
+      return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "releaseJob") {
+      const id = z.string().uuid().parse(params.id);
+
+      const released = jobs.release(id);
+      const job = released ? jobs.get(id) : null;
+
+      if (job) {
+        log({
+          action: "job.released",
+          summary: `Released: ${job.title}`,
+          jobId: job.id,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return Response.json({ released }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "deleteJob") {
+      const id = z.string().uuid().parse(params.id);
+      const job = jobs.get(id);
+
+      jobs.delete(id);
+
+      if (job) {
+        log({
+          action: "job.deleted",
+          summary: `Deleted job #${job.number}: ${job.title}`,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return Response.json({ deleted: true }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getJobQuestion") {
+      const id = z.string().uuid().parse(params.id);
+
+      if (!jobs.get(id)) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      return Response.json({ question: jobs.question(id) }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "answerJobQuestion") {
+      const id = z.string().uuid().parse(params.id);
+      const body = z
+        .object({ answer: z.string() })
+        .strict()
+        .parse(await readJson(request, 16_384));
+
+      const question = jobs.answer(id, body.answer);
+      const job = jobs.get(id);
+
+      if (job) {
+        log({
+          action: "job.answered",
+          summary: `Answered the agent: ${job.title}`,
+          jobId: id,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return Response.json({ question }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getJobNotes") {
+      const id = z.string().uuid().parse(params.id);
+
+      if (!jobs.get(id)) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      return Response.json({ notes: jobs.notes(id) }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getUsage") {
+      const search = query(request, ["days", "repositoryId"]);
+      const days = search.get("days") ?? "30";
+
+      if (!/^(7|30|90)$/.test(days)) {
+        throw new RequestError(400, "invalid_query", "Invalid query");
+      }
+
+      const repo = search.get("repositoryId");
+      const repositoryId = repo === null ? undefined : z.string().uuid().parse(repo);
+
+      return Response.json(jobs.usageSummary(Number(days), repositoryId), {
+        headers: { "cache-control": "no-store" },
+      });
+    }
+
+    if (action === "listJobProofs") {
+      const id = z.string().uuid().parse(params.id);
+
+      if (!jobs.get(id)) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      return Response.json({ proofs: jobs.proofs(id) }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getJobProof") {
+      const id = z.string().uuid().parse(params.id);
+      const proofId = z.string().uuid().parse(params.proofId);
+      const proof = jobs.proof(id, proofId);
+
+      if (!proof) {
+        throw new RequestError(404, "not_found", "Proof not found");
+      }
+
+      // Served as an inert file: never rendered as a page, whatever the agent wrote.
+      return new Response(new Uint8Array(proof.bytes), {
+        headers: {
+          "content-type": proof.type,
+          "content-security-policy": "default-src 'none'; sandbox",
+          "x-content-type-options": "nosniff",
+          "cache-control": "private, no-store",
+        },
+      });
+    }
+
+    if (action === "getJobEnvironment") {
+      const id = z.string().uuid().parse(params.id);
+
+      if (!jobs.get(id)) {
+        throw new RequestError(404, "not_found", "Job not found");
+      }
+
+      // Names only. A value can never be read back through the dashboard or the API.
+      return Response.json({ names: jobs.environmentNames(id) }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "setJobEnvironment") {
+      const id = z.string().uuid().parse(params.id);
+      const body = z
+        .object({ environment: jobEnvironmentInput })
+        .strict()
+        .parse(await readJson(request, 256 * 1_024));
+
+      const names = jobs.setEnvironment(id, body.environment);
+      const job = jobs.get(id);
+
+      if (job) {
+        log({
+          action: "job.variables",
+          summary: `Changed job variables (${names.length ? names.join(", ") : "none left"}): ${job.title}`,
+          jobId: id,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return Response.json(
+        { names },
+        {
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    if (action === "setJobDependencies") {
+      const id = z.string().uuid().parse(params.id);
+      const body = z
+        .object({ dependsOn: z.array(z.string().uuid()).max(maxDependencies) })
+        .strict()
+        .parse(await readJson(request, 8_192));
+
+      const dependsOn = jobs.setDependencies(id, body.dependsOn);
+      const job = jobs.get(id);
+
+      if (job) {
+        log({
+          action: "job.dependencies",
+          summary: `Now waits for ${dependsOn.length} job${dependsOn.length === 1 ? "" : "s"}: ${job.title}`,
+          jobId: id,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return Response.json(
+        { dependsOn },
+        {
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    if (action === "dropJobDependency") {
+      const id = z.string().uuid().parse(params.id);
+      jobs.dropDependency(id, z.string().uuid().parse(params.dependencyId));
+      const job = jobs.get(id);
+
+      if (job) {
+        log({
+          action: "job.dependencies",
+          summary: `Stopped waiting for another job: ${job.title}`,
+          jobId: id,
+          repositoryId: job.repositoryId,
+        });
+      }
+
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "setJobArchived" || action === "setGoalArchived") {
+      const id = z.string().uuid().parse(params.id);
+      const { archived } = z
+        .object({ archived: z.boolean() })
+        .strict()
+        .parse(await readJson(request, 256));
+
+      if (action === "setJobArchived") {
+        jobs.setArchived(id, archived);
+      } else if (goals) {
+        goals.setArchived(id, archived);
+      } else {
+        throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
+      }
+
+      const subject = action === "setJobArchived" ? jobs.get(id) : goals?.summary(id);
+
+      if (subject) {
+        log({
+          action: archived ? "work.archived" : "work.restored",
+          summary: `${archived ? "Archived" : "Restored"} ${action === "setJobArchived" ? "job" : "goal"}: ${subject.title}`,
+          ...(action === "setJobArchived" ? { jobId: id } : {}),
+          repositoryId: subject.repositoryId,
+        });
+      }
+
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "fixJobConflicts") {
+      const id = z.string().uuid().parse(params.id);
+      const { version } = z
+        .object({ version: z.number().int().min(1) })
+        .strict()
+        .parse(await readJson(request, 256));
+      const job = jobs.fixConflicts(id, version);
+      log({
+        action: "job.fix_conflicts",
+        summary: `Asked for conflicts to be fixed: ${job.title}`,
+        jobId: id,
+        repositoryId: job.repositoryId,
+      });
+
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "archiveDoneJobs") {
+      const { repositoryId } = z
+        .object({ repositoryId: z.string().uuid().optional() })
+        .strict()
+        .parse(await readJson(request, 256));
+      const archived = jobs.archiveDone(repositoryId);
+
+      if (archived) {
+        log({
+          action: "work.archived",
+          summary: `Archived ${archived} done job${archived === 1 ? "" : "s"}`,
+          ...(repositoryId ? { repositoryId } : {}),
+        });
+      }
+
+      return Response.json({ archived }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "createJob") {
+      const idempotencyKey = z.string().uuid().parse(request.headers.get("idempotency-key"));
+      const { environment: environmentInput, ...jobFields } = z
+        .record(z.string(), z.unknown())
+        .parse(await readJson(request, 512 * 1_024));
+      const input = manualJobInput.parse(jobFields);
+      assertEnabled(settings, input.provider);
+      const environment = jobEnvironmentInput.parse(environmentInput ?? []);
+      const repositoryId = z.string().uuid().parse(input.repositoryId);
+
+      if (!repositories.get(repositoryId)) {
+        throw new RequestError(404, "not_found", "Repository not found");
+      }
+
+      const result = jobs.createIdempotent(input, idempotencyKey, environment);
+      return Response.json(result, {
+        status: result.created ? 201 : 200,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+
+    return undefined;
+  };
+}

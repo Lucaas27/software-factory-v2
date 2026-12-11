@@ -1,0 +1,62 @@
+import type { AdminAction } from "./types.ts";
+
+/** The HTTP method each action needs, and whether it only reads (reads skip the origin check). */
+export function methodFor(action: AdminAction): {
+  method: "GET" | "PUT" | "DELETE" | "PATCH" | "POST";
+  reads: boolean;
+} {
+  const readAction =
+    action === "listJobs" ||
+    action === "getJob" ||
+    action === "getJobHandoff" ||
+    action === "getJobReview" ||
+    action === "getJobEnvironment" ||
+    action === "getJobNotes" ||
+    action === "getUsage" ||
+    action === "listJobProofs" ||
+    action === "getJobProof" ||
+    action === "getJobQuestion" ||
+    action === "listRepositoryIssues" ||
+    action === "listRepositories" ||
+    action === "listWorkers" ||
+    action === "getSettings" ||
+    action === "listModels" ||
+    action === "listTokens" ||
+    action === "getLimits" ||
+    action === "listAgents" ||
+    action === "listAudit" ||
+    action === "listDecisions" ||
+    action === "getSource" ||
+    action === "getReleases" ||
+    action === "getStorage" ||
+    action === "listPlaybooks" ||
+    action === "listGoals" ||
+    action === "getGoal" ||
+    action === "listGoalMessages";
+  const expectedMethod = readAction
+    ? "GET"
+    : action === "putRepository" ||
+        action === "updateSettings" ||
+        action === "setJobEnvironment" ||
+        action === "setJobDependencies" ||
+        action === "answerJobQuestion" ||
+        action === "setToken" ||
+        action === "setModelDefault" ||
+        action === "setJobAgent" ||
+        action === "setGoalAgent" ||
+        action === "setGoalPlanner"
+      ? "PUT"
+      : action === "revokeWorker" ||
+          action === "removeToken" ||
+          action === "dropJobDependency" ||
+          action === "removeRepository" ||
+          action === "deleteJob" ||
+          action === "cancelAgentSignIn" ||
+          action === "clearGoalPlanner"
+        ? "DELETE"
+        : action === "setJobState"
+          ? "PATCH"
+          : "POST";
+
+  return { method: expectedMethod, reads: readAction };
+}
