@@ -314,3 +314,4 @@
 - The GitHub sign-in also asks for `workflow`, so jobs that change Actions workflows can be pushed.
 - No GitHub tokens to paste: Settings shows only whether the account is connected, and signing in deletes any GitHub
   token saved earlier. Claude and Bitbucket tokens stay.
+- The Assistant button sits at the end of each page and no longer floats over its content.
