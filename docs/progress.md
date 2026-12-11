@@ -287,3 +287,5 @@
   runs in auto mode. The job shows the agent's closing message, and says when the agent changed nothing.
 - Delivery from worktrees. Opening a pull request always failed with "Git config failed", because the safety check
   read the worktree settings scope, which Git refuses in a linked worktree unless the extension is on.
+- First real runs. Claude jobs, a planner goal, send back and pull requests on a private repository all worked after
+  the fixes above, and a backup of the database and key was checked. `docs/HANDOFF.md` lists what is still untried.
