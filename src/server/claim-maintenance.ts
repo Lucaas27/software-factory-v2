@@ -1,8 +1,12 @@
+import { releaseAutomatically } from "../releases/automatic.ts";
 import { githubReleases } from "../releases/github.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
+import { AuditStore } from "../storage/audit.ts";
 import { ClaimStore } from "../storage/claims.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { StorageMaintenance } from "../storage/maintenance.ts";
+import { ReleaseStore } from "../storage/releases.ts";
+import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { markMergedDependencies, type MergeChecker } from "./merge-watch.ts";
 
@@ -12,6 +16,8 @@ const intervalMs = 30_000;
 const fullCheckEvery = 10;
 // Old job detail is dropped and the file compacted at start and then every six hours.
 const tidyEveryMs = 6 * 60 * 60 * 1_000;
+// Repositories that release by themselves are looked at this often.
+const releaseEveryMs = 10 * 60 * 1_000;
 
 type Maintenance = {
   databasePath: string;
@@ -34,13 +40,17 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const claims = new ClaimStore(databasePath);
   const jobs = new JobStore(databasePath);
   const storage = new StorageMaintenance(databasePath);
+  const repositories = new RepositoryStore(databasePath);
+  const releases = new ReleaseStore(databasePath);
+  const audit = new AuditStore(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
-  const checker = mergeChecker ?? (() => {
+  const publisher = () => {
     tokens ??= new TokenStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
     const token = tokens.read("github_publish");
     return token ? githubReleases({ token }) : null;
-  });
+  };
+  const checker = mergeChecker ?? publisher;
   let checking = false;
   let round = 0;
   const checkMerges = async () => {
@@ -64,6 +74,9 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
   const close = () => {
     tokens?.close();
+    audit.close();
+    releases.close();
+    repositories.close();
     storage.close();
     jobs.close();
     claims.close();
@@ -92,7 +105,32 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     }
   };
 
+  const failures = new Map<string, number>();
+  let releasing = false;
+  const releaseRound = async () => {
+    if (releasing || repositories.autoReleasing().length === 0) {
+      return;
+    }
+
+    releasing = true;
+
+    try {
+      for (const result of await releaseAutomatically({
+        repositories, releases, audit, publisher: publisher(), failures,
+      })) {
+        console.log(result.outcome === "released"
+          ? `[release] published v${result.version} automatically`
+          : `[release] automatic release failed: ${result.error}`);
+      }
+    } catch {
+      console.error("Automatic release failed");
+    } finally {
+      releasing = false;
+    }
+  };
+
   let timer: ReturnType<typeof setInterval>;
+  let releaseTimer: ReturnType<typeof setInterval>;
   let tidyTimer: ReturnType<typeof setInterval>;
 
   try {
@@ -100,6 +138,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     timer.unref();
     tidyTimer = setInterval(tidy, tidyEveryMs);
     tidyTimer.unref();
+    releaseTimer = setInterval(() => void releaseRound(), releaseEveryMs);
+    releaseTimer.unref();
   } catch (error) {
     close();
     throw error;
@@ -112,6 +152,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         delete state[maintenanceKey];
         clearInterval(timer);
         clearInterval(tidyTimer);
+        clearInterval(releaseTimer);
         close();
       }
     },
@@ -119,5 +160,6 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   state[maintenanceKey] = maintenance;
   sweep();
   tidy();
+  void releaseRound();
   return maintenance;
 }

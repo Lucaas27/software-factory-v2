@@ -25,6 +25,7 @@ const repositoryRow = z.object({
   created_at: z.iso.datetime(),
   delivery_mode: deliveryMode.nullable(),
   enabled: z.number().int().min(0).max(1),
+  auto_release: z.number().int().min(0).max(1).default(0),
   checks: z.string().default("[]"),
   playbook: z.string().default(""),
 });
@@ -41,6 +42,7 @@ function toRepository(value: unknown): Repository {
     createdAt: row.created_at,
     deliveryMode: row.delivery_mode,
     enabled: row.enabled === 1,
+    autoRelease: row.auto_release === 1,
     checks: parseChecks(row.checks),
     playbook: row.playbook,
   };
@@ -90,6 +92,7 @@ export class RepositoryStore {
       createdAt: new Date().toISOString(),
       deliveryMode: null,
       enabled: true,
+      autoRelease: false,
       checks: [],
       playbook: "",
     };
@@ -183,6 +186,24 @@ export class RepositoryStore {
     }
 
     return toRepository(row);
+  }
+
+  /** Turns automatic releases on or off. */
+  setAutoRelease(id: string, autoRelease: boolean): Repository {
+    const row = this.db.prepare("UPDATE repositories SET auto_release = ? WHERE id = ? RETURNING *")
+      .get(autoRelease ? 1 : 0, repositoryId.parse(id));
+
+    if (!row) {
+      throw new Error("Repository not found");
+    }
+
+    return toRepository(row);
+  }
+
+  /** The repositories that release by themselves. */
+  autoReleasing(): Repository[] {
+    return this.db.prepare("SELECT * FROM repositories WHERE auto_release = 1 AND enabled = 1 ORDER BY created_at")
+      .all().map(toRepository);
   }
 
   /** Replaces the instructions every job in this repository reads. Empty removes them. */

@@ -10,6 +10,7 @@ import {
   removeRepository,
   setRepositoryChecks,
   setRepositoryDelivery,
+  setRepositoryAutoRelease,
   setRepositoryEnabled,
 } from "../dashboard/api";
 import { PageHeader } from "../shell/app-shell";
@@ -223,6 +224,26 @@ function RepositoryCard({ repository, selected, onChanged, onOpen }: {
             )}
           />
         </div>
+        {repository.provider === "github" && (
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-col">
+              <span id={`${id}-release`} className="text-sm font-medium">Release automatically</span>
+              <span className="text-xs text-muted-foreground">
+                Publishes a GitHub release and its tag after each finished goal, and when merged work has waited a week.
+                Needs the GitHub sign-in that allows releases.
+              </span>
+            </div>
+            <Switch
+              aria-labelledby={`${id}-release`}
+              checked={repository.autoRelease}
+              disabled={pending}
+              onCheckedChange={(autoRelease) => void save(
+                () => setRepositoryAutoRelease(repository, autoRelease),
+                autoRelease ? "Releases will be published automatically." : "Automatic releases are off.",
+              )}
+            />
+          </div>
+        )}
         <Field label="When a job finishes" hint="Applies to attempts claimed from now on.">
           <Select
             value={deliveryOf(repository)}

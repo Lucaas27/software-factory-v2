@@ -204,6 +204,16 @@ job's missing choice from the default; a job that names its own model keeps the 
 - `GET /api/v1/storage` returns `{ bytes, freeBytes }`: the database file's size and the part of it that deleted rows
   left free. Needs a signed-in owner. The server also trims and compacts the database (see Storage upkeep below).
 
+## Automatic releases
+
+`PUT /api/v1/repositories/{provider}/{owner}/{name}` accepts `autoRelease` (boolean, default false, GitHub only). A
+repository with it on is looked at every ten minutes. It is released, with the same rules as the Release dialog, when
+an approved goal has all its jobs done and one of them is not yet in a release (`after a finished goal`), or when a
+finished job no release includes has waited seven days (`after a week`). Pull requests the factory did not merge are
+checked with GitHub first. It needs the GitHub publish token; without one nothing happens. A failed attempt (for
+example the tag already exists) is not tried again for six hours and is logged as `[release] …`; a success is logged
+as `[release]` and recorded in the audit log as done by the factory (`release.automatic`).
+
 ## Storage upkeep
 
 At start and every six hours the server drops the progress notes, review notes and questions of archived jobs that
