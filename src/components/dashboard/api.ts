@@ -504,7 +504,8 @@ export type GoalMessage = import("../../storage/goals").GoalMessage;
 export type GoalPlan = import("../../goals/plan").GoalPlan;
 export type PlannedJob = GoalPlan["jobs"][number];
 export type StoredGoalPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
-export type GoalDetail = { goal: GoalSummary; plan: StoredGoalPlan | null; messages: GoalMessage[] };
+export type GoalJob = import("../../storage/goals").GoalJob;
+export type GoalDetail = { goal: GoalSummary; plan: StoredGoalPlan | null; messages: GoalMessage[]; jobs?: GoalJob[] };
 
 function isGoalSummary(value: unknown): value is GoalSummary {
   return isRecord(value)

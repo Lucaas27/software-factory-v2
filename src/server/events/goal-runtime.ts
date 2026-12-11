@@ -18,7 +18,12 @@ export function goalSnapshot(goals: GoalStore, goalId: string): string | null {
     return null;
   }
 
-  return JSON.stringify({ goal, plan: goals.latestPlan(goalId), messages: goals.messages(goalId) });
+  return JSON.stringify({
+    goal,
+    plan: goals.latestPlan(goalId),
+    messages: goals.messages(goalId),
+    jobs: goals.jobsOf(goalId),
+  });
 }
 
 function streams(): Streams {

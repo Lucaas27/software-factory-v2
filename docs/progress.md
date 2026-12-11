@@ -267,3 +267,7 @@
   with the publish token. Pull requests the factory did not merge itself are checked with GitHub first. Major versions
   only when the person ticks it. Schema 27 adds `releases` and `release_jobs`. GitHub only; tested with a fake GitHub
   and checked with Playwright. The plan's gate (auto-merge used for real) is not met yet, and no real release was cut.
+- 4 polish. An approved goal's page lists its jobs in plan order with where each one is (held, queued, running,
+  ready, done...) and what it waits for, each linking to the job; the goal API and stream carry them as `jobs`. Work's
+  goal section can show finished and cancelled goals too. The per-repository delivery rule asked for here already
+  exists on the repository card (UI-3).

@@ -4,7 +4,7 @@ import { ArrowLeft, Send } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { goalPlan } from "../../goals/plan";
-import { approveGoal, cancelGoal, sendGoalMessage, type GoalDetail, type GoalPlan } from "../dashboard/api";
+import { approveGoal, cancelGoal, sendGoalMessage, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
 import { GoalProgressBar, progressTone, progressWords } from "../goals/goal-cards";
 import { PlanEditor } from "../goals/plan-editor";
 import { useGoal } from "../goals/use-goal";
@@ -176,7 +176,9 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
             <p role="status" className="m-0 text-sm text-muted-foreground">The planner is rewriting this plan.</p>
           )}
           <p className="m-0 whitespace-pre-wrap text-sm">{draft.summary}</p>
-          <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
+          {!(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
+            <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
+          )}
         </>
       )}
       {message && <p role="status" className="m-0 text-sm">{message}</p>}
@@ -209,6 +211,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
           {problem && editable && <p role="alert" className="m-0 w-full text-sm text-danger">{problem}</p>}
         </div>
       )}
+      {goal.state === "approved" && (detail.jobs?.length ?? 0) > 0 && <GoalJobs jobs={detail.jobs ?? []} />}
       {goal.state === "approved" && (
         <p className="m-0 text-sm text-muted-foreground">
           The jobs are on the <Link href="/work">Work</Link> board. Finished jobs wait in
@@ -216,6 +219,54 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
         </p>
       )}
     </section>
+  );
+}
+
+const stateWords: Record<string, string> = {
+  queued: "Queued",
+  claimed: "Running",
+  working: "Running",
+  waiting: "Has a question",
+  verifying: "Checking",
+  ready: "Ready for review",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
+  interrupted: "Interrupted",
+};
+
+/** After approval: the goal's jobs in plan order, with where each one is and what it waits for. */
+function GoalJobs({ jobs }: { jobs: GoalJob[] }) {
+  const titles = new Map(jobs.map((job) => [job.id, job.title]));
+
+  return (
+    <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Jobs of this goal">
+      {jobs.map((job, index) => (
+        <li key={job.id}>
+          <Link
+            href={`/work#job-${job.id}`}
+            className="flex flex-col gap-1 rounded-lg border border-border bg-card p-3 text-sm no-underline hover:border-primary/60"
+          >
+            <span className="flex items-center gap-2">
+              <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs">
+                {index + 1}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-medium">{job.title}</span>
+              <Badge tone={job.state === "done" ? "success" : job.state === "ready" || job.state === "waiting"
+                ? "warning" : ["failed", "stopped", "interrupted"].includes(job.state) ? "danger" : "info"}
+              >
+                {job.held && job.state === "queued" ? "Held" : stateWords[job.state] ?? job.state}
+              </Badge>
+            </span>
+            {job.dependsOn.length > 0 && (
+              <span className="pl-8 text-xs text-muted-foreground">
+                Waits for {job.dependsOn.map((id) => titles.get(id) ?? "another job").join(", ")}
+              </span>
+            )}
+          </Link>
+        </li>
+      ))}
+    </ol>
   );
 }
 
