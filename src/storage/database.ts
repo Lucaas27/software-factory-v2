@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 29;
+const CURRENT_VERSION = 30;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -526,6 +526,15 @@ export function openDatabase(path: string): DatabaseSync {
         && !db.prepare("SELECT 1 FROM pragma_table_info('job_deliveries') WHERE name = 'closed'").get()) {
       // The pull request was closed on its host without being merged.
       db.exec("ALTER TABLE job_deliveries ADD COLUMN closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1))");
+    }
+
+    if (version < 30) {
+      // Finished jobs and goals a person has put away. They are only hidden from lists.
+      for (const table of ["jobs", "goals"]) {
+        if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = 'archived'`).get()) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))`);
+        }
+      }
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

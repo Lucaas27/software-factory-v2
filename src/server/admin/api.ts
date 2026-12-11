@@ -6,6 +6,7 @@ import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
 import {
   goalInput,
+  GoalNotFoundError,
   GoalStateError,
   type Goal,
   type GoalJob,
@@ -53,6 +54,7 @@ import {
   DependenciesLockedError,
   DependencyCycleError,
   DependencyNotFoundError,
+  JobNotArchivableError,
   JobNotFoundError,
   NoOpenQuestionError,
   JobVersionConflictError,
@@ -99,6 +101,8 @@ type AdminJobs = {
   waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]>;
   setDependencies(id: string, dependsOn: readonly string[]): string[];
   dropDependency(id: string, dependencyId: string): void;
+  setArchived(id: string, archived: boolean): void;
+  archiveDone(repositoryId?: string): number;
   heldIds(ids: readonly string[]): Set<string>;
   release(id: string): boolean;
   jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
@@ -136,7 +140,8 @@ type AdminAudit = {
 
 type AdminGoals = {
   create(input: z.input<typeof goalInput>): Goal;
-  list(input: { repositoryId?: string }): GoalSummary[];
+  list(input: { repositoryId?: string; archived?: boolean }): GoalSummary[];
+  setArchived(id: string, archived: boolean): void;
   summary(id: string): GoalSummary | null;
   latestPlan(id: string): StoredPlan | null;
   messages(id: string, after?: number): GoalMessage[];
@@ -215,6 +220,9 @@ type AdminAction =
   | "setJobEnvironment"
   | "setJobDependencies"
   | "dropJobDependency"
+  | "setJobArchived"
+  | "archiveDoneJobs"
+  | "setGoalArchived"
   | "releaseJob"
   | "listRepositoryIssues"
   | "importRepositoryIssues"
@@ -363,11 +371,12 @@ export function createAdminApi(
       }
 
       if (action === "listJobs") {
-        const search = query(request, ["limit", "cursor", "repositoryId"]);
+        const search = query(request, ["limit", "cursor", "repositoryId", "archived"]);
         const cursor = search.get("cursor");
         const repositoryFilter = search.get("repositoryId");
         const page = jobs.list({
           limit: limitFrom(search),
+          archived: search.get("archived") === "true",
           ...(repositoryFilter !== null ? { repositoryId: z.string().uuid().parse(repositoryFilter) } : {}),
           ...(cursor !== null ? { cursor: decodeCursor(cursor) } : {}),
         });
@@ -643,10 +652,13 @@ export function createAdminApi(
         }
 
         if (action === "listGoals") {
-          const search = query(request, ["repositoryId"]);
+          const search = query(request, ["repositoryId", "archived"]);
           const repositoryFilter = search.get("repositoryId");
           return Response.json({
-            goals: goals.list(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+            goals: goals.list({
+              archived: search.get("archived") === "true",
+              ...(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+            }),
           }, { headers: { "cache-control": "no-store" } });
         }
 
@@ -1137,6 +1149,48 @@ export function createAdminApi(
         return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "setJobArchived" || action === "setGoalArchived") {
+        const id = z.string().uuid().parse(params.id);
+        const { archived } = z.object({ archived: z.boolean() }).strict().parse(await readJson(request, 256));
+
+        if (action === "setJobArchived") {
+          jobs.setArchived(id, archived);
+        } else if (goals) {
+          goals.setArchived(id, archived);
+        } else {
+          throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
+        }
+
+        const subject = action === "setJobArchived" ? jobs.get(id) : goals?.summary(id);
+
+        if (subject) {
+          log({
+            action: archived ? "work.archived" : "work.restored",
+            summary: `${archived ? "Archived" : "Restored"} ${action === "setJobArchived" ? "job" : "goal"}: ${subject.title}`,
+            ...(action === "setJobArchived" ? { jobId: id } : {}),
+            repositoryId: subject.repositoryId,
+          });
+        }
+
+        return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "archiveDoneJobs") {
+        const { repositoryId } = z.object({ repositoryId: z.string().uuid().optional() }).strict()
+          .parse(await readJson(request, 256));
+        const archived = jobs.archiveDone(repositoryId);
+
+        if (archived) {
+          log({
+            action: "work.archived",
+            summary: `Archived ${archived} done job${archived === 1 ? "" : "s"}`,
+            ...(repositoryId ? { repositoryId } : {}),
+          });
+        }
+
+        return Response.json({ archived }, { headers: { "cache-control": "no-store" } });
+      }
+
       if (action === "enrollWorker") {
         const input = enrollmentInput.parse(await readJson(request, 8_192));
         const enrollment = workers.issueEnrollment(input);
@@ -1225,6 +1279,14 @@ export function createAdminApi(
 
       if (error instanceof DependencyCycleError) {
         return errorResponse(409, "dependency_cycle", error.message, requestId);
+      }
+
+      if (error instanceof JobNotArchivableError) {
+        return errorResponse(409, "not_archivable", error.message, requestId);
+      }
+
+      if (error instanceof GoalNotFoundError) {
+        return errorResponse(404, "not_found", error.message, requestId);
       }
 
       if (error instanceof DependenciesLockedError) {

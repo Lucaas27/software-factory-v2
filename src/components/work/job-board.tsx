@@ -1,12 +1,12 @@
 "use client";
 
-import { Clock, GitBranch, Link2, Pause } from "lucide-react";
+import { Archive, Clock, GitBranch, Link2, Pause } from "lucide-react";
 import { useState } from "react";
 import type { Job, JobWaitsFor } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages, type StageId } from "../work/stages";
-import { dropJobDependency, releaseJob } from "../dashboard/api";
+import { dropJobDependency, setJobArchived, releaseJob } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -62,6 +62,37 @@ export function ago(iso: string, now = Date.now()): string {
 
 export function StateBadge({ job }: { job: Job }) {
   return <Badge tone={job.held ? "default" : stateTones[job.state]}>{job.held ? "held" : job.state}</Badge>;
+}
+
+function ArchiveButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={pending}
+        onClick={async () => {
+          setPending(true);
+          setError(null);
+
+          try {
+            await setJobArchived(job.id, !job.archived);
+            await onRefresh();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "Could not change the job.");
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        <Archive />{job.archived ? "Restore" : "Archive"}
+      </Button>
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
+    </span>
+  );
 }
 
 /** Shown when the pull request a job waits for was closed unmerged, so the wait would never end. */
@@ -198,12 +229,14 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
   );
 }
 
-export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh }: {
+export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh, onArchiveDone }: {
   jobs: Job[];
   repositories: Repository[];
   showRepository: boolean;
   onOpen: (job: Job) => void;
   onRefresh: () => Promise<void>;
+  // Absent while looking at archived jobs.
+  onArchiveDone?: () => void;
 }) {
   const attention = jobs.filter((job) => (sideExits as readonly string[]).includes(job.state));
 
@@ -224,6 +257,9 @@ export function JobBoard({ jobs, repositories, showRepository, onOpen, onRefresh
                   </span>
                 </header>
                 <p className="m-0 px-1 text-xs text-muted-foreground">{stage.hint}</p>
+                {stage.id === "done" && items.length > 0 && onArchiveDone && (
+                  <Button size="sm" variant="outline" onClick={onArchiveDone}><Archive />Archive all</Button>
+                )}
                 <div className="flex min-h-24 flex-col gap-2 rounded-lg bg-muted/40 p-2">
                   {items.map((job) => (
                     <JobCard
@@ -358,6 +394,9 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
             </div>
           )}
           <JobActions job={job} onRefresh={onRefresh} />
+          {(job.archived || ["done", "failed", "stopped", "interrupted"].includes(job.state)) && (
+            <div><ArchiveButton job={job} onRefresh={onRefresh} /></div>
+          )}
         </SheetContent>
       )}
     </Dialog>

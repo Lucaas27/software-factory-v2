@@ -110,6 +110,16 @@ without reconciliation. These APIs do not yet constitute a running worker.
   (409 `dependency_cycle`).
 - `DELETE /api/v1/jobs/{id}/dependencies/{dependencyId}` removes one entry, under the same `queued` rule (204).
 
+## Archiving
+
+- `POST /api/v1/jobs/{id}/archive` with `{ archived }` puts a `done`, `failed`, `stopped` or `interrupted` job away, or
+  brings it back (204; 409 `not_archivable` for other states). Retrying an archived job also brings it back.
+- `POST /api/v1/jobs/archive-done` with `{ repositoryId? }` archives every done job and answers `{ archived }`, the count.
+- `POST /api/v1/goals/{id}/archive` with `{ archived }` does the same for a finished or cancelled goal and its finished jobs.
+- `GET /api/v1/jobs` and `GET /api/v1/goals` leave archived items out; `?archived=true` lists only those.
+
+Archiving deletes nothing: releases, dependencies, the audit log and usage totals still include archived work.
+
 ## Held jobs, repositories and GitHub issue import
 
 - `POST /api/v1/jobs` accepts `held: true`. A held job is queued but no worker claims it. `POST /api/v1/jobs/{id}/release`

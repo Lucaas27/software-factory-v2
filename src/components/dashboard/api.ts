@@ -204,8 +204,27 @@ async function list<T>(
   return { items: body[key], nextCursor: body.nextCursor };
 }
 
-export function listJobs(cursor?: string, repositoryId?: string): Promise<Page<Job>> {
-  return list("/api/v1/jobs", "jobs", isJob, cursor, repositoryId ? { repositoryId } : {});
+export function listJobs(cursor?: string, repositoryId?: string, archived = false): Promise<Page<Job>> {
+  return list("/api/v1/jobs", "jobs", isJob, cursor, {
+    ...(repositoryId ? { repositoryId } : {}),
+    ...(archived ? { archived: "true" } : {}),
+  });
+}
+
+async function postJson(path: string, body: object): Promise<void> {
+  await request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+export function setJobArchived(id: string, archived: boolean): Promise<void> {
+  return postJson(`/api/v1/jobs/${encodeURIComponent(id)}/archive`, { archived });
+}
+
+export function setGoalArchived(id: string, archived: boolean): Promise<void> {
+  return postJson(`/api/v1/goals/${encodeURIComponent(id)}/archive`, { archived });
+}
+
+export function archiveDoneJobs(repositoryId?: string): Promise<void> {
+  return postJson("/api/v1/jobs/archive-done", repositoryId ? { repositoryId } : {});
 }
 
 export function listRepositories(cursor?: string): Promise<Page<Repository>> {
@@ -543,8 +562,12 @@ export function readGoalDetail(value: unknown): GoalDetail | null {
   return isGoalDetail(value) ? value : null;
 }
 
-export async function listGoals(repositoryId?: string): Promise<GoalSummary[]> {
-  const query = repositoryId ? `?${new URLSearchParams({ repositoryId })}` : "";
+export async function listGoals(repositoryId?: string, archived = false): Promise<GoalSummary[]> {
+  const search = new URLSearchParams({
+    ...(repositoryId ? { repositoryId } : {}),
+    ...(archived ? { archived: "true" } : {}),
+  }).toString();
+  const query = search ? `?${search}` : "";
   const response = await request(`/api/v1/goals${query}`);
   const body = await response.json().catch(() => null) as unknown;
   const goals = isRecord(body) ? body.goals : null;
