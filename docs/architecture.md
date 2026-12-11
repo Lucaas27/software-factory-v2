@@ -42,8 +42,9 @@ flowchart LR
 
 ## Design choices
 
-- **SQLite, one process.** One owner and a handful of concurrent jobs. WAL mode keeps reads fast during writes. The
-  server and the built-in worker share a process; backups use SQLite's backup API (`scripts/backup.mjs`).
+- **SQLite, one host.** One owner and a handful of concurrent jobs. WAL mode keeps reads fast during writes. The
+  dashboard and the worker are separate processes (two containers under Compose) on one host sharing the database file,
+  so a dashboard update does not stop a job; backups use SQLite's backup API (`scripts/backup.mjs`).
 - **Jobs belong to the factory**, not to GitHub issues. Issues can be imported as held jobs.
 - **Files, not logs, between agent and worker.** The agent writes progress, questions, proofs and plans to files whose
   paths are in environment variables; the worker reads them (`docs/worker.md`).

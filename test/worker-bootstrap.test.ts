@@ -510,3 +510,57 @@ test("commits as the identity read for the job, falling back to the configured o
 
   expect(seen).toEqual([{ name: "Lucas", email: "lucas@users.noreply.github.com" }, settings.commitIdentity]);
 });
+
+test("draining finishes the running job and claims no other, without stopping the job", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const controller = new AbortController();
+  const drain = new AbortController();
+  const execute = vi.fn(async (_options: WorkerExecutionOptions) => {
+    drain.abort();
+
+    return { status: "ready" as const, jobId: job.id };
+  });
+
+  await runWorker(settings, {
+    signal: controller.signal,
+    drain: drain.signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    wait: async () => {},
+  });
+
+  expect(execute).toHaveBeenCalledOnce();
+  expect(controller.signal.aborted).toBe(false);
+  expect(execute.mock.calls[0][0].signal?.aborted).toBeFalsy();
+});
+
+test("a drain that starts while the worker waits for work ends the wait at once", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const controller = new AbortController();
+  const drain = new AbortController();
+  const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
+  let waitedOn: AbortSignal | undefined;
+
+  await runWorker(settings, {
+    signal: controller.signal,
+    drain: drain.signal,
+    execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+    wait: async (_milliseconds, signal) => {
+      waitedOn = signal;
+      drain.abort();
+    },
+  });
+
+  expect(execute).toHaveBeenCalledOnce();
+  expect(waitedOn?.aborted).toBe(true);
+  expect(controller.signal.aborted).toBe(false);
+});

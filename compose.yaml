@@ -1,21 +1,43 @@
-# The factory, and optionally a Cloudflare Tunnel in front of it.
+# The factory: a dashboard, a worker that runs the jobs, and optionally a Cloudflare Tunnel in front.
 #   Local:       docker compose up -d --build        then open http://localhost:3000
 #   Production:  docker compose --profile tunnel up -d --build   (needs tunnel.env)
+# They are separate so a dashboard update never stops a running job: see scripts/deploy.sh.
+x-app: &app
+  image: software-factory:local
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - factory-data:/data
+    # Agent CLI sign-ins and caches live in the home folder.
+    - factory-home:/home/node
+
 services:
   factory:
-    image: software-factory:local
+    <<: *app
     build: .
-    restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
-    volumes:
-      - factory-data:/data
-      # Agent CLI sign-ins and caches live in the home folder.
-      - factory-home:/home/node
+    command: ["sh", "-c", "exec node scripts/local.mjs --web $${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]
     # Reachable from this machine only. The tunnel reaches it over the Compose network.
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    <<: *app
+    command: ["sh", "-c", "exec node scripts/local.mjs --worker"]
+    environment:
+      FACTORY_API_URL: http://factory:3000
+    # A stop signal makes it stop taking jobs and finish the running one, so give it time.
+    stop_grace_period: 2h
+    depends_on:
+      factory:
+        condition: service_healthy
 
   tunnel:
     profiles: [tunnel]

@@ -9,9 +9,16 @@ Code, Codex, Copilot, `git`, `gh`) and builds for amd64 and arm64.
 docker compose up -d --build        # local: open http://localhost:3000, no sign-in, this machine only
 ```
 
-Setting `FACTORY_PUBLIC_ORIGIN` in `.env` turns sign-in on (see below). Two named volumes keep everything:
-`factory-data` (database, keys, clones, agent homes) and `factory-home` (CLI caches). The port is published on
-`127.0.0.1` only. Update with `git pull && docker compose up -d --build`, and only when no job is running.
+Setting `FACTORY_PUBLIC_ORIGIN` in `.env` turns sign-in on (see below). There are two containers from one image:
+`factory` (the dashboard and API) and `worker` (runs the jobs). They share two named volumes: `factory-data`
+(database, keys, clones, agent homes) and `factory-home` (CLI caches). The port is published on `127.0.0.1` only.
+
+**Update with `scripts/deploy.sh`.** It pulls, rebuilds and restarts the dashboard. The worker restarts only when the
+change touches code it runs, and then it is drained first: it stops taking jobs, finishes the running one and exits
+(`--force` skips the wait and interrupts the job, which can be retried). A dashboard-only update leaves the worker and
+its job alone; a heartbeat that cannot reach the dashboard for a few seconds is retried, and the lease survives. A job
+that finishes in the same few seconds can have its final report refused; it is then interrupted and can be retried.
+The dashboard is unavailable for about 15 seconds while it restarts.
 
 **Public access with a Cloudflare Tunnel.** Create a tunnel in Cloudflare Zero Trust, point its public hostname at
 `http://factory:3000`, and put `TUNNEL_TOKEN=...` in `tunnel.env` (a separate file, so agents never see it):

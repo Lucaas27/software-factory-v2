@@ -51,9 +51,10 @@ title check. Never run `npm audit`.
 
 ## Deploying
 
-Back up first (`scripts/backup.mjs`), do not restart while a job is active, pull and rebuild (`docker compose up -d
---build`), then read the new container's `[worker]` log lines (`docker compose logs factory`): an HTTP 200 can hide a worker that crashes and restarts. The only expected note is an
-agent that is not signed in.
+Back up first (`scripts/backup.mjs`), then run `scripts/deploy.sh`: it rebuilds, restarts the dashboard and restarts
+the worker only when its code changed, draining it first so no running job is cut off. Then read the worker's log
+(`docker compose logs worker`): an HTTP 200 from the dashboard can hide a worker that crashes and restarts. The only
+expected note is an agent that is not signed in.
 
 ## Proven and unproven
 

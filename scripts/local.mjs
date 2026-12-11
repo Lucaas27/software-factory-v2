@@ -33,6 +33,9 @@ if (!existsSync(keyFile)) {
 chmodSync(keyFile, 0o600);
 
 const signIn = process.argv.includes("--sign-in");
+// Two containers can share the work: --web serves the dashboard only, --worker runs the jobs only.
+const webOnly = process.argv.includes("--web");
+const workerOnly = process.argv.includes("--worker");
 const env = {
   ...process.env,
   FACTORY_LOCAL_MODE: "1",
@@ -50,7 +53,7 @@ if (signIn) {
   // Kept between starts, so a restart does not sign everyone out.
   const sessionKeyFile = join(dataDir, "session.key");
 
-  if (!env.FACTORY_SESSION_SECRET) {
+  if (!workerOnly && !env.FACTORY_SESSION_SECRET) {
     if (!existsSync(sessionKeyFile)) {
       writeFileSync(sessionKeyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
     }
@@ -111,7 +114,7 @@ function newestChange(dir) {
 }
 
 // Fail before building when the sign-in settings are incomplete.
-if (signIn) {
+if (signIn && !workerOnly) {
   const { readServerAuthConfig } = await import(pathToFileURL(join(root, "src", "server", "auth", "config.ts")).href);
 
   try {
@@ -133,38 +136,51 @@ const stale =
       statSync(join(root, "next.config.mjs")).mtimeMs,
     );
 
-if (stale || process.argv.includes("--rebuild")) {
+if (!workerOnly && (stale || process.argv.includes("--rebuild"))) {
   console.log("Building the dashboard (first run, or the code changed)...");
   next(["build"]);
 }
 
 const databasePath = env.FACTORY_DATABASE_PATH;
-const apiUrl = `http://127.0.0.1:${port}`;
+// A worker in its own container reaches the dashboard over the network.
+const apiUrl = process.env.FACTORY_API_URL || `http://127.0.0.1:${port}`;
 const { runLocalWorker } = await import(pathToFileURL(join(root, "src", "workers", "local.ts")).href);
 
 console.log(
-  signIn
-    ? `Factory is starting on ${host}:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
-    : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`,
+  workerOnly
+    ? `Worker is starting for the dashboard at ${apiUrl}.`
+    : signIn
+      ? `Factory is starting on ${host}:${port} with sign-in. Open it at ${env.FACTORY_PUBLIC_ORIGIN}.`
+      : `Factory is starting at http://localhost:${port} (this machine only, no sign-in).`,
 );
 
-const server = spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", host, "-p", port], {
-  cwd: root,
-  env,
-  stdio: "inherit",
-});
+const server = workerOnly
+  ? undefined
+  : spawn(process.execPath, [join(root, "scripts", "next.mjs"), "start", "-H", host, "-p", port], {
+      cwd: root,
+      env,
+      stdio: "inherit",
+    });
+// The first stop signal of a worker only stops it taking jobs; a second one stops it at once.
+const drain = new AbortController();
 const controller = new AbortController();
 let stopping = false;
 
 function stop() {
+  if (workerOnly && !drain.signal.aborted) {
+    console.log("[worker] Draining: no new jobs, and the running one finishes first.");
+    drain.abort();
+    return;
+  }
+
   stopping = true;
   controller.abort();
-  server.kill("SIGTERM");
+  server?.kill("SIGTERM");
 }
 
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
-server.on("exit", (code) => {
+server?.on("exit", (code) => {
   controller.abort();
   process.exit(stopping ? 0 : (code ?? 1));
 });
@@ -183,15 +199,16 @@ async function serverReady() {
   return false;
 }
 
-if (await serverReady()) {
+if (!webOnly && (await serverReady())) {
   // The worker for this machine registers itself. If it stops after a failure it starts again shortly.
-  while (!controller.signal.aborted) {
+  while (!controller.signal.aborted && !drain.signal.aborted) {
     try {
       await runLocalWorker({
         dataDir,
         databasePath,
         apiUrl,
         signal: controller.signal,
+        drain: drain.signal,
         environment: env,
         log: (message) => console.log(`[worker] ${message}`),
       });
@@ -199,8 +216,12 @@ if (await serverReady()) {
       console.error(`[worker] stopped: ${String(error?.message ?? error).slice(0, 300)}`);
     }
 
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted && !drain.signal.aborted) {
       await sleep(5_000, undefined, { signal: controller.signal }).catch(() => {});
     }
   }
+}
+
+if (workerOnly) {
+  process.exit(drain.signal.aborted || stopping ? 0 : 1);
 }
