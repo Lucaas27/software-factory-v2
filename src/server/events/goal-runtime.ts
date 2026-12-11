@@ -24,6 +24,7 @@ export function goalSnapshot(goals: GoalStore, goalId: string): string | null {
     messages: goals.messages(goalId),
     jobs: goals.jobsOf(goalId),
     issues: goals.issuesOf(goalId),
+    children: goals.phasesOf(goalId),
   });
 }
 

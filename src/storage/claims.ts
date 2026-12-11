@@ -112,6 +112,8 @@ export type Lease = {
   plan: {
     goalId: string; title: string; description: string; conversation: string; issues: GoalIssue[];
     newProject: boolean; discussing: boolean;
+    // One phase of a larger goal: plan its jobs, never split it again.
+    phase: boolean;
   } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
@@ -372,7 +374,7 @@ export class ClaimStore {
   }
 
   private planFor(jobId: string): Lease["plan"] {
-    const row = this.db.prepare("SELECT id, title, description, new_project, discussing FROM goals WHERE planner_job_id = ?").get(jobId);
+    const row = this.db.prepare("SELECT id, title, description, new_project, discussing, parent_goal_id FROM goals WHERE planner_job_id = ?").get(jobId);
 
     if (!row) {
       return null;
@@ -380,6 +382,7 @@ export class ClaimStore {
 
     const goal = z.object({
       id: z.string(), title: z.string(), description: z.string(), new_project: z.number(), discussing: z.number(),
+      parent_goal_id: z.string().nullable(),
     }).parse(row);
     const conversation = this.db.prepare(`
       SELECT author, text FROM (SELECT id, author, text FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40)
@@ -393,7 +396,7 @@ export class ClaimStore {
 
     return {
       goalId: goal.id, title: goal.title, description: goal.description, conversation, issues,
-      newProject: goal.new_project === 1, discussing: goal.discussing === 1,
+      newProject: goal.new_project === 1, discussing: goal.discussing === 1, phase: goal.parent_goal_id !== null,
     };
   }
 

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 42;
+const CURRENT_VERSION = 43;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -698,6 +698,17 @@ export function openDatabase(path: string): DatabaseSync {
           db.exec(`ALTER TABLE goals ADD COLUMN ${column} TEXT`);
         }
       }
+    }
+
+    if (version < 43) {
+      // A goal too large for one plan is split into phases: goals of their own, in order, under the goal that was split.
+      for (const [column, type] of [["parent_goal_id", "TEXT"], ["phase", "INTEGER"]]) {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('goals') WHERE name = ?").get(column)) {
+          db.exec(`ALTER TABLE goals ADD COLUMN ${column} ${type}`);
+        }
+      }
+
+      db.exec("CREATE INDEX IF NOT EXISTS goals_parent ON goals (parent_goal_id, phase)");
     }
 
     db.exec(`PRAGMA user_version = ${CURRENT_VERSION}`);

@@ -3,6 +3,7 @@ import { githubReleases } from "../releases/github.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { ClaimStore } from "../storage/claims.ts";
+import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { StorageMaintenance } from "../storage/maintenance.ts";
 import { ReleaseStore } from "../storage/releases.ts";
@@ -41,6 +42,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const jobs = new JobStore(databasePath);
   const storage = new StorageMaintenance(databasePath);
   const repositories = new RepositoryStore(databasePath);
+  const goals = new GoalStore(databasePath);
   const releases = new ReleaseStore(databasePath);
   const audit = new AuditStore(databasePath);
   let tokens: TokenStore | undefined;
@@ -74,6 +76,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
   const close = () => {
     tokens?.close();
+    goals.close();
     audit.close();
     releases.close();
     repositories.close();
@@ -86,6 +89,14 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       claims.recoverExpired();
     } catch {
       console.error("Expired claim maintenance failed");
+    }
+
+    try {
+      for (const id of goals.startReadyPhases()) {
+        console.log(`[goal] the phase before it is done, planning ${id}`);
+      }
+    } catch {
+      console.error("Starting the next phase failed");
     }
 
     void checkMerges();

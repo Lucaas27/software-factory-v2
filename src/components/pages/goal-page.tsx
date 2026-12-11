@@ -9,9 +9,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { goalPlan } from "../../goals/plan";
 import { newProjectProblem } from "../../goals/new-project";
 import { ProjectRepositoryCard } from "../goals/project-repository";
-import { approveGoal, cancelGoal, sendGoalMessage, writeGoalPlan, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
-import { ArchiveGoalButton, GoalProgressBar, isFinished, progressTone, progressWords } from "../goals/goal-cards";
-import { PlanEditor } from "../goals/plan-editor";
+import { approveGoalPlan, cancelGoal, sendGoalMessage, startGoalPhase, writeGoalPlan, type GoalDetail, type GoalJob, type GoalPlan } from "../dashboard/api";
+import { ArchiveGoalButton, goalCount, goalHref, GoalProgressBar, isFinished, progressTone, progressWords } from "../goals/goal-cards";
+import { PhaseEditor, PlanEditor } from "../goals/plan-editor";
 import { useGoal } from "../goals/use-goal";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
@@ -69,6 +69,7 @@ export function GoalPage({ id }: { id: string }) {
           </>
         )}
       />
+      <PhaseNotice goal={detail.goal} onChanged={refresh} />
       {detail.goal.description && (
         <Markdown className="mb-6 max-w-3xl text-sm text-muted-foreground">{detail.goal.description}</Markdown>
       )}
@@ -226,10 +227,12 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
     setMessage(null);
 
     try {
-      const ids = await approveGoal(goal.id, draft, held);
+      const { jobIds: ids, goalIds } = await approveGoalPlan(goal.id, draft, held);
       setApproved(true);
-      setMessage(`Approved. ${ids.length} job${ids.length === 1 ? " was" : "s were"} added to Work${
-        held ? " and held until you release them" : ""}.`);
+      setMessage(draft.phases
+        ? `Approved. ${goalIds.length} phases were created; the first is being planned.`
+        : `Approved. ${ids.length} job${ids.length === 1 ? " was" : "s were"} added to Work${
+          held ? " and held until you release them" : ""}.`);
       setEdited(false);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : "The plan could not be approved.");
@@ -262,7 +265,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
         {goal.state === "approved" && (
           <span className="flex min-w-48 flex-1 items-center gap-2 text-xs text-muted-foreground sm:max-w-xs">
             <GoalProgressBar goal={goal} />
-            <span className="shrink-0">{goal.jobs.done}/{goal.jobs.total} done</span>
+            <span className="shrink-0">{goalCount(goal).done}/{goalCount(goal).total} {goalCount(goal).unit} done</span>
           </span>
         )}
       </div>
@@ -304,9 +307,11 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
             />
           )}
           {goal.state === "draft" && <PlanIssues issues={detail.issues ?? []} plan={draft} />}
-          {!(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
-            <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
-          )}
+          {draft.phases
+            ? <PhaseEditor plan={draft} onChange={change} readOnly={!editable} />
+            : !(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
+              <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
+            )}
         </>
       )}
       {message && <p role="status" className="m-0 text-sm">{message}</p>}
@@ -315,12 +320,14 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
           {draft && (
             <>
               <Button disabled={!editable || pending || problem !== null} onClick={() => void approve()}>
-                {creating ? "Create repository and jobs" : "Approve plan"}
+                {creating ? "Create repository and jobs" : draft.phases ? "Approve the split" : "Approve plan"}
               </Button>
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={held} onChange={(event) => setHeld(event.target.checked)} />
-                Hold the jobs until I release them
-              </label>
+              {!draft.phases && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={held} onChange={(event) => setHeld(event.target.checked)} />
+                  Hold the jobs until I release them
+                </label>
+              )}
             </>
           )}
           <span className="ml-auto flex items-center gap-2">
@@ -340,13 +347,75 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
         </div>
       )}
       {goal.state === "approved" && (detail.jobs?.length ?? 0) > 0 && <GoalJobs jobs={detail.jobs ?? []} />}
-      {goal.state === "approved" && (
+      {goal.state === "approved" && (detail.children?.length ?? 0) > 0 && <GoalPhases children={detail.children ?? []} />}
+      {goal.state === "approved" && (detail.jobs?.length ?? 0) > 0 && (
         <p className="m-0 text-sm text-muted-foreground">
           The jobs are on the <Link href="/work">Work</Link> board. Finished jobs wait in
           the <Link href="/review">Review Queue</Link>.
         </p>
       )}
     </section>
+  );
+}
+
+/** After a split is approved: each phase with where it stands. */
+function GoalPhases({ children }: { children: NonNullable<GoalDetail["children"]> }) {
+  return (
+    <ol className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Phases of this goal">
+      {children.map((phase, index) => (
+        <li key={phase.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
+          <span className="font-mono text-xs text-muted-foreground">{index + 1}</span>
+          <Link href={goalHref(phase)} className="font-medium">{phase.title}</Link>
+          <Badge tone={progressTone(phase.progress)}>{progressWords[phase.progress]}</Badge>
+          {phase.jobs.total > 0 && (
+            <span className="ml-auto text-xs text-muted-foreground">{phase.jobs.done}/{phase.jobs.total} jobs done</span>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** On a phase: which one it is, and a way to start its planning before the one before it is finished. */
+function PhaseNotice({ goal, onChanged }: { goal: GoalDetail["goal"]; onChanged: () => void | Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!goal.parent) {
+    return null;
+  }
+
+  async function start() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await startGoalPhase(goal.id);
+      await onChanged();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not start planning.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="mb-6 flex max-w-xl flex-col gap-2 rounded-md border border-border bg-card p-3 text-sm">
+      <span>
+        Phase {goal.parent.phase} of {goal.parent.of} of <Link href={goalHref({ id: goal.parent.id })}>{goal.parent.title}</Link>.
+      </span>
+      {goal.progress === "waiting" && (
+        <>
+          <span className="text-muted-foreground">
+            Planning starts by itself once the phase before it is finished, so its plan is based on the real code.
+          </span>
+          <div>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => void start()}>Start planning now</Button>
+          </div>
+        </>
+      )}
+      {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+    </div>
   );
 }
 

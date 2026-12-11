@@ -32,6 +32,55 @@ export function PlanEditor({ plan, onChange, readOnly }: {
   );
 }
 
+/** A plan that splits the goal: its phases in order, each becoming a goal of its own, editable before approval. */
+export function PhaseEditor({ plan, onChange, readOnly }: {
+  plan: GoalPlan;
+  onChange: (plan: GoalPlan) => void;
+  readOnly: boolean;
+}) {
+  const phases = plan.phases ?? [];
+  const set = (index: number, next: Partial<(typeof phases)[number]>) => onChange({
+    ...plan, phases: phases.map((phase, at) => at === index ? { ...phase, ...next } : phase),
+  });
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0 text-sm text-muted-foreground">
+        This goal is split into phases. Each becomes a goal of its own, planned in detail after the one before it is
+        finished.
+      </p>
+      <ol className="m-0 flex list-none flex-col gap-3 p-0">
+        {phases.map((phase, index) => (
+          <li key={index} className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
+            {readOnly ? (
+              <>
+                <h3 className="m-0 text-base font-medium">{index + 1}. {phase.title}</h3>
+                <Markdown className="text-sm">{phase.description}</Markdown>
+              </>
+            ) : (
+              <>
+                <Input
+                  aria-label={`Phase ${index + 1} title`}
+                  value={phase.title}
+                  maxLength={300}
+                  onChange={(event) => set(index, { title: event.target.value })}
+                />
+                <Textarea
+                  aria-label={`Phase ${index + 1} description`}
+                  value={phase.description}
+                  rows={4}
+                  maxLength={20_000}
+                  onChange={(event) => set(index, { description: event.target.value })}
+                />
+              </>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function PlannedJobCard({ job, index, plan, readOnly, onChange }: {
   job: PlannedJob;
   index: number;

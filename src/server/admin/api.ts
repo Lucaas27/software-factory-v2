@@ -170,6 +170,9 @@ type AdminGoals = {
   say(id: string, text: string): { message: GoalMessage; replanning: boolean };
   approve(id: string, plan: unknown, options?: { held?: boolean; replaced?: number[] }): string[];
   cancel(id: string): Goal;
+  approvePhases(id: string, plan: unknown): string[];
+  startPhase(id: string): void;
+  phasesOf: GoalStore["phasesOf"];
 };
 
 type AdminDecisions = {
@@ -265,6 +268,7 @@ type AdminAction =
   | "setJobAgent"
   | "setGoalAgent"
   | "setGoalPlanner"
+  | "startGoalPhase"
   | "clearGoalPlanner"
   | "updateSettings"
   | "putRepository"
@@ -710,6 +714,7 @@ export function createAdminApi(
       if (
         action === "listGoals" || action === "getGoal" || action === "createGoal" || action === "listGoalMessages"
         || action === "sendGoalMessage" || action === "approveGoal" || action === "cancelGoal" || action === "writeGoalPlan"
+        || action === "startGoalPhase"
       ) {
         if (!goals) {
           throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
@@ -736,7 +741,7 @@ export function createAdminApi(
 
           return Response.json({
             goal, plan: goals.latestPlan(id), messages: goals.messages(id), jobs: goals.jobsOf(id),
-            issues: goals.issuesOf(id),
+            issues: goals.issuesOf(id), children: goals.phasesOf(id),
           }, { headers: { "cache-control": "no-store" } });
         }
 
@@ -773,6 +778,14 @@ export function createAdminApi(
               return Response.json({ goal: goals.summary(id) }, { headers: { "cache-control": "no-store" } });
             }
 
+            if (action === "startGoalPhase") {
+              goals.startPhase(id);
+              log({
+                action: "goal.phase_started", summary: `Started planning "${goal.title}"`, repositoryId: goal.repositoryId,
+              });
+              return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+            }
+
             if (action === "approveGoal") {
               const body = z.object({ plan: z.unknown(), held: z.boolean().optional() }).strict()
                 .parse(await readJson(request, 400_000));
@@ -780,6 +793,18 @@ export function createAdminApi(
 
               if (!checked.success) {
                 throw new RequestError(400, "invalid_plan", `The plan can't be approved yet: ${planProblem(checked.error)}`);
+              }
+
+              if (checked.data.phases) {
+                const goalIds = goals.approvePhases(id, checked.data);
+                log({
+                  action: "goal.approved",
+                  summary: `Approved the split of "${goal.title}" into ${goalIds.length} phases`,
+                  repositoryId: goal.repositoryId,
+                });
+                return Response.json({ jobIds: [], goalIds, goal: goals.summary(id) }, {
+                  headers: { "cache-control": "no-store" },
+                });
               }
 
               let repositoryId = goal.repositoryId;
