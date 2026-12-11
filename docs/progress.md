@@ -217,3 +217,7 @@
   an answer; the sidebar shows how many need you, counted from the newest page of jobs. The scroll lock of dialogs
   gets the page's CSP nonce (`x-nonce` request header, `get-nonce`). Checked with Playwright on a local-mode server:
   create a job from the dialog, release a held job, open a job, both themes.
+- UI-3 repository setup. Repositories page: "Add repository" dialog takes a GitHub or Bitbucket link, an SSH remote
+  or owner/name (`src/repositories/parse-source.ts`), a branch and the delivery rule, then selects the new repository.
+  Each repository card has an Enabled switch, the delivery rule, a link to the host and "Open its work". The old
+  register form and delivery widget are gone. Checked with Playwright on a local-mode server.

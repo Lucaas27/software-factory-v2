@@ -25,6 +25,7 @@ export type NewRepository = {
   owner: string;
   name: string;
   defaultBranch: string;
+  deliveryMode?: "inherit" | "manual" | "open_pr" | "auto_merge";
 };
 
 export class DashboardApiError extends Error {
@@ -252,7 +253,7 @@ export async function createJob(job: NewJob, key: string): Promise<void> {
 }
 
 export async function registerRepository(repository: NewRepository): Promise<void> {
-  const { provider, owner, name, defaultBranch } = repository;
+  const { provider, owner, name, defaultBranch, deliveryMode } = repository;
   if (
     !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(owner)
     || !/^[A-Za-z0-9._-]{1,100}$/.test(name)
@@ -266,7 +267,7 @@ export async function registerRepository(repository: NewRepository): Promise<voi
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ defaultBranch }),
+      body: JSON.stringify({ defaultBranch, ...(deliveryMode ? { deliveryMode } : {}) }),
     },
   );
 }
