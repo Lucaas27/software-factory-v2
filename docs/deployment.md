@@ -20,7 +20,7 @@ Set in the service environment (the launcher does not read `.env`):
 
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
-and agents run as the server's user: use trusted repositories only. A token saved in Settings or the environment wins.
+and agents run as the server's user: use trusted repositories only.
 `workflow` lets a job that edits GitHub Actions be pushed; such a change runs in CI with that repository's secrets, so
 read it before merging. Revoke at GitHub › Settings › Applications.
 

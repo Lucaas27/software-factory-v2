@@ -104,8 +104,7 @@ test("polls at a bounded delay, scopes provider auth, and stops before another c
   const root = await directory();
   const settings = config(root);
   await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
-  process.env.ANTHROPIC_API_KEY = "claude-only-secret";
-  process.env.OPENAI_API_KEY = "codex-secret";
+  process.env.ANTHROPIC_API_KEY = "ambient-claude-secret";
   const controller = new AbortController();
   const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
   const waits: number[] = [];
@@ -114,6 +113,10 @@ test("polls at a bounded delay, scopes provider auth, and stops before another c
     signal: controller.signal,
     execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
     random: () => 1,
+    agentCredentials: () => ({
+      claude: { ANTHROPIC_API_KEY: "claude-only-secret" },
+      codex: { OPENAI_API_KEY: "codex-secret" },
+    }),
     wait: async (milliseconds, signal) => {
       waits.push(milliseconds);
       signal.throwIfAborted();
@@ -367,6 +370,7 @@ test("agents get only an explicit environment: nothing ambient from the worker's
     await runWorker(settings, {
       signal: controller.signal,
       execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      publishTokens: () => ({ github: "publish-only-secret", bitbucket: "bitbucket-publish-secret" }),
       wait: async () => controller.abort(),
     });
   } finally {

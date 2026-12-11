@@ -466,7 +466,6 @@ export type TokenName =
   | "bitbucket_publish";
 export type TokenStatus = {
   name: TokenName;
-  variable: string;
   source: "environment" | "settings" | "sign-in" | null;
   hint: string | null;
   updatedAt: number | null;
@@ -485,11 +484,7 @@ function isTokenStatus(value: unknown): value is TokenStatus {
       "github_publish",
       "bitbucket_publish",
     ].includes(value.name) &&
-    typeof value.variable === "string" &&
-    (value.source === null ||
-      value.source === "environment" ||
-      value.source === "settings" ||
-      value.source === "sign-in") &&
+    (value.source === null || value.source === "settings" || value.source === "sign-in") &&
     (value.hint === null || typeof value.hint === "string") &&
     (value.updatedAt === null || Number.isSafeInteger(value.updatedAt))
   );
