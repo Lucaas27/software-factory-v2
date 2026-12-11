@@ -130,7 +130,8 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
         </span>
         <span className="font-mono text-sm font-semibold">Software Factory</span>
         <span
-          className={cn("ml-auto size-2 rounded-full", connected ? "bg-success" : "bg-danger")}
+          // Beside the name: the right-hand corner is where the phone menu has its close button.
+          className={cn("size-2 shrink-0 rounded-full", connected ? "bg-success" : "bg-danger")}
           title={connected ? "Connected" : "Not connected"}
         />
       </Link>

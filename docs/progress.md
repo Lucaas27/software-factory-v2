@@ -308,3 +308,4 @@
   just the agent's own choice.
 - The "agent's own choice" option now reads "Default (model name)". On a job form it names the default saved in
   Settings, which the form did not show before.
+- The connection dot sits beside the app name; the phone menu's close button covered it.
