@@ -192,3 +192,14 @@ test("through the API: approving a split, reading the phases, starting one by ha
     { id: body.goalIds[1] })).status).toBe(409);
   f.close();
 });
+
+test("the goal page gets the same detail from the API and from the live stream", async () => {
+  const f = setup();
+  const parent = f.bigGoal();
+  f.goals.approvePhases(parent.id, split);
+  const api = await (await f.call("getGoal", "GET", `/api/v1/goals/${parent.id}`, undefined, { id: parent.id })).json();
+
+  expect(JSON.parse(goalSnapshot(f.goals, parent.id)!)).toEqual(api);
+  expect(Object.keys(api).sort()).toEqual(["children", "goal", "issues", "jobs", "messages", "plan"]);
+  f.close();
+});
