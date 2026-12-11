@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { parseAuthConfig } from "../src/auth/config.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { SESSION_LIFETIME_MS, SessionStore } from "../src/storage/sessions.ts";
@@ -240,18 +241,18 @@ test("a newer database version is rejected without changing its data", () => {
       db.exec(`
         CREATE TABLE marker (value TEXT NOT NULL);
         INSERT INTO marker VALUES ('safe');
-        PRAGMA user_version = 44;
+        PRAGMA user_version = ${currentVersion + 1};
       `);
     } finally {
       db.close();
     }
 
-    expect(() => new SessionStore(path)).toThrow("Unsupported database version: 44");
+    expect(() => new SessionStore(path)).toThrow(`Unsupported database version: ${currentVersion + 1}`);
     const check = new DatabaseSync(path);
 
     try {
       expect(check.prepare("SELECT value FROM marker").get()).toMatchObject({ value: "safe" });
-      expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 44 });
+      expect(check.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion + 1 });
     } finally {
       check.close();
     }

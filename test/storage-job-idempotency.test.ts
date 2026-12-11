@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { test, vi } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { IdempotencyConflictError, JobStore } from "../src/storage/jobs.ts";
 
 const input = {
@@ -118,7 +119,7 @@ test("v6 migration preserves jobs and events and installs durable request bindin
     old.close();
 
     const migrated = openDatabase(path);
-    assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 43);
+    assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, currentVersion);
     assert.deepEqual(migrated.prepare("PRAGMA foreign_key_check").all(), []);
     migrated.close();
     store = new JobStore(path);

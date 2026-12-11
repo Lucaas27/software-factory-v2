@@ -77,9 +77,8 @@ The agent talks to the worker through files whose paths it gets in env variables
   without asking, then tell him.
 - Code the worker loads must be Node type-strip safe: no enums, no constructor parameter properties, no
   namespaces.
-- Migrations are idempotent and bump `PRAGMA user_version`. The schema is at **43**. Tests hard-code it:
-  `test/repositories.test.ts`, `test/settings.test.ts`, `test/storage-job-idempotency.test.ts` (43) and
-  `test/sessions.test.ts` (future version 44). Update all four with a new migration.
+- Migrations are idempotent, one file each in `src/storage/migrations/` (`NNN-name.ts`), listed in `index.ts`.
+  `currentVersion` is the number of migrations; tests read it, so adding a migration needs no test edits.
 - Lease shape changes break `toEqual` checks in `test/delivery.test.ts` and `test/local-worker.test.ts` (the lease
   repository currently carries `knowledge: ""`).
 - Secrets only from the environment or the sealed store; never log or return them. Agent output is masked.

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { SettingsStore, SettingsVersionConflictError } from "../src/storage/settings.ts";
 
 test("settings have persisted defaults and versioned updates across connections", () => {
@@ -132,7 +133,7 @@ test("v7 migration adds settings without changing existing records", () => {
     const migrated = openDatabase(path);
 
     try {
-      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 43 });
+      expect(migrated.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
       expect(migrated.prepare("SELECT * FROM jobs").all()).toEqual(jobs);
       expect(migrated.prepare("SELECT * FROM job_events").all()).toEqual(events);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
