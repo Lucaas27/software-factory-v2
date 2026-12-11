@@ -1,0 +1,162 @@
+import { z } from "zod";
+import { modelDefaultInput } from "../../agents/model-names.ts";
+import { SignInError } from "../../agents/sign-in.ts";
+import { settingsUpdateInput } from "../../storage/settings.ts";
+import { tokenName, tokenValue } from "../../storage/tokens.ts";
+import { RequestError, readJson } from "../http.ts";
+import { deliveryWords, jobProviders } from "./request.ts";
+import type { AdminAction, Context, Handler, Params } from "./types.ts";
+
+/** Settings: agents and their sign-in, models, limits, tokens, storage and the settings themselves. */
+export function settingsHandlers(context: Context): Handler {
+  const { settings, tokens, agents, agentModels, limits, storageSize, log } = context;
+
+  return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
+    if (action === "listAgents") {
+      const stored = new Map(tokens?.list().map((token) => [token.name, token.source]) ?? []);
+      const tokenFor = { claude: "claude_oauth", codex: "codex_api_key", copilot: "copilot_token" } as const;
+      const list = await Promise.all(
+        jobProviders.options.map(async (provider) => {
+          const status = provider === "claude" ? undefined : await agents?.status(provider);
+          const method = stored.get(tokenFor[provider]) ? "token" : status?.signedIn ? "sign-in" : null;
+
+          return {
+            provider,
+            canSignIn: Boolean(status),
+            installed: status?.installed ?? true,
+            ready: method !== null && (status?.installed ?? true),
+            method,
+            pending: status?.pending ?? null,
+            error: status?.error ?? null,
+          };
+        }),
+      );
+      return Response.json({ agents: list }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "signInAgent" || action === "cancelAgentSignIn" || action === "signOutAgent") {
+      if (!agents) {
+        throw new RequestError(409, "agents_unavailable", "Agents are signed in on the machine that runs the jobs");
+      }
+
+      const provider = z.enum(["codex", "copilot"]).parse(params.id);
+
+      if (action === "signInAgent") {
+        try {
+          return Response.json({ pending: await agents.start(provider) }, { headers: { "cache-control": "no-store" } });
+        } catch (error) {
+          if (error instanceof SignInError) {
+            throw new RequestError(409, "sign_in_failed", error.message);
+          }
+
+          throw error;
+        }
+      }
+
+      await (action === "cancelAgentSignIn" ? agents.cancel(provider) : agents.signOut(provider));
+
+      if (action === "signOutAgent") {
+        log({ action: "agent.signed_out", summary: `Signed ${provider} out` });
+      }
+
+      return Response.json({}, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getLimits") {
+      return Response.json({ limits: limits?.list() ?? [] }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "listModels") {
+      return Response.json(
+        { models: agentModels?.list() ?? {}, defaults: agentModels?.defaults() ?? {} },
+        { headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    if (action === "setModelDefault") {
+      if (!agentModels) {
+        throw new RequestError(409, "models_unavailable", "Default models are not available on this server");
+      }
+
+      const input = modelDefaultInput.parse(await readJson(request, 1_024));
+      agentModels.setDefault(input);
+      log({
+        action: "settings.models",
+        summary: `Set the default for ${input.provider}: ${input.model ?? "agent's model"}, ${input.effort ?? "agent's"} effort`,
+      });
+
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getSettings") {
+      return Response.json({ settings: settings.get() }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "updateSettings") {
+      const input = settingsUpdateInput.parse(await readJson(request, 8_192));
+      const before = settings.get();
+      const after = settings.update(input);
+      const changes = [
+        before.maxConcurrent !== after.maxConcurrent && `jobs at once ${before.maxConcurrent} → ${after.maxConcurrent}`,
+        before.enabledProviders.join() !== after.enabledProviders.join() &&
+          `agents ${after.enabledProviders.join(", ") || "none"}`,
+        before.deliveryMode !== after.deliveryMode && `delivery ${deliveryWords[after.deliveryMode]}`,
+        before.maxAttempts !== after.maxAttempts && `attempts ${before.maxAttempts} → ${after.maxAttempts}`,
+      ].filter((change): change is string => Boolean(change));
+
+      if (changes.length) {
+        log({ action: "settings.changed", summary: `Changed settings: ${changes.join("; ")}` });
+      }
+
+      return Response.json(
+        { settings: after },
+        {
+          headers: { "cache-control": "no-store" },
+        },
+      );
+    }
+
+    if (action === "getStorage") {
+      if (!storageSize) {
+        throw new RequestError(409, "storage_unavailable", "Storage is not available on this server");
+      }
+
+      return Response.json(storageSize(), { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "listTokens" || action === "setToken" || action === "removeToken") {
+      if (!tokens) {
+        throw new RequestError(409, "tokens_unavailable", "Tokens are set in this server's environment only");
+      }
+
+      if (action === "listTokens") {
+        return Response.json({ tokens: tokens.list() }, { headers: { "cache-control": "no-store" } });
+      }
+
+      const name = tokenName.parse(params.name);
+
+      if (action === "setToken" && name.startsWith("github_")) {
+        throw new RequestError(400, "invalid_input", "Connect GitHub by signing in with it; a token cannot be pasted");
+      }
+
+      const token =
+        action === "setToken"
+          ? tokens.set(
+              name,
+              z
+                .object({ value: tokenValue })
+                .strict()
+                .parse(await readJson(request, 4_096)).value,
+            )
+          : tokens.remove(name);
+      log({
+        action: action === "setToken" ? "token.saved" : "token.removed",
+        summary: `${action === "setToken" ? "Saved" : "Removed"} the ${name.replace("_", " ")} token`,
+      });
+
+      return Response.json({ token }, { headers: { "cache-control": "no-store" } });
+    }
+
+    return undefined;
+  };
+}
