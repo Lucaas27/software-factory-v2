@@ -14,14 +14,6 @@ export type DeliveryMode = z.infer<typeof deliveryMode>;
 export const selectableDeliveryModes = ["manual", "open_pr", "auto_merge"] as const;
 export const selectableDeliveryMode = z.enum(selectableDeliveryModes);
 
-export const defaultDeliveryMode: DeliveryMode = "manual";
-
-export const deliveryModeLabels: Record<DeliveryMode, string> = {
-  manual: "Off: I review and push myself",
-  open_pr: "Open a pull request only",
-  auto_merge: "Open a pull request and merge it when checks pass",
-};
-
 /** Repository override wins over the global default. Unsupported combinations never widen what happens. */
 export function effectiveDeliveryMode(
   globalMode: DeliveryMode,
