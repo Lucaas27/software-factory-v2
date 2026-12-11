@@ -3,6 +3,7 @@ import type { ProofSummary } from "../../proofs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
 import type { AuditEntry, AuditRecord } from "../../storage/audit.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
+import { goalInput, type Goal, type GoalSummary, type StoredPlan } from "../../storage/goals.ts";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -117,6 +118,13 @@ type AdminAudit = {
   timeline(input: { limit?: number; before?: number; repositoryId?: string }): AuditEntry[];
 };
 
+type AdminGoals = {
+  create(input: z.input<typeof goalInput>): Goal;
+  list(input: { repositoryId?: string }): GoalSummary[];
+  summary(id: string): GoalSummary | null;
+  latestPlan(id: string): StoredPlan | null;
+};
+
 type Dependencies = {
   auth: AdminAuth;
   jobs: AdminJobs;
@@ -131,6 +139,8 @@ type Dependencies = {
   audit?: AdminAudit;
   // The playbooks that ship with the factory, for the Playbooks page.
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
+  // Goals and their plans. Absent in tests that do not need them.
+  goals?: AdminGoals;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -164,6 +174,9 @@ type AdminAction =
   | "listTokens"
   | "listAudit"
   | "listPlaybooks"
+  | "listGoals"
+  | "getGoal"
+  | "createGoal"
   | "setToken"
   | "removeToken";
 type Params = { id?: string; proofId?: string; provider?: string; owner?: string; name?: string };
@@ -221,7 +234,7 @@ const deliveryWords: Record<string, string> = {
 };
 
 export function createAdminApi(
-  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, isIdempotencyConflict }: Dependencies,
+  { auth, jobs, repositories, workers, settings, githubIssues = null, tokens, audit, builtInPlaybooks, goals, isIdempotencyConflict }: Dependencies,
 ) {
   // The timeline must never stop the action it describes.
   const log = (entry: AuditRecord) => {
@@ -256,7 +269,9 @@ export function createAdminApi(
         || action === "getSettings"
         || action === "listTokens"
         || action === "listAudit"
-        || action === "listPlaybooks";
+        || action === "listPlaybooks"
+        || action === "listGoals"
+        || action === "getGoal";
       const expectedMethod = readAction
         ? "GET"
         : action === "putRepository" || action === "updateSettings" || action === "setJobEnvironment"
@@ -381,6 +396,47 @@ export function createAdminApi(
         }).strict().parse(await readJson(request, 8_192));
         const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
         return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+      }
+
+      if (action === "listGoals" || action === "getGoal" || action === "createGoal") {
+        if (!goals) {
+          throw new RequestError(409, "goals_unavailable", "Goals are not available on this server");
+        }
+
+        if (action === "listGoals") {
+          const search = query(request, ["repositoryId"]);
+          const repositoryFilter = search.get("repositoryId");
+          return Response.json({
+            goals: goals.list(repositoryFilter === null ? {} : { repositoryId: z.string().uuid().parse(repositoryFilter) }),
+          }, { headers: { "cache-control": "no-store" } });
+        }
+
+        if (action === "getGoal") {
+          const id = z.string().uuid().parse(params.id);
+          const goal = goals.summary(id);
+
+          if (!goal) {
+            throw new RequestError(404, "not_found", "Goal not found");
+          }
+
+          return Response.json({ goal, plan: goals.latestPlan(id) }, { headers: { "cache-control": "no-store" } });
+        }
+
+        const input = goalInput.parse(await readJson(request, 64 * 1_024));
+        const repository = repositories.get(input.repositoryId);
+
+        if (!repository) {
+          throw new RequestError(404, "not_found", "Repository not found");
+        }
+
+        const goal = goals.create(input);
+        log({
+          action: "goal.created",
+          summary: `Set a goal for ${repository.owner}/${repository.name}: ${goal.title}`,
+          jobId: goal.plannerJobId,
+          repositoryId: repository.id,
+        });
+        return Response.json({ goal: goals.summary(goal.id) }, { status: 201, headers: { "cache-control": "no-store" } });
       }
 
       if (action === "listPlaybooks") {

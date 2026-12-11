@@ -16,6 +16,7 @@ import {
 } from "../proofs/model.ts";
 import { usageInput, type RunUsage } from "../usage/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
+import { goalPlan } from "../goals/plan.ts";
 import { openDatabase } from "./database.ts";
 import { toJob } from "./jobs.ts";
 import { readSettings } from "./settings.ts";
@@ -98,6 +99,8 @@ export type Lease = {
   repository: LeaseRepository | null;
   // What a person said when they sent the previous attempt back from Review, if they did.
   feedback: string | null;
+  // Set when the job plans a goal: the worker runs it read-only and returns a plan instead of a change.
+  plan: { goalId: string; title: string; description: string; conversation: string } | null;
 };
 
 type ClaimOutcome =
@@ -221,6 +224,7 @@ export class ClaimStore {
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
           feedback: this.feedbackFor(job.id, attempt.generation),
+          plan: this.planFor(job.id),
         },
       };
     }
@@ -287,8 +291,20 @@ export class ClaimStore {
         deliveryMode: mode,
         repository: registered?.repository ?? null,
         feedback: this.feedbackFor(job.id, generation),
+        plan: this.planFor(job.id),
       },
     };
+  }
+
+  private planFor(jobId: string): Lease["plan"] {
+    const row = this.db.prepare("SELECT id, title, description FROM goals WHERE planner_job_id = ?").get(jobId);
+
+    if (!row) {
+      return null;
+    }
+
+    const goal = z.object({ id: z.string(), title: z.string(), description: z.string() }).parse(row);
+    return { goalId: goal.id, title: goal.title, description: goal.description, conversation: "" };
   }
 
   private feedbackFor(jobId: string, generation: number): string | null {
@@ -429,6 +445,7 @@ export class ClaimStore {
     notes: ProgressNotesInput = {},
     question?: string,
     review?: string,
+    plan?: unknown,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -441,6 +458,12 @@ export class ClaimStore {
 
     if (report && state !== "ready" && state !== "failed") {
       throw new z.ZodError([{ code: "custom", path: ["delivery"], message: "Delivery needs a final state", input }]);
+    }
+
+    const parsedPlan = plan === undefined ? undefined : goalPlan.parse(plan);
+
+    if (parsedPlan && state !== "ready") {
+      throw new z.ZodError([{ code: "custom", path: ["plan"], message: "A plan needs the ready state", input }]);
     }
 
     if (review !== undefined && state !== "ready" && state !== "failed") {
@@ -459,6 +482,19 @@ export class ClaimStore {
         this.db.prepare(
           "INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)",
         ).run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
+      }
+
+      if (parsedPlan) {
+        const goal = this.db.prepare("SELECT id FROM goals WHERE planner_job_id = ?").get(job.id);
+
+        if (!goal) {
+          throw new z.ZodError([{ code: "custom", path: ["plan"], message: "This job does not plan a goal", input }]);
+        }
+
+        this.db.prepare(`
+          INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at) VALUES (?, ?, ?, ?, ?)
+        `).run(z.object({ id: z.string() }).parse(goal).id, job.id, lease.generation, JSON.stringify(parsedPlan),
+          this.clock());
       }
 
       if (review !== undefined && review.trim()) {

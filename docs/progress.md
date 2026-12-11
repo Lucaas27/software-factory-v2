@@ -240,3 +240,8 @@
   up to 20,000 characters). The worker adds them to the agent's playbook after the PStack reference and before the
   repository's `.factory/playbook.md`. Changes are in the audit timeline. The assistant drawer moves to 2b, where it
   becomes the goal chat.
+- 2a goals and planner. Schema 24 adds `goals`, `goal_plans` and `jobs.goal_id`. Creating a goal queues a read-only
+  planner job; the worker runs it with a planning prompt and `FACTORY_PLAN_FILE`, validates the JSON plan with zod
+  (at most 12 jobs, dependencies by position, no loops), retries once, and reports it with `ready`. Goal progress is
+  derived from the planner and, later, the goal's jobs. API only; the goal page and approval come in 2b. Tested end
+  to end through the real worker API with a fake agent. The plan's gate, one real agent run, is still not done.

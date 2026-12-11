@@ -22,6 +22,7 @@ import type { RunUsage } from "../usage/model.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { jobEnvironmentMap } from "../secrets/env.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
+import { goalPlan, plannerPrompt, planProblem, type GoalPlan } from "../goals/plan.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import {
   createLocalWorkspace,
@@ -126,6 +127,13 @@ const claimSchema = z.object({
       playbook: z.string().max(maxRepositoryPlaybookLength).default(""),
     }).nullable().default(null),
     feedback: z.string().nullable().default(null),
+    // Present when this job plans a goal instead of changing code.
+    plan: z.object({
+      goalId: uuid,
+      title: z.string().min(1),
+      description: z.string(),
+      conversation: z.string().default(""),
+    }).nullable().default(null),
   }).nullable(),
   serverNow: z.number().int().safe(),
 });
@@ -155,6 +163,8 @@ const maxPlaybookBytes = 24_576;
 const maxQuestionsPerAttempt = 3;
 const maxQuestionLength = 2_000;
 const maxReviewLength = 4_000;
+const maxPlanBytes = 256 * 1024;
+const maxPlanFixRounds = 1;
 // How many times the agent may try to fix failing quality gates before the job fails.
 const maxCheckFixRounds = 2;
 const checkOutputTail = 6_000;
@@ -613,7 +623,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     return text ? text.slice(0, maxReviewLength) : undefined;
   }
 
-  async function readAgentFile(path: string): Promise<string | undefined> {
+  async function readAgentFile(path: string, maxBytes = 16_384): Promise<string | undefined> {
     let text = "";
 
     try {
@@ -622,7 +632,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       try {
         const info = await handle.stat();
 
-        if (info.isFile() && info.size <= 16_384) {
+        if (info.isFile() && info.size <= maxBytes) {
           text = (await handle.readFile("utf8")).trim();
         }
       } finally {
@@ -760,6 +770,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
     delivery?: DeliveryReport,
     question?: string,
     review?: string,
+    plan?: GoalPlan,
   ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
@@ -776,6 +787,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           ...(delivery ? { delivery } : {}),
           ...(question ? { question } : {}),
           ...(review ? { review } : {}),
+          ...(plan ? { plan } : {}),
           ...(notes ? { notes } : {}),
         },
         deadline - clock.now(),
@@ -788,6 +800,18 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       lose(new WorkerExecutionError(`Report ${state} failed or was ambiguous`, { cause: error }));
       throw lostError;
     }
+  }
+
+  async function finishPlan(plan: GoalPlan) {
+    terminal = true;
+    if (heartbeatTimer) {
+      clock.clearTimeout(heartbeatTimer);
+    }
+    if (heartbeat) {
+      await guard(heartbeat);
+    }
+
+    await report("ready", undefined, undefined, undefined, plan);
   }
 
   async function finish(state: "ready" | "failed", delivery?: DeliveryReport, review?: string) {
@@ -880,6 +904,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
       progressFile = `${workspace.path}.progress`;
       questionFile = `${workspace.path}.question`;
       reviewFile = `${workspace.path}.review`;
+      const planFile = `${workspace.path}.plan.json`;
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = `${workspace.path}.proof`;
       proofDir = await guard(mkdir(proofPath, { recursive: true }).then(() => proofPath, () => undefined));
@@ -895,6 +920,7 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
           FACTORY_REVIEW_FILE: reviewFile,
+          ...(lease.plan ? { FACTORY_PLAN_FILE: planFile } : {}),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
@@ -962,8 +988,16 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         return result;
       }
 
-      let outcome = await runAgent(
-        taskPrompt(
+      let outcome = await runAgent(lease.plan
+        ? [
+            playbook && `# Playbook\n\n${playbook}`,
+            "Report progress as you go: append one short plain sentence per line to the file named in the "
+              + "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
+            "If you cannot plan without a decision only the person can make, write ONE clear question to the file "
+              + "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
+            plannerPrompt(lease.plan, lease.plan.conversation),
+          ].filter(Boolean).join("\n\n")
+        : taskPrompt(
           lease.job.changeType,
           lease.job.title,
           lease.job.description,
@@ -994,6 +1028,41 @@ export async function executeOneJob(options: WorkerExecutionOptions): Promise<
         const answer = await waitForAnswer(question);
         say("You answered. The agent is continuing.");
         outcome = await runAgent(resumePrompt(answer), outcome.sessionId);
+      }
+      if (lease.plan) {
+        // A planner only reads. Its result is the plan file: checked here, retried once, never delivered.
+        let plan: GoalPlan | undefined;
+        for (let round = 0; ; round++) {
+          const text = await guard(readAgentFile(planFile, maxPlanBytes));
+          let problem = "The plan file is missing or empty.";
+          if (text) {
+            try {
+              const parsed = goalPlan.safeParse(JSON.parse(text));
+              if (parsed.success) {
+                plan = parsed.data;
+                break;
+              }
+              problem = `The plan is not valid: ${planProblem(parsed.error)}.`;
+            } catch {
+              problem = "The plan file is not valid JSON.";
+            }
+          }
+          if (round >= maxPlanFixRounds) {
+            say(`${problem} The planner could not write a valid plan.`);
+            break;
+          }
+          say(`${problem} Asking the planner to write it again.`);
+          outcome = await runAgent(`${problem} Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON `
+            + "shape, and finish.", outcome.sessionId);
+        }
+        await report("verifying");
+        if (plan) {
+          say(`The planner wrote a plan with ${plan.jobs.length} job${plan.jobs.length === 1 ? "" : "s"}.`);
+          await finishPlan(plan);
+          return { status: "ready", jobId: lease.job.id, workspace };
+        }
+        await finish("failed");
+        return { status: "failed", jobId: lease.job.id, workspace };
       }
       await guard(uploadProofs());
       const review = await guard(readReview());
