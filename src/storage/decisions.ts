@@ -118,7 +118,14 @@ export function recordAgentDecisions(
     VALUES (?, ?, 'decision', 'agent', ?, ?, ?, ?, ?)
   `);
 
+  // A newer agent entry replaces an agent's older one with the same title. A person's entries are never touched.
+  const replace = db.prepare(`
+    UPDATE decisions SET archived = 1
+    WHERE repository_id = ? AND author = 'agent' AND archived = 0 AND lower(title) = lower(?)
+  `);
+
   decisions.forEach((decision, index) => {
+    replace.run(job.repositoryId, decision.title);
     insert.run(job.repositoryId, job.id, decision.title, decision.context, decision.decision, decision.consequences,
       now + index);
   });

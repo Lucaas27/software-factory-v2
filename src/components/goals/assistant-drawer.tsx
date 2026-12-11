@@ -22,12 +22,14 @@ export function AssistantDrawer() {
 
   return (
     <>
-      {/* At the end of the page, not floating over it. */}
-      <div className="flex justify-end px-4 pb-4 md:px-8">
-        <Button onClick={() => setOpen(true)} aria-label="Open the assistant">
-          <Sparkles />Assistant
-        </Button>
-      </div>
+      {/* Stays at the bottom of the screen; the page leaves room under its last item. */}
+      <Button
+        className="fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 shadow-lg"
+        onClick={() => setOpen(true)}
+        aria-label="Open the assistant"
+      >
+        <Sparkles />Assistant
+      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <SheetContent className="max-w-md">
           <DialogTitle className="m-0 flex items-center gap-2 font-mono text-lg">

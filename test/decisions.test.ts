@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { recordAgentDecisions, repositoryKnowledge } from "../src/storage/decisions.ts";
 import { decisionFile, knowledgeText, maxKnowledgeBytes, type KnowledgeEntry } from "../src/knowledge/decisions.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { AuditStore } from "../src/storage/audit.ts";
@@ -107,7 +109,11 @@ test("people add, list and archive entries; agents' decisions arrive with a read
   }
 });
 
-function worker(root: string, write: (file: string) => void) {
+function worker(
+  root: string,
+  write: (file: string, env: Record<string, string | undefined>) => void,
+  extra: Record<string, unknown> = {},
+) {
   const jobId = randomUUID();
   const job = {
     repositoryId: "repo-1", title: "T", description: "", provider: "claude" as const, workerId: null,
@@ -126,6 +132,7 @@ function worker(root: string, write: (file: string) => void) {
           repository: {
             provider: "github", owner: "acme", name: "app", defaultBranch: "main", knowledge: "## Note: Use pnpm",
           },
+          ...extra,
         },
         serverNow: Date.now(),
       });
@@ -143,7 +150,7 @@ function worker(root: string, write: (file: string) => void) {
     fetch: fetchStub as typeof fetch,
     start: async (config, prompt): Promise<AgentRun> => {
       prompts.push(prompt);
-      write(config.env.FACTORY_DECISIONS_FILE!);
+      write(config.env.FACTORY_DECISIONS_FILE!, config.env);
       return {
         completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
         stop: async () => {},
@@ -202,5 +209,69 @@ test("an invalid decisions file is ignored and a linked folder is never written 
     expect(existsSync(join(root, "job", ".factory", "decisions"))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the planner reads the entries and records the choices its plan relies on", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-decisions-planner-"));
+
+  try {
+    const decision = { title: "Store scores in SQLite", context: "", decision: "Use SQLite", consequences: "" };
+    const plan = {
+      summary: "One job.",
+      jobs: [{ title: "Add scores", description: "d", changeType: "feat", acceptanceCriteria: ["works"], dependsOn: [] }],
+    };
+    const f = worker(root, (file, env) => {
+      writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(plan));
+      writeFileSync(file, JSON.stringify([decision]));
+    }, { plan: { goalId: randomUUID(), title: "Scores", description: "" } });
+
+    await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+    expect(f.prompts[0]).toContain("## Note: Use pnpm");
+    expect(f.prompts[0]).toContain("FACTORY_DECISIONS_FILE");
+    expect(f.calls.find((call) => call.body.state === "ready")?.body.decisions).toEqual([decision]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the job's progress says the agent was given the Reference page", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-decisions-note-"));
+
+  try {
+    const f = worker(root, () => {});
+    await executeOneJob(f.options);
+    const notes = f.calls.flatMap((call) => (call.body.notes as { worker?: string[] } | undefined)?.worker ?? []);
+    expect(notes).toContain("Gave the agent the decisions and notes from the Reference page.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Planning a goal again must not leave two versions of one choice for later jobs to follow.
+test("a newer agent decision replaces an agent's older one with the same title, never a person's", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-decisions-replace-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const decisions = new DecisionStore(path);
+  const jobs = new JobStore(path);
+  const db = new DatabaseSync(path);
+
+  try {
+    const repository = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+    const { job } = jobs.create({
+      repositoryId: repository.id, title: "T", description: "", provider: "claude", workerId: null, changeType: "feat",
+    });
+    decisions.add({ repositoryId: repository.id, kind: "decision", title: "Database", decision: "Mine" });
+    recordAgentDecisions(db, job, [{ title: "Database", decision: "Old" }], 1);
+    recordAgentDecisions(db, job, [{ title: "database", decision: "New" }], 2);
+
+    const text = repositoryKnowledge(db, repository.id);
+    expect(text).toContain("Decision: New");
+    expect(text).toContain("Decision: Mine");
+    expect(text).not.toContain("Decision: Old");
+  } finally {
+    [db, jobs, decisions, repositories].forEach((store) => store.close());
+    rmSync(dir, { recursive: true, force: true });
   }
 });

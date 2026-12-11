@@ -93,8 +93,10 @@ export function decisionFile(decision: AgentDecision, at: number, jobId: string)
   };
 }
 
-export const decisionsPrompt = "If you make a decision that later work should follow (a library, a pattern, a data "
-  + "format, a rule you chose), record it: write a JSON array to the file named in the FACTORY_DECISIONS_FILE "
-  + `environment variable, at most ${maxDecisionsPerJob} items, each {"title", "context", "decision", "consequences"} `
-  + "in plain words. Record only real decisions, not a summary of your work, and never secrets. Leave the file alone "
-  + "when you made none.";
+export const decisionsPrompt = "Before you finish, record what later jobs in this repository should know: each choice "
+  + "you made that they should follow (a library, a pattern, a data format, a rule) and each convention you found that "
+  + "is not obvious from the code (how to build or test it, where things go). Write a JSON array to the file named in "
+  + `the FACTORY_DECISIONS_FILE environment variable, at most ${maxDecisionsPerJob} items, each `
+  + '{"title", "context", "decision", "consequences"} in plain words. Do not repeat an entry you were already given, '
+  + "summarise your work or include secrets. To change an earlier entry, use its exact title. Leave the file alone "
+  + "only when there is nothing to record.";

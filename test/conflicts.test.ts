@@ -141,7 +141,9 @@ async function runFix(resolve: boolean) {
         return Response.json({
           lease: {
             attemptId: randomUUID(), generation: 2, expiresAt: Date.now() + 10_000, job, conflict, deliveryMode: "auto_merge",
-            repository: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+            repository: {
+              provider: "github", owner: "acme", name: "app", defaultBranch: "main", knowledge: "## Note: Use pnpm",
+            },
           },
           serverNow: Date.now(),
         });
@@ -184,6 +186,7 @@ test("the worker has the agent resolve the merge and pushes it to the same pull 
 
   expect(result).toMatchObject({ status: "ready" });
   expect(prompts[0]).toContain("a.txt");
+  expect(prompts[0]).toContain("## Note: Use pnpm");
   expect(merged).toBe("both\n");
   expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
     existing: { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" },

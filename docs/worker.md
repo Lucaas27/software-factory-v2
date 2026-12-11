@@ -269,11 +269,14 @@ carries the conversation (the last 40 messages, up to 24,000 characters), and th
 ## Decisions and notes
 
 The lease's `repository.knowledge` (decisions and notes from the Reference page, newest first, at most 24 KB) is
-added to the playbook as "Decisions and notes for this repository", for planners too. Task agents get
-`FACTORY_DECISIONS_FILE`: a JSON array of at most five `{ title, context, decision, consequences }`. After a job
-passes its checks the worker reads it, writes each decision to `.factory/decisions/<date>-<slug>.md` in the
-workspace (never through a link and never over an existing file), so the delivery commit and pull request carry
-them, and sends them with the `ready` report. An unreadable file is noted in the progress and ignored.
+added to the playbook as "Decisions and notes for this repository", for planners too, and given to the agent that
+fixes merge conflicts. The job's progress notes say when they were handed over. Task agents and planners get
+`FACTORY_DECISIONS_FILE` and are asked to record choices and conventions before finishing: a JSON array of at most
+five `{ title, context, decision, consequences }`. After a job passes its checks the worker reads it, writes each
+decision to `.factory/decisions/<date>-<slug>.md` in the workspace (never through a link and never over an existing
+file), so the delivery commit and pull request carry them, and sends them with the `ready` report. A planner's
+decisions go with its plan and are not written to a branch. An agent's newer entry archives an agent's older one with
+the same title; a person's entries are never changed. An unreadable file is noted in the progress and ignored.
 
 ## Quality gates
 
