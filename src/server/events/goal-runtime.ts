@@ -12,20 +12,9 @@ declare global {
 }
 
 export function goalSnapshot(goals: GoalStore, goalId: string): string | null {
-  const goal = goals.summary(goalId);
+  const detail = goals.detail(goalId);
 
-  if (!goal) {
-    return null;
-  }
-
-  return JSON.stringify({
-    goal,
-    plan: goals.latestPlan(goalId),
-    messages: goals.messages(goalId),
-    jobs: goals.jobsOf(goalId),
-    issues: goals.issuesOf(goalId),
-    children: goals.phasesOf(goalId),
-  });
+  return detail && JSON.stringify(detail);
 }
 
 function streams(): Streams {

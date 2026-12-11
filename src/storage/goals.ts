@@ -63,6 +63,15 @@ export type GoalSummary = Goal & {
   jobs: { total: number; done: number; ready: number; failed: number };
 };
 
+export type GoalDetail = {
+  goal: GoalSummary;
+  plan: StoredPlan | null;
+  messages: GoalMessage[];
+  jobs: GoalJob[];
+  issues: GoalIssueSummary[];
+  children: ReturnType<GoalStore["phasesOf"]>;
+};
+
 // One job the approved plan created, in plan order, with the jobs it waits for.
 export type GoalJob = { id: string; number: number; title: string; state: JobState; held: boolean; dependsOn: string[] };
 
@@ -379,6 +388,20 @@ export class GoalStore {
       progress,
       plannerState,
       jobs,
+    };
+  }
+
+  /** Everything the goal page shows. The API and the live stream both send exactly this. */
+  detail(goalId: string): GoalDetail | null {
+    const goal = this.summary(goalId);
+
+    return goal && {
+      goal,
+      plan: this.latestPlan(goalId),
+      messages: this.messages(goalId),
+      jobs: this.jobsOf(goalId),
+      issues: this.issuesOf(goalId),
+      children: this.phasesOf(goalId),
     };
   }
 

@@ -172,7 +172,7 @@ type AdminGoals = {
   cancel(id: string): Goal;
   approvePhases(id: string, plan: unknown): string[];
   startPhase(id: string): void;
-  phasesOf: GoalStore["phasesOf"];
+  detail: GoalStore["detail"];
 };
 
 type AdminDecisions = {
@@ -739,10 +739,7 @@ export function createAdminApi(
             throw new RequestError(404, "not_found", "Goal not found");
           }
 
-          return Response.json({
-            goal, plan: goals.latestPlan(id), messages: goals.messages(id), jobs: goals.jobsOf(id),
-            issues: goals.issuesOf(id), children: goals.phasesOf(id),
-          }, { headers: { "cache-control": "no-store" } });
+          return Response.json(goals.detail(id), { headers: { "cache-control": "no-store" } });
         }
 
         if (action !== "createGoal") {

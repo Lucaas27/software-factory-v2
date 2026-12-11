@@ -173,7 +173,8 @@ test("through the API: approving a split, reading the phases, starting one by ha
 
   expect(body.jobIds).toEqual([]);
   expect(body.goalIds).toHaveLength(3);
-  expect(f.audit.timeline({})[0].summary).toBe('Approved the split of "Big thing" into 3 phases');
+  // Not [0]: the phases' own planner jobs are stamped a few milliseconds ahead, so they can sort first.
+  expect(f.audit.timeline({}).map((entry) => entry.summary)).toContain('Approved the split of "Big thing" into 3 phases');
 
   const detail = await (await f.call("getGoal", "GET", `/api/v1/goals/${parent.id}`, undefined, { id: parent.id })).json() as
     { children: { id: string; title: string; phase: number; progress: string }[] };
@@ -190,5 +191,16 @@ test("through the API: approving a split, reading the phases, starting one by ha
   expect(f.plannerHeld(body.goalIds[1])).toBe(false);
   expect((await f.call("startGoalPhase", "POST", `/api/v1/goals/${body.goalIds[1]}/start`, undefined,
     { id: body.goalIds[1] })).status).toBe(409);
+  f.close();
+});
+
+test("the goal page gets the same detail from the API and from the live stream", async () => {
+  const f = setup();
+  const parent = f.bigGoal();
+  f.goals.approvePhases(parent.id, split);
+  const api = await (await f.call("getGoal", "GET", `/api/v1/goals/${parent.id}`, undefined, { id: parent.id })).json();
+
+  expect(JSON.parse(goalSnapshot(f.goals, parent.id)!)).toEqual(api);
+  expect(Object.keys(api).sort()).toEqual(["children", "goal", "issues", "jobs", "messages", "plan"]);
   f.close();
 });
