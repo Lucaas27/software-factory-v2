@@ -225,7 +225,7 @@ export class ClaimStore {
           generation: attempt.generation,
           workerId: attempt.worker_id,
           expiresAt: attempt.lease_expires_at,
-          job,
+          job: this.withDefaults(job),
           environment: this.environmentFor(job.id),
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
@@ -293,7 +293,7 @@ export class ClaimStore {
         generation,
         workerId: request.workerId,
         expiresAt,
-        job: this.moveJob(job, "claimed"),
+        job: this.withDefaults(this.moveJob(job, "claimed")),
         environment: this.environmentFor(job.id),
         deliveryMode: mode,
         repository: registered?.repository ?? null,
@@ -314,6 +314,27 @@ export class ClaimStore {
     return row
       ? { conflict: z.object({ branch: z.string(), pullRequestUrl: z.string(), pullRequestNumber: z.number().int() }).parse(row) }
       : {};
+  }
+
+  /**
+   * Fills in the provider's default model and effort for a job that named none. A job with its own model keeps the
+   * agent's own effort, because the default effort was chosen for another model.
+   */
+  private withDefaults(job: Job): Job {
+    if (job.model) {
+      return job;
+    }
+
+    const row = this.db.prepare("SELECT model, effort FROM model_defaults WHERE provider = ?").get(job.provider);
+
+    if (!row) {
+      return job;
+    }
+
+    const value = z.object({ model: z.string().nullable(), effort: z.string().nullable() }).parse(row);
+    const effort = job.effort ?? value.effort;
+
+    return { ...job, ...(value.model ? { model: value.model } : {}), ...(effort ? { effort } : {}) };
   }
 
   private planFor(jobId: string): Lease["plan"] {

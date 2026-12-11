@@ -12,3 +12,13 @@ export type AgentModel = {
   description: string;
   efforts: string[];
 };
+
+export type ModelDefault = { model: string | null; effort: string | null };
+
+export const modelDefaultInput = z.object({
+  provider: z.enum(["claude", "codex", "copilot"]),
+  model: modelName.nullable(),
+  effort: effortName.nullable(),
+}).strict().refine((value) => value.provider !== "copilot" || value.effort === null, {
+  message: "Copilot has no effort setting here",
+});
