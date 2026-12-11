@@ -98,10 +98,13 @@ without reconciliation. These APIs do not yet constitute a running worker.
 ## Job dependencies
 
 - `POST /api/v1/jobs` accepts `dependsOn: [jobId, ...]` (up to 10 distinct job IDs). A worker does not claim the job
-  until every job it waits for is `done`. A dependency that fails or is stopped keeps its dependents queued until it
+  until every job it waits for is `done`, and, for a GitHub repository, until the pull request of each one is merged.
+  The server asks GitHub about open ones every 30 seconds with the publish token. A pull request closed without
+  merging keeps its dependents queued. A dependency that fails or is stopped keeps its dependents queued until it
   is retried and finishes, or the dependent's list is changed. An unknown ID returns 404 `dependency_not_found`.
 - `GET /api/v1/jobs` and `GET /api/v1/jobs/{id}` add `waitsFor: [{ id, title, state }]` to each job: the
-  dependencies that are not done yet. It is empty when nothing is pending.
+  dependencies that are not done yet or not merged yet; the latter carry
+  `unmergedPullRequest`, the pull request number. It is empty when nothing is pending.
 - `PUT /api/v1/jobs/{id}/dependencies` with `{ dependsOn }` replaces the list. It is allowed only while the job is
   `queued` (409 `dependencies_locked` otherwise) and refuses a circle, including a job waiting for itself
   (409 `dependency_cycle`).

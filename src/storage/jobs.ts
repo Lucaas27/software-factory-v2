@@ -3,6 +3,7 @@ import type { StoredNote } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
 import {
   canTransition,
   InvalidJobTransitionError,
@@ -509,7 +510,7 @@ export class JobStore {
     return result;
   }
 
-  /** For each job, the jobs it is still waiting for. A dependency that is done is not listed. */
+  /** For each job, the jobs it is still waiting for: unfinished ones, and finished ones not merged yet. */
   waitsFor(ids: readonly string[]): Map<string, JobWaitsFor[]> {
     const result = new Map<string, JobWaitsFor[]>();
 
@@ -519,20 +520,55 @@ export class JobStore {
 
     const placeholders = ids.map(() => "?").join(", ");
     const rows = this.db.prepare(`
-      SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state
+      SELECT d.job_id AS job_id, dep.id AS id, dep.title AS title, dep.state AS state,
+        CASE WHEN dep.state = 'done' THEN ${unmergedPullRequest} END AS pull_request
       FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
-      WHERE d.job_id IN (${placeholders}) AND dep.state <> 'done'
+      WHERE d.job_id IN (${placeholders}) AND ${dependencyUnmet}
       ORDER BY dep.created_at, dep.rowid
     `).all(...ids);
 
     for (const row of rows) {
-      const parsed = z.object({ job_id: z.string(), id: z.string(), title: z.string(), state: jobState }).parse(row);
+      const parsed = z.object({
+        job_id: z.string(), id: z.string(), title: z.string(), state: jobState, pull_request: z.number().int().nullable(),
+      }).parse(row);
       const list = result.get(parsed.job_id) ?? [];
-      list.push({ id: parsed.id, title: parsed.title, state: parsed.state });
+      list.push({
+        id: parsed.id,
+        title: parsed.title,
+        state: parsed.state,
+        ...(parsed.pull_request === null ? {} : { unmergedPullRequest: parsed.pull_request }),
+      });
       result.set(parsed.job_id, list);
     }
 
     return result;
+  }
+
+  /** Pull requests that a queued job is waiting to see merged. */
+  unmergedDependencies(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
+    const rows = this.db.prepare(`
+      SELECT DISTINCT dep.id AS jobId, delivery.generation, repository.owner, repository.name,
+        delivery.pull_request_number AS number
+      FROM job_dependencies d
+      JOIN jobs waiting ON waiting.id = d.job_id AND waiting.state = 'queued'
+      JOIN jobs dep ON dep.id = d.depends_on_job_id AND dep.state = 'done'
+      JOIN repositories repository ON repository.id = dep.repository_id
+      JOIN job_deliveries delivery ON delivery.job_id = dep.id
+        AND delivery.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = dep.id)
+      WHERE delivery.pull_request_number = ${unmergedPullRequest}
+      LIMIT 50
+    `).all();
+
+    return rows.map((row) => z.object({
+      jobId: z.string(), generation: z.number().int(), owner: z.string(), name: z.string(), number: z.number().int(),
+    }).parse(row));
+  }
+
+  markMerged(jobId: string, generation: number): void {
+    this.db.prepare(`
+      UPDATE job_deliveries SET status = 'merged', detail = 'Pull request merged.'
+      WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
+    `).run(jobId, generation);
   }
 
   get(id: string): Job | null {

@@ -128,7 +128,9 @@ export function JobCard({ job, repositories, showRepository, onOpen, onRefresh }
       {job.waitsFor && job.waitsFor.length > 0 && (
         <span className="flex items-center gap-1 text-xs text-warning">
           <Link2 className="size-3" aria-hidden />
-          Waits for {job.waitsFor.map((waiting) => waiting.title).join(", ")}
+          Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
+            ? `${waiting.title} to be merged (#${waiting.unmergedPullRequest})`
+            : waiting.title).join(", ")}
         </span>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -294,7 +296,9 @@ export function JobSheet({ job, repositories, onClose, onRefresh }: {
           )}
           {job.waitsFor && job.waitsFor.length > 0 && (
             <p className="m-0 text-sm text-warning">
-              Waits for {job.waitsFor.map((waiting) => `${waiting.title} (${waiting.state})`).join(", ")}
+              Waits for {job.waitsFor.map((waiting) => waiting.unmergedPullRequest
+                ? `${waiting.title}: pull request #${waiting.unmergedPullRequest} is not merged yet`
+                : `${waiting.title} (${waiting.state})`).join(", ")}
             </p>
           )}
           {job.description && (

@@ -2,6 +2,7 @@ import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { dependencyUnmet } from "./dependencies.ts";
 import { deliveryReport, type DeliveryReport } from "../delivery/report.ts";
 import { deliveryMode, effectiveDeliveryMode, type DeliveryMode } from "../delivery/policy.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
@@ -251,7 +252,7 @@ export class ClaimStore {
         AND provider IN (${placeholders})
         AND NOT EXISTS (
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
-          WHERE d.job_id = jobs.id AND dep.state <> 'done'
+          WHERE d.job_id = jobs.id AND ${dependencyUnmet}
         )
         ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
       ORDER BY created_at, rowid
