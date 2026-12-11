@@ -2,7 +2,7 @@
 
 Start here if you are picking up this repository. It says what v2 is, how to run it, where things live, the
 rules the work follows, what is built, what has never been tried for real, and what to do next. Written
-2026-12-11, after PR 33. Keep it current when you change something it describes.
+2026-12-11, after PR 43. Keep it current when you change something it describes.
 
 ## What v2 is
 
@@ -37,6 +37,8 @@ npm run local -- login codex              # optional: Codex login into the facto
   folder. `FACTORY_SOURCE_DIR` is where the Source page reads clones (local mode sets it).
 - Hosted (not local) mode uses GitHub OAuth or OIDC sign-in and enrolled workers: see `docs/deployment.md` and
   `docs/worker.md`. HTTPS is the reverse proxy's job.
+- Back up the data folder's `factory.sqlite` (with `node scripts/backup.mjs <source> <new file>`, absolute paths)
+  together with `secret.key`. Without the key, stored tokens and job variables cannot be read.
 - Checks: `npm run typecheck`, `npm test` (Vitest), `npm run build`, `node scripts/smoke-local.mjs`. CI
   (`.github/workflows/ci.yml`) runs all four, builds both Docker images, and runs a secret scan and a PR-title
   check.
@@ -110,34 +112,48 @@ Review, Done, with failed/stopped/interrupted as side exits.
 | 31 | Source page (local mode only) |
 | 32 | Releases: version bump and GitHub release from merged jobs (27) |
 | 33 | Goal page lists approved jobs, finished goals toggle |
+| 35–38 | Images include the styles and playbooks (CI builds them), stable job creation order, branch naming |
+| 39 | `npm run local -- --sign-in` |
+| 40, 42, 43 | Fixes from the first real runs: failure reasons shown, Claude runs in auto mode, pull requests from worktrees |
+| 41 | Model and effort for Claude jobs and goals (28) |
 
 Numbers in brackets are the schema version each PR moved to. `docs/progress.md` has the longer story.
 
+## Tried for real
+
+On a Linux server, with `npm run local -- --sign-in` behind an HTTPS proxy:
+
+- GitHub sign-in.
+- Claude Code jobs from claim to Done, with the model list read from the CLI, usage numbers, text proofs and
+  review notes.
+- A planner goal: the plan was approved and its jobs ran in dependency order.
+- Send back (rework) with feedback.
+- Pushing to a private repository and opening real pull requests.
+- A database backup: it passes the integrity check and the copied key unseals the stored tokens.
+
 ## Never tried for real
 
-Everything above passed unit tests, CI, and Playwright checks against a local server with seeded data and a
-fake agent CLI. None of these has happened yet:
+These have passed tests with fakes, or less:
 
-- A real Claude Code or Codex run through the worker (any job, planner, questions, session resume, decisions,
-  proofs, usage numbers from real CLI output).
+- Codex, any part of it.
+- Agent questions, resuming a session after an answer, decisions, screenshot proofs, goal chat messages from a
+  person.
 - `claude setup-token` login on macOS through `npm run local -- login claude`.
-- Pushing to a private repository, opening a real pull request, auto-merge, Bitbucket anything.
+- Auto-merge, Bitbucket anything.
 - Importing real GitHub issues; publishing a real GitHub release.
-- Hosted mode end to end: Compose images, HTTPS behind a proxy, OAuth/OIDC sign-in, an enrolled remote worker,
-  backup and restore.
 - Quality gates running a real project's test command.
+- The Compose images behind a proxy, OIDC sign-in, an enrolled remote worker.
+- Starting the app from a restored backup.
 
 ## Next steps
 
 In order:
 
-1. **First real run.** On a machine with Claude Code installed: `npm run local`, `login claude`, add a small
-   public test repository, create one job, watch it reach Review. Fix what breaks. Then a planner goal (phase 2a
-   was built expecting this run first).
-2. **Delivery for real.** Add a GitHub publish token, set the repository to open a PR, run a job, then try
-   auto-merge on a throwaway repository.
+1. **Keep agents away from the factory's secrets.** In local mode the agent runs as the same user as the app, so a
+   job can read the data folder, including `secret.key`. Use it only on repositories you trust until this is fixed.
+2. **Quality gates and auto-merge.** Give a repository a test command, then try auto-merge on a throwaway one.
 3. **Issue import and release** against a test repository.
-4. **Hosted mode** on a server: Compose, proxy, sign-in, enrolled worker, backup and restore.
+4. **The rest of the untried list**, starting with a restore from backup.
 5. Write down every bug and surprise in `docs/progress.md` and update this file.
 
 Open questions for Lucas: diraigent's licence (README said SSPL, `LICENSE.md` said Apache 2.0; until he
