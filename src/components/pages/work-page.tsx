@@ -195,7 +195,7 @@ export function WorkPage() {
         </>
       )}
       {selected && (
-        <ReleaseDialog key={selected.id} repository={selected} open={releasing} onOpenChange={setReleasing} />
+        <ReleaseDialog repository={selected} open={releasing} onOpenChange={setReleasing} />
       )}
       <NewGoalDialog
         open={planning}

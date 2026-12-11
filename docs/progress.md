@@ -364,3 +364,6 @@
   workspace (a Flutter SDK's cache failed in Codex's read-only sandbox).
 - Fixed auto-merge giving up a second after the last check finished: GitHub still read the branch as "unstable". It now
   looks again a few times (up to six polls) before it stops and leaves the pull request for review.
+- Fixed the Release dialog freezing the page. Closing it left it on screen with the page behind it locked (Radix's
+  `pointer-events: none` on the body stayed), so only a refresh helped. The dialog was keyed by repository, and that
+  key kept the closed dialog mounted. It is no longer keyed; it clears its loaded releases each time it opens instead.
