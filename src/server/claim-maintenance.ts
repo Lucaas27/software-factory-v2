@@ -82,6 +82,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     try {
       const trimmed = storage.pruneFinishedJobs();
       const compacted = storage.compactIfWasteful();
+      storage.checkpoint();
 
       if (trimmed > 0 || compacted) {
         console.log(`[storage] trimmed ${trimmed} old job${trimmed === 1 ? "" : "s"}${compacted ? ", compacted the file" : ""}`);

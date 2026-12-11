@@ -70,7 +70,13 @@ export class StorageMaintenance {
     }
 
     this.db.exec("VACUUM");
+    this.checkpoint();
     return true;
+  }
+
+  /** Fold the write-ahead log into the database file and empty it. */
+  checkpoint(): void {
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
 
   close(): void {

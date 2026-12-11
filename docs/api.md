@@ -211,6 +211,11 @@ finished more than 90 days ago (the job, its history, delivery and usage stay), 
 quarter of the file, and 8 MB, is free space. Audit rows (5,000), notes per job and proof files (30 days) are capped
 elsewhere. A line is logged as `[storage] …` only when something was done.
 
+The database runs in write-ahead (WAL) mode, set when a connection opens it and kept in the file: reads go on while a
+write is under way. Next to `factory.sqlite` there are now `-wal` and `-shm` files while it is open. Copy the database
+with `scripts/backup.mjs` (it uses SQLite's backup, which includes the log), never by copying the one file alone. The
+log is emptied every six hours.
+
 ## Usage limits
 
 - `GET /api/v1/limits` → `{ limits: [{ provider, windows: [{ window, used, resetsAt }], pausedUntil, updatedAt }] }`.
