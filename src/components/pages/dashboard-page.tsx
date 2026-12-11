@@ -9,6 +9,7 @@ import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
 import { stageOf, stages } from "../work/stages";
 import { UsageStats } from "../dashboard/usage-stats";
+import { UsageLimits } from "../dashboard/usage-limits";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
@@ -77,6 +78,7 @@ export function DashboardPage() {
       {jobs.loaded && jobs.nextCursor && (
         <p className="m-0 mt-2 text-xs text-muted-foreground">Counts cover the {jobs.items.length} newest jobs.</p>
       )}
+      <UsageLimits />
       <UsageStats repositoryId={repoId} refreshKey={jobs.items.map((job) => job.state).join()} />
       <RecentJobs />
     </>

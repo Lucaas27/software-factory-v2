@@ -649,7 +649,7 @@ export async function runWorker(
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
-    onResult?: (status: "empty" | "ready" | "failed", jobId?: string) => void;
+    onResult?: (status: "empty" | "ready" | "failed" | "limited", jobId?: string) => void;
     onError?: (error: Error, jobId?: string) => void;
     onShutdown?: (jobId?: string) => void;
   },

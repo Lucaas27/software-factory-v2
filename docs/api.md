@@ -198,6 +198,15 @@ job's missing choice from the default; a job that names its own model keeps the 
 - `GET /api/v1/usage?days=7|30|90[&repositoryId=]` returns `{ days, total, byDay }`, each with `runs`, the four token
   counts, `costUsd` and `costKnownRuns` (runs that reported a cost). Needs a signed-in owner.
 
+## Usage limits
+
+- `GET /api/v1/limits` → `{ limits: [{ provider, windows: [{ window, used, resetsAt }], pausedUntil, updatedAt }] }`.
+  `window` is `five_hour`, `seven_day` or `month`, `used` is a share from 0 to 1 (or null), and times are in
+  milliseconds. Jobs of a provider with a future `pausedUntil` are not claimed.
+- The worker sends `POST /api/v1/workers/limits` `{ attemptId, generation, limits: { reached, resetsAt, windows } }`.
+  With `reached`, the attempt ends as interrupted, the job returns to the queue and the provider is paused until
+  `resetsAt`, or for 30 minutes when there is none.
+
 ## Agent questions
 
 - `GET /api/v1/jobs/{id}/question` returns `{ question }` (the latest, with `answer` or null), or null.

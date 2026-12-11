@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
-const CURRENT_VERSION = 37;
+const CURRENT_VERSION = 38;
 
 export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
@@ -636,6 +636,18 @@ export function openDatabase(path: string): DatabaseSync {
         INSERT OR IGNORE INTO job_issues (job_id, number, closes)
         SELECT job_id, CAST(external_id AS INTEGER), 1 FROM external_issues
         WHERE provider = 'github' AND CAST(external_id AS INTEGER) > 0;
+      `);
+    }
+
+    if (version < 38) {
+      // What each agent last said about its usage limits, and until when its jobs wait.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_limits (
+          provider TEXT PRIMARY KEY CHECK (provider IN ('claude', 'codex', 'copilot')),
+          windows TEXT NOT NULL,
+          paused_until INTEGER,
+          updated_at INTEGER NOT NULL
+        );
       `);
     }
 

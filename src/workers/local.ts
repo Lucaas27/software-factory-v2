@@ -3,7 +3,9 @@ import { constants } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels } from "../agents/models.ts";
+import { LimitStore } from "../storage/limits.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
@@ -346,6 +348,40 @@ export async function runLocalWorker(options: {
       options.log(`Could not list Claude's models: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
     }
   };
+  // Codex can be asked about its limits at any time. Claude and Copilot only say during a run.
+  const refreshCodexLimits = async () => {
+    const codex = runners.codex;
+
+    if (!codex) {
+      return;
+    }
+
+    try {
+      const limits = await readCodexLimits({
+        executable: codex.executable,
+        cwd: join(root, "tmp"),
+        env: {
+          ...agentEnvironment("codex", homes.codex, path),
+          ...Object.fromEntries(agentVariables.codex.flatMap((name) =>
+            environment[name] ? [[name, environment[name]]] : [])),
+        } as NodeJS.ProcessEnv,
+      });
+
+      if (limits && !options.signal.aborted) {
+        const store = new LimitStore(options.databasePath);
+
+        try {
+          store.record("codex", limits, { clear: true });
+        } finally {
+          store.close();
+        }
+      }
+    } catch (error) {
+      options.log(`Could not read Codex's limits: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+  };
+  void refreshCodexLimits();
+  const limitTimer = setInterval(() => void refreshCodexLimits(), 5 * 60 * 1000);
   // Not awaited: a slow or silent CLI must not delay jobs.
   void refreshModels();
   const modelTimer = setInterval(() => void refreshModels(), 6 * 60 * 60 * 1000);
@@ -382,6 +418,7 @@ export async function runLocalWorker(options: {
     });
   } finally {
     clearInterval(modelTimer);
+    clearInterval(limitTimer);
     settings.close();
     tokenStore.close();
   }

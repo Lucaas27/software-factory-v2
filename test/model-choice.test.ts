@@ -138,5 +138,5 @@ test("the chosen model and effort are passed to Claude", async () => {
   await run.completion;
 
   expect(JSON.parse(readFileSync(record, "utf8")))
-    .toEqual(["--print", "--output-format", "json", "--permission-mode", "auto", "--model", "opus", "--effort", "high"]);
+    .toEqual(["--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--model", "opus", "--effort", "high"]);
 });

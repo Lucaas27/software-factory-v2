@@ -18,6 +18,8 @@ import {
 import { usageInput, type RunUsage } from "../usage/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
 import { goalIssue, goalPlan, type GoalIssue } from "../goals/plan.ts";
+import { agentLimits, type AgentLimits } from "../usage/limits.ts";
+import { pausedProviders, recordLimits } from "./limits.ts";
 import { agentDecisions } from "../knowledge/decisions.ts";
 import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { openDatabase } from "./database.ts";
@@ -244,7 +246,10 @@ export class ClaimStore {
     );
 
     const maxConcurrent = Math.min(settings.maxConcurrent, this.maxConcurrent ?? settings.maxConcurrent);
-    const enabledProviders = request.providers.filter((value) => settings.enabledProviders.includes(value));
+    // An agent that has hit its usage limit gets no work until it resets.
+    const paused = pausedProviders(this.db, now);
+    const enabledProviders = request.providers.filter((value) => settings.enabledProviders.includes(value)
+      && !paused.has(value));
 
     if (count >= maxConcurrent || enabledProviders.length === 0) {
       return { kind: "empty" };
@@ -652,6 +657,34 @@ export class ClaimStore {
       `).run(attempt.job_id, attempt.job_id);
 
       return id;
+    });
+  }
+
+  /**
+   * Records what the job's agent says about its limits. When the limit stopped the run, the job goes back to the queue
+   * rather than failing.
+   */
+  reportLimitsForCredential(credential: string, input: z.input<typeof workerLeaseInput>, limits: AgentLimits): void {
+    const lease = workerLeaseInput.parse(input);
+    const parsed = agentLimits.parse(limits);
+
+    this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      const now = this.clock();
+      const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, now);
+      const job = this.job(attempt.job_id);
+      recordLimits(this.db, job.provider, parsed, now);
+
+      if (!parsed.reached) {
+        return;
+      }
+
+      // The note goes in first: notes need the attempt to still be live.
+      this.addNotesInside({ ...lease, workerId: worker.id }, {
+        worker: ["The agent's usage limit was reached. The job is back in the queue and starts again when it resets."],
+      });
+      this.moveJob(this.moveJob(job, "interrupted"), "queued");
+      this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?").run(now, attempt.id);
     });
   }
 
