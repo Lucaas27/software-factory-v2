@@ -20,6 +20,7 @@ export function methodFor(action: AdminAction): {
     action === "listRepositories" ||
     action === "getSettings" ||
     action === "listModels" ||
+    action === "getGitIdentity" ||
     action === "listTokens" ||
     action === "getLimits" ||
     action === "listAgents" ||
@@ -41,11 +42,13 @@ export function methodFor(action: AdminAction): {
         action === "answerJobQuestion" ||
         action === "setToken" ||
         action === "setModelDefault" ||
+        action === "setGitIdentity" ||
         action === "setJobAgent" ||
         action === "setGoalAgent" ||
         action === "setGoalPlanner"
       ? "PUT"
       : action === "removeToken" ||
+          action === "clearGitIdentity" ||
           action === "dropJobDependency" ||
           action === "removeRepository" ||
           action === "deleteJob" ||

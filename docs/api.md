@@ -90,6 +90,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 - `GET/PUT /settings`: `{ version, maxConcurrent, enabledProviders, deliveryMode }`. A stale version is 409. An empty
   provider list pauses new claims. A disabled agent is 409 `provider_disabled` when creating work for it.
 - `GET/PUT /models`: models each CLI reported, plus saved defaults by provider (`PUT { provider, model, effort }`).
+- `GET/PUT/DELETE /git-identity`: the name and email agents commit as, for author and committer (`PUT { name, email }`;
+  `DELETE` returns to the worker's default). Read for each job, so a change applies to the next one.
 - `GET /limits`: usage windows per provider; a provider with a future `pausedUntil` is not claimed.
 - `GET /usage?days=7|30|90`: token and cost totals.
 - `GET /agents`, `POST/DELETE /agents/{codex|copilot}/sign-in`, `POST …/sign-out`: sign agents in on the machine that

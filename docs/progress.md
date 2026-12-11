@@ -82,3 +82,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A sign-in's `Referrer-Policy` made browsers send `Origin: null`; fixed.
 - The database was assumed to be in WAL mode when it was not; it now is, and backups use the backup API.
 - Runs in Docker Compose (image with the agent CLIs, optional Cloudflare Tunnel profile); `FACTORY_HOST` sets the bind address.
+- Commit author and committer are set in Settings (name and email), read for each job.

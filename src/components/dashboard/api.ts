@@ -187,6 +187,29 @@ export async function saveModelDefault(provider: "claude" | "codex" | "copilot",
   });
 }
 
+export type GitIdentity = { name: string; email: string };
+
+export async function getGitIdentity(): Promise<GitIdentity | null> {
+  const body = (await (await request("/api/v1/git-identity")).json().catch(() => null)) as unknown;
+  const identity = isRecord(body) && isRecord(body.identity) ? body.identity : null;
+
+  return identity && typeof identity.name === "string" && typeof identity.email === "string"
+    ? { name: identity.name, email: identity.email }
+    : null;
+}
+
+export async function saveGitIdentity(identity: GitIdentity): Promise<void> {
+  await request("/api/v1/git-identity", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(identity),
+  });
+}
+
+export async function clearGitIdentity(): Promise<void> {
+  await request("/api/v1/git-identity", { method: "DELETE" });
+}
+
 export async function setRepositoryChecks(repository: Repository, checks: string[]): Promise<void> {
   await request(
     `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +

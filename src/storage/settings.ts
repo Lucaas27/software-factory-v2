@@ -30,6 +30,25 @@ const settingsRow = z.object({
   max_attempts: z.number().int().min(1).max(20),
 });
 
+/** Author and committer for commits the agents make: one name and one address. */
+export const gitIdentityInput = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^[^\0\r\n<>]+$/),
+    email: z
+      .string()
+      .trim()
+      .min(3)
+      .max(200)
+      .regex(/^[^\s\0<>]+@[^\s\0<>]+$/),
+  })
+  .strict();
+export type GitIdentity = z.infer<typeof gitIdentityInput>;
+
 export type SettingsUpdate = z.input<typeof settingsUpdateInput>;
 export type ExecutionSettings = {
   version: number;
@@ -105,6 +124,31 @@ export class SettingsStore {
     }
 
     return toSettings(row);
+  }
+
+  /** The identity set in Settings, or null to use the worker's default. */
+  gitIdentity(): GitIdentity | null {
+    const row = this.db.prepare("SELECT name, email FROM git_identity WHERE id = 1").get();
+
+    return row ? gitIdentityInput.parse(row) : null;
+  }
+
+  setGitIdentity(input: GitIdentity | null, now = Date.now()): GitIdentity | null {
+    if (input === null) {
+      this.db.prepare("DELETE FROM git_identity WHERE id = 1").run();
+
+      return null;
+    }
+
+    const value = gitIdentityInput.parse(input);
+    this.db
+      .prepare(`
+      INSERT INTO git_identity (id, name, email, updated_at) VALUES (1, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, updated_at = excluded.updated_at
+    `)
+      .run(value.name, value.email, now);
+
+    return value;
   }
 
   close(): void {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import { SignInError } from "../../agents/sign-in.ts";
-import { settingsUpdateInput } from "../../storage/settings.ts";
+import { gitIdentityInput, settingsUpdateInput } from "../../storage/settings.ts";
 import { tokenName, tokenValue } from "../../storage/tokens.ts";
 import { RequestError, readJson } from "../http.ts";
 import { deliveryWords, jobProviders } from "./request.ts";
@@ -84,6 +84,24 @@ export function settingsHandlers(context: Context): Handler {
         action: "settings.models",
         summary: `Set the default for ${input.provider}: ${input.model ?? "agent's model"}, ${input.effort ?? "agent's"} effort`,
       });
+
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getGitIdentity") {
+      return Response.json({ identity: settings.gitIdentity() }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "setGitIdentity") {
+      const identity = settings.setGitIdentity(gitIdentityInput.parse(await readJson(request, 1_024)));
+      log({ action: "settings.git_identity", summary: `Set the commit author to ${identity?.name}` });
+
+      return Response.json({ identity }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "clearGitIdentity") {
+      settings.setGitIdentity(null);
+      log({ action: "settings.git_identity", summary: "Cleared the commit author; the default applies" });
 
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     }
