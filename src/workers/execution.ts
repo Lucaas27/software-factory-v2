@@ -102,6 +102,8 @@ export type WorkerExecutionOptions = {
   // An injected runner must prevent launch after abort and provide verified process-tree stop.
   start?: Runner;
   createWorkspace?: typeof createLocalWorkspace;
+  /** Told each step of a job as it happens. Never given job text beyond the title, or anything from the agent. */
+  log?: (message: string) => void;
   platform?: NodeJS.Platform;
   // Author and committer for commits the agent makes.
   commitIdentity?: { name: string; email: string };
@@ -654,6 +656,9 @@ export async function executeOneJob(
   }
 
   const lease = claim.lease;
+  const jobLog = (message: string) => options.log?.(`Job ${lease.job.id.slice(0, 8)}: ${message}`);
+  const title = lease.job.title.replace(/\s+/g, " ").slice(0, 120);
+  jobLog(`picked up "${title}" (${[lease.job.provider, lease.job.model].filter(Boolean).join(" ")}).`);
   const reference = { attemptId: lease.attemptId, generation: lease.generation };
   const controller = new AbortController();
   let deadline = 0;
@@ -1143,6 +1148,7 @@ export async function executeOneJob(
       if (lostError || clock.now() >= deadline) {
         throw new WorkerExecutionError("Report arrived after lease deadline");
       }
+      jobLog(`${state}.`);
     } catch (error) {
       lose(new WorkerExecutionError(`Report ${state} failed or was ambiguous`, { cause: error }));
       throw lostError;
@@ -1351,6 +1357,8 @@ export async function executeOneJob(
         activeRun = undefined;
         stopPromise = undefined;
         runFinished = false;
+        const startedAt = Date.now();
+        jobLog(`${config.provider} is running.`);
         starting = Promise.resolve().then(() => {
           if (lostError || clock.now() >= deadline) {
             lose(new WorkerExecutionError("Lease safety deadline reached before agent startup"));
@@ -1383,6 +1391,7 @@ export async function executeOneJob(
         try {
           result = await guard(run.completion);
         } catch (error) {
+          jobLog(`${config.provider} failed after ${Math.round((Date.now() - startedAt) / 1000)}s.`);
           if (!lostError) {
             try {
               stop();
@@ -1401,6 +1410,7 @@ export async function executeOneJob(
         }
         runFinished = true;
         activeRun = undefined;
+        jobLog(`${config.provider} finished after ${Math.round((Date.now() - startedAt) / 1000)}s.`);
         await guard(reportUsage(config.provider, result.sessionId, result.usage));
         await guard(reportLimits(result.limits));
 

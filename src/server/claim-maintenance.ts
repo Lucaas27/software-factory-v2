@@ -9,6 +9,7 @@ import { StorageMaintenance } from "../storage/maintenance.ts";
 import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { activityLog } from "./activity-log.ts";
 import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
@@ -17,6 +18,8 @@ const intervalMs = 30_000;
 const fullCheckEvery = 10;
 // Old job detail is dropped and the file compacted at start and then every six hours.
 const tidyEveryMs = 6 * 60 * 60 * 1_000;
+// How often new activity is written to the log.
+const activityEveryMs = 3_000;
 // Repositories that release by themselves are looked at this often.
 const releaseEveryMs = 10 * 60 * 1_000;
 
@@ -45,6 +48,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const goals = new GoalStore(databasePath);
   const releases = new ReleaseStore(databasePath);
   const audit = new AuditStore(databasePath);
+  const activity = activityLog(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
   const publisher = () => {
@@ -78,6 +82,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     tokens?.close();
     goals.close();
     audit.close();
+    activity.close();
     releases.close();
     repositories.close();
     storage.close();
@@ -151,6 +156,14 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   let timer: ReturnType<typeof setInterval>;
   let releaseTimer: ReturnType<typeof setInterval>;
   let tidyTimer: ReturnType<typeof setInterval>;
+  let activityTimer: ReturnType<typeof setInterval>;
+  const printActivity = () => {
+    try {
+      activity.poll();
+    } catch {
+      console.error("Activity logging failed");
+    }
+  };
 
   try {
     timer = setInterval(sweep, intervalMs);
@@ -159,6 +172,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     tidyTimer.unref();
     releaseTimer = setInterval(() => void releaseRound(), releaseEveryMs);
     releaseTimer.unref();
+    activityTimer = setInterval(printActivity, activityEveryMs);
+    activityTimer.unref();
   } catch (error) {
     close();
     throw error;
@@ -172,6 +187,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         clearInterval(timer);
         clearInterval(tidyTimer);
         clearInterval(releaseTimer);
+        clearInterval(activityTimer);
         close();
       }
     },
