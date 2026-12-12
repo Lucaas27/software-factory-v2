@@ -115,6 +115,33 @@ test("opens a GitHub pull request, and reuses the open one when the branch alrea
   expect(calls[2].url).toContain("head=acme:feat%2Fx-1");
 });
 
+test("a network failure or gateway error is retried, and the pull request is then opened", async () => {
+  let attempt = 0;
+  const fetcher = vi.fn(async () => {
+    attempt += 1;
+    if (attempt === 1) throw new TypeError("fetch failed", { cause: { code: "EAI_AGAIN" } });
+    if (attempt === 2) return new Response("", { status: 502 });
+    return new Response(JSON.stringify([]), { status: 200 });
+  }) as unknown as typeof fetch;
+  const client = new PullRequestClient(token, fetcher, [0, 0]);
+  const call = (client as unknown as { call: (...args: unknown[]) => Promise<{ status: number }> }).call.bind(client);
+
+  await expect(call("github", "GET", "/repos/acme/app/pulls")).resolves.toMatchObject({ status: 200 });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+test("a network failure that keeps happening reports its cause once the retries are used", async () => {
+  const fetcher = vi.fn(async () => {
+    throw new TypeError("fetch failed", { cause: { code: "EAI_AGAIN" } });
+  }) as unknown as typeof fetch;
+  const error = await new PullRequestClient(token, fetcher, [0, 0])
+    .open(target, { branch: "b", base: "main", title: "t", description: "d" })
+    .catch((value: Error) => value);
+
+  expect((error as Error).message).toBe("The provider request failed (EAI_AGAIN)");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
 test("a provider refusal reports the status without the response body", async () => {
   const fetcher = vi.fn(async () => new Response(`bad ${token}`, { status: 403 })) as unknown as typeof fetch;
   const error = await new PullRequestClient(token, fetcher)
