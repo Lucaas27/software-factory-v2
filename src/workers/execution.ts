@@ -532,7 +532,8 @@ export async function executeOneJob(
       throw new WorkerExecutionError("Invalid agent command or worker credential in command");
     }
 
-    const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
+    // No NODE_ENV: with "production", a job's `npm ci` would leave out the development tools its checks need.
+    const env = {} as NodeJS.ProcessEnv;
     for (const [key, value] of Object.entries(runner.env)) {
       if (
         (!allowedEnvironment.has(key) && !loginDirectoryVariables.has(key)) ||
@@ -1667,6 +1668,9 @@ export async function executeOneJob(
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
+      }
+      if (delivery?.status === "failed") {
+        jobLog(`delivery failed. ${delivery.detail}`);
       }
       if (conflict && delivery?.status !== "pull_request_open") {
         return await leaveAsItWas(delivery?.detail ?? "The result could not be delivered.", review);

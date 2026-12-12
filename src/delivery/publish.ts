@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { type LocalWorkspace, listWorkspaceCommits, runGit, type WorkspaceCommit } from "../workspaces/local.ts";
 import { type ChangeType, pullRequestTitle } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
@@ -28,6 +29,8 @@ export type DeliveryRequest = {
   fetcher?: typeof fetch;
   merge?: MergeOptions;
   git?: typeof runGit;
+  /** The waits before a failed push is tried again. */
+  pushRetryDelaysMs?: readonly number[];
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
   /** Images the agent saved to show the change, for the pull request to display. */
   screenshots?: readonly Screenshot[];
@@ -74,6 +77,17 @@ function usesWorktreeConfig(listing: string): boolean {
 
 function redact(message: string, token: string): string {
   return message.split(token).join("[redacted]").slice(0, 300);
+}
+
+/** What Git said about a failed command, without the token or any sign-in inside a URL. */
+function gitReason(error: unknown, token: string): string {
+  const stderr = (error as { cause?: { stderr?: unknown } } | undefined)?.cause?.stderr;
+  const lines = String(stderr ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^(fatal:|error:|remote:|! )/.test(line));
+
+  return redact(lines.join(" ").replace(/:\/\/[^/@\s]+@/g, "://"), token).slice(0, 250);
 }
 
 export function pullRequestBody(job: DeliveryJob, generation: number): string {
@@ -161,18 +175,30 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       throw new Error("Could not read the head commit");
     }
 
-    try {
-      await git(workspace.path, ["push", "--no-verify", remoteUrl(request.target), `HEAD:refs/heads/${branch}`], {
-        timeoutMs: 120_000,
-        env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
-      });
-    } catch {
-      return {
-        ...base,
-        headSha,
-        status: "failed",
-        detail: "Pushing the branch failed. The work is kept on the worker; push it yourself.",
-      };
+    const delays = request.pushRetryDelaysMs ?? [2_000, 10_000];
+
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await git(workspace.path, ["push", "--no-verify", remoteUrl(request.target), `HEAD:refs/heads/${branch}`], {
+          timeoutMs: 120_000,
+          env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
+        });
+        break;
+      } catch (error) {
+        if (attempt < delays.length) {
+          await sleep(delays[attempt]);
+          continue;
+        }
+
+        const reason = gitReason(error, request.token);
+
+        return {
+          ...base,
+          headSha,
+          status: "failed",
+          detail: `Pushing the branch failed${reason ? ` (${reason})` : ""}. The work is kept on the worker; push it yourself.`,
+        };
+      }
     }
 
     if (existing) {

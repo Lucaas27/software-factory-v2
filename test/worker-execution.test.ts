@@ -124,8 +124,10 @@ test("runs and verifies in a generation-specific workspace while heartbeating", 
   );
   expect(f.start.mock.calls[0][0]).toMatchObject({
     cwd: workspace.path,
-    env: { PATH: "/bin", NODE_ENV: "production" },
+    env: { PATH: "/bin" },
   });
+  // With NODE_ENV=production a job's `npm ci` leaves out development tools, so its checks cannot run.
+  expect((f.start.mock.calls[0][0] as RunnerConfiguration).env).not.toHaveProperty("NODE_ENV");
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await vi.waitFor(() => expect(f.options.verify).toHaveBeenCalled());
   await vi.advanceTimersByTimeAsync(3_000);
