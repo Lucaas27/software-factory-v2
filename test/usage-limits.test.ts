@@ -82,6 +82,28 @@ test("a streamed Claude run keeps its result and limits, however much it streams
   expect(result.limits?.windows).toHaveLength(2);
 });
 
+// A background task finishing after the answer makes Claude Code start another turn and print a second result.
+test("a Claude run with more than one result uses the last one", async () => {
+  const first = randomUUID();
+  const session = randomUUID();
+  const executable = fakeClaude(`
+    console.log(JSON.stringify({ type: "result", session_id: "${first}", result: "first", is_error: false }));
+    console.log(JSON.stringify({ type: "result", session_id: "${session}", result: "done", is_error: false }));
+  `);
+  const result = await (await startAgent(config(executable), "Do it")).completion;
+
+  expect(result.sessionId).toBe(session);
+});
+
+test("a Claude run that ends in an error result says what it reported", async () => {
+  const executable = fakeClaude(`
+    console.log(JSON.stringify({ type: "result", subtype: "error_max_turns", session_id: "${randomUUID()}", result: "x", is_error: true }));
+  `);
+  const error = await (await startAgent(config(executable), "Do it")).completion.catch((reason: unknown) => reason);
+
+  expect(String(error)).toContain("Invalid or unsuccessful claude CLI response: error_max_turns");
+});
+
 test("a run stopped by the usage limit says so, with the time it resets", async () => {
   const executable = fakeClaude(`
     console.log(${JSON.stringify(limitEvent("rejected", 1, 0.5))});

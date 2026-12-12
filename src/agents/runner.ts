@@ -420,18 +420,19 @@ function sessionFromOutput(provider: AgentProvider, stdout: string, fallback?: s
   }
   try {
     if (provider === "claude") {
-      const result: unknown = JSON.parse(stdout);
-      if (
-        typeof result === "object" &&
-        result !== null &&
-        "session_id" in result &&
-        typeof result.session_id === "string" &&
-        "is_error" in result &&
-        result.is_error === false
-      ) {
+      // More than one result can be printed (a background task finishing starts another turn): the last counts.
+      const result = jsonLines(stdout)
+        .filter((event) => event.type === "result" || "session_id" in event)
+        .at(-1);
+      if (typeof result?.session_id === "string" && result.is_error === false) {
         assertSessionId(result.session_id);
         return result.session_id;
       }
+      // Only the kind of failure, never the agent's text.
+      const kind = typeof result?.subtype === "string" && /^[a-z_]{1,40}$/.test(result.subtype) ? result.subtype : "";
+      throw new Error(
+        kind ? `Invalid or unsuccessful claude CLI response: ${kind}` : "Invalid or unsuccessful claude CLI response",
+      );
     } else {
       let sessionId: string | undefined;
       let completed = false;
@@ -455,8 +456,10 @@ function sessionFromOutput(provider: AgentProvider, stdout: string, fallback?: s
         return sessionId;
       }
     }
-  } catch {
-    throw new Error(`Invalid or unsuccessful ${provider} CLI response`);
+  } catch (error) {
+    throw provider === "claude" && error instanceof Error && error.message.startsWith("Invalid or unsuccessful")
+      ? error
+      : new Error(`Invalid or unsuccessful ${provider} CLI response`);
   }
   throw new Error(`Missing session or successful result in ${provider} CLI response`);
 }
