@@ -84,6 +84,7 @@ test("work is pushed from the factory's copy, never from the agent's checkout", 
       mode: "open_pr",
       token: "the-token",
       askpass: "/x",
+      identity: { name: "t", email: "t@example.com" },
       outbox: { repository: mirror!, bundlePath: join(root, "push.bundle") },
       git: async (cwd, args, options) => {
         if (args[0] === "push") {
