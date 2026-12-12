@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { AgentLimitError, type AgentLimits, jsonLines, parseLimits } from "../usage/limits.ts";
 import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts";
+import { describeFailure } from "./failure.ts";
 import { effortName, modelName } from "./model-names.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
@@ -614,7 +615,19 @@ export async function startAgent(
 
       try {
         if (result.code !== 0) {
-          throw new Error(`Agent process failed (exit ${result.code}, signal ${result.signal})`);
+          // The agent's own words, so a refused account or a bad token shows on the job and not only in a log.
+          const why = describeFailure(
+            config.provider,
+            stdout,
+            result.stderr,
+            Object.entries(config.env)
+              .filter(([name]) => /TOKEN|KEY|SECRET|PASSWORD/i.test(name))
+              .flatMap(([, value]) => (value ? [value] : [])),
+          );
+
+          throw new Error(
+            `Agent process failed (exit ${result.code}, signal ${result.signal})${why ? `: ${why}` : ""}`,
+          );
         }
         actualSession = sessionFromOutput(config.provider, stdout, expectedSession);
       } catch (error) {

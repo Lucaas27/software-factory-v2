@@ -85,6 +85,8 @@ no remote (local worker only; the server creates the GitHub repository when the 
 - **Copilot** may use every tool, each action screened by a second model; no sandbox. Sign in from Settings.
 - A tool that must write outside the workspace (an SDK cache) fails in Codex's read-only sandbox: list such folders in
   `FACTORY_AGENT_WRITABLE_DIRS` (absolute, colon-separated). Keep the list short.
+- A run that fails says why on the job ("The job failed: Agent process failed (exit 1…): <the agent's own error>"), one
+  line with secrets and control characters removed (`src/agents/failure.ts`).
 - A run stopped by a usage limit is queued again from the start and the provider is paused until the reset time (30
   minutes when none is given). Token and cost numbers come from each CLI's own output (Claude both, Codex tokens,
   Copilot none).
