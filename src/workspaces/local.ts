@@ -40,6 +40,7 @@ function gitEnvironment(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 }
 
 export type GitOptions = {
+  maxBuffer?: number;
   // Extra environment for this one command, such as an author identity or a credential prompt helper.
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -54,7 +55,7 @@ export async function runGit(cwd: string, args: string[], options: GitOptions = 
       encoding: "utf8",
       shell: false,
       timeout: options.timeoutMs ?? 30_000,
-      maxBuffer: 1024 * 1024,
+      maxBuffer: options.maxBuffer ?? 1024 * 1024,
       windowsHide: true,
     });
     return result.stdout.replace(/\r?\n$/, "");

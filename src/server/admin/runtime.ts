@@ -16,6 +16,7 @@ import { LimitStore } from "../../storage/limits.ts";
 import { StorageMaintenance } from "../../storage/maintenance.ts";
 import { ReleaseStore } from "../../storage/releases.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
+import { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { TokenStore } from "../../storage/tokens.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
@@ -81,6 +82,7 @@ function adminApi(): AdminApi {
       auth,
       jobs,
       repositories,
+      repositorySecrets: new RepositorySecretStore(databasePath, { secretKey }),
       workers,
       settings,
       // Reading issues needs a token that can only read. Without one, importing is switched off.

@@ -402,6 +402,35 @@ test("a failed git command keeps what git printed", async () => {
   expect((error as Error & { cause: { stderr: string } }).cause.stderr).toContain("no-such-remote");
 });
 
+test("work holding a repository secret in a commit is not pushed, even if a later commit removes it", async () => {
+  const { root, git, workspace } = repoWithBranch();
+  writeFileSync(join(root, "config.txt"), "key=super-secret-value");
+  git("add", "-A");
+  git("commit", "-q", "-m", "feat: config");
+  writeFileSync(join(root, "config.txt"), "key=from-environment");
+  git("commit", "-q", "-am", "fix: use the environment");
+  const push = vi.fn(async () => "");
+
+  const report = await deliverWork({
+    job,
+    generation: 1,
+    workspace,
+    target,
+    mode: "open_pr",
+    token,
+    askpass: "/x",
+    git: pushing(push),
+    secrets: { API_KEY: "super-secret-value", OTHER_KEY: "never-written-value" },
+    fetcher: vi.fn() as unknown as typeof fetch,
+  });
+
+  expect(push).not.toHaveBeenCalled();
+  expect(report.status).toBe("failed");
+  expect(report.detail).toContain("API_KEY");
+  expect(report.detail).not.toContain("OTHER_KEY");
+  expect(report.detail).not.toContain("super-secret-value");
+});
+
 test("claims carry the effective policy and repository, and a delivery report is stored with the attempt", () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-delivery-claims-"));
   const path = join(dir, "factory.sqlite");

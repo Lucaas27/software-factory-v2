@@ -75,7 +75,7 @@ In `.env` for Compose, or the service environment otherwise (see `.env.example`)
 - One complete GitHub or OIDC group. GitHub needs the numeric account ID and the callback `/auth/callback/github`
   (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
 
-Everything else is created in the data folder: `secret.key` (seals tokens and job variables; **back it up**) and
+Everything else is created in the data folder: `secret.key` (seals tokens, repository secrets and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
 
 **Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
@@ -101,5 +101,5 @@ refuses to overwrite:
 node scripts/backup.mjs /absolute/path/to/factory.sqlite /absolute/path/to/new-backup.sqlite
 ```
 
-Keep `secret.key` with the backup; without it stored tokens and job variables cannot be read. Test a restore on another
+Keep `secret.key` with the backup; without it stored tokens, repository secrets and job variables cannot be read. Test a restore on another
 machine before you need it. Run one instance, and no network filesystem. The host is a single point of failure.

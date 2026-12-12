@@ -77,6 +77,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
         typeof body.error?.code === "string" &&
         [
           "secrets_not_configured",
+          "secret_limit",
           "github_not_configured",
           "github_unauthorized",
           "github_not_found",
@@ -221,6 +222,42 @@ export async function setRepositoryChecks(repository: Repository, checks: string
       body: JSON.stringify({ defaultBranch: repository.defaultBranch, checks }),
     },
   );
+}
+
+function secretsPath(repository: Repository): string {
+  return (
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+    `/${encodeURIComponent(repository.name)}/secrets`
+  );
+}
+
+// Every call answers with the names only; values never come back.
+async function secretNames(response: Response): Promise<string[]> {
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  if (!isRecord(body) || !Array.isArray(body.names) || !body.names.every((name) => typeof name === "string")) {
+    throw new DashboardApiError(response.status);
+  }
+
+  return body.names as string[];
+}
+
+export async function listRepositorySecrets(repository: Repository): Promise<string[]> {
+  return secretNames(await request(secretsPath(repository)));
+}
+
+export async function setRepositorySecret(repository: Repository, name: string, value: string): Promise<string[]> {
+  return secretNames(
+    await request(secretsPath(repository), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, value }),
+    }),
+  );
+}
+
+export async function removeRepositorySecret(repository: Repository, name: string): Promise<string[]> {
+  return secretNames(await request(`${secretsPath(repository)}/${encodeURIComponent(name)}`, { method: "DELETE" }));
 }
 
 export async function setRepositoryDelivery(

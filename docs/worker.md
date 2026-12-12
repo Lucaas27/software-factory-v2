@@ -44,7 +44,7 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 
 | Variable | Purpose |
 | --- | --- |
-| `FACTORY_PROGRESS_FILE` | One plain sentence per line. Shown in the job's "What happened", job variable values hidden. |
+| `FACTORY_PROGRESS_FILE` | One plain sentence per line. Shown in the job's "What happened", job variable and repository secret values hidden. |
 | `FACTORY_QUESTION_FILE` | A question for the person. The job goes to `waiting`; the answer arrives with a heartbeat and the same session resumes. At most three questions per attempt; waits 12 hours. |
 | `FACTORY_REVIEW_FILE` | Anything the agent is unsure about; shown in Review as "Agent unsure". |
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |

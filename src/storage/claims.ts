@@ -19,6 +19,7 @@ import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { dependencyUnmet } from "./dependencies.ts";
 import { toJob } from "./jobs.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
+import { openRepositorySecrets } from "./repository-secrets.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 
@@ -101,8 +102,10 @@ export type Lease = {
   workerId: string;
   expiresAt: number;
   job: Job;
-  // The job's own environment variables, opened for the claiming worker only.
+  // The repository's secrets and the job's own variables, opened for the claiming worker only.
   environment: Record<string, string>;
+  // Which of those are repository secrets: their values must not end up in a commit.
+  secretNames: string[];
   // The policy that applies to this attempt, fixed when it is claimed.
   deliveryMode: DeliveryMode;
   repository: LeaseRepository | null;
@@ -250,6 +253,7 @@ export class ClaimStore {
           expiresAt: attempt.lease_expires_at,
           job: this.withDefaults(job),
           environment: this.environmentFor(job.id),
+          secretNames: this.secretNamesFor(job.id),
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
           feedback: this.feedbackFor(job.id, attempt.generation),
@@ -285,7 +289,12 @@ export class ClaimStore {
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
           WHERE d.job_id = jobs.id AND ${dependencyUnmet}
         )
-        ${this.secretKey ? "" : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id)"}
+        ${
+          this.secretKey
+            ? ""
+            : "AND NOT EXISTS (SELECT 1 FROM job_environment WHERE job_environment.job_id = jobs.id) " +
+              "AND NOT EXISTS (SELECT 1 FROM repository_secrets s WHERE s.repository_id = jobs.repository_id)"
+        }
       ORDER BY created_at, rowid
       LIMIT 1
     `)
@@ -329,6 +338,7 @@ export class ClaimStore {
         expiresAt,
         job: this.withDefaults(this.moveJob(job, "claimed")),
         environment: this.environmentFor(job.id),
+        secretNames: this.secretNamesFor(job.id),
         deliveryMode: mode,
         repository: registered?.repository ?? null,
         feedback: this.feedbackFor(job.id, generation),
@@ -486,7 +496,7 @@ export class ClaimStore {
     return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
 
-  private environmentFor(jobId: string): Record<string, string> {
+  private jobVariables(jobId: string): Record<string, string> {
     const rows = this.db
       .prepare("SELECT name, sealed FROM job_environment WHERE job_id = ? ORDER BY name")
       .all(jobId)
@@ -501,6 +511,28 @@ export class ClaimStore {
     }
 
     return Object.fromEntries(rows.map((row) => [row.name, open(this.secretKey!, row.sealed, `${jobId}:${row.name}`)]));
+  }
+
+  private repositoryIdOf(jobId: string): string {
+    const row = this.db.prepare("SELECT repository_id FROM jobs WHERE id = ?").get(jobId);
+
+    return z.object({ repository_id: z.string() }).parse(row).repository_id;
+  }
+
+  /** What the job's agent and checks get: the repository's secrets, then the job's own variables over them. */
+  private environmentFor(jobId: string): Record<string, string> {
+    return {
+      ...openRepositorySecrets(this.db, this.secretKey, this.repositoryIdOf(jobId)),
+      ...this.jobVariables(jobId),
+    };
+  }
+
+  private secretNamesFor(jobId: string): string[] {
+    const own = this.jobVariables(jobId);
+
+    return Object.keys(openRepositorySecrets(this.db, this.secretKey, this.repositoryIdOf(jobId))).filter(
+      (name) => !(name in own),
+    );
   }
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {

@@ -41,18 +41,19 @@ const reservedNames = new Set([
 ]);
 
 export const maxJobEnvironmentVariables = 20;
+export const maxRepositorySecrets = 20;
 
-const environmentName = z
+export const environmentName = z
   .string()
   .min(1)
   .max(64)
   .regex(/^[A-Z][A-Z0-9_]*$/, "Use capital letters, digits and underscores, starting with a letter")
   .refine(
     (name) => !reservedNames.has(name) && !reservedPrefixes.some((prefix) => name.startsWith(prefix)),
-    "This name is used by the factory or the agent tools and cannot be set per job",
+    "This name is used by the factory or the agent tools and cannot be set",
   );
 
-const environmentValue = z
+export const environmentValue = z
   .string()
   .min(1)
   .max(4096)
@@ -78,7 +79,8 @@ export type JobEnvironmentInput = z.infer<typeof jobEnvironmentInput>;
 /** What a worker receives: a plain map. The worker validates it again with the same rules. */
 export const jobEnvironmentMap = z
   .record(environmentName, environmentValue)
-  .refine((value) => Object.keys(value).length <= maxJobEnvironmentVariables);
+  // A job's own variables and its repository's secrets together.
+  .refine((value) => Object.keys(value).length <= maxJobEnvironmentVariables + maxRepositorySecrets);
 
 /** Replaces every occurrence of a secret value with a marker, longest first. Short values are ignored. */
 export function maskSecrets(text: string, secrets: readonly string[]): string {

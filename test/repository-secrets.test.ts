@@ -1,0 +1,170 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, test } from "vitest";
+import { createAdminApi } from "../src/server/admin/api.ts";
+import { ClaimStore } from "../src/storage/claims.ts";
+import { JobStore } from "../src/storage/jobs.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
+import { RepositorySecretStore, SecretLimitError } from "../src/storage/repository-secrets.ts";
+import { SettingsStore } from "../src/storage/settings.ts";
+import { WorkerCredentialStore } from "../src/workers/credentials.ts";
+
+const key = randomBytes(32);
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "factory-secrets-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const jobs = new JobStore(path, { secretKey: key });
+  const workers = new WorkerCredentialStore(path);
+  const secrets = new RepositorySecretStore(path, { secretKey: key });
+  const repository = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+  const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
+
+  return {
+    path,
+    repositories,
+    jobs,
+    secrets,
+    repository,
+    credential,
+    job: (environment: { name: string; value: string }[] = []) =>
+      jobs.createIdempotent(
+        { repositoryId: repository.id, title: "Job", description: "", provider: "claude", workerId: null },
+        randomUUID(),
+        environment,
+      ).job,
+    close() {
+      secrets.close();
+      jobs.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("repository secrets are sealed, listed by name only, replaced and removed", () => {
+  const f = fixture();
+
+  try {
+    expect(f.secrets.set(f.repository.id, "API_KEY", "first-value")).toEqual(["API_KEY"]);
+    f.secrets.set(f.repository.id, "API_KEY", "second-value");
+    expect(f.secrets.names(f.repository.id)).toEqual(["API_KEY"]);
+
+    const db = new DatabaseSync(f.path);
+    expect(JSON.stringify(db.prepare("SELECT * FROM repository_secrets").all())).not.toContain("second-value");
+    db.close();
+
+    expect(f.secrets.remove(f.repository.id, "API_KEY")).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("names the factory uses are refused, and a repository holds at most twenty", () => {
+  const f = fixture();
+
+  try {
+    for (const name of ["PATH", "GITHUB_TOKEN", "FACTORY_X", "lower"]) {
+      expect(() => f.secrets.set(f.repository.id, name, "value")).toThrow();
+    }
+    for (let index = 0; index < 20; index++) f.secrets.set(f.repository.id, `KEY_${index}`, "value");
+    expect(() => f.secrets.set(f.repository.id, "ONE_MORE", "value")).toThrow(SecretLimitError);
+    // Replacing one of them is still possible.
+    expect(f.secrets.set(f.repository.id, "KEY_0", "new")).toHaveLength(20);
+  } finally {
+    f.close();
+  }
+});
+
+test("every job of the repository gets them, its own variables win, and notes never show them", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "API_KEY", "repository-value");
+    f.secrets.set(f.repository.id, "DB_URL", "database-value");
+    const job = f.job([{ name: "API_KEY", value: "job-value" }]);
+    const claims = new ClaimStore(f.path, { secretKey: key });
+    const lease = claims.claimForCredential(f.credential, randomUUID(), ["claude"])!;
+
+    expect(lease.environment).toEqual({ API_KEY: "job-value", DB_URL: "database-value" });
+    // A job variable that replaces a secret is the job's own value, not the repository's secret.
+    expect(lease.secretNames).toEqual(["DB_URL"]);
+
+    claims.reportForCredential(
+      f.credential,
+      { attemptId: lease.attemptId, generation: lease.generation },
+      "working",
+      undefined,
+      { worker: [], agent: ["the url is database-value"] },
+    );
+    expect(JSON.stringify(f.jobs.notes(job.id))).not.toContain("database-value");
+  } finally {
+    f.close();
+  }
+});
+
+test("removing a repository removes its secrets", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "API_KEY", "value");
+    f.repositories.remove(f.repository.id);
+    expect(f.secrets.names(f.repository.id)).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("the API sets and removes secrets, and only ever answers with names", async () => {
+  const f = fixture();
+  const workers = new WorkerCredentialStore(f.path);
+  const logged: string[] = [];
+  const handle = createAdminApi({
+    auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
+    jobs: f.jobs,
+    repositories: f.repositories,
+    repositorySecrets: f.secrets,
+    workers,
+    settings: new SettingsStore(f.path),
+    audit: {
+      record: (entry) => logged.push(entry.summary),
+      timeline: () => [],
+      page: () => ({ entries: [] }) as never,
+    },
+    isIdempotencyConflict: () => false,
+  });
+  const params = { provider: "github", owner: "acme", name: "app" };
+  const call = async (
+    action: "listRepositorySecrets" | "setRepositorySecret" | "removeRepositorySecret",
+    body?: object,
+    secret?: string,
+  ) => {
+    const method = action === "listRepositorySecrets" ? "GET" : action === "setRepositorySecret" ? "PUT" : "DELETE";
+    const response = await handle(
+      action,
+      new Request("https://factory.example/", {
+        method,
+        ...(body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {}),
+      }),
+      { ...params, ...(secret ? { secret } : {}) },
+    );
+
+    return { status: response.status, text: await response.text() };
+  };
+
+  try {
+    const added = await call("setRepositorySecret", { name: "API_KEY", value: "a-real-value" });
+    expect(added.status).toBe(200);
+    expect(JSON.parse(added.text)).toEqual({ names: ["API_KEY"] });
+    expect((await call("setRepositorySecret", { name: "PATH", value: "x" })).status).toBe(400);
+    expect(JSON.parse((await call("listRepositorySecrets")).text)).toEqual({ names: ["API_KEY"] });
+    expect(JSON.parse((await call("removeRepositorySecret", undefined, "API_KEY")).text)).toEqual({ names: [] });
+    expect(logged.join(" ")).toContain("API_KEY");
+    expect(logged.join(" ")).not.toContain("a-real-value");
+  } finally {
+    f.close();
+  }
+});

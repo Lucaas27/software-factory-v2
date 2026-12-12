@@ -2,13 +2,14 @@ import { z } from "zod";
 import { changeType } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode } from "../../delivery/policy.ts";
 import { repositoryChecks, repositoryInput, repositoryPlaybook } from "../../repositories/model.ts";
+import { environmentName, environmentValue } from "../../secrets/env.ts";
 import { RequestError, readJson } from "../http.ts";
 import { assertEnabled, deliveryWords, jobProviders, limitFrom, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Repositories: adding, changing and removing them, and importing their open issues. */
 export function repositoryHandlers(context: Context): Handler {
-  const { jobs, repositories, settings, log, openIssues } = context;
+  const { jobs, repositories, repositorySecrets, settings, log, openIssues } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listRepositories") {
@@ -36,6 +37,35 @@ export function repositoryHandlers(context: Context): Handler {
       });
 
       return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "listRepositorySecrets" || action === "setRepositorySecret" || action === "removeRepositorySecret") {
+      const { secret, ...target } = params;
+      const repository = repositories.find(repositoryInput.parse({ ...target, defaultBranch: "main" }));
+
+      if (!repository || !repositorySecrets) {
+        throw new RequestError(404, "not_found", "Repository not found");
+      }
+
+      const label = `${repository.owner}/${repository.name}`;
+      let names: string[];
+
+      if (action === "setRepositorySecret") {
+        const body = z
+          .object({ name: environmentName, value: environmentValue })
+          .strict()
+          .parse(await readJson(request, 16_384));
+        names = repositorySecrets.set(repository.id, body.name, body.value);
+        log({ action: "repository.secret", summary: `Set ${body.name} for ${label}`, repositoryId: repository.id });
+      } else if (action === "removeRepositorySecret") {
+        const name = environmentName.parse(secret);
+        names = repositorySecrets.remove(repository.id, name);
+        log({ action: "repository.secret", summary: `Removed ${name} from ${label}`, repositoryId: repository.id });
+      } else {
+        names = repositorySecrets.names(repository.id);
+      }
+
+      return Response.json({ names }, { headers: { "cache-control": "no-store" } });
     }
 
     if (action === "putRepository") {
