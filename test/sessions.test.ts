@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 import { parseAuthConfig } from "../src/auth/config.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { currentVersion } from "../src/storage/migrations/index.ts";
-import { SESSION_LIFETIME_MS, SessionStore } from "../src/storage/sessions.ts";
+import { SESSION_IDLE_MS, SESSION_MAX_MS, SessionStore } from "../src/storage/sessions.ts";
 
 const config = parseAuthConfig({
   publicOrigin: "https://factory.example",
@@ -39,7 +39,7 @@ test("sessions persist as hashes, expire and can be revoked", () => {
     const first = store.createForVerifiedIdentity(config, identity);
     const second = store.createForVerifiedIdentity(config, identity);
     expect(first.token).not.toBe(second.token);
-    expect(first.expiresAt).toBe(now + SESSION_LIFETIME_MS);
+    expect(first.expiresAt).toBe(now + SESSION_MAX_MS);
 
     const inspector = new DatabaseSync(path);
 
@@ -70,6 +70,47 @@ test("sessions persist as hashes, expire and can be revoked", () => {
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+const owner = { provider: "github", subject: "12345" };
+
+test("a session ends after seven days without use", () => {
+  let now = 1_800_000_000_000;
+  const store = new SessionStore(":memory:", () => now);
+
+  try {
+    const idle = store.createForVerifiedIdentity(config, owner);
+    now += SESSION_IDLE_MS;
+    expect(store.authenticate(config, idle.token)).toBeNull();
+  } finally {
+    store.close();
+  }
+});
+
+test("using a session keeps it alive, but never beyond thirty days", () => {
+  const start = 1_800_000_000_000;
+  let now = start;
+  const store = new SessionStore(":memory:", () => now);
+
+  try {
+    expect(SESSION_IDLE_MS).toBe(7 * DAY);
+    expect(SESSION_MAX_MS).toBe(30 * DAY);
+    const used = store.createForVerifiedIdentity(config, owner);
+
+    for (let day = 6; day < 30; day += 6) {
+      now = start + day * DAY;
+      expect(store.authenticate(config, used.token)).toEqual(owner);
+      expect(store.pruneExpired()).toBe(0);
+    }
+
+    now = start + 30 * DAY - 1;
+    expect(store.authenticate(config, used.token)).toEqual(owner);
+    now = start + 30 * DAY;
+    expect(store.authenticate(config, used.token)).toBeNull();
+  } finally {
+    store.close();
   }
 });
 

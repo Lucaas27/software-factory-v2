@@ -6,7 +6,7 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 ## Foundations
 
 - SQLite-backed jobs with ordered events and versioned transitions; cursor-paged lists; idempotent creation (24 h key).
-- Sign-in with GitHub OAuth or OIDC, allowlisted identities, hashed session tokens (12 h), CSRF-safe origin checks.
+- Sign-in with GitHub OAuth or OIDC, allowlisted identities, hashed session tokens (7 days unused, 30 days at most; an ended session goes to sign-in), CSRF-safe origin checks.
 - Worker enrolment and credentials (hashed, revocable); claims are leases with generation numbers, heartbeats,
   capacity limits per provider, and a sweep that interrupts expired attempts without retrying them.
 - Local mode (`npm run local`): no sign-in on loopback, self-registering built-in worker that clones at claim time,

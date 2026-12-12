@@ -75,6 +75,9 @@ In `.env` for Compose, or the service environment otherwise (see `.env.example`)
 Everything else is created in the data folder: `secret.key` (seals tokens and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
 
+**Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
+sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separate session length.
+
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
 and agents run as the server's user: use trusted repositories only.

@@ -107,6 +107,8 @@ test("login, callback, session authentication and logout enforce browser and ses
     expect(setCookie(success, bindingCookie)).toContain("Max-Age=0");
     const session = setCookie(success, sessionCookie);
     expect(session).toMatch(/Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Lax/);
+    // The browser keeps the cookie for the longest a session can last; the server ends idle ones sooner.
+    expect(Number(/Max-Age=(\d+)/.exec(session ?? "")?.[1])).toBeGreaterThan(29 * 24 * 60 * 60);
     const authenticated = request("/", "GET", { cookie: cookiePair(session) });
     expect(http.authenticate(authenticated)).toEqual({ provider: "github", subject: "12345" });
     expect(

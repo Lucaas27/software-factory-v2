@@ -2,6 +2,7 @@ import { z } from "zod";
 import { changeType, isJobBranch } from "../../delivery/conventional";
 import { deliveryReport } from "../../delivery/report";
 import { type Job, jobState } from "../../jobs/model";
+import { sessionFetch } from "../session-fetch";
 
 const jobSchema = z.object({
   id: z.string().uuid(),
@@ -54,7 +55,7 @@ export class JobActionsApiError extends Error {
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await sessionFetch(path, {
       ...init,
       cache: "no-store",
       credentials: "same-origin",

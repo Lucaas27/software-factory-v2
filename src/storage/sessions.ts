@@ -10,12 +10,18 @@ import {
 } from "../auth/config.ts";
 import { openDatabase } from "./database.ts";
 
-export const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
+/** A session ends this long after it was last used... */
+export const SESSION_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+/** ...and this long after sign-in, however much it is used. */
+export const SESSION_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+/** Use within this long of the last extension does not write to the database again. */
+const SESSION_RENEW_STEP_MS = 60 * 60 * 1000;
 
 const sessionRow = z.object({
   provider: z.enum(["github", "oidc"]),
   subject: z.string(),
   issuer: z.string().nullable(),
+  created_at: z.number().int(),
   expires_at: z.number().int(),
 });
 
@@ -36,7 +42,10 @@ export class SessionStore {
     this.now = now;
   }
 
-  /** Call only after the provider's authentication response has been verified. */
+  /**
+   * Call only after the provider's authentication response has been verified.
+   * `expiresAt` is the latest the session can last; it ends sooner if it goes unused.
+   */
   createForVerifiedIdentity(config: AuthConfig, input: unknown): { token: string; expiresAt: number } {
     const identity = verifiedIdentity.parse(input);
     const currentConfig = parseAuthConfig(config);
@@ -49,7 +58,7 @@ export class SessionStore {
       this.synchronizeConfiguration(currentConfig);
 
       const createdAt = this.now();
-      const expiresAt = createdAt + SESSION_LIFETIME_MS;
+      const idleExpiresAt = createdAt + SESSION_IDLE_MS;
       const token = randomBytes(32).toString("base64url");
       const issuer = identity.provider === "oidc" ? identity.issuer : null;
 
@@ -58,9 +67,9 @@ export class SessionStore {
         INSERT INTO auth_sessions (token_hash, provider, subject, issuer, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?)
       `)
-        .run(tokenHash(token), identity.provider, identity.subject, issuer, createdAt, expiresAt);
+        .run(tokenHash(token), identity.provider, identity.subject, issuer, createdAt, idleExpiresAt);
 
-      return { token, expiresAt };
+      return { token, expiresAt: createdAt + SESSION_MAX_MS };
     });
   }
 
@@ -76,7 +85,7 @@ export class SessionStore {
 
       const stored = this.db
         .prepare(`
-        SELECT provider, subject, issuer, expires_at FROM auth_sessions WHERE token_hash = ?
+        SELECT provider, subject, issuer, created_at, expires_at FROM auth_sessions WHERE token_hash = ?
       `)
         .get(tokenHash(token));
 
@@ -86,7 +95,9 @@ export class SessionStore {
 
       const row = sessionRow.parse(stored);
 
-      if (row.expires_at <= this.now()) {
+      const now = this.now();
+
+      if (row.expires_at <= now) {
         this.revoke(token);
         return null;
       }
@@ -100,6 +111,12 @@ export class SessionStore {
       if (!isAllowedVerifiedIdentity(currentConfig, identity)) {
         this.revoke(token);
         return null;
+      }
+
+      const extended = Math.min(now + SESSION_IDLE_MS, row.created_at + SESSION_MAX_MS);
+
+      if (extended - row.expires_at >= SESSION_RENEW_STEP_MS) {
+        this.db.prepare("UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?").run(extended, tokenHash(token));
       }
 
       return identity;

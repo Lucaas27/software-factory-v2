@@ -3,6 +3,7 @@ import type { AuditType } from "../../audit-types";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
+import { sessionFetch } from "../session-fetch";
 
 export type Page<T> = {
   items: T[];
@@ -55,7 +56,7 @@ export class DashboardApiError extends Error {
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await sessionFetch(path, {
       ...init,
       cache: "no-store",
       credentials: "same-origin",
