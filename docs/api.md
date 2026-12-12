@@ -39,7 +39,7 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | `GET/PUT /jobs/{id}/environment` | Names only are ever returned. PUT replaces; 409 while a worker holds the job; 409 `secrets_not_configured` when the server has no secret key. |
 | `PUT /jobs/{id}/dependencies`, `DELETE …/dependencies/{depId}` | Only while `queued` (409 `dependencies_locked`); circles are 409 `dependency_cycle`. |
 | `GET /jobs/{id}/notes` | Progress notes from the worker and the agent. |
-| `GET/PUT /jobs/{id}/question` | The agent's question, and the answer (409 `no_open_question` unless waiting). |
+| `GET/PUT /jobs/{id}/question` | The agent's question, and the answer (409 `no_open_question` unless waiting). When `secrets` lists names the agent asked for, PUT also takes `secrets: [{ name, value }]` for those names; they are saved as repository secrets. |
 | `GET /jobs/{id}/proofs`, `…/{proofId}` | Evidence files (screenshots, text), kept 7 days. |
 | `POST /jobs/{id}/archive` | `{ archived }` for done, failed, stopped or interrupted jobs. `POST /jobs/archive-done` archives every done job. |
 | `POST /jobs/{id}/fix-conflicts` | `{ version }` queues the agent to resolve a pull request that conflicts (409 `no_conflict`). |

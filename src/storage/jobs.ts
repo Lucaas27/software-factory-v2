@@ -146,6 +146,8 @@ export type StoredQuestion = {
   id: number;
   generation: number;
   question: string;
+  // Variable names the agent asks to be given; empty for a plain question.
+  secrets: string[];
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
@@ -937,7 +939,7 @@ export class JobStore {
   question(jobId: string): StoredQuestion | null {
     const row = this.db
       .prepare(`
-      SELECT id, generation, question, asked_at, answer, answered_at FROM job_questions
+      SELECT id, generation, question, asked_at, answer, answered_at, secrets FROM job_questions
       WHERE job_id = ? ORDER BY id DESC LIMIT 1
     `)
       .get(jobId);
@@ -954,6 +956,7 @@ export class JobStore {
         asked_at: z.number().int(),
         answer: z.string().nullable(),
         answered_at: z.number().int().nullable(),
+        secrets: z.string().nullable(),
       })
       .parse(row);
 
@@ -961,6 +964,7 @@ export class JobStore {
       id: value.id,
       generation: value.generation,
       question: value.question,
+      secrets: value.secrets ? z.array(z.string()).parse(JSON.parse(value.secrets)) : [],
       askedAt: value.asked_at,
       answer: value.answer,
       answeredAt: value.answered_at,

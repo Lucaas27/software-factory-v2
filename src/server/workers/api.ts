@@ -5,6 +5,7 @@ import { maxReply } from "../../goals/new-project.ts";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
 import { progressNotes } from "../../progress/notes.ts";
 import { InvalidProofError, proofName } from "../../proofs/model.ts";
+import { maxSecretRequest } from "../../secrets/env.ts";
 import {
   ClaimRequestConflictError,
   type ClaimStore,
@@ -52,6 +53,8 @@ const reportSchema = leaseSchema
     decisions: z.unknown().optional(),
     // A planner's answer while a new project is still being talked through.
     reply: z.string().trim().min(1).max(maxReply).optional(),
+    // Variable names the agent asks a person for, along with its question.
+    secretRequest: z.array(z.string().max(64)).max(maxSecretRequest).optional(),
     state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
     delivery: deliveryReport.optional(),
   })
@@ -120,9 +123,9 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       if (action === "heartbeat") {
         const { notes, ...input } = heartbeatSchema.parse(body);
         const expiresAt = claims.heartbeatForCredential(credential, input, notes);
-        const answer = claims.answerForCredential(credential, input);
+        const answered = claims.answerForCredential(credential, input);
         return Response.json(
-          { expiresAt, answer, serverNow: now() },
+          { expiresAt, answer: null, ...answered, serverNow: now() },
           {
             headers: { "cache-control": "no-store" },
           },
@@ -148,7 +151,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, plan, decisions, reply, ...lease } = input;
+      const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, ...lease } = input;
 
       const job = claims.reportForCredential(
         credential,
@@ -161,6 +164,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
         plan,
         decisions,
         reply,
+        secretRequest,
       );
       return Response.json(
         { job },

@@ -11,6 +11,7 @@ import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
 import { open } from "../secrets/crypto.ts";
+import { environmentName, maxSecretRequest } from "../secrets/env.ts";
 import { type AgentLimits, agentLimits } from "../usage/limits.ts";
 import { type RunUsage, usageInput } from "../usage/model.ts";
 import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
@@ -657,6 +658,7 @@ export class ClaimStore {
     plan?: unknown,
     decisions?: unknown,
     reply?: string,
+    secretRequest?: string[],
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -689,6 +691,14 @@ export class ClaimStore {
       throw new z.ZodError([{ code: "custom", path: ["reply"], message: "A reply needs the ready state", input }]);
     }
 
+    if (secretRequest !== undefined && question === undefined) {
+      throw new z.ZodError([
+        { code: "custom", path: ["secretRequest"], message: "Asking for variables needs a question", input },
+      ]);
+    }
+
+    const wanted = z.array(environmentName).min(1).max(maxSecretRequest).optional().parse(secretRequest);
+
     if (review !== undefined && state !== "ready" && state !== "failed") {
       throw new z.ZodError([{ code: "custom", path: ["review"], message: "A review note needs a final state", input }]);
     }
@@ -702,9 +712,22 @@ export class ClaimStore {
       if (question !== undefined) {
         const attempt = this.activeAttempt(full, this.clock());
         const secrets = Object.values(this.environmentFor(attempt.job_id));
+
+        if (wanted && !this.repositoryFor(this.repositoryIdOf(attempt.job_id))) {
+          throw new z.ZodError([
+            { code: "custom", path: ["secretRequest"], message: "The repository is not registered", input },
+          ]);
+        }
+
         this.db
-          .prepare("INSERT INTO job_questions (job_id, generation, question, asked_at) VALUES (?, ?, ?, ?)")
-          .run(attempt.job_id, attempt.generation, maskNote(question, secrets), this.clock());
+          .prepare("INSERT INTO job_questions (job_id, generation, question, asked_at, secrets) VALUES (?, ?, ?, ?, ?)")
+          .run(
+            attempt.job_id,
+            attempt.generation,
+            maskNote(question, secrets),
+            this.clock(),
+            wanted ? JSON.stringify(wanted) : null,
+          );
       }
 
       let decisionsKept = false;
@@ -907,8 +930,14 @@ export class ClaimStore {
     });
   }
 
-  /** The answer a person gave to this attempt's open question, once there is one. */
-  answerForCredential(credential: string, input: z.input<typeof workerLeaseInput>): string | null {
+  /**
+   * The answer a person gave to this attempt's open question, once there is one. After a request for variables it
+   * carries them too, read again so the ones just added are included.
+   */
+  answerForCredential(
+    credential: string,
+    input: z.input<typeof workerLeaseInput>,
+  ): { answer: string; environment?: Record<string, string>; secretNames?: string[] } | null {
     const lease = workerLeaseInput.parse(input);
 
     return this.transaction(() => {
@@ -921,11 +950,21 @@ export class ClaimStore {
 
       const row = this.db
         .prepare(`
-        SELECT answer FROM job_questions WHERE job_id = ? AND generation = ? ORDER BY id DESC LIMIT 1
+        SELECT answer, secrets FROM job_questions WHERE job_id = ? AND generation = ? ORDER BY id DESC LIMIT 1
       `)
         .get(attempt.job_id, attempt.generation);
+      const found = row ? z.object({ answer: z.string().nullable(), secrets: z.string().nullable() }).parse(row) : null;
 
-      return row ? z.object({ answer: z.string().nullable() }).parse(row).answer : null;
+      if (!found || found.answer === null) {
+        return null;
+      }
+
+      return {
+        answer: found.answer,
+        ...(found.secrets
+          ? { environment: this.environmentFor(attempt.job_id), secretNames: this.secretNamesFor(attempt.job_id) }
+          : {}),
+      };
     });
   }
 

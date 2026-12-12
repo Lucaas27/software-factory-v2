@@ -35,7 +35,7 @@ import {
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
 import { readAgentNotes } from "../progress/notes.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
-import { jobEnvironmentMap } from "../secrets/env.ts";
+import { environmentName, jobEnvironmentMap, maxSecretRequest } from "../secrets/env.ts";
 import { AgentLimitError, type AgentLimits } from "../usage/limits.ts";
 import type { RunUsage } from "../usage/model.ts";
 import {
@@ -199,6 +199,9 @@ const claimSchema = z.object({
 });
 const heartbeatSchema = z.object({
   answer: z.string().nullable().default(null),
+  // Sent with the answer to a request for variables: everything the job now gets.
+  environment: jobEnvironmentMap.optional(),
+  secretNames: z.array(z.string().max(64)).max(40).optional(),
   expiresAt: z.number().int().safe(),
   serverNow: z.number().int().safe(),
 });
@@ -356,6 +359,7 @@ function taskPrompt(
   reviewFile = "",
   feedback: string | null = null,
   decisionsFile = "",
+  variables: string[] | null = null,
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
@@ -366,8 +370,14 @@ function taskPrompt(
     questionFile &&
       "If you cannot go on without a decision only the person can make, write ONE clear question in " +
         "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and " +
-        "finish. You will be resumed with the answer. Ask only when you truly need to, never for secrets, and " +
-        "never more than three times.",
+        "finish. You will be resumed with the answer. Ask only when you truly need to, never for a password or " +
+        "key, and never more than three times.",
+    variables &&
+      `Environment variables set for you: ${variables.length ? variables.join(", ") : "none"}. If the task needs ` +
+        "a key, token or address of a real service that is not there, write one line per variable, as NAME: what it " +
+        `is for and where to find it (at most ${maxSecretRequest}), to the file named in the FACTORY_SECRETS_FILE ` +
+        "environment variable, then stop working and finish. The person adds them and you are resumed with them set. " +
+        "Never print a value or write it into a file you commit.",
     proofDir &&
       "Prove each change works: run it, curl it or open it in a browser, then save the evidence in the " +
         "directory named in the FACTORY_PROOF_DIR environment variable. Save screenshots as .png or .jpg and " +
@@ -783,7 +793,7 @@ export async function executeOneJob(
             }
             updateDeadline(requestStart, response.expiresAt, response.serverNow);
             if (response.answer !== null && answerWaiter) {
-              answerWaiter.resolve(response.answer);
+              answerWaiter.resolve({ ...response, answer: response.answer });
             }
           } catch (error) {
             lose(new WorkerExecutionError("Lease heartbeat failed or was ambiguous", { cause: error }));
@@ -921,12 +931,35 @@ export async function executeOneJob(
   let questionFile: string | undefined;
   let reviewFile: string | undefined;
   let decisionsFile: string | undefined;
-  let answerWaiter: { resolve: (answer: string) => void } | undefined;
+  let secretsFile: string | undefined;
+  type Answered = Pick<z.infer<typeof heartbeatSchema>, "environment" | "secretNames"> & { answer: string };
+  let answerWaiter: { resolve: (answered: Answered) => void } | undefined;
 
   /** Reads and clears the question the agent left, if any. Never follows a link the agent may have created. */
   async function readQuestion(): Promise<string | undefined> {
     const text = questionFile ? await readAgentFile(questionFile) : undefined;
     return text ? text.slice(0, maxQuestionLength) : undefined;
+  }
+
+  /** Reads and clears the variables the agent asked for. Lines naming a variable that cannot be set are dropped. */
+  async function readSecretRequest(): Promise<{ name: string; reason: string }[]> {
+    const text = secretsFile ? await readAgentFile(secretsFile) : undefined;
+    const wanted = new Map<string, string>();
+
+    for (const line of text?.split("\n") ?? []) {
+      // The name has to be all of the line or be followed by a colon or dash, so prose is not read as a name.
+      const match = /^[\s*-]*`?([A-Z][A-Z0-9_]*)`?\s*(?:[:—–-]\s*(.*))?$/.exec(line.trim());
+
+      if (match && environmentName.safeParse(match[1]).success) {
+        wanted.set(match[1], (match[2] ?? "").trim().slice(0, 200));
+      }
+    }
+
+    if (text && !wanted.size) {
+      say("The agent asked for variables, but none of the names can be set.");
+    }
+
+    return [...wanted].slice(0, maxSecretRequest).map(([name, reason]) => ({ name, reason }));
   }
 
   /** Reads and clears what the agent was unsure about, if it wrote anything. */
@@ -976,10 +1009,10 @@ export async function executeOneJob(
   }
 
   /** Tells the factory the job is waiting, then waits for the answer to arrive with a heartbeat. */
-  async function waitForAnswer(question: string): Promise<string> {
+  async function waitForAnswer(question: string, secretRequest: string[]): Promise<Answered> {
     const limit = options.answerTimeoutMs ?? defaultAnswerTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const answered = new Promise<string>((resolve) => {
+    const answered = new Promise<Answered>((resolve) => {
       answerWaiter = { resolve };
     });
     const timedOut = new Promise<never>((_, reject) => {
@@ -990,7 +1023,7 @@ export async function executeOneJob(
     });
 
     try {
-      await report("waiting", undefined, question);
+      await report("waiting", undefined, question, undefined, undefined, undefined, undefined, secretRequest);
       const answer = await guard(Promise.race([answered, timedOut]));
       await report("working");
 
@@ -1134,6 +1167,7 @@ export async function executeOneJob(
     plan?: GoalPlan,
     decisions?: AgentDecision[],
     reply?: string,
+    secretRequest?: string[],
   ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
@@ -1154,6 +1188,7 @@ export async function executeOneJob(
             ...(plan ? { plan } : {}),
             ...(decisions?.length ? { decisions } : {}),
             ...(reply ? { reply } : {}),
+            ...(secretRequest?.length ? { secretRequest } : {}),
             ...(notes ? { notes } : {}),
           },
           deadline - clock.now(),
@@ -1313,6 +1348,8 @@ export async function executeOneJob(
       progressFile = join(factoryDirectory, "progress");
       questionFile = join(factoryDirectory, "question");
       reviewFile = join(factoryDirectory, "review");
+      // Only a registered repository has somewhere to keep what the person adds.
+      secretsFile = lease.repository && !lease.plan ? join(factoryDirectory, "secrets") : undefined;
       const planFile = join(factoryDirectory, "plan.json");
       const replyFile = join(factoryDirectory, "reply.md");
       decisionsFile = join(factoryDirectory, "decisions.json");
@@ -1347,6 +1384,7 @@ export async function executeOneJob(
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
           FACTORY_QUESTION_FILE: questionFile,
+          ...(secretsFile ? { FACTORY_SECRETS_FILE: secretsFile } : {}),
           FACTORY_REVIEW_FILE: reviewFile,
           FACTORY_DECISIONS_FILE: decisionsFile,
           ...(lease.plan ? { FACTORY_PLAN_FILE: planFile, FACTORY_REPLY_FILE: replyFile } : {}),
@@ -1502,14 +1540,16 @@ export async function executeOneJob(
                   reviewFile,
                   lease.feedback,
                   decisionsFile,
+                  secretsFile ? Object.keys(lease.environment) : null,
                 ),
       );
 
       // The agent may stop to ask a person something. Wait for the answer, then resume the same session.
       for (let asked = 0; ; asked++) {
-        const question = await guard(readQuestion());
+        const written = await guard(readQuestion());
+        const wanted = await guard(readSecretRequest());
 
-        if (!question) {
+        if (!written && !wanted.length) {
           break;
         }
 
@@ -1519,10 +1559,38 @@ export async function executeOneJob(
           );
         }
 
+        const request =
+          wanted.length &&
+          [
+            "I need these environment variables to continue:",
+            ...wanted.map(({ name, reason }) => `- \`${name}\`${reason ? `: ${reason}` : ""}`),
+          ].join("\n");
+        const question = [written, request].filter(Boolean).join("\n\n").slice(0, maxQuestionLength);
+
         say(`The agent asked a question and is waiting for an answer: ${question}`);
-        const answer = await waitForAnswer(question);
+        const answered = await waitForAnswer(
+          question,
+          wanted.map(({ name }) => name),
+        );
+
+        if (answered.environment) {
+          if (Object.values(answered.environment).some((value) => value.includes(options.credential))) {
+            throw new WorkerExecutionError("Job environment contains the worker credential");
+          }
+
+          // Changed in place so the checks and the push guard see the new values too. What the factory sets wins.
+          lease.environment = answered.environment;
+          lease.secretNames = answered.secretNames ?? lease.secretNames;
+          Object.assign(
+            config.env,
+            lease.environment,
+            agentGitEnvironment(repository.hooksPath, options.commitIdentity),
+            options.providerCredentials?.[lease.job.provider],
+          );
+        }
+
         say("You answered. The agent is continuing.");
-        outcome = await runAgent(resumePrompt(answer), outcome.sessionId);
+        outcome = await runAgent(resumePrompt(answered.answer), outcome.sessionId);
       }
       if (lease.plan?.discussing) {
         // Talking a new project through: the result is only the reply.
