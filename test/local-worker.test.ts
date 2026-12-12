@@ -288,6 +288,33 @@ test("with no agent signed in, the local worker waits quietly instead of failing
   }
 });
 
+test("a waiting worker with no agent stops as soon as it is asked to drain", async () => {
+  const { runLocalWorker } = await import("../src/workers/local.ts");
+  const root = mkdtempSync(join(tmpdir(), "factory-local-noagent-"));
+  const controller = new AbortController();
+  const drain = new AbortController();
+  const logs: string[] = [];
+
+  try {
+    const running = runLocalWorker({
+      dataDir: root,
+      databasePath: join(root, "factory.sqlite"),
+      apiUrl: "http://127.0.0.1:1",
+      signal: controller.signal,
+      drain: drain.signal,
+      log: (message) => logs.push(message),
+      environment: { PATH: join(root, "empty-bin") } as unknown as NodeJS.ProcessEnv,
+      recheckMs: 20,
+    });
+    await vi.waitFor(() => expect(logs.some((line) => line.startsWith("No agent is ready"))).toBe(true));
+    drain.abort();
+    await expect(running).resolves.toBeUndefined();
+  } finally {
+    controller.abort();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("extra folders for Codex and Copilot come from the environment, and only existing absolute ones count", async () => {
   const { writableDirectories } = await import("../src/workers/local.ts");
   const logged: string[] = [];

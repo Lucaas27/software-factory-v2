@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath, stat } from "node:fs/promises";
 import { devNull } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { asAgent, inAgentDirectory, makeAgentDirectories } from "../agents/agent-user.ts";
 
 const execFileAsync = promisify(execFile);
 const gitNullPath = process.platform === "win32" ? "NUL" : devNull;
@@ -48,10 +49,26 @@ export type GitOptions = {
 
 /** Runs git without hooks, system or global config. Failures never include command output. */
 export async function runGit(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
+  // Git runs what a repository's own settings name, so in a folder agents can change it runs as the agent user.
+  const agent = inAgentDirectory(cwd);
+
+  if (agent && options.env?.FACTORY_PUSH_TOKEN) {
+    throw new Error("A publishing token cannot be used in a folder agents can change");
+  }
+
+  const env = gitEnvironment(options.env);
+
+  if (agent) {
+    env.GIT_CONFIG_GLOBAL = process.env.FACTORY_AGENT_GITCONFIG ?? gitNullPath;
+  }
+
+  const full = ["-c", `core.hooksPath=${gitNullPath}`, ...args];
+  const run = agent ? asAgent("git", full, env) : { executable: "git", args: full };
+
   try {
-    const result = await execFileAsync("git", ["-c", `core.hooksPath=${gitNullPath}`, ...args], {
+    const result = await execFileAsync(run.executable, run.args, {
       cwd,
-      env: gitEnvironment(options.env),
+      env,
       encoding: "utf8",
       shell: false,
       timeout: options.timeoutMs ?? 30_000,
@@ -150,7 +167,12 @@ export async function createLocalWorkspace(
     }
   }
 
-  await mkdir(workspace);
+  if (inAgentDirectory(workspace)) {
+    await makeAgentDirectories(workspace);
+  } else {
+    await mkdir(workspace);
+  }
+
   await git(repository, ["worktree", "add", "-b", request.branch, "--", workspace, request.commit]);
 
   return { path: workspace, branch: request.branch, commit: request.commit };

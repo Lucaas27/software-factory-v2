@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { agentUser, asAgent, killAgentChild } from "./agent-user.ts";
 import { askCodex, type CodexOptions } from "./codex-app-server.ts";
 import { type AgentModel, effortName, modelName } from "./model-names.ts";
 
@@ -27,11 +28,17 @@ export function listClaudeModels(options: {
   timeoutMs?: number;
 }): Promise<AgentModel[]> {
   return new Promise((resolve, reject) => {
-    const child = spawn(
+    const run = asAgent(
       options.executable,
       ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
-      { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "ignore"] },
+      options.env,
     );
+    const child = spawn(run.executable, run.args, {
+      cwd: options.cwd,
+      env: options.env,
+      detached: agentUser() !== undefined,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
     let buffered = "";
     let settled = false;
 
@@ -42,7 +49,7 @@ export function listClaudeModels(options: {
 
       settled = true;
       clearTimeout(timer);
-      child.kill("SIGKILL");
+      killAgentChild(child);
 
       if (models) {
         resolve(models);
@@ -161,7 +168,8 @@ const copilotEfforts = ["low", "medium", "high", "xhigh", "max"];
  * Copilot only says that when a run starts.
  */
 export async function listCopilotModels(options: CodexOptions): Promise<AgentModel[]> {
-  const { stdout } = await promisify(execFile)(options.executable, ["help", "config"], {
+  const run = asAgent(options.executable, ["help", "config"], options.env);
+  const { stdout } = await promisify(execFile)(run.executable, run.args, {
     cwd: options.cwd,
     env: options.env,
     timeout: options.timeoutMs ?? 30_000,

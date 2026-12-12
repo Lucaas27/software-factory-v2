@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { makeAgentDirectories } from "../agents/agent-user.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import {
   type SupervisedCommand,
@@ -510,7 +511,7 @@ export async function runWorker(
     const login = loginDirectory(provider as AgentProvider, runner.home);
 
     if (login) {
-      await mkdir(login.path, { recursive: true, mode: 0o700 });
+      await makeAgentDirectories(login.path);
     }
   }
 

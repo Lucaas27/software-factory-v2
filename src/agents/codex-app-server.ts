@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { jsonLines } from "../usage/limits.ts";
+import { agentUser, asAgent, killAgentChild } from "./agent-user.ts";
 
 export type CodexOptions = {
   executable: string;
@@ -11,9 +12,11 @@ export type CodexOptions = {
 /** Sends one request to `codex app-server` and returns its result. Nothing runs a model, so asking costs nothing. */
 export function askCodex(options: CodexOptions, method: string, params?: object): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const child = spawn(options.executable, ["app-server"], {
+    const run = asAgent(options.executable, ["app-server"], options.env);
+    const child = spawn(run.executable, run.args, {
       cwd: options.cwd,
       env: options.env,
+      detached: agentUser() !== undefined,
       stdio: ["pipe", "pipe", "ignore"],
     });
     let buffered = "";
@@ -26,7 +29,7 @@ export function askCodex(options: CodexOptions, method: string, params?: object)
 
       settled = true;
       clearTimeout(timer);
-      child.kill("SIGKILL");
+      killAgentChild(child);
 
       if (error) {
         reject(error);

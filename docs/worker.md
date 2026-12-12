@@ -5,6 +5,14 @@ runs the agent CLI (Claude Code, Codex or Copilot), checks the result, optionall
 request, and reports back. Code: `src/workers/execution.ts` (the run), `local.ts` (the worker),
 `isolation.ts` (environment and Git checks), `src/agents/runner.ts` (the CLI runners), `scripts/local.mjs` (entry point).
 
+**Agents have their own user in the container image.** Their processes, checks, sign-in commands, every Git command on a
+checkout and every read or write of a job's files run as `agent` (`src/agents/agent-user.ts`), which cannot open
+`/data` (database, keys, worker credential) or the factory processes' environment. The factory keeps its own copy of
+each repository, uses publishing tokens only there, and pushes from it. `scripts/check-isolation.mjs` checks this in
+the built image, and CI runs it. Still shared: jobs running at the same time use the same agent user, so one can read
+another's variables and files, and an agent can always use and read what its own job was given. Without
+`FACTORY_AGENT_USER` (local mode, or no container) there is no separation:
+
 **A worker is not a sandbox.** The agent runs as the worker's user. In local mode that is also the user that runs the
 server, so a job can read the data folder and its `secret.key`. Use trusted repositories only; for anything else use a
 dedicated account and restrict network access.

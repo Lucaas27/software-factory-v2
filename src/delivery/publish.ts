@@ -29,6 +29,11 @@ export type DeliveryRequest = {
   fetcher?: typeof fetch;
   merge?: MergeOptions;
   git?: typeof runGit;
+  /**
+   * The factory's own copy of the repository, and where the commits are handed over. Used when the checkout belongs to
+   * the agent user: the token is only ever used in the factory's copy.
+   */
+  outbox?: { repository: string; bundlePath: string };
   /** Repository secrets by name. Work with one of their values in a commit is not pushed. */
   secrets?: Readonly<Record<string, string>>;
   /** The waits before a failed push is tried again. */
@@ -82,7 +87,12 @@ function redact(message: string, token: string): string {
 }
 
 /** The names of the secrets whose value is in any commit of the work, including one a later commit removed. */
-async function leakedSecrets(git: typeof runGit, request: DeliveryRequest): Promise<string[]> {
+async function leakedSecrets(
+  git: typeof runGit,
+  request: DeliveryRequest,
+  repository: string,
+  tip: string,
+): Promise<string[]> {
   // Very short values would match by chance.
   const secrets = Object.entries(request.secrets ?? {}).filter(([, value]) => value.length >= 8);
 
@@ -91,8 +101,8 @@ async function leakedSecrets(git: typeof runGit, request: DeliveryRequest): Prom
   }
 
   const history = await git(
-    request.workspace.path,
-    ["log", "-p", "--text", "--diff-merges=first-parent", "--format=%B", `${request.workspace.commit}..HEAD`],
+    repository,
+    ["log", "-p", "--text", "--diff-merges=first-parent", "--format=%B", `${request.workspace.commit}..${tip}`],
     { maxBuffer: 64 * 1024 * 1024 },
   );
 
@@ -189,7 +199,18 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       };
     }
 
-    const leaked = await leakedSecrets(git, request);
+    // Where the push happens. With an outbox the commits are first copied out of the agent's checkout, so what is
+    // inspected here is exactly what is pushed, and the agent can change neither.
+    const outbox = request.outbox;
+    const repository = outbox?.repository ?? workspace.path;
+    const tip = outbox ? `refs/factory/${job.id}-${request.generation}` : "HEAD";
+
+    if (outbox) {
+      await git(workspace.path, ["bundle", "create", outbox.bundlePath, "HEAD", `^${workspace.commit}`]);
+      await git(outbox.repository, ["fetch", "--quiet", "--no-tags", outbox.bundlePath, `+HEAD:${tip}`]);
+    }
+
+    const leaked = await leakedSecrets(git, request, repository, tip);
 
     if (leaked.length) {
       return {
@@ -201,7 +222,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       };
     }
 
-    const headSha = (await git(workspace.path, ["rev-parse", "HEAD"])).trim();
+    const headSha = (await git(repository, ["rev-parse", tip])).trim();
 
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) {
       throw new Error("Could not read the head commit");
@@ -211,7 +232,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
 
     for (let attempt = 0; ; attempt++) {
       try {
-        await git(workspace.path, ["push", "--no-verify", remoteUrl(request.target), `HEAD:refs/heads/${branch}`], {
+        await git(repository, ["push", "--no-verify", remoteUrl(request.target), `${tip}:refs/heads/${branch}`], {
           timeoutMs: 120_000,
           env: { GIT_ASKPASS: request.askpass, FACTORY_PUSH_TOKEN: request.token },
         });
