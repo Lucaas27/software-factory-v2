@@ -53,6 +53,9 @@ else
   docker compose $profile up -d --no-deps factory
 fi
 
-docker builder prune -af > /dev/null
+# Keep the build cache, so the next build redoes only what changed, but cap it so it cannot fill the disk. Then drop
+# the images this build replaced; one a container still uses is kept.
+docker builder prune -af --max-used-space 15GB > /dev/null
+docker image prune -f > /dev/null
 docker compose ps
 docker compose logs --tail 3 worker
