@@ -364,12 +364,13 @@ test("agents get only an explicit environment: nothing ambient from the worker's
   Object.assign(process.env, ambient);
   const controller = new AbortController();
   const execute = vi.fn(async (_options: WorkerExecutionOptions) => ({ status: "empty" as const }));
+  let githubToken = "publish-only-secret";
 
   try {
     await runWorker(settings, {
       signal: controller.signal,
       execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-      publishTokens: () => ({ github: "publish-only-secret", bitbucket: "bitbucket-publish-secret" }),
+      publishTokens: () => ({ github: githubToken, bitbucket: "bitbucket-publish-secret" }),
       wait: async () => controller.abort(),
     });
   } finally {
@@ -410,6 +411,9 @@ test("agents get only an explicit environment: nothing ambient from the worker's
     github: "publish-only-secret",
     bitbucket: "bitbucket-publish-secret",
   });
+  // Signing in again while a job runs replaces the token; the job is delivered with the new one.
+  githubToken = "publish-only-secret-new";
+  expect(options.publish?.tokens.github).toBe("publish-only-secret-new");
 });
 
 test("the worker refuses to start when an agent HOME holds logins or a repository holds credentials", async () => {

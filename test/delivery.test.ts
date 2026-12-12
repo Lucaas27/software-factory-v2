@@ -312,6 +312,7 @@ test("a failed push or a refused pull request is reported with the work kept", a
     token,
     askpass: "/x",
     git: failPush,
+    pushRetryDelaysMs: [0, 0],
     fetcher: vi.fn() as unknown as typeof fetch,
   });
 
@@ -335,6 +336,70 @@ test("a failed push or a refused pull request is reported with the work kept", a
   expect(second.status).toBe("failed");
   expect(second.detail).toContain("pushed but the pull request failed");
   expect(JSON.stringify([first, second])).not.toContain(token);
+});
+
+// A sign-in inside the address, built here so that the secret scan does not read it as a real one.
+const address = new URL("https://github.com/acme/app.git/");
+address.username = "x";
+address.password = token;
+const refused = new Error("Git push failed", {
+  cause: {
+    stderr: `remote: Invalid username or token.
+fatal: Authentication failed for '${address}'
+`,
+  },
+});
+
+function pushing(push: () => Promise<string>): typeof runGit {
+  return async (cwd, args, options) => (args[0] === "push" ? push() : runGit(cwd, args, options));
+}
+
+async function deliverWithPush(push: () => Promise<string>) {
+  const { root, workspace } = repoWithBranch();
+  writeFileSync(join(root, "b.txt"), "x");
+
+  return deliverWork({
+    job,
+    generation: 1,
+    workspace,
+    target,
+    mode: "open_pr",
+    token,
+    askpass: "/x",
+    git: pushing(push),
+    pushRetryDelaysMs: [0, 0],
+    fetcher: vi.fn(async () =>
+      Response.json({ number: 7, html_url: "https://github.com/acme/app/pull/7", head: { sha: "a".repeat(40) } }),
+    ) as unknown as typeof fetch,
+  });
+}
+
+test("a push that fails once is tried again", async () => {
+  const push = vi.fn(async () => "").mockRejectedValueOnce(refused);
+  const report = await deliverWithPush(push);
+
+  expect(report.status).toBe("pull_request_open");
+  expect(push).toHaveBeenCalledTimes(2);
+});
+
+test("a push that keeps failing says what git said, without the token", async () => {
+  const push = vi.fn(async (): Promise<string> => {
+    throw refused;
+  });
+  const report = await deliverWithPush(push);
+
+  expect(push).toHaveBeenCalledTimes(3);
+  expect(report.status).toBe("failed");
+  expect(report.detail).toContain("Pushing the branch failed");
+  expect(report.detail).toContain("Authentication failed");
+  expect(report.detail).not.toContain(token);
+});
+
+test("a failed git command keeps what git printed", async () => {
+  const { root } = repoWithBranch();
+  const error = await runGit(root, ["push", join(root, "no-such-remote"), "HEAD"]).catch((value: Error) => value);
+
+  expect((error as Error & { cause: { stderr: string } }).cause.stderr).toContain("no-such-remote");
 });
 
 test("claims carry the effective policy and repository, and a delivery report is stored with the attempt", () => {

@@ -58,8 +58,9 @@ export async function runGit(cwd: string, args: string[], options: GitOptions = 
       windowsHide: true,
     });
     return result.stdout.replace(/\r?\n$/, "");
-  } catch {
-    throw new Error(`Git ${args[0]} failed; any existing workspace or branch was preserved`);
+  } catch (error) {
+    // The cause holds what Git printed, for callers that show the reason.
+    throw new Error(`Git ${args[0]} failed; any existing workspace or branch was preserved`, { cause: error });
   }
 }
 

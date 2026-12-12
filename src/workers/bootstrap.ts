@@ -606,7 +606,12 @@ export async function runWorker(
         ...(options.writableDirectories?.length ? { extraWritableDirectories: options.writableDirectories } : {}),
         providerCredentials: providerAuth(),
         commitIdentity: options.commitIdentity?.() ?? config.commitIdentity,
-        publish: { tokens: { ...options.publishTokens?.() } },
+        publish: {
+          // Read when the work is delivered, not when the job starts: signing in again in between replaces the token.
+          get tokens() {
+            return { ...options.publishTokens?.() };
+          },
+        },
         verify: ({ job, workspace, signal }) => {
           activeVerification = runVerifier(
             config,
