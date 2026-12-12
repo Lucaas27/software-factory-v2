@@ -83,13 +83,17 @@ export class PullRequestClient {
   private readonly token: string;
   private readonly fetcher: typeof fetch;
 
-  constructor(token: string, fetcher: typeof fetch = fetch) {
+  // Waits before each new try of a request that failed to reach the host or got a gateway error.
+  private readonly retryDelaysMs: readonly number[];
+
+  constructor(token: string, fetcher: typeof fetch = fetch, retryDelaysMs: readonly number[] = [500, 2_000]) {
     if (!token || /[\s\0]/.test(token)) {
       throw new ProviderError("The publishing token is empty or malformed");
     }
 
     this.token = token;
     this.fetcher = fetcher;
+    this.retryDelaysMs = retryDelaysMs;
   }
 
   private async call(
@@ -98,23 +102,45 @@ export class PullRequestClient {
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
-    const signal = AbortSignal.timeout(requestTimeoutMs);
-    let response: Response;
+    let response: Response | undefined;
 
-    try {
-      response = await this.fetcher(new URL(path, apiRoots[provider]), {
-        method,
-        redirect: "error",
-        signal,
-        headers: {
-          Accept: provider === "github" ? "application/vnd.github+json" : "application/json",
-          Authorization: `Bearer ${this.token}`,
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch {
-      throw new ProviderError(signal.aborted ? "The provider did not answer in time" : "The provider request failed");
+    // A host that cannot be reached for a moment (a container that has just started) or a gateway error is
+    // tried again. Opening a pull request twice is safe: the second answer is "already exists" (422).
+    for (let attempt = 0; response === undefined; attempt += 1) {
+      const signal = AbortSignal.timeout(requestTimeoutMs);
+      const wait = this.retryDelaysMs[attempt];
+      let cause: string | undefined;
+
+      try {
+        const reply = await this.fetcher(new URL(path, apiRoots[provider]), {
+          method,
+          redirect: "error",
+          signal,
+          headers: {
+            Accept: provider === "github" ? "application/vnd.github+json" : "application/json",
+            Authorization: `Bearer ${this.token}`,
+            ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+
+        if (![502, 503, 504].includes(reply.status) || wait === undefined) {
+          response = reply;
+          break;
+        }
+        await reply.arrayBuffer().catch(() => undefined);
+      } catch (error) {
+        if (signal.aborted) {
+          throw new ProviderError("The provider did not answer in time");
+        }
+        const code = (error as { cause?: { code?: unknown } }).cause?.code;
+        cause = typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code) ? ` (${code})` : "";
+
+        if (wait === undefined) {
+          throw new ProviderError(`The provider request failed${cause}`);
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer());

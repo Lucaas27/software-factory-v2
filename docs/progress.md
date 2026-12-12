@@ -88,3 +88,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A failed agent run shows the agent's own error on the job, not just its exit code.
 - Optional `monitor` Compose profile: Dozzle log viewer behind a read-only Docker socket proxy.
 - A Claude run that prints more than one result now uses the last; a failed result says its kind on the job.
+- Opening a pull request retries a network failure or gateway error, and a lasting failure names its cause.
