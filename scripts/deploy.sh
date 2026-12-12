@@ -16,6 +16,10 @@ force=""
 
 profile=""
 [ -f tunnel.env ] && profile="--profile tunnel"
+# Keep an installed log viewer up to date too, so changes to its networks apply.
+if docker compose --profile monitor ps -a --services | grep -qx logs; then
+  profile="$profile --profile monitor"
+fi
 
 # The checkout may belong to another user (the one that owns the install), so name it as safe for these commands.
 g() { git -c "safe.directory=$PWD" "$@"; }
