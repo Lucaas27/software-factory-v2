@@ -344,22 +344,23 @@ test("a repository config that carries credentials stops the job before any agen
 });
 
 test("a job whose agent changed nothing says so, with the agent's closing message", async () => {
-  const f = fixture();
+  const f = fixture({ environment: { CLOUDFLARE_ACCOUNT_ID: "account-id-value" } });
   f.options.verify = async () => false;
   f.options.isUnchanged = async () => true;
   f.options.providerCredentials = { claude: { CLAUDE_CODE_OAUTH_TOKEN: "claude-oauth-secret" } };
   const result = executeOneJob(f.options);
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
-  const reply = `Editing was blocked.\n\nToken claude-oauth-secret. ${"word ".repeat(200)}`;
+  // The second value sits where the message used to be cut in two, which let it through unmasked.
+  const reply = `Editing was blocked.\n\nToken claude-oauth-secret. ${"word ".repeat(65)}account-id-value ${"word ".repeat(200)}`;
   f.completion.resolve({ sessionId: randomUUID(), stdout: JSON.stringify({ result: reply }), stderr: "" });
   await expect(result).resolves.toMatchObject({ status: "failed" });
 
   const notes = f.calls.flatMap((call) => (call.body.notes as { worker?: string[] } | undefined)?.worker ?? []);
   const said = notes.filter((note) => note.startsWith("The agent said") || note.startsWith("…"));
-  expect(said[0]).toContain("Editing was blocked. Token ••••.");
-  // Long messages are cut into a few notes the server accepts.
-  expect(said).toHaveLength(3);
-  expect(said.every((note) => note.length <= 400)).toBe(true);
+  // One note with the agent's own line breaks, not several pieces.
+  expect(said).toEqual([
+    `The agent said: Editing was blocked.\n\nToken ••••. ${"word ".repeat(65)}•••• ${"word ".repeat(200)}`.trim(),
+  ]);
   expect(notes).toContain("The agent changed nothing, so there is nothing to review.");
   expect(notes).not.toContain("The checks did not pass.");
 });
@@ -374,9 +375,10 @@ test("work done outside the repository waits for review instead of failing", asy
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   const [config, prompt] = f.start.mock.calls[0];
   expect(prompt).toContain("FACTORY_OUTCOME_FILE");
+  const rest = "Checked every column. ".repeat(60).trim();
   writeFileSync(
     config.env.FACTORY_OUTCOME_FILE!,
-    "Created the spots table with supabase-token-value and read it back.",
+    `Created the spots table with supabase-token-value and read it back.\n${rest}`,
   );
   f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
   await expect(result).resolves.toMatchObject({ status: "ready" });
@@ -388,8 +390,10 @@ test("work done outside the repository waits for review instead of failing", asy
     headSha: null,
     pullRequestUrl: null,
     pullRequestNumber: null,
-    detail: "Done outside the repository: Created the spots table with •••• and read it back.",
+    detail: `Done outside the repository: Created the spots table with •••• and read it back.\n${rest}`,
   });
+  // The report is shown once, under Delivery, and not repeated as a shortened note.
+  expect(JSON.stringify(f.calls.map((call) => call.body.notes))).not.toContain("spots table");
   rmSync(root, { recursive: true, force: true });
 });
 

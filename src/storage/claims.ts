@@ -790,7 +790,7 @@ export class ClaimStore {
           .prepare(
             "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'unsure', ?, ?)",
           )
-          .run(job.id, lease.generation, maskNote(review.trim().slice(0, 4_000), secrets), this.clock());
+          .run(job.id, lease.generation, maskNote(review.trim(), secrets).slice(0, 4_000), this.clock());
       }
 
       return job;

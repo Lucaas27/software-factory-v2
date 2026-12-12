@@ -296,7 +296,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
                     </>
                   )}
                   <br />
-                  {handoff.delivery.detail}
+                  <span className="whitespace-pre-wrap">{handoff.delivery.detail}</span>
                 </dd>
               </>
             )}
