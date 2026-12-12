@@ -43,7 +43,9 @@ services:
     profiles: [tunnel]
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
-    command: tunnel --no-autoupdate run
+    # "stream canceled by remote" is logged as an error each time a browser closes a live page, and cloudflared cannot
+    # filter single messages, so only fatal errors are printed. Set TUNNEL_LOGLEVEL=info in .env to debug the tunnel.
+    command: tunnel --no-autoupdate --loglevel ${TUNNEL_LOGLEVEL:-fatal} run
     # Kept apart from .env so the agents never see the tunnel token.
     env_file: tunnel.env
     depends_on: [factory]

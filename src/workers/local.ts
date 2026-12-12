@@ -445,6 +445,7 @@ export async function runLocalWorker(options: {
       signal: options.signal,
       ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,
+      log: options.log,
       commitIdentity: () => settings.gitIdentity() ?? undefined,
       readyProviders: () => [...readyNow],
       writableDirectories: writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log),

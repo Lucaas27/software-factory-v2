@@ -30,6 +30,12 @@ save about 1.5 GB). Its cache folder is writable by agent sandboxes through `FAC
 docker compose --profile tunnel up -d --build
 ```
 
+The tunnel only logs fatal errors, because every closed live page would otherwise show as an error. To debug it, set
+`TUNNEL_LOGLEVEL=info` in `.env` and run the command above again.
+
+The dashboard's log shows job changes, each job's "What happened" lines, deliveries and what people did. The worker's
+log shows what it picked up and each step of a job.
+
 No port is opened on the host. Put a Cloudflare Access policy on the hostname for a second sign-in layer in front of
 the app's own.
 

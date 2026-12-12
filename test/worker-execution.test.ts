@@ -96,6 +96,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("the worker logs what it picks up and each step, so its container log shows progress", async () => {
+  const f = fixture();
+  const lines: string[] = [];
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob({ ...f.options, log: (line) => lines.push(line) });
+  const short = jobId.slice(0, 8);
+
+  expect(lines[0]).toContain(`Job ${short}: picked up`);
+  expect(lines).toContain(`Job ${short}: claude is running.`);
+  expect(lines.join("\n")).toMatch(new RegExp(`Job ${short}: claude finished after \\d+s\\.`));
+  expect(lines).toContain(`Job ${short}: verifying.`);
+  expect(lines).toContain(`Job ${short}: ready.`);
+});
+
 test("runs and verifies in a generation-specific workspace while heartbeating", async () => {
   vi.useFakeTimers();
   const f = fixture();

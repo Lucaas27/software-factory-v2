@@ -499,6 +499,7 @@ export async function runWorker(
     onResult?: (status: "empty" | "ready" | "failed" | "limited", jobId?: string) => void;
     onError?: (error: Error, jobId?: string) => void;
     onShutdown?: (jobId?: string) => void;
+    log?: (message: string) => void;
   },
 ): Promise<void> {
   assertPosix();
@@ -622,6 +623,7 @@ export async function runWorker(
         safetyMarginMs: config.safetyMarginMs,
         signal: options.signal,
         fetch: trackClaim,
+        ...(options.log ? { log: options.log } : {}),
       });
     } catch (error) {
       const expectedShutdown =
