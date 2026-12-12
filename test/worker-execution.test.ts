@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
@@ -359,6 +362,35 @@ test("a job whose agent changed nothing says so, with the agent's closing messag
   expect(said.every((note) => note.length <= 400)).toBe(true);
   expect(notes).toContain("The agent changed nothing, so there is nothing to review.");
   expect(notes).not.toContain("The checks did not pass.");
+});
+
+test("work done outside the repository waits for review instead of failing", async () => {
+  const f = fixture({ environment: { SUPABASE_ACCESS_TOKEN: "supabase-token-value" } });
+  const root = mkdtempSync(join(tmpdir(), "outcome-"));
+  f.options.createWorkspace = vi.fn(async () => ({ ...workspace, path: join(root, "job") }));
+  f.options.verify = async () => false;
+  f.options.isUnchanged = async () => true;
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const [config, prompt] = f.start.mock.calls[0];
+  expect(prompt).toContain("FACTORY_OUTCOME_FILE");
+  writeFileSync(
+    config.env.FACTORY_OUTCOME_FILE!,
+    "Created the spots table with supabase-token-value and read it back.",
+  );
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await expect(result).resolves.toMatchObject({ status: "ready" });
+
+  const final = f.calls.find((call) => call.action === "report" && call.body.state === "ready");
+  expect(final?.body.delivery).toEqual({
+    status: "no_changes",
+    branch: workspace.branch,
+    headSha: null,
+    pullRequestUrl: null,
+    pullRequestNumber: null,
+    detail: "Done outside the repository: Created the spots table with •••• and read it back.",
+  });
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("a job that fails before the agent starts reports why", async () => {

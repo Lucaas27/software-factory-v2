@@ -56,6 +56,7 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | `FACTORY_SECRETS_FILE` | Variables the agent needs, one `NAME: why` per line (up to 5; registered repositories only). The job waits as for a question; what the person adds is saved as repository secrets and the same session resumes with it set. Counts towards the three questions. |
 | `FACTORY_QUESTION_FILE` | A question for the person. The job goes to `waiting`; the answer arrives with a heartbeat and the same session resumes. At most three questions per attempt; waits 12 hours. |
 | `FACTORY_REVIEW_FILE` | Anything the agent is unsure about; shown in Review as "Agent unsure". |
+| `FACTORY_OUTCOME_FILE` | What the agent did outside the repository, such as setting up a cloud service. With no commit, the job goes to Review with this report instead of failing. |
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |
 | `FACTORY_DECISIONS_FILE` | Up to five decisions (title, context, decision, consequences). Written to `.factory/decisions/` in the branch and to the Reference page. |
 | `FACTORY_PLAN_FILE` | Planner jobs only: the JSON plan. |

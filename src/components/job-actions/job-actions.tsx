@@ -15,7 +15,7 @@ type Props = {
 };
 
 const deliveryLabels = {
-  no_changes: "Nothing to deliver: the agent made no changes.",
+  no_changes: "Nothing to deliver: no code changed.",
   pull_request_open: "Pull request opened.",
   merged: "Pull request merged.",
   not_merged: "Pull request opened but not merged.",
