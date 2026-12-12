@@ -1,6 +1,6 @@
 "use client";
 
-import { Target } from "lucide-react";
+import { Check, Circle, CircleDot, Target } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { NEW_PROJECT_ID } from "../../goals/new-project";
@@ -139,6 +139,71 @@ export function ArchiveGoalButton({ goal, onChanged }: { goal: GoalSummary; onCh
   );
 }
 
+function phaseStatus(phase: GoalSummary): string {
+  if (phase.progress === "waiting") {
+    return "Waiting";
+  }
+  const words = progressWords[phase.progress];
+  return phase.progress === "running" ? `${words} ${phase.jobs.done}/${phase.jobs.total}` : words;
+}
+
+/** A goal that was split: its own progress, then its phases in order, each opening that phase. */
+function SplitGoalCard({
+  goal,
+  phases,
+  repository,
+}: {
+  goal: GoalSummary;
+  phases: GoalSummary[];
+  repository: Repository | undefined;
+}) {
+  const current = phases.find((phase) => !isFinished(phase));
+  const shown = current ?? goal;
+  const { done, total } = goalCount(goal);
+
+  return (
+    <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-card p-4 text-card-foreground">
+      <Link href={goalHref(goal)} className="flex flex-col gap-2 text-card-foreground no-underline">
+        <div className="flex items-start justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-2 font-medium">
+            <Target className="size-4 shrink-0 text-primary" aria-hidden />
+            <span className="truncate">{goal.title}</span>
+          </span>
+          <Badge tone={progressTone(shown.progress)}>{progressWords[shown.progress]}</Badge>
+        </div>
+        <GoalProgressBar goal={goal} />
+        <span className="text-xs text-muted-foreground">
+          {done} of {total} phases done
+          {repository ? ` · ${repository.owner}/${repository.name}` : ""}
+        </span>
+      </Link>
+      <ol className="m-0 flex list-none flex-col p-0">
+        {phases.map((phase) => {
+          const Icon = phase.progress === "done" ? Check : phase === current ? CircleDot : Circle;
+
+          return (
+            <li key={phase.id}>
+              <Link
+                href={goalHref(phase)}
+                aria-current={phase === current ? "step" : undefined}
+                className={
+                  "flex items-center gap-2 rounded-md px-2 py-2 text-sm no-underline hover:bg-muted " +
+                  (phase === current ? "bg-muted font-medium text-card-foreground" : "text-muted-foreground")
+                }
+              >
+                <Icon className={`size-4 shrink-0 ${phase === current ? "text-primary" : ""}`} aria-hidden />
+                <span className="shrink-0">{phase.parent!.phase}</span>
+                <span className="min-w-0 flex-1 truncate">{phase.title}</span>
+                <span className="shrink-0 text-xs">{phaseStatus(phase)}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 /** "Active goals" on the Work page: one card per goal that is not finished, with its progress. */
 export function ActiveGoals({
   goals,
@@ -152,8 +217,13 @@ export function ActiveGoals({
   onChanged: () => void;
 }) {
   const [showFinished, setShowFinished] = useState(false);
-  const finished = goals.filter(isFinished);
-  const active = archived || showFinished ? goals : goals.filter((goal) => !finished.includes(goal));
+  // The phases of a split goal are listed inside its card. One whose split goal is not listed stands on its own.
+  const listed = new Set(goals.map((goal) => goal.id));
+  const phasesOf = (id: string) =>
+    goals.filter((goal) => goal.parent?.id === id).sort((a, b) => a.parent!.phase - b.parent!.phase);
+  const top = goals.filter((goal) => !goal.parent || !listed.has(goal.parent.id));
+  const finished = top.filter(isFinished);
+  const active = archived || showFinished ? top : top.filter((goal) => !finished.includes(goal));
 
   if (goals.length === 0) {
     return null;
@@ -179,6 +249,16 @@ export function ActiveGoals({
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {active.map((goal) => {
           const repository = repositories.find((item) => item.id === goal.repositoryId);
+          const phases = phasesOf(goal.id);
+
+          if (phases.length > 0) {
+            return (
+              <div key={goal.id} className="flex flex-col items-start gap-1">
+                <SplitGoalCard goal={goal} phases={phases} repository={repository} />
+                {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
+              </div>
+            );
+          }
 
           return (
             <div key={goal.id} className="flex flex-col items-start gap-1">
