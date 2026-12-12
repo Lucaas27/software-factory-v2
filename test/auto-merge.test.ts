@@ -262,3 +262,41 @@ test("delivery in auto_merge mode opens the pull request, then merges it", async
   expect(opened.status).toBe("pull_request_open");
   expect(requests.some((entry) => entry.endsWith("/merge"))).toBe(false);
 });
+
+const branchHost = (pr: Record<string, unknown>, refSha: string | null) => {
+  const calls: string[] = [];
+  const fetcher = vi.fn(async (url: URL | string, init?: RequestInit) => {
+    const call = `${init?.method} ${new URL(url).pathname}`;
+    calls.push(call);
+    if (call.startsWith("GET") && call.includes("/pulls/")) return Response.json(pr);
+    if (call.startsWith("DELETE")) return new Response(null, { status: 204 });
+    return refSha ? Response.json({ object: { sha: refSha } }) : new Response("", { status: 404 });
+  }) as unknown as typeof fetch;
+  return { calls, client: new PullRequestClient("t0ken", fetcher, []) };
+};
+const head = "a".repeat(40);
+const mergedPull = { merged: true, head: { sha: head, ref: "feat/x-1", repo: { full_name: "acme/app" } } };
+const appRepo = { provider: "github" as const, owner: "acme", name: "app" };
+
+test("the branch of a merged pull request is deleted", async () => {
+  const host = branchHost(mergedPull, head);
+  await host.client.deleteMergedBranch(appRepo, 7);
+  expect(host.calls.at(-1)).toBe("DELETE /repos/acme/app/git/refs/heads/feat/x-1");
+});
+
+test("a branch is kept when it has new commits, is from a fork, or its pull request was not merged", async () => {
+  for (const [pull, sha] of [
+    [mergedPull, "b".repeat(40)],
+    [{ ...mergedPull, head: { ...mergedPull.head, repo: { full_name: "someone/app" } } }, head],
+    [{ ...mergedPull, merged: false }, head],
+  ] as const) {
+    const host = branchHost(pull, sha);
+    await host.client.deleteMergedBranch(appRepo, 7);
+    expect(host.calls.filter((call) => call.startsWith("DELETE"))).toEqual([]);
+  }
+});
+
+test("a branch the host already deleted is not an error", async () => {
+  const host = branchHost(mergedPull, null);
+  await expect(host.client.deleteMergedBranch(appRepo, 7)).resolves.toBeUndefined();
+});

@@ -4,7 +4,7 @@ export const maxProofsPerJob = 30;
 export const maxProofsPerAttempt = 10;
 export const maxImageBytes = 1_048_576;
 export const maxTextBytes = 65_536;
-export const proofRetentionMs = 30 * 24 * 60 * 60 * 1_000;
+export const proofRetentionMs = 7 * 24 * 60 * 60 * 1_000;
 
 export const proofName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/);
 

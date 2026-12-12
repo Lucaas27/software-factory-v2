@@ -230,3 +230,20 @@ test("the API removes one dependency of a queued job", () =>
       stores.settings.close();
     }
   }));
+
+test("the merged pull request's branch is deleted, and failing to delete it changes nothing", () =>
+  withFactory(async ({ jobs, pair }) => {
+    const { second } = pair("pull_request_open", 7);
+    const deleted: string[] = [];
+
+    await markMergedDependencies(jobs, {
+      pullState: async () => "merged",
+      deleteMergedBranch: async (owner, name, number) => {
+        deleted.push(`${owner}/${name}#${number}`);
+        throw new Error("no permission");
+      },
+    });
+
+    expect(deleted).toEqual(["acme/app#7"]);
+    expect(jobs.waitsFor([second.id]).size).toBe(0);
+  }));

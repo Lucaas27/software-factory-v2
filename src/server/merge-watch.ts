@@ -13,7 +13,10 @@ type MergeStore = {
   markConflicting(jobId: string, generation: number, conflicting: boolean): void;
 };
 
-export type MergeChecker = { pullState(owner: string, name: string, number: number): Promise<PullState> };
+export type MergeChecker = {
+  pullState(owner: string, name: string, number: number): Promise<PullState>;
+  deleteMergedBranch?(owner: string, name: string, number: number): Promise<void>;
+};
 
 /** `everything` also looks at pull requests no job is waiting for, which is done less often. */
 export async function markMergedDependencies(
@@ -27,6 +30,9 @@ export async function markMergedDependencies(
 
       if (state === "merged") {
         store.markMerged(item.jobId, item.generation);
+        await checker.deleteMergedBranch?.(item.owner, item.name, item.number).catch(() => {
+          console.error(`Could not delete the branch of merged pull request #${item.number}`);
+        });
         continue;
       }
 

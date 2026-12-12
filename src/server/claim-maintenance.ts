@@ -1,3 +1,4 @@
+import { PullRequestClient } from "../delivery/providers.ts";
 import { releaseAutomatically } from "../releases/automatic.ts";
 import { githubReleases } from "../releases/github.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
@@ -54,7 +55,15 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const publisher = () => {
     tokens ??= new TokenStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
     const token = tokens.read("github_publish");
-    return token ? githubReleases({ token }) : null;
+    if (!token) {
+      return null;
+    }
+    const pulls = new PullRequestClient(token);
+    return {
+      ...githubReleases({ token }),
+      deleteMergedBranch: (owner: string, name: string, number: number) =>
+        pulls.deleteMergedBranch({ provider: "github", owner, name }, number),
+    };
   };
   const checker = mergeChecker ?? publisher;
   let checking = false;
