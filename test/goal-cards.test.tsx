@@ -70,3 +70,18 @@ test("the goals section can be folded", () => {
   );
   expect(html).toMatch(/<button[^>]*aria-expanded="true"/);
 });
+
+test("a split goal takes the whole row, ahead of smaller goals, with its phases in columns", () => {
+  const goals = [
+    goal("x", "Small goal", { progress: "running", state: "approved" }),
+    goal("a", "First step", { parent: of(1), progress: "needs_review" }),
+    goal("p", "Big goal", { progress: "running", state: "approved", phases: { total: 1, done: 0 } }),
+  ];
+  const html = renderToStaticMarkup(<ActiveGoals goals={goals} repositories={[]} onChanged={() => {}} />);
+
+  expect(html).toMatch(/<div class="[^"]*col-span-full[^"]*">.*Big goal/);
+  expect(html.indexOf("Big goal")).toBeLessThan(html.indexOf("Small goal"));
+  expect(html).toMatch(/<ol class="[^"]*lg:columns-2/);
+  // A status is never broken over several lines.
+  expect(html).toMatch(/class="[^"]*whitespace-nowrap[^"]*">Needs your review/);
+});

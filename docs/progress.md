@@ -85,6 +85,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Commit author and committer are set in Settings (name and email), read for each job.
 - Dashboard and worker run in separate containers; `scripts/deploy.sh` restarts the worker only when needed, after draining it.
 - Settings files such as `tunnel.env` are left out of the image build.
+- A split goal spans the Work page with its phases in two columns on wide screens; status badges never wrap.
 - Jobs install development dependencies (no `NODE_ENV=production`), so their checks can run.
 - A push uses the current GitHub token, is retried, and records git's reason when it fails.
 - Deploys keep the Docker build cache (capped at 15 GB), so an update rebuilds only what changed.
