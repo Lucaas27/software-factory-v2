@@ -87,3 +87,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - The container image includes a pinned Flutter, so jobs on Flutter projects can run `flutter test` and `dart`.
 - A failed agent run shows the agent's own error on the job, not just its exit code.
 - Optional `monitor` Compose profile: Dozzle log viewer behind a read-only Docker socket proxy.
+- A Claude run that prints more than one result now uses the last; a failed result says its kind on the job.
