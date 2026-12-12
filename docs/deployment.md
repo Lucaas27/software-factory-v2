@@ -20,6 +20,9 @@ its job alone; a heartbeat that cannot reach the dashboard for a few seconds is 
 that finishes in the same few seconds can have its final report refused; it is then interrupted and can be retried.
 The dashboard is unavailable for about 15 seconds while it restarts.
 
+The build cache is kept, up to 15 GB, so an update only redoes what changed. Images the update replaced are removed
+(all dangling images on the machine, including other projects'). This needs Docker 28 or newer.
+
 The image also carries Flutter (version pinned by `FLUTTER_VERSION` in the `Dockerfile`; set it empty to leave it out and
 save about 1.5 GB). Its cache folder is writable by agent sandboxes through `FACTORY_AGENT_WRITABLE_DIRS`.
 
