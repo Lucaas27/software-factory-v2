@@ -84,3 +84,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Runs in Docker Compose (image with the agent CLIs, optional Cloudflare Tunnel profile); `FACTORY_HOST` sets the bind address.
 - Commit author and committer are set in Settings (name and email), read for each job.
 - Dashboard and worker run in separate containers; `scripts/deploy.sh` restarts the worker only when needed, after draining it.
+- The container image includes a pinned Flutter, so jobs on Flutter projects can run `flutter test` and `dart`.

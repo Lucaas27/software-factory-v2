@@ -20,6 +20,9 @@ its job alone; a heartbeat that cannot reach the dashboard for a few seconds is 
 that finishes in the same few seconds can have its final report refused; it is then interrupted and can be retried.
 The dashboard is unavailable for about 15 seconds while it restarts.
 
+The image also carries Flutter (version pinned by `FLUTTER_VERSION` in the `Dockerfile`; set it empty to leave it out and
+save about 1.5 GB). Its cache folder is writable by agent sandboxes through `FACTORY_AGENT_WRITABLE_DIRS`.
+
 **Public access with a Cloudflare Tunnel.** Create a tunnel in Cloudflare Zero Trust, point its public hostname at
 `http://factory:3000`, and put `TUNNEL_TOKEN=...` in `tunnel.env` (a separate file, so agents never see it):
 

@@ -32,6 +32,21 @@ RUN if [ "$(uname -m)" = "aarch64" ]; then \
    && chmod +x /usr/local/bin/copilot; \
     fi
 
+# Flutter, for jobs on Flutter projects. Pinned like the agents; set the version empty to leave it out (about 1.5 GB).
+# Its cache is writable by the agents' sandbox, which otherwise cannot download tools while running a test.
+ARG FLUTTER_VERSION=3.50.3
+ENV PATH=/opt/flutter/bin:$PATH \
+    FACTORY_AGENT_WRITABLE_DIRS=/opt/flutter/bin/cache
+RUN if [ -n "$FLUTTER_VERSION" ]; then \
+      apt-get update \
+   && apt-get install -y --no-install-recommends unzip xz-utils zip libglu1-mesa \
+   && rm -rf /var/lib/apt/lists/* \
+   && git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter \
+   && chown -R node:node /opt/flutter \
+   && runuser -u node -- env HOME=/home/node flutter config --no-analytics \
+   && runuser -u node -- env HOME=/home/node flutter precache --universal; \
+    fi
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --ignore-scripts
