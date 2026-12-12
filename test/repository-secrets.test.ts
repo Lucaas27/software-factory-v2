@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { createAdminApi } from "../src/server/admin/api.ts";
+import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
@@ -165,6 +166,81 @@ test("the API sets and removes secrets, and only ever answers with names", async
     expect(logged.join(" ")).toContain("API_KEY");
     expect(logged.join(" ")).not.toContain("a-real-value");
   } finally {
+    f.close();
+  }
+});
+
+test("a person answers a request for variables; they are saved for the repository and sent to the waiting agent", async () => {
+  const f = fixture();
+  const workers = new WorkerCredentialStore(f.path);
+  const claims = new ClaimStore(f.path, { secretKey: key });
+  const worker = createWorkerApi({ claims });
+  const admin = createAdminApi({
+    auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
+    jobs: f.jobs,
+    repositories: f.repositories,
+    repositorySecrets: f.secrets,
+    workers,
+    settings: new SettingsStore(f.path),
+    isIdempotencyConflict: () => false,
+  });
+
+  try {
+    const job = f.job();
+    const lease = claims.claimForCredential(f.credential, randomUUID(), ["claude"])!;
+    const post = async (action: "heartbeat" | "report", body: object) => {
+      const response = await worker(
+        action,
+        new Request("https://f.example", {
+          method: "POST",
+          headers: { authorization: `Bearer ${f.credential}`, "content-type": "application/json" },
+          body: JSON.stringify({ attemptId: lease.attemptId, generation: lease.generation, ...body }),
+        }),
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const answer = async (body: object) => {
+      const response = await admin(
+        "answerJobQuestion",
+        new Request("https://factory.example/", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+        { id: job.id },
+      );
+      return response.status;
+    };
+
+    await post("report", { state: "working" });
+    expect((await post("report", { state: "working", secretRequest: ["API_KEY"] })).status).toBe(400);
+    const asked = { state: "waiting", question: "I need keys", secretRequest: ["API_KEY", "OTHER_KEY"] };
+    expect((await post("report", asked)).status).toBe(200);
+    expect(f.jobs.question(job.id)?.secrets).toEqual(["API_KEY", "OTHER_KEY"]);
+
+    // A name that was not asked for is refused, and nothing is saved.
+    expect(await answer({ secrets: [{ name: "SNEAKY", value: "a-value-here" }] })).toBe(400);
+    expect(f.secrets.names(f.repository.id)).toEqual([]);
+
+    expect(await answer({ secrets: [{ name: "API_KEY", value: "a-real-value" }], answer: "Test key." })).toBe(200);
+    expect(f.secrets.names(f.repository.id)).toEqual(["API_KEY"]);
+    const said = f.jobs.question(job.id)!.answer!;
+    expect(said).toContain("API_KEY");
+    expect(said).toContain("Not added: OTHER_KEY");
+    expect(said).toContain("Test key.");
+    expect(said).not.toContain("a-real-value");
+
+    const beat = await post("heartbeat", {});
+    expect(beat.body).toMatchObject({
+      answer: said,
+      environment: { API_KEY: "a-real-value" },
+      secretNames: ["API_KEY"],
+    });
+    expect(await answer({ secrets: [{ name: "OTHER_KEY", value: "too-late-now" }] })).toBe(409);
+    expect(f.secrets.names(f.repository.id)).toEqual(["API_KEY"]);
+  } finally {
+    workers.close();
+    claims.close();
     f.close();
   }
 });

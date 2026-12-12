@@ -42,6 +42,8 @@ const reservedNames = new Set([
 
 export const maxJobEnvironmentVariables = 20;
 export const maxRepositorySecrets = 20;
+// How many variables an agent may ask a person for at once.
+export const maxSecretRequest = 5;
 
 export const environmentName = z
   .string()

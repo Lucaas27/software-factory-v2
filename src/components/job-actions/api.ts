@@ -205,6 +205,7 @@ export function proofUrl(jobId: string, proofId: string): string {
 export type JobQuestion = {
   generation: number;
   question: string;
+  secrets: string[];
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
@@ -214,6 +215,7 @@ const questionSchema = z
   .object({
     generation: z.number().int(),
     question: z.string(),
+    secrets: z.array(z.string()).default([]),
     askedAt: z.number().int(),
     answer: z.string().nullable(),
     answeredAt: z.number().int().nullable(),
@@ -230,12 +232,16 @@ export async function getJobQuestion(jobId: string): Promise<JobQuestion | null>
   }
 }
 
-export async function answerJobQuestion(jobId: string, answer: string): Promise<JobQuestion | null> {
+export async function answerJobQuestion(
+  jobId: string,
+  answer: string,
+  secrets?: { name: string; value: string }[],
+): Promise<JobQuestion | null> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/question`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ answer }),
+      body: JSON.stringify({ answer, ...(secrets ? { secrets } : {}) }),
     });
 
     return z.object({ question: questionSchema }).parse(await response.json()).question;

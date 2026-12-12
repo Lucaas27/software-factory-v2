@@ -2,14 +2,58 @@ import { z } from "zod";
 import { branchName } from "../../delivery/conventional.ts";
 import { jobState, manualJobInput, maxDependencies } from "../../jobs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
-import { jobEnvironmentInput } from "../../secrets/env.ts";
+import { environmentName, environmentValue, jobEnvironmentInput, maxSecretRequest } from "../../secrets/env.ts";
+import { NoOpenQuestionError, SecretsNotConfiguredError } from "../../storage/jobs.ts";
 import { RequestError, readJson } from "../http.ts";
 import { assertEnabled, decodeCursor, limitFrom, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Jobs: reading, changing, answering, archiving, dependencies, proofs, environment and manual creation. */
 export function jobHandlers(context: Context): Handler {
-  const { jobs, repositories, settings, goals, log } = context;
+  const { jobs, repositories, repositorySecrets, settings, goals, log } = context;
+
+  /**
+   * The answer the agent is given. Variables a person adds are saved as repository secrets first, so they are in place
+   * when the worker sees the answer; the text names them and never holds a value.
+   */
+  function answerText(jobId: string, body: { answer?: string; secrets?: { name: string; value: string }[] }): string {
+    const open = jobs.question(jobId);
+    const job = jobs.get(jobId);
+    const note = body.answer?.trim() ?? "";
+
+    if (job?.state !== "waiting" || !open || open.answer !== null || !open.secrets.length) {
+      if (body.secrets) {
+        throw new NoOpenQuestionError();
+      }
+
+      return note;
+    }
+
+    const given = body.secrets ?? [];
+
+    if (given.some((entry) => !open.secrets.includes(entry.name))) {
+      throw new RequestError(400, "invalid_request", "Only the names the agent asked for can be added here");
+    }
+
+    if (given.length && !repositorySecrets) {
+      throw new SecretsNotConfiguredError();
+    }
+
+    for (const entry of given) {
+      repositorySecrets!.set(job.repositoryId, entry.name, entry.value);
+    }
+
+    const added = given.map((entry) => entry.name);
+    const missing = open.secrets.filter((name) => !added.includes(name));
+
+    return [
+      added.length && `Added as environment variables: ${added.join(", ")}.`,
+      missing.length && `Not added: ${missing.join(", ")}.`,
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listJobs") {
@@ -187,11 +231,17 @@ export function jobHandlers(context: Context): Handler {
     if (action === "answerJobQuestion") {
       const id = z.string().uuid().parse(params.id);
       const body = z
-        .object({ answer: z.string() })
+        .object({
+          answer: z.string().max(3_000).optional(),
+          secrets: z
+            .array(z.object({ name: environmentName, value: environmentValue }).strict())
+            .max(maxSecretRequest)
+            .optional(),
+        })
         .strict()
-        .parse(await readJson(request, 16_384));
-
-      const question = jobs.answer(id, body.answer);
+        // A full request of long values is larger than a plain answer.
+        .parse(await readJson(request, 32_768));
+      const question = jobs.answer(id, answerText(id, body));
       const job = jobs.get(id);
 
       if (job) {
