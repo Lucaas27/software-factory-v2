@@ -474,3 +474,44 @@ test("a job whose pull request was merged is done, not left waiting for a click,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the pull request description shows the job's screenshots, and it opens even when they cannot be saved", async () => {
+  const body = async (refuseScreenshots: boolean) => {
+    const { root, workspace } = repoWithBranch();
+    writeFileSync(join(root, "b.txt"), "new work");
+    const askpass = await installAskpass(join(root, ".hooks"));
+    const git: typeof runGit = async (cwd, args, options) => (args[0] === "push" ? "" : runGit(cwd, args, options));
+    let description = "";
+    const fetcher = vi.fn(async (url: URL | string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/pulls")) {
+        description = (JSON.parse(String(init?.body)) as { body: string }).body;
+        return Response.json(
+          { number: 3, html_url: "https://github.com/acme/app/pull/3", head: { sha: "b".repeat(40) } },
+          { status: 201 },
+        );
+      }
+      if (refuseScreenshots) return new Response("", { status: 403 });
+      if (init?.method === "GET") return new Response("", { status: 404 });
+      return Response.json({ sha: "new" }, { status: 201 });
+    }) as unknown as typeof fetch;
+    const report = await deliverWork({
+      job,
+      generation: 1,
+      workspace,
+      target,
+      mode: "open_pr",
+      token,
+      askpass,
+      fetcher,
+      git,
+      screenshots: [{ name: "after-home.png", bytes: Buffer.from("png") }],
+    });
+
+    expect(report.status).toBe("pull_request_open");
+    return description;
+  };
+
+  await expect(body(false)).resolves.toMatch(/## Screenshots[\s\S]*after-home\.png/);
+  await expect(body(true)).resolves.toContain("Screenshots could not be added: The provider refused");
+});

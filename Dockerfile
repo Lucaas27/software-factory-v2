@@ -47,6 +47,18 @@ RUN if [ -n "$FLUTTER_VERSION" ]; then \
    && runuser -u node -- env HOME=/home/node flutter precache --universal; \
     fi
 
+# A browser, so agents can screenshot what they change: `factory-screenshot <url or folder> <file.png>`.
+ARG PLAYWRIGHT_VERSION=1.66.0
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+RUN npm install -g --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \
+ && playwright install --with-deps chromium \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
+ && rm -rf /var/lib/apt/lists/*
+COPY scripts/screenshot.mjs /usr/local/lib/factory-screenshot.mjs
+RUN printf '#!/bin/sh\nexec node /usr/local/lib/factory-screenshot.mjs "$@"\n' > /usr/local/bin/factory-screenshot \
+ && chmod +x /usr/local/bin/factory-screenshot
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --ignore-scripts

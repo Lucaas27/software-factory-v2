@@ -109,6 +109,7 @@ function workerFixture(
   root: string,
   script: (config: RunnerConfiguration) => void,
   changeType: "feat" | "fix" | "chore" = "feat",
+  extras: Record<string, unknown> = {},
 ) {
   const jobId = randomUUID();
   const attemptId = randomUUID();
@@ -128,7 +129,7 @@ function workerFixture(
     calls.push({ action, body });
     if (action === "claim") {
       return Response.json({
-        lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job },
+        lease: { attemptId, generation: 1, expiresAt: Date.now() + 3_000, job, ...extras },
         serverNow: Date.now(),
       });
     }
@@ -183,6 +184,41 @@ test("the worker uploads proof files the agent saved, skips links and other file
     expect(JSON.stringify(f.calls)).not.toContain(Buffer.from("private").toString("base64"));
     expect(f.prompts[0]).toContain("FACTORY_PROOF_DIR");
     expect(f.prompts[0]).toContain("Prove each change");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the screenshots the agent saved are handed to delivery for the pull request", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-shots-"));
+
+  try {
+    const f = workerFixture(
+      root,
+      (config) => writeFileSync(join(config.env.FACTORY_PROOF_DIR!, "after-home.png"), png),
+      "feat",
+      {
+        deliveryMode: "open_pr",
+        repository: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+      },
+    );
+    const deliver = vi.fn(async () => ({
+      status: "pull_request_open" as const,
+      branch: "feat/x",
+      headSha: null,
+      pullRequestUrl: "https://github.com/acme/app/pull/1",
+      pullRequestNumber: 1,
+      detail: "Pull request opened.",
+    }));
+    f.options.deliver = deliver;
+    f.options.publish = { tokens: { github: "gh-token" } };
+    for (const repository of f.options.repositories.values()) repository.hooksPath = join(root, "hooks");
+    await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+
+    expect(deliver).toHaveBeenCalledWith(
+      expect.objectContaining({ screenshots: [{ name: "after-home.png", bytes: Buffer.from(png) }] }),
+    );
+    expect(f.prompts[0]).toContain("screenshots are required");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

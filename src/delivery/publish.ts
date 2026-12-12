@@ -3,6 +3,7 @@ import { type ChangeType, pullRequestTitle } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
 import { type MergeOptions, ProviderError, type PublishTarget, PullRequestClient, remoteUrl } from "./providers.ts";
 import type { DeliveryReport } from "./report.ts";
+import { type Screenshot, screenshotSection } from "./screenshots.ts";
 
 export type DeliveryJob = {
   id: string;
@@ -28,6 +29,8 @@ export type DeliveryRequest = {
   merge?: MergeOptions;
   git?: typeof runGit;
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
+  /** Images the agent saved to show the change, for the pull request to display. */
+  screenshots?: readonly Screenshot[];
 };
 
 // Settings in the shared repository config that could redirect a push or run code while it happens.
@@ -84,6 +87,23 @@ export function pullRequestBody(job: DeliveryJob, generation: number): string {
       : []),
     `Opened by the software factory for job \`${job.id}\`, attempt ${generation}.`,
   ].join("\n");
+}
+
+/** Saves the screenshots and returns the description's part showing them. Never a reason not to open the request. */
+async function screenshotsFor(client: PullRequestClient, request: DeliveryRequest): Promise<string> {
+  if (!request.screenshots?.length || request.target.provider !== "github") {
+    return "";
+  }
+
+  try {
+    const folder = `${request.job.id.slice(0, 8)}-${request.generation}`;
+
+    return screenshotSection(await client.publishScreenshots(request.target, folder, request.screenshots));
+  } catch (error) {
+    const reason = error instanceof ProviderError ? error.message : "an unexpected error";
+
+    return `_Screenshots could not be added: ${redact(reason, request.token)}. They are on the job in the factory._`;
+  }
 }
 
 /**
@@ -173,7 +193,9 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       branch: workspace.branch,
       base: request.target.defaultBranch,
       title,
-      description: pullRequestBody(job, request.generation),
+      description: [pullRequestBody(job, request.generation), await screenshotsFor(client, request)]
+        .filter(Boolean)
+        .join("\n\n"),
     });
 
     if (request.mode === "auto_merge") {
