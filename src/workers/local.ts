@@ -3,6 +3,7 @@ import { constants, existsSync } from "node:fs";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentDirectory, agentUser, asAgent, makeAgentDirectories } from "../agents/agent-user.ts";
 import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
@@ -66,7 +67,7 @@ const loginCommands: Partial<Record<AgentProvider, { login: string[]; status: st
 };
 
 export function localAgentHome(dataDir: string, provider: AgentProvider): string {
-  return join(dataDir, "worker", "home", provider);
+  return join(agentDirectory() ?? join(dataDir, "worker"), "home", provider);
 }
 
 // The environment an agent CLI sees for this machine's worker: its own HOME and sign-in folder, and nothing else.
@@ -92,7 +93,8 @@ async function signedIn(provider: AgentProvider, executable: string, home: strin
   const env = agentEnvironment(provider, home, path) as NodeJS.ProcessEnv;
 
   return new Promise((resolve) => {
-    execFile(executable, command.status, { env, timeout: 20_000 }, (error) => {
+    const run = asAgent(executable, command.status, env);
+    execFile(run.executable, run.args, { env, timeout: 20_000 }, (error) => {
       resolve(!error);
     });
   });
@@ -100,7 +102,8 @@ async function signedIn(provider: AgentProvider, executable: string, home: strin
 
 function runInteractive(executable: string, args: string[], env: Record<string, string | undefined>): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, { env: env as NodeJS.ProcessEnv, stdio: "inherit" });
+    const run = asAgent(executable, args, env as NodeJS.ProcessEnv);
+    const child = spawn(run.executable, run.args, { env: env as NodeJS.ProcessEnv, stdio: "inherit" });
     child.on("error", reject);
     child.on("exit", (code) => resolve(code ?? 1));
   });
@@ -139,7 +142,14 @@ export async function signInLocalAgent(options: {
   }
 
   if (provider === "claude") {
-    const code = await runInteractive(executable, ["setup-token"], options.environment ?? process.env);
+    // As the agent user it must not get the factory's environment.
+    const environment = agentUser()
+      ? {
+          ...agentEnvironment(provider, localAgentHome(options.dataDir, provider), path),
+          ...(options.environment?.TERM ? { TERM: options.environment.TERM } : {}),
+        }
+      : (options.environment ?? process.env);
+    const code = await runInteractive(executable, ["setup-token"], environment);
 
     if (code !== 0) {
       return code;
@@ -160,11 +170,7 @@ export async function signInLocalAgent(options: {
 
   const home = localAgentHome(options.dataDir, provider);
   const login = loginDirectory(provider, home);
-  await mkdir(home, { recursive: true, mode: 0o700 });
-
-  if (login) {
-    await mkdir(login.path, { recursive: true, mode: 0o700 });
-  }
+  await makeAgentDirectories(home, ...(login ? [login.path] : []));
 
   return runInteractive(executable, command.login, {
     ...agentEnvironment(provider, home, path),
@@ -203,7 +209,10 @@ export async function runLocalWorker(options: {
 }): Promise<void> {
   const environment = options.environment ?? process.env;
   const path = environment.PATH ?? "/usr/local/bin:/usr/bin:/bin";
-  const root = join(options.dataDir, "worker");
+  // The factory's own files stay here. What agents work in is apart, and theirs, when they have their own user.
+  const own = join(options.dataDir, "worker");
+  const root = agentDirectory() ?? own;
+  const shared = process.env.FACTORY_SHARED_DIR;
   const homes = Object.fromEntries(
     [...providers, "verifier", "git"].map((name) => [name, join(root, "home", name)]),
   ) as Record<string, string>;
@@ -215,11 +224,9 @@ export async function runLocalWorker(options: {
     join(root, "workspaces"),
   ];
 
-  for (const directory of directories) {
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-  }
-
-  const credentialFile = join(root, "worker.credential");
+  await makeAgentDirectories(...directories);
+  await mkdir(own, { recursive: true, mode: 0o700 });
+  const credentialFile = join(own, "worker.credential");
   const store = new WorkerCredentialStore(options.databasePath);
 
   try {
@@ -284,11 +291,14 @@ export async function runLocalWorker(options: {
     // The dashboard still works. The worker waits, and starts by itself once an agent is signed in.
     options.log(`No agent is ready yet, so jobs stay queued: ${missing.join("; ")}.`);
 
+    // A drain stops the wait too: with no job running there is nothing to finish.
+    const stop = options.drain ? AbortSignal.any([options.signal, options.drain]) : options.signal;
+
     try {
-      while (!options.signal.aborted) {
+      while (!stop.aborted) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, options.recheckMs ?? 10_000);
-          options.signal.addEventListener(
+          stop.addEventListener(
             "abort",
             () => {
               clearTimeout(timer);
@@ -301,7 +311,7 @@ export async function runLocalWorker(options: {
         for (const provider of providers) {
           const executable = await findExecutable(provider, path);
 
-          if (!options.signal.aborted && executable && (await ready(provider, executable))) {
+          if (!stop.aborted && executable && (await ready(provider, executable))) {
             options.log(`${provider} is signed in now; starting the worker.`);
 
             return;
@@ -346,6 +356,7 @@ export async function runLocalWorker(options: {
     workspacesDir: join(root, "workspaces"),
     gitEnvironment: { PATH: path, HOME: homes.git },
     tokens,
+    ...(agentDirectory() && shared ? { mirrorsDir: join(shared, "mirrors"), hooksDir: shared } : {}),
   });
 
   // What the CLIs are asked with when no job is running: their own sign-in and whatever token there is.
@@ -462,7 +473,7 @@ export async function runLocalWorker(options: {
       },
       resolveRepository: (target, repositoryId) =>
         repositoryId === NEW_PROJECT_ID
-          ? scratchRepository(root, { PATH: path, HOME: homes.git })
+          ? scratchRepository(root, { PATH: path, HOME: homes.git }, undefined, agentDirectory() ? shared : undefined)
           : resolveTarget(target),
       onResult(status, jobId) {
         if (status !== "empty") {

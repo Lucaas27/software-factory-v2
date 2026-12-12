@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import {
+  inAgentDirectory,
+  listAgentFiles,
+  makeAgentDirectories,
+  readAgentBytes,
+  removeAgentPath,
+  writeAgentFile,
+} from "../agents/agent-user.ts";
 import { effortName, modelName } from "../agents/model-names.ts";
 import { type AgentProvider, type AgentRun, type RunnerConfiguration, startAgent } from "../agents/runner.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
@@ -60,6 +68,8 @@ type Repository = {
   baseCommit: string;
   // Directory with the commit-msg hook that applies Conventional Commits and removes attribution.
   hooksPath?: string;
+  // The factory's own copy of the repository, which agents cannot change. Work is pushed from it.
+  mirrorPath?: string;
 };
 type RunnerOptions = Omit<RunnerConfiguration, "cwd" | "provider" | "env"> & {
   env: Record<string, string>;
@@ -279,6 +289,26 @@ async function writeDecisionFiles(
 ): Promise<number> {
   let directory = workspacePath;
 
+  if (inAgentDirectory(workspacePath)) {
+    // Written by the agent user, so a link it left there leads nowhere it could not go itself.
+    directory = join(workspacePath, ".factory", "decisions");
+    await makeAgentDirectories(directory);
+    let count = 0;
+
+    for (const decision of decisions) {
+      const file = decisionFile(decision, now, jobId);
+
+      try {
+        await writeAgentFile(join(directory, file.name), file.content, { exclusive: true });
+        count++;
+      } catch {
+        // A file with that name already exists; the decision is still recorded in the factory.
+      }
+    }
+
+    return count;
+  }
+
   for (const part of [".factory", "decisions"]) {
     directory = join(directory, part);
     await mkdir(directory).catch((error: NodeJS.ErrnoException) => {
@@ -335,7 +365,9 @@ async function loadPlaybook(
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
   const reference = vendored ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file)) : "";
-  const extra = await readLimited(join(workspacePath, ".factory", "playbook.md"));
+  // The repository's own file is read with the agent's rights: a link in it must not reach the factory's files.
+  const own = await readAgentBytes(join(workspacePath, ".factory", "playbook.md"), maxPlaybookBytes);
+  const extra = own ? own.toString("utf8").trim() : "";
 
   return [
     base,
@@ -879,17 +911,10 @@ export async function executeOneJob(
       return;
     }
 
-    let names: string[];
-
-    try {
-      names = (await readdir(proofDir, { withFileTypes: true }))
-        .filter((entry) => entry.isFile() && proofName.safeParse(entry.name).success && kindForFile(entry.name))
-        .map((entry) => entry.name)
-        .sort()
-        .slice(0, maxProofsPerAttempt);
-    } catch {
-      return;
-    }
+    const names = (await listAgentFiles(proofDir))
+      .filter((name) => proofName.safeParse(name).success && kindForFile(name))
+      .sort()
+      .slice(0, maxProofsPerAttempt);
 
     for (const name of names) {
       const kind = kindForFile(name);
@@ -899,20 +924,11 @@ export async function executeOneJob(
       }
 
       try {
-        const handle = await open(join(proofDir, name), constants.O_RDONLY | constants.O_NOFOLLOW);
-        let bytes: Buffer;
+        const bytes = await readAgentBytes(join(proofDir, name), kind === "image" ? maxImageBytes : maxTextBytes);
 
-        try {
-          const info = await handle.stat();
-
-          if (!info.isFile() || info.size === 0 || info.size > (kind === "image" ? maxImageBytes : maxTextBytes)) {
-            say(`Skipped proof file ${name}: it is empty or too large.`);
-            continue;
-          }
-
-          bytes = await handle.readFile();
-        } finally {
-          await handle.close();
+        if (!bytes?.length) {
+          say(`Skipped proof file ${name}: it is empty or too large.`);
+          continue;
         }
 
         if (kind === "image") {
@@ -925,7 +941,7 @@ export async function executeOneJob(
       }
     }
 
-    await rm(proofDir, { recursive: true, force: true }).catch(() => {});
+    await removeAgentPath(proofDir);
   }
 
   let questionFile: string | undefined;
@@ -985,27 +1001,10 @@ export async function executeOneJob(
   }
 
   async function readAgentFile(path: string, maxBytes = 16_384): Promise<string | undefined> {
-    let text = "";
+    const bytes = await readAgentBytes(path, maxBytes);
+    await removeAgentPath(path);
 
-    try {
-      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-
-      try {
-        const info = await handle.stat();
-
-        if (info.isFile() && info.size <= maxBytes) {
-          text = (await handle.readFile("utf8")).trim();
-        }
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      return undefined;
-    }
-
-    await rm(path, { force: true }).catch(() => {});
-
-    return text || undefined;
+    return bytes?.toString("utf8").trim() || undefined;
   }
 
   /** Tells the factory the job is waiting, then waits for the answer to arrive with a heartbeat. */
@@ -1079,25 +1078,13 @@ export async function executeOneJob(
       return;
     }
 
-    try {
-      // The agent controls this path, so never follow a link it may have put there.
-      const handle = await open(progressFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // The agent may not have written anything yet.
+    const bytes = await readAgentBytes(progressFile, 262_144);
 
-      try {
-        const info = await handle.stat();
-
-        if (!info.isFile() || info.size > 262_144) {
-          return;
-        }
-
-        const { notes, consumed } = readAgentNotes((await handle.readFile("utf8")).slice(progressOffset));
-        progressOffset += consumed;
-        pendingNotes.agent.push(...notes);
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      // The agent may not have written anything yet.
+    if (bytes) {
+      const { notes, consumed } = readAgentNotes(bytes.toString("utf8").slice(progressOffset));
+      progressOffset += consumed;
+      pendingNotes.agent.push(...notes);
     }
   }
 
@@ -1253,7 +1240,8 @@ export async function executeOneJob(
       return failure("The job's repository is not registered, so nothing was delivered. Push the branch yourself.");
     }
 
-    const hooksPath = (options.repositories.get(current.job.repositoryId) ?? resolvedRepository)?.hooksPath;
+    const prepared = options.repositories.get(current.job.repositoryId) ?? resolvedRepository;
+    const hooksPath = prepared?.hooksPath;
 
     if (!token || !hooksPath) {
       return failure(`This worker has no publishing token for ${target.provider}. Push the branch yourself.`);
@@ -1263,6 +1251,9 @@ export async function executeOneJob(
       job: { ...current.job, issues: current.issues },
       generation: current.generation,
       workspace,
+      ...(prepared?.mirrorPath
+        ? { outbox: { repository: prepared.mirrorPath, bundlePath: join(`${workspace.path}.factory`, "push.bundle") } }
+        : {}),
       target: {
         provider: target.provider,
         owner: target.owner,
@@ -1339,12 +1330,7 @@ export async function executeOneJob(
       );
       // The files the agent and the factory share have a folder of their own, so a sandbox can be opened to it alone.
       const factoryDirectory = `${workspace.path}.factory`;
-      await guard(
-        mkdir(factoryDirectory, { recursive: true, mode: 0o700 }).then(
-          () => {},
-          () => {},
-        ),
-      );
+      await guard(makeAgentDirectories(factoryDirectory).catch(() => {}));
       progressFile = join(factoryDirectory, "progress");
       questionFile = join(factoryDirectory, "question");
       reviewFile = join(factoryDirectory, "review");
@@ -1356,7 +1342,7 @@ export async function executeOneJob(
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = join(factoryDirectory, "proof");
       proofDir = await guard(
-        mkdir(proofPath, { recursive: true }).then(
+        makeAgentDirectories(proofPath).then(
           () => proofPath,
           () => undefined,
         ),

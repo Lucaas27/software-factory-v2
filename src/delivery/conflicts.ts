@@ -1,9 +1,11 @@
 // Bringing the default branch into a pull request's branch so an agent can resolve the conflicts. The result is an
 // ordinary merge commit on top of the branch, so pushing it never rewrites what is already there.
 
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { readAgentBytes } from "../agents/agent-user.ts";
 import { type LocalWorkspace, runGit } from "../workspaces/local.ts";
+
+const maxConflictBytes = 10 * 1024 * 1024;
 
 type Identity = { name: string; email: string } | undefined;
 
@@ -51,7 +53,9 @@ export async function startMerge(workspace: LocalWorkspace, base: string, identi
   for (const file of files) {
     const both = stages.get(file)!.has("2") && stages.get(file)!.has("3");
 
-    if (!both || (await readFile(join(workspace.path, file))).includes(0)) {
+    const content = both ? await readAgentBytes(join(workspace.path, file), maxConflictBytes) : undefined;
+
+    if (!content || content.includes(0)) {
       unmarkable.push(file);
     }
   }
@@ -75,7 +79,7 @@ export async function finishMerge(
   const marked: string[] = [];
 
   for (const file of files) {
-    const text = await readFile(join(workspace.path, file), "utf8").catch(() => "");
+    const text = String((await readAgentBytes(join(workspace.path, file), maxConflictBytes)) ?? "");
 
     if (/^(<{7}|>{7})( |$)/m.test(text)) {
       marked.push(file);

@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { agentPathExists } from "../agents/agent-user.ts";
 import { unsafeConfigKeys } from "../delivery/publish.ts";
 import { runGit } from "../workspaces/local.ts";
 
@@ -22,19 +23,6 @@ const ambientCredentialPaths = [
   ".gnupg",
   ".config/git/credentials",
 ] as const;
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false;
-    }
-
-    throw error;
-  }
-}
 
 /**
  * An agent or verifier HOME must be its own empty-of-logins directory: not the account's real home, and free of
@@ -65,7 +53,7 @@ export async function homeProblems(
   }
 
   for (const path of ambientCredentialPaths) {
-    if (await exists(join(resolved, path))) {
+    if (await agentPathExists(join(resolved, path))) {
       problems.push(`${label} HOME contains ${path}, which holds a login. Remove it or use a clean directory.`);
     }
   }

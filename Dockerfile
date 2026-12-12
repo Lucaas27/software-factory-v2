@@ -13,8 +13,22 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh sudo \
  && rm -rf /var/lib/apt/lists/*
+
+# Agents run as a user of their own, which cannot open the factory's database or keys (/data). The factory's user may
+# become the agent user, and nothing else; the environment it gives is passed on as it is.
+RUN useradd --create-home --uid 1001 --shell /bin/sh agent \
+ && printf '%s\n' \
+      'Defaults:node !env_reset, !secure_path, !set_home, !always_set_home, !requiretty, !use_pty' \
+      'node ALL=(agent) NOPASSWD: ALL' > /etc/sudoers.d/factory \
+ && chmod 440 /etc/sudoers.d/factory \
+ && visudo -c -q \
+ && mkdir -p /etc/factory \
+ && printf '[safe]\n\tdirectory = *\n' > /etc/factory/agent-gitconfig \
+ && mkdir -p /agent/work /agent/shared \
+ && chown agent:agent /agent/work \
+ && chown node:node /agent/shared
 
 # The agents the factory can run, pinned so a build is repeatable and a new release cannot break it. To update one,
 # change its version here (or pass --build-arg) and run scripts/deploy.sh.
@@ -35,16 +49,17 @@ RUN if [ "$(uname -m)" = "aarch64" ]; then \
 # Flutter, for jobs on Flutter projects. Pinned like the agents; set the version empty to leave it out (about 1.5 GB).
 # Its cache is writable by the agents' sandbox, which otherwise cannot download tools while running a test.
 ARG FLUTTER_VERSION=3.50.3
-ENV PATH=/opt/flutter/bin:$PATH \
+# Last on the PATH: agents own this folder, so nothing in it may stand in for a program the factory runs.
+ENV PATH=$PATH:/opt/flutter/bin \
     FACTORY_AGENT_WRITABLE_DIRS=/opt/flutter/bin/cache
 RUN if [ -n "$FLUTTER_VERSION" ]; then \
       apt-get update \
    && apt-get install -y --no-install-recommends unzip xz-utils zip libglu1-mesa \
    && rm -rf /var/lib/apt/lists/* \
    && git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter \
-   && chown -R node:node /opt/flutter \
-   && runuser -u node -- env HOME=/home/node flutter config --no-analytics \
-   && runuser -u node -- env HOME=/home/node flutter precache --universal; \
+   && chown -R agent:agent /opt/flutter \
+   && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter config --no-analytics \
+   && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter precache --universal; \
     fi
 
 # A browser, so agents can screenshot what they change: `factory-screenshot <url or folder> <file.png>`.
@@ -56,7 +71,8 @@ RUN npm install -g --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \
  && apt-get install -y --no-install-recommends fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 COPY scripts/screenshot.mjs /usr/local/lib/factory-screenshot.mjs
-RUN printf '#!/bin/sh\nexec node /usr/local/lib/factory-screenshot.mjs "$@"\n' > /usr/local/bin/factory-screenshot \
+# The wrapper names the browsers' folder itself: agents do not inherit this image's environment.
+RUN printf '#!/bin/sh\nPLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers exec node /usr/local/lib/factory-screenshot.mjs "$@"\n' > /usr/local/bin/factory-screenshot \
  && chmod +x /usr/local/bin/factory-screenshot
 
 WORKDIR /app
@@ -65,7 +81,13 @@ RUN npm ci --no-audit --ignore-scripts
 COPY . .
 RUN npm run build \
  && mkdir -p /data \
- && chown -R node:node /data /app/.next
+ && chown -R node:node /data /app/.next \
+ && chmod 700 /data /home/node
+
+ENV FACTORY_AGENT_USER=agent \
+    FACTORY_AGENT_DIR=/agent/work \
+    FACTORY_SHARED_DIR=/agent/shared \
+    FACTORY_AGENT_GITCONFIG=/etc/factory/agent-gitconfig
 
 USER node
 EXPOSE 3000

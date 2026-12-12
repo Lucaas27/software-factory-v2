@@ -77,6 +77,11 @@ In `.env` for Compose, or the service environment otherwise (see `.env.example`)
 - One complete GitHub or OIDC group. GitHub needs the numeric account ID and the callback `/auth/callback/github`
   (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
 
+In the image, agents run as a user of their own and work in the `factory-agent` volume; `/data` is closed to them
+(`docs/worker.md`). The `prepare` service sets this up before each start, and on the first start after upgrading copies
+the agent sign-ins across. The originals stay in `/data/worker/home`, `repositories` and `workspaces` under `/data/worker`
+are no longer used; delete them once you are sure you will not go back.
+
 Everything else is created in the data folder: `secret.key` (seals tokens, repository secrets and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
 

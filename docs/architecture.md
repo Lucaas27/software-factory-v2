@@ -48,5 +48,5 @@ flowchart LR
 - **Jobs belong to the factory**, not to GitHub issues. Issues can be imported as held jobs.
 - **Files, not logs, between agent and worker.** The agent writes progress, questions, proofs and plans to files whose
   paths are in environment variables; the worker reads them (`docs/worker.md`).
-- **Trust boundary.** Agents are not sandboxed from the user they run as. Use trusted repositories.
+- **Trust boundary.** In the image agents run as their own user, apart from the factory's database and keys (`docs/worker.md`); without that they are not separated at all. Either way, use trusted repositories.
 - **Live updates with SSE** for up to four active jobs and the open goal; a 60-second poll covers the rest.

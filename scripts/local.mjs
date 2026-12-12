@@ -43,7 +43,8 @@ const env = {
   FACTORY_BUILTIN_WORKER: "1",
   FACTORY_DATABASE_PATH: join(dataDir, "factory.sqlite"),
   // The Source page reads the worker's checkouts here, read only.
-  FACTORY_SOURCE_DIR: join(dataDir, "worker"),
+  // With a user of their own, agents keep their checkouts and sign-ins in that user's folder.
+  FACTORY_SOURCE_DIR: (process.env.FACTORY_AGENT_USER && process.env.FACTORY_AGENT_DIR) || join(dataDir, "worker"),
   FACTORY_SECRET_KEY: readFileSync(keyFile, "utf8").trim(),
 };
 

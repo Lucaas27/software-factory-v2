@@ -1,7 +1,16 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import {
+  agentUser,
+  asAgent,
+  killAgentChild,
+  makeAgentDirectories,
+  readAgentBytes,
+  removeAgentPath,
+  writeAgentFile,
+} from "./agent-user.ts";
 
 /**
  * Signs Codex and Copilot in from the dashboard. Each tool's own device sign-in is run with the factory's folder for
@@ -100,9 +109,11 @@ export class AgentSignIns {
       return started.pending;
     }
 
-    const child = spawn(executable, commands[provider].login, {
+    const run = asAgent(executable, commands[provider].login, env as NodeJS.ProcessEnv);
+    const child = spawn(run.executable, run.args, {
       cwd: this.home(provider),
       env: env as NodeJS.ProcessEnv,
+      detached: agentUser() !== undefined,
       stdio: ["ignore", "pipe", "pipe"],
     });
     const attempt: Attempt = { child, shown: null, pending: undefined as unknown as Promise<PendingSignIn> };
@@ -110,8 +121,8 @@ export class AgentSignIns {
     attempt.pending = new Promise((resolve, reject) => {
       let output = "";
       let errors = "";
-      const promptTimer = setTimeout(() => child.kill("SIGKILL"), this.promptTimeoutMs);
-      const expiry = setTimeout(() => child.kill("SIGKILL"), codeLifetimeMs);
+      const promptTimer = setTimeout(() => killAgentChild(child), this.promptTimeoutMs);
+      const expiry = setTimeout(() => killAgentChild(child), codeLifetimeMs);
       const read = (chunk: Buffer) => {
         output = (output + chunk.toString("utf8")).slice(-8_000);
         const prompt = attempt.shown ? null : parseDevicePrompt(provider, output);
@@ -138,7 +149,7 @@ export class AgentSignIns {
         }
 
         if (code === 0 && provider === "copilot") {
-          await writeFile(join(this.home(provider), marker), "", { mode: 0o600 });
+          await writeAgentFile(join(this.home(provider), marker), "");
         }
 
         this.attempts.delete(provider);
@@ -170,7 +181,7 @@ export class AgentSignIns {
 
     if (attempt) {
       this.attempts.delete(provider);
-      attempt.child.kill("SIGKILL");
+      killAgentChild(attempt.child);
     }
   }
 
@@ -180,13 +191,14 @@ export class AgentSignIns {
     const env = await this.environment(provider);
 
     if (provider === "codex" && executable) {
+      const run = asAgent(executable, ["logout"], env as NodeJS.ProcessEnv);
       await new Promise<void>((resolve) => {
-        execFile(executable, ["logout"], { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, () => resolve());
+        execFile(run.executable, run.args, { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, () => resolve());
       });
     } else if (provider === "copilot") {
       // Copilot has no sign-out command; its saved login is in this file.
-      await rm(join(env.COPILOT_HOME, "config.json"), { force: true });
-      await rm(join(this.home(provider), marker), { force: true });
+      await removeAgentPath(join(env.COPILOT_HOME, "config.json"));
+      await removeAgentPath(join(this.home(provider), marker));
     }
   }
 
@@ -198,7 +210,7 @@ export class AgentSignIns {
     const { variable, folder } = commands[provider];
     const home = this.home(provider);
     const directory = join(home, folder);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await makeAgentDirectories(home, directory);
 
     return { PATH: this.path, HOME: home, [variable]: directory };
   }
@@ -208,12 +220,12 @@ export class AgentSignIns {
     let current: Record<string, unknown> = {};
 
     try {
-      current = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      current = JSON.parse(String(await readAgentBytes(file, 256 * 1024))) as Record<string, unknown>;
     } catch {
       // No settings yet.
     }
 
-    await writeFile(file, `${JSON.stringify({ ...current, ...values }, null, 2)}\n`, { mode: 0o600 });
+    await writeAgentFile(file, `${JSON.stringify({ ...current, ...values }, null, 2)}\n`);
   }
 
   private async executable(provider: SignInProvider): Promise<string | undefined> {
@@ -241,8 +253,10 @@ export class AgentSignIns {
 
     const env = await this.environment(provider);
 
+    const run = asAgent(executable, ["login", "status"], env as NodeJS.ProcessEnv);
+
     return new Promise((resolve) => {
-      execFile(executable, ["login", "status"], { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, (error) =>
+      execFile(run.executable, run.args, { env: env as NodeJS.ProcessEnv, timeout: 20_000 }, (error) =>
         resolve(!error),
       );
     });

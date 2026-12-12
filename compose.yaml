@@ -4,19 +4,34 @@
 # They are separate so a dashboard update never stops a running job: see scripts/deploy.sh.
 x-app: &app
   image: software-factory:local
+  # Clears up processes an agent leaves behind; without it they linger and a stopped run never looks finished.
+  init: true
   restart: unless-stopped
   env_file:
     - path: .env
       required: false
   volumes:
     - factory-data:/data
-    # Agent CLI sign-ins and caches live in the home folder.
     - factory-home:/home/node
+    # What agents work in: their checkouts and CLI sign-ins, apart from the factory's database and keys.
+    - factory-agent:/agent
 
 services:
+  # Runs before the app, as root: keeps /data closed to the agent user and, once, hands it the sign-ins of an install
+  # made before agents had a user of their own.
+  prepare:
+    <<: *app
+    build: .
+    user: root
+    restart: "no"
+    command: ["sh", "scripts/prepare-volumes.sh"]
+
   factory:
     <<: *app
     build: .
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
     command: ["sh", "-c", "exec node scripts/local.mjs --web $${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]
     # Reachable from this machine only. The tunnel reaches it over the Compose network.
     ports:
@@ -36,6 +51,8 @@ services:
     # A stop signal makes it stop taking jobs and finish the running one, so give it time.
     stop_grace_period: 2h
     depends_on:
+      prepare:
+        condition: service_completed_successfully
       factory:
         condition: service_healthy
 
@@ -88,3 +105,4 @@ networks:
 volumes:
   factory-data:
   factory-home:
+  factory-agent:

@@ -3,6 +3,7 @@ import { mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { asAgent, inAgentDirectory } from "../agents/agent-user.ts";
 
 // Read-only view of a repository the local worker has cloned: its default branch and the job branches. Only Git
 // plumbing that never runs hooks or helpers is used, with the repository's own config switched off where it could.
@@ -40,25 +41,25 @@ let emptyHome: Promise<string> | undefined;
 
 const defaultGit: Git = async (args, cwd) => {
   emptyHome ??= mkdtemp(join(tmpdir(), "factory-source-home-"));
-  const { stdout } = await run(
-    "git",
-    ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args],
-    {
-      cwd,
-      encoding: "buffer",
-      maxBuffer: maxFileBytes * 4 + 1024 * 1024,
-      timeout: 15_000,
-      env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: await emptyHome,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_NO_REPLACE_OBJECTS: "1",
-        GIT_OPTIONAL_LOCKS: "0",
-      } as unknown as NodeJS.ProcessEnv,
-    },
-  );
+  const full = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args];
+  const agent = inAgentDirectory(cwd);
+  const command = agent ? asAgent("git", full) : { executable: "git", args: full };
+  const { stdout } = await run(command.executable, command.args, {
+    cwd,
+    encoding: "buffer",
+    maxBuffer: maxFileBytes * 4 + 1024 * 1024,
+    timeout: 15_000,
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      // The agent user cannot look into the factory's own temporary folders.
+      HOME: agent ? "/nonexistent" : await emptyHome,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_REPLACE_OBJECTS: "1",
+      GIT_OPTIONAL_LOCKS: "0",
+    } as unknown as NodeJS.ProcessEnv,
+  });
 
   return stdout;
 };

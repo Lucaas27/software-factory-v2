@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { AgentLimitError, type AgentLimits, jsonLines, parseLimits } from "../usage/limits.ts";
 import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts";
+import { agentUser, asAgent, killAgentGroup, readAgentBytes, removeAgentPath } from "./agent-user.ts";
 import { describeFailure } from "./failure.ts";
 import { effortName, modelName } from "./model-names.ts";
 
@@ -73,10 +73,20 @@ const terminationTimeoutMs = 5_000;
 // Keep the group leader alive until the parent signals it, avoiding reuse of a reaped CLI PID.
 const supervisorScript = `
 const { spawn } = require("node:child_process");
+let user;
 process.on("disconnect", () => {
+  // A command run as the agent user can only be stopped by that user.
+  if (user) {
+    require("node:child_process").spawnSync(
+      "/usr/bin/sudo",
+      ["-n", "-u", user, "--", "/bin/sh", "-c", "kill -s KILL -- -" + process.pid],
+      { env: { PATH: "/usr/bin:/bin" } },
+    );
+  }
   try { process.kill(-process.pid, "SIGKILL"); } catch { process.exit(1); }
 });
-process.once("message", ({ executable, args }) => {
+process.once("message", ({ executable, args, agent }) => {
+  user = agent;
   const cli = spawn(executable, args, { stdio: "inherit", shell: false });
   cli.once("error", (error) => process.send({ type: "error", message: error.message }));
   cli.once("exit", (code, signal) => process.send({ type: "exit", code, signal }));
@@ -166,7 +176,14 @@ function launch(
       if (!pid || child.exitCode !== null || child.signalCode !== null) {
         throw new Error("Agent supervisor exited before its process group could be safely terminated");
       }
-      process.kill(-pid, "SIGKILL");
+      await killAgentGroup(pid);
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+          throw error;
+        }
+      }
       const deadline = Date.now() + terminationTimeoutMs;
       for (;;) {
         try {
@@ -175,7 +192,10 @@ function launch(
           if ((error as NodeJS.ErrnoException).code === "ESRCH") {
             break;
           }
-          throw error;
+          // A stopped agent process not yet reaped still belongs to the other user.
+          if ((error as NodeJS.ErrnoException).code !== "EPERM" || !agentUser()) {
+            throw error;
+          }
         }
         if (Date.now() >= deadline) {
           throw new Error("Agent process group did not terminate");
@@ -252,7 +272,10 @@ function launch(
     onAbort();
     return { completion, stop: terminate };
   }
-  child.send({ executable: config.executable, args: [...(config.executableArguments ?? []), ...args] });
+  child.send({
+    ...asAgent(config.executable, [...(config.executableArguments ?? []), ...args], config.env),
+    agent: agentUser(),
+  });
   child.stdin!.end(input);
   return {
     completion,
@@ -394,7 +417,9 @@ function codexSandbox(writable: readonly string[]): string[] {
 
 async function readUsageFile(path: string): Promise<RunUsage | undefined> {
   try {
-    return (await stat(path)).size > helpOutputBytes ? undefined : parseCopilotUsage(await readFile(path, "utf8"));
+    const bytes = await readAgentBytes(path, helpOutputBytes);
+
+    return bytes && parseCopilotUsage(bytes.toString("utf8"));
   } catch {
     return undefined;
   }
@@ -651,7 +676,7 @@ export async function startAgent(
           .at(-1),
       };
     })
-    .finally(() => usageFile && rm(usageFile, { force: true }));
+    .finally(() => usageFile && removeAgentPath(usageFile));
 
   return { completion, stop };
 }

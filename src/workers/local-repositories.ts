@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { asAgent, inAgentDirectory, makeAgentDirectories } from "../agents/agent-user.ts";
 import { installCommitHooks } from "../delivery/commit-hook.ts";
 
 const run = promisify(execFile);
@@ -15,11 +16,19 @@ export type PreparedRepository = {
   workspaceRoot: string;
   baseCommit: string;
   hooksPath: string;
+  mirrorPath?: string;
 };
 export type Git = (args: string[], cwd: string | undefined, env: Record<string, string>) => Promise<string>;
 
 const defaultGit: Git = async (args, cwd, env) => {
-  const { stdout } = await run("git", args, {
+  const agent = cwd !== undefined && inAgentDirectory(cwd);
+
+  if (agent && env.FACTORY_PUSH_TOKEN) {
+    throw new Error("A publishing token cannot be used in a folder agents can change");
+  }
+
+  const command = agent ? asAgent("git", args, env as unknown as NodeJS.ProcessEnv) : { executable: "git", args };
+  const { stdout } = await run(command.executable, command.args, {
     cwd,
     env: env as NodeJS.ProcessEnv,
     maxBuffer: 10 * 1024 * 1024,
@@ -28,6 +37,15 @@ const defaultGit: Git = async (args, cwd, env) => {
 
   return stdout;
 };
+
+function unavailable(target: RepositoryTarget, action: "download" | "update"): Error {
+  return new Error(
+    `Could not ${action} ${target.owner}/${target.name}. Check the name and your network. ` +
+      (target.provider === "github"
+        ? "For a private repository, sign out and sign in with GitHub again."
+        : "For a private repository, add a publish token in Settings › Tokens."),
+  );
+}
 
 /**
  * Finds a checkout for a repository the server registered, cloning it on first use and fetching before every job
@@ -43,6 +61,11 @@ export function localRepositories(options: {
   // Read for each clone or fetch, so a token added in Settings is used without a restart.
   tokens?: Partial<Record<"github" | "bitbucket", string>> | (() => Partial<Record<"github" | "bitbucket", string>>);
   git?: Git;
+  // When agents run as their own user: where the factory keeps copies only it can change. Tokens are used only there,
+  // and each agent checkout is filled from its copy.
+  mirrorsDir?: string;
+  // Where the commit hook and the token prompt go. It must not be writable by agents. Default: the workspace folder.
+  hooksDir?: string;
 }) {
   const git = options.git ?? defaultGit;
   const queues = new Map<string, Promise<unknown>>();
@@ -56,6 +79,68 @@ export function localRepositories(options: {
     );
 
     return next;
+  }
+
+  /** Downloads into the factory's copy with the token, then fills the agent's checkout from that copy. */
+  async function throughMirror(
+    target: RepositoryTarget,
+    url: string,
+    mirrorPath: string,
+    repositoryPath: string,
+    env: Record<string, string>,
+  ): Promise<string> {
+    const { GIT_ASKPASS: _askpass, FACTORY_PUSH_TOKEN: _token, ...plain } = env;
+    const agentEnv = { ...plain, GIT_CONFIG_GLOBAL: process.env.FACTORY_AGENT_GITCONFIG ?? "/dev/null" };
+    const heads = "+refs/heads/*:refs/heads/*";
+    const exists = (cwd: string, gitEnv: Record<string, string>) =>
+      git(["rev-parse", "--git-dir"], cwd, gitEnv).then(
+        () => true,
+        () => false,
+      );
+
+    try {
+      if (await exists(mirrorPath, env)) {
+        await git(["fetch", "--quiet", "--prune", "--no-tags", "origin", heads], mirrorPath, env);
+      } else {
+        await mkdir(dirname(mirrorPath), { recursive: true, mode: 0o755 });
+        await git(["clone", "--quiet", "--bare", "--no-tags", "--", url, mirrorPath], dirname(mirrorPath), env);
+      }
+    } catch {
+      throw unavailable(target, "download");
+    }
+
+    try {
+      if (!(await exists(repositoryPath, agentEnv))) {
+        await makeAgentDirectories(dirname(repositoryPath));
+        await git(
+          ["clone", "--quiet", "--no-tags", "--no-hardlinks", "--", mirrorPath, repositoryPath],
+          dirname(repositoryPath),
+          agentEnv,
+        );
+        await git(["remote", "set-url", "origin", url], repositoryPath, agentEnv);
+      }
+
+      await git(
+        ["fetch", "--quiet", "--prune", "--no-tags", mirrorPath, "+refs/heads/*:refs/remotes/origin/*"],
+        repositoryPath,
+        agentEnv,
+      );
+    } catch {
+      throw unavailable(target, "update");
+    }
+
+    // Read from the factory's copy: an earlier job could have moved a branch in the checkout.
+    return commitOf(mirrorPath, `refs/heads/${target.defaultBranch}`, env, target);
+  }
+
+  async function commitOf(path: string, ref: string, env: Record<string, string>, target: RepositoryTarget) {
+    const commit = (await git(["rev-parse", "--verify", `${ref}^{commit}`], path, env).catch(() => "")).trim();
+
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
+      throw new Error(`The branch ${target.defaultBranch} was not found in ${target.owner}/${target.name}.`);
+    }
+
+    return commit;
   }
 
   return async function resolve(target: RepositoryTarget | null): Promise<PreparedRepository | undefined> {
@@ -78,8 +163,8 @@ export function localRepositories(options: {
     const url = `https://${hosts[target.provider]}/${target.owner}/${target.name}.git`;
 
     return serial(repositoryPath, async () => {
-      await mkdir(workspaceRoot, { recursive: true, mode: 0o700 });
-      const hooksPath = await installCommitHooks(workspaceRoot);
+      await makeAgentDirectories(workspaceRoot);
+      const hooksPath = await installCommitHooks(options.hooksDir ?? workspaceRoot);
       const token = (typeof options.tokens === "function" ? options.tokens() : options.tokens)?.[target.provider];
       const env: Record<string, string> = {
         ...options.gitEnvironment,
@@ -87,6 +172,13 @@ export function localRepositories(options: {
         GIT_CONFIG_NOSYSTEM: "1",
         ...(token ? { GIT_ASKPASS: join(hooksPath, "askpass"), FACTORY_PUSH_TOKEN: token } : {}),
       };
+
+      if (options.mirrorsDir) {
+        const mirrorPath = join(options.mirrorsDir, target.provider, target.owner, `${target.name}.git`);
+        const baseCommit = await throughMirror(target, url, mirrorPath, repositoryPath, env);
+
+        return { repositoryPath, workspaceRoot, baseCommit, hooksPath, mirrorPath };
+      }
 
       let cloned = true;
 
@@ -104,26 +196,10 @@ export function localRepositories(options: {
           await git(["clone", "--quiet", "--no-tags", "--", url, repositoryPath], undefined, env);
         }
       } catch {
-        throw new Error(
-          `Could not ${cloned ? "update" : "download"} ${target.owner}/${target.name}. ` +
-            `Check the name and your network. ` +
-            (target.provider === "github"
-              ? `For a private repository, sign out and sign in with GitHub again.`
-              : `For a private repository, add a publish token in Settings › Tokens.`),
-        );
+        throw unavailable(target, cloned ? "update" : "download");
       }
 
-      const baseCommit = (
-        await git(
-          ["rev-parse", "--verify", `refs/remotes/origin/${target.defaultBranch}^{commit}`],
-          repositoryPath,
-          env,
-        )
-      ).trim();
-
-      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(baseCommit)) {
-        throw new Error(`The branch ${target.defaultBranch} was not found in ${target.owner}/${target.name}.`);
-      }
+      const baseCommit = await commitOf(repositoryPath, `refs/remotes/origin/${target.defaultBranch}`, env, target);
 
       return { repositoryPath, workspaceRoot, baseCommit, hooksPath };
     });
@@ -138,13 +214,13 @@ export async function scratchRepository(
   root: string,
   gitEnvironment: Record<string, string>,
   git: Git = defaultGit,
+  hooksDir?: string,
 ): Promise<PreparedRepository> {
   const repositoryPath = join(root, "repositories", "new-project");
   const workspaceRoot = join(root, "workspaces", "new-project");
   const env = { ...gitEnvironment, GIT_CONFIG_NOSYSTEM: "1" };
-  await mkdir(repositoryPath, { recursive: true, mode: 0o700 });
-  await mkdir(workspaceRoot, { recursive: true, mode: 0o700 });
-  const hooksPath = await installCommitHooks(workspaceRoot);
+  await makeAgentDirectories(repositoryPath, workspaceRoot);
+  const hooksPath = await installCommitHooks(hooksDir ?? workspaceRoot);
   const head = () => git(["rev-parse", "--verify", "HEAD^{commit}"], repositoryPath, env).then((out) => out.trim());
   let baseCommit = await head().catch(() => "");
 
