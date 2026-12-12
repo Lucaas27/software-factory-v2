@@ -8,7 +8,7 @@ import { cn } from "../../lib/cn";
 import { archiveDoneJobs } from "../dashboard/api";
 import { ImportIssuesDialog } from "../dashboard/import-issues";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
-import { ActiveGoals, goalHref, NewGoalDialog, useGoals } from "../goals/goal-cards";
+import { ActiveGoals, goalHref, NewGoalDialog, useGoals, waitingPlannerJobs } from "../goals/goal-cards";
 import { ReleaseDialog } from "../releases/release-dialog";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
@@ -70,15 +70,20 @@ export function WorkPage() {
     }
   }, []);
 
+  // The jobs the board and list are about: a waiting phase's planner job appears once its turn comes.
+  const items = useMemo(() => {
+    const hidden = waitingPlannerJobs(goals.goals);
+    return jobs.items.filter((job) => !hidden.has(job.id));
+  }, [jobs.items, goals.goals]);
   const shown = useMemo(() => {
     const words = query.trim().toLowerCase();
 
-    return jobs.items.filter(
+    return items.filter(
       (job) =>
         (!agent || job.provider === agent) &&
         (!words || `#${job.number} ${job.title} ${job.description}`.toLowerCase().includes(words)),
     );
-  }, [jobs.items, query, agent]);
+  }, [items, query, agent]);
   const openJob = openId ? (jobs.items.find((job) => job.id === openId) ?? null) : null;
 
   return (
@@ -197,7 +202,7 @@ export function WorkPage() {
       )}
       {jobs.loaded && (
         <>
-          {jobs.items.length === 0 ? (
+          {items.length === 0 ? (
             <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-10 text-center">
               <p className="m-0 text-sm text-muted-foreground">
                 {archived ? "Nothing is archived." : "No current jobs."}
@@ -222,8 +227,8 @@ export function WorkPage() {
             <JobList jobs={shown} repositories={repositories.items} onOpen={(job) => setOpenId(job.id)} />
           )}
           <div className="mt-4 flex items-center gap-3 text-xs text-muted-foreground">
-            {jobs.items.length} {jobs.items.length === 1 ? "job" : "jobs"} loaded
-            {shown.length !== jobs.items.length && `, ${shown.length} shown`}
+            {items.length} {items.length === 1 ? "job" : "jobs"} loaded
+            {shown.length !== items.length && `, ${shown.length} shown`}
             {jobs.nextCursor !== null && (
               <Button size="sm" variant="outline" disabled={jobs.loading} onClick={() => void jobs.loadMore()}>
                 {jobs.loading ? "Loading…" : "Load more"}
