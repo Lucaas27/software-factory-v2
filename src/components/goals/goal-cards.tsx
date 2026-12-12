@@ -292,14 +292,14 @@ export function ActiveGoals({
         )}
       </div>
       {!folded && active.length === 0 && <p className="m-0 text-sm text-muted-foreground">No active goals.</p>}
-      <div className={folded ? "hidden" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
+      <div className={folded ? "hidden" : "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
         {active.map((goal) => {
           const repository = repositories.find((item) => item.id === goal.repositoryId);
           const phases = phasesOf(goal.id);
 
           if (phases.length > 0) {
             return (
-              <div key={goal.id} className="flex flex-col items-start gap-1">
+              <div key={goal.id} className="flex min-w-0 flex-col items-start gap-1">
                 <SplitGoalCard goal={goal} phases={phases} repository={repository} />
                 {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
               </div>
@@ -307,7 +307,7 @@ export function ActiveGoals({
           }
 
           return (
-            <div key={goal.id} className="flex flex-col items-start gap-1">
+            <div key={goal.id} className="flex min-w-0 flex-col items-start gap-1">
               <Link
                 href={goalHref(goal)}
                 className={
