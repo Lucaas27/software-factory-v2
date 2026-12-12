@@ -48,6 +48,30 @@ services:
     env_file: tunnel.env
     depends_on: [factory]
 
+  # Optional: a live view of every container's logs and CPU and memory, for when you cannot reach the server's shell.
+  #   docker compose --profile monitor up -d
+  # Nothing is published. Point a Cloudflare Tunnel hostname at http://logs:8080 and put an Access policy on it.
+  # Dozzle reaches Docker only through the proxy, which allows read-only container calls and nothing else.
+  docker-proxy:
+    profiles: [monitor]
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      INFO: 1
+      EVENTS: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  logs:
+    profiles: [monitor]
+    image: amir20/dozzle:v11.6.2
+    restart: unless-stopped
+    environment:
+      DOZZLE_REMOTE_HOST: tcp://docker-proxy:2375
+      DOZZLE_NO_ANALYTICS: "true"
+    depends_on: [docker-proxy]
+
 volumes:
   factory-data:
   factory-home:

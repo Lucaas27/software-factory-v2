@@ -33,6 +33,18 @@ docker compose --profile tunnel up -d --build
 No port is opened on the host. Put a Cloudflare Access policy on the hostname for a second sign-in layer in front of
 the app's own.
 
+**Container logs and status (optional).** The `monitor` profile adds [Dozzle](https://dozzle.dev), a small read-only
+viewer for container logs, status and CPU/memory, so you can see why a container failed from a phone without SSH:
+
+```sh
+docker compose --profile monitor up -d
+```
+
+Dozzle never touches the Docker socket. It talks to a `docker-socket-proxy` that only allows reading containers, info and
+events, so Dozzle can't stop, start or create anything (every write is refused). Nothing is published on the host. To
+reach it, add a tunnel hostname pointing at `http://logs:8080` and put the same Cloudflare Access policy on it; without
+Access anyone with the URL could read job logs. Dozzle cannot show host disk usage; use a host monitor for that.
+
 ## Without Docker
 
 `npm run local -- --sign-in` runs the app and worker in one process, listens on `127.0.0.1` and requires sign-in. Put
