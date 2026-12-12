@@ -102,3 +102,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Agents have a browser and must screenshot visible changes; GitHub pull requests show them from a factory-screenshots branch that keeps 7 days.
 - Repository secrets: set once on the Repositories page, given to every job there, masked, and never pushed in a commit.
 - An agent can ask for the variables it needs; they are added on the job and the same session continues.
+- Fixed: agents could reach the log viewer's Docker proxy, which can hand out the factory's files and keys.

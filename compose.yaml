@@ -49,6 +49,7 @@ services:
     # Kept apart from .env so the agents never see the tunnel token.
     env_file: tunnel.env
     depends_on: [factory]
+    networks: [default, viewer]
 
   # Optional: a live view of every container's logs and CPU and memory, for when you cannot reach the server's shell.
   #   docker compose --profile monitor up -d
@@ -64,6 +65,8 @@ services:
       EVENTS: 1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    # The Docker API can hand out any container's files and environment, so nothing but the log viewer may reach it.
+    networks: [docker-api]
 
   logs:
     profiles: [monitor]
@@ -73,6 +76,14 @@ services:
       DOZZLE_REMOTE_HOST: tcp://docker-proxy:2375
       DOZZLE_NO_ANALYTICS: "true"
     depends_on: [docker-proxy]
+    # Off the default network, where the agents run.
+    networks: [viewer, docker-api]
+
+networks:
+  default:
+  viewer:
+  docker-api:
+    internal: true
 
 volumes:
   factory-data:

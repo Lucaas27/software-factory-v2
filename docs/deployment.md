@@ -56,7 +56,9 @@ docker compose --profile monitor up -d
 ```
 
 Dozzle never touches the Docker socket. It talks to a `docker-socket-proxy` that only allows reading containers, info and
-events, so Dozzle can't stop, start or create anything (every write is refused). Nothing is published on the host. To
+events, so Dozzle can't stop, start or create anything (every write is refused). Reading is still enough to download
+any container's files, so the proxy and Dozzle are on networks the worker, where agents run, cannot reach; keep it
+that way. Nothing is published on the host. To
 reach it, add a tunnel hostname pointing at `http://logs:8080` and put the same Cloudflare Access policy on it; without
 Access anyone with the URL could read job logs. Dozzle cannot show host disk usage; use a host monitor for that.
 
