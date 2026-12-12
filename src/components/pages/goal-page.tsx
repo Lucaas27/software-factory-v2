@@ -196,12 +196,16 @@ function Discussion({ detail }: { detail: GoalDetail }) {
 }
 
 /** What approving does to the goal's GitHub issues: which are left out, and which held jobs are replaced. */
-function PlanIssues({ issues, plan }: { issues: NonNullable<GoalDetail["issues"]>; plan: GoalPlan }) {
+export function PlanIssues({ issues, plan }: { issues: NonNullable<GoalDetail["issues"]>; plan: GoalPlan }) {
   if (issues.length === 0) {
     return null;
   }
 
-  const covered = new Set(plan.jobs.flatMap((job) => job.issues));
+  // A plan split into phases has no jobs yet: an issue counts as covered when a phase names it as "#123".
+  const mentioned = (plan.phases ?? []).flatMap((phase) =>
+    [...`${phase.title} ${phase.description}`.matchAll(/#(\d+)/g)].map((match) => Number(match[1])),
+  );
+  const covered = new Set([...plan.jobs.flatMap((job) => job.issues), ...mentioned]);
   const left = issues.filter((issue) => !covered.has(issue.number));
   const replaced = issues.flatMap((issue) =>
     covered.has(issue.number) && issue.replaces ? [`#${issue.replaces}`] : [],

@@ -139,7 +139,12 @@ const splitRules =
   `jobs. Split it into 2 to ${maxPlanPhases} phases that are built one after the other, each a goal of its own that is ` +
   "planned in detail after the one before it is merged. Write the plan file as " +
   '{"summary": "...", "phases": [{"title": "...", "description": "..."}]} with no "jobs". ' +
-  "Each description must stand alone: what the phase delivers and what it relies on from earlier phases.";
+  "Each description must stand alone: what the phase delivers and what it relies on from earlier phases, in a few " +
+  "sentences. Name the GitHub issues a phase covers as #number in its description.";
+
+const briefRules =
+  "Be brief. The summary is at most 3 sentences and 500 characters, with no lists of every issue or file. " +
+  "Job and phase descriptions say what to change and where, not why or how the repository looks today.";
 
 export function plannerPrompt(
   goal: { title: string; description: string },
@@ -159,7 +164,7 @@ export function plannerPrompt(
     "Write the plan as JSON to the file named in the FACTORY_PLAN_FILE environment variable, in this shape:",
     JSON.stringify(
       {
-        summary: "One paragraph in plain words: what will be built and in what order.",
+        summary: "Two or three short sentences in plain words: what will be built and in what order.",
         jobs: [
           {
             title: "Short imperative title",
@@ -174,6 +179,7 @@ export function plannerPrompt(
       null,
       2,
     ),
+    briefRules,
     "changeType is one of feat, fix, perf, refactor, docs, test, build, ci, chore, style. dependsOn lists the " +
       "positions (0 is the first job) of jobs that must be done first. Keep each job small enough for one review. " +
       "No loops between jobs.",
