@@ -26,7 +26,7 @@ export const deliveryReport = z
         return url.protocol === "https:" && hostnames.has(url.hostname) && !url.username && !url.password;
       }, "Pull request links must be https links on github.com or bitbucket.org"),
     pullRequestNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
-    detail: z.string().max(500),
+    detail: z.string().max(4_000),
   })
   .strict();
 

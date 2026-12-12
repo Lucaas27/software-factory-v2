@@ -41,7 +41,7 @@ import {
   maxKnowledgeBytes,
 } from "../knowledge/decisions.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
-import { readAgentNotes } from "../progress/notes.ts";
+import { maxMessageLength, readAgentNotes } from "../progress/notes.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { environmentName, jobEnvironmentMap, maskSecrets, maxSecretRequest } from "../secrets/env.ts";
 import { AgentLimitError, type AgentLimits } from "../usage/limits.ts";
@@ -988,19 +988,13 @@ export async function executeOneJob(
   /** Reads and clears what the agent was unsure about, if it wrote anything. */
   async function readReview(): Promise<string | undefined> {
     const text = reviewFile ? await readAgentFile(reviewFile) : undefined;
-    return text ? text.slice(0, maxReviewLength) : undefined;
+    return text ? maskSecrets(text, jobSecrets()).slice(0, maxReviewLength) : undefined;
   }
 
   /** What the agent says it did outside the repository, with secret values masked. */
-  async function readOutcome(environment: Record<string, string>): Promise<string | undefined> {
+  async function readOutcome(): Promise<string | undefined> {
     const text = outcomeFile ? await readAgentFile(outcomeFile) : undefined;
-    const secrets = [
-      options.credential,
-      ...Object.values(environment),
-      ...Object.values(options.providerCredentials ?? {}).flatMap((variables) => Object.values(variables ?? {})),
-    ];
-
-    return text ? maskSecrets(text, secrets).replace(/\s+/g, " ").trim() || undefined : undefined;
+    return text ? maskSecrets(text, jobSecrets()).trim() || undefined : undefined;
   }
 
   /** Reads the decisions the agent recorded. An unreadable file is reported in the progress notes and ignored. */
@@ -1077,19 +1071,21 @@ export async function executeOneJob(
       return;
     }
 
-    const secrets = [
+    // Masked while still whole, and sent as one note with its own line breaks.
+    const text = maskSecrets(reply, jobSecrets()).trim();
+
+    if (text) {
+      pendingNotes.worker.push(`The agent said: ${text}`.slice(0, maxMessageLength));
+    }
+  }
+
+  /** Every value that must never reach the dashboard. */
+  function jobSecrets(): string[] {
+    return [
       options.credential,
+      ...Object.values(lease.environment),
       ...Object.values(options.providerCredentials ?? {}).flatMap((variables) => Object.values(variables ?? {})),
     ];
-    let text = secrets
-      .reduce((value, secret) => (secret ? value.replaceAll(secret, "••••") : value), reply)
-      .replace(/\s+/g, " ")
-      .trim();
-
-    for (let part = 0; part < 3 && text; part++) {
-      say(`${part ? "…" : "The agent said: "}${text.slice(0, 370)}`);
-      text = text.slice(370);
-    }
   }
 
   async function collectAgentNotes() {
@@ -1101,7 +1097,7 @@ export async function executeOneJob(
     const bytes = await readAgentBytes(progressFile, 262_144);
 
     if (bytes) {
-      const { notes, consumed } = readAgentNotes(bytes.toString("utf8").slice(progressOffset));
+      const { notes, consumed } = readAgentNotes(bytes.toString("utf8").slice(progressOffset), jobSecrets());
       progressOffset += consumed;
       pendingNotes.agent.push(...notes);
     }
@@ -1757,7 +1753,7 @@ export async function executeOneJob(
       const unchanged =
         !verified && (await guard((options.isUnchanged ?? isWorkspaceUnchanged)(workspace).catch(() => false)));
       // No commit is not a failure when the agent reports work done elsewhere. A person checks it before it is done.
-      const outside = unchanged ? await guard(readOutcome(lease.environment)) : undefined;
+      const outside = unchanged ? await guard(readOutcome()) : undefined;
       if (outside) {
         delivery = {
           status: "no_changes",
@@ -1765,7 +1761,7 @@ export async function executeOneJob(
           headSha: null,
           pullRequestUrl: null,
           pullRequestNumber: null,
-          detail: `Done outside the repository: ${outside}`.slice(0, 500),
+          detail: `Done outside the repository: ${outside}`.slice(0, 4_000),
         };
       }
       const state = verified || outside ? "ready" : "failed";
@@ -1778,7 +1774,8 @@ export async function executeOneJob(
               ? "The agent changed nothing, so there is nothing to review."
               : "The checks did not pass.",
       );
-      if (delivery) {
+      // The report of outside work is shown whole under Delivery, so it is not cut into a note as well.
+      if (delivery && !outside) {
         say(delivery.detail);
       }
       await finish(state, delivery, review, decisions);

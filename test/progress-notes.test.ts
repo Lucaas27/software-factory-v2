@@ -17,6 +17,8 @@ test("only complete lines become agent notes, and secrets are masked", () => {
   expect(readAgentNotes("partial")).toEqual({ notes: [], consumed: 0 });
   expect(readAgentNotes("  a  \n\n b\n").notes).toEqual(["a", "b"]);
   expect(maskNote("token=abcd1234 ok", ["abcd1234", "ab"])).toBe("token=•••• ok");
+  // Masked before a long line is cut, so no half of a value is left at the end.
+  expect(readAgentNotes(`${"a".repeat(395)}abcd1234\n`, ["abcd1234"]).notes).toEqual([`${"a".repeat(395)}••••`]);
 });
 
 test("notes arrive with heartbeats and reports, are masked, capped, and need a live lease", async () => {
@@ -68,6 +70,12 @@ test("notes arrive with heartbeats and reports, are masked, capped, and need a l
       ["worker", "Working."],
     ]);
     expect(JSON.stringify(notes)).not.toContain("hunter2");
+
+    const message = `The agent said: ${"é".repeat(3_900)}\n\nDone.`;
+    expect((await post("heartbeat", { notes: { worker: [message, ...Array(9).fill("é".repeat(400))] } })).status).toBe(
+      200,
+    );
+    expect(jobs.notes(job.id, 1_000).map((note) => note.text)).toContain(message);
 
     for (let batch = 0; batch < 35; batch++) {
       await post("heartbeat", { notes: { worker: Array.from({ length: 10 }, (_, index) => `n${batch}-${index}`) } });

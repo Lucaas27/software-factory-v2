@@ -73,7 +73,7 @@ const usageSchema = leaseSchema.extend(usageInput.shape).strict();
 const limitsSchema = leaseSchema.extend({ limits: agentLimits }).strict();
 const MAX_PROOF_BODY_BYTES = 1_500_000;
 const MAX_BODY_BYTES = 8_192;
-const MAX_PROGRESS_BODY_BYTES = 16_384;
+const MAX_PROGRESS_BODY_BYTES = 65_536;
 // A planner's report carries its whole plan.
 const MAX_REPORT_BODY_BYTES = 400_000;
 
