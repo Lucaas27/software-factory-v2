@@ -23,6 +23,12 @@ The dashboard is unavailable for about 15 seconds while it restarts.
 The image also carries Flutter (version pinned by `FLUTTER_VERSION` in the `Dockerfile`; set it empty to leave it out and
 save about 1.5 GB). Its cache folder is writable by agent sandboxes through `FACTORY_AGENT_WRITABLE_DIRS`.
 
+**Screenshots.** The image carries Chromium and a `factory-screenshot` command, and agents are told to capture visible
+changes before and after. The images are shown on the job (kept 7 days) and, for GitHub, in the pull request. For that
+they are committed to a `factory-screenshots` branch that is rewritten as a single commit and drops files older than 7
+days, so the repository does not grow. If a branch of that name holds anything else, it is left alone and the pull
+request says so. Images cannot be masked, so jobs should only show test data.
+
 **Public access with a Cloudflare Tunnel.** Create a tunnel in Cloudflare Zero Trust, point its public hostname at
 `http://factory:3000`, and put `TUNNEL_TOKEN=...` in `tunnel.env` (a separate file, so agents never see it):
 

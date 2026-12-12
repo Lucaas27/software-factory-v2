@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { ProviderError } from "./provider-error.ts";
+import { type PublishedScreenshot, publishScreenshotBranch, type Screenshot } from "./screenshots.ts";
 
 export type PublishProvider = "github" | "bitbucket";
 
@@ -13,16 +15,6 @@ export type PullRequest = {
   url: string;
   headSha: string | null;
 };
-
-export class ProviderError extends Error {
-  readonly status: number | undefined;
-
-  constructor(message: string, status?: number) {
-    super(message);
-    this.name = "ProviderError";
-    this.status = status;
-  }
-}
 
 const apiRoots: Record<PublishProvider, string> = {
   github: "https://api.github.com/",
@@ -55,6 +47,8 @@ const githubCheckRuns = z.object({
 const githubCombinedStatus = z.object({ state: z.string(), total_count: z.number().int() });
 const failedConclusions = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 const passedConclusions = new Set(["success", "neutral", "skipped"]);
+
+export { ProviderError };
 
 export type MergeOutcome = { merged: true } | { merged: false; reason: string };
 
@@ -158,6 +152,29 @@ export class PullRequestClient {
     } catch {
       throw new ProviderError("The provider sent an unreadable response");
     }
+  }
+
+  /** GitHub only. Puts these screenshots on their own branch and says where each can be seen. */
+  async publishScreenshots(
+    target: PublishTarget,
+    folder: string,
+    files: readonly Screenshot[],
+    now?: number,
+  ): Promise<PublishedScreenshot[]> {
+    return publishScreenshotBranch(
+      async (method, path, body) => {
+        const reply = await this.call("github", method, path, body);
+        // 422 is let through for pull requests that already exist; here it means the write was refused.
+        if (reply.status === 422) {
+          throw new ProviderError("The provider refused the screenshots (HTTP 422)", 422);
+        }
+        return reply;
+      },
+      target,
+      folder,
+      files,
+      now,
+    );
   }
 
   /**

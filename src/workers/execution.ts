@@ -13,6 +13,7 @@ import { branchName, type ChangeType, changeType, commitMessageProblems } from "
 import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
 import { deliverWork } from "../delivery/publish.ts";
 import type { DeliveryReport } from "../delivery/report.ts";
+import type { Screenshot } from "../delivery/screenshots.ts";
 import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
 import {
   type GoalPlan,
@@ -371,6 +372,13 @@ function taskPrompt(
         "directory named in the FACTORY_PROOF_DIR environment variable. Save screenshots as .png or .jpg and " +
         `command output as .txt (at most ${maxProofsPerAttempt} files, 1 MB per image, 64 KB per text file). ` +
         "The person sees these files. Never put secrets in them.",
+    proofDir &&
+      "If your change can be seen on screen, screenshots are required: one before and one after for each screen " +
+        "you change, named before-<screen>.png and after-<screen>.png. Take the before ones first, before you edit " +
+        "anything. If the factory-screenshot command exists, use `factory-screenshot <url or built web folder> " +
+        "<file.png>` (it captures at phone width); for a Flutter app run `flutter build web` and give it build/web. " +
+        "Images also go on the pull request, so show only test data. If you cannot take them, say why in the " +
+        "file named in FACTORY_REVIEW_FILE.",
     reviewFile &&
       "Before you finish, if anything is uncertain (something you could not check, a guess you made, a " +
         "risk you see), write it in plain words to the file named in the FACTORY_REVIEW_FILE environment variable. " +
@@ -788,6 +796,8 @@ export async function executeOneJob(
   }
 
   let proofDir: string | undefined;
+  // Kept after the proof folder is gone, so the pull request can show them.
+  const screenshots: Screenshot[] = [];
 
   // A resumed Claude session reports the whole session's cost, so only the part since the last run is new.
   const reportedCosts = new Map<string, number>();
@@ -893,6 +903,9 @@ export async function executeOneJob(
           await handle.close();
         }
 
+        if (kind === "image") {
+          screenshots.push({ name, bytes });
+        }
         await post("proof", { ...reference, name, kind, data: bytes.toString("base64") }, deadline - clock.now());
         say(`Saved proof: ${name}.`);
       } catch {
@@ -1223,6 +1236,7 @@ export async function executeOneJob(
       token,
       askpass: join(hooksPath, "askpass"),
       identity: options.commitIdentity,
+      ...(screenshots.length ? { screenshots } : {}),
       ...(current.conflict ? { existing: current.conflict } : {}),
     });
   }

@@ -94,3 +94,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Goals on the Work page can be folded; waiting phases' planner jobs stay off the board; a planning goal no longer asks for approval.
 - A merged pull request's branch is deleted, whether the factory or a person merged it; proof files are kept 7 days.
 - A long goal title no longer makes the Work page wider than a phone screen.
+- Agents have a browser and must screenshot visible changes; GitHub pull requests show them from a factory-screenshots branch that keeps 7 days.
