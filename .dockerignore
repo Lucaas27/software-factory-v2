@@ -8,3 +8,5 @@ docs
 *.md
 .env
 .env.*
+*.env
+.worker-commit
