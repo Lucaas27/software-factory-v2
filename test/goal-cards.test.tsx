@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { GoalSummary } from "../src/components/dashboard/api";
-import { ActiveGoals } from "../src/components/goals/goal-cards";
+import { ActiveGoals, waitingPlannerJobs } from "../src/components/goals/goal-cards";
 
 const goal = (id: string, title: string, extra: Partial<GoalSummary>): GoalSummary =>
   ({
@@ -43,4 +43,30 @@ test("a phase whose split goal is not listed still shows as its own card", () =>
     <ActiveGoals goals={[goal("c", "Lone step", { parent: of(3) })]} repositories={[]} onChanged={() => {}} />,
   );
   expect(html).toContain("Lone step");
+});
+
+test("a goal that is still planning does not ask for approval", () => {
+  const render = (progress: GoalSummary["progress"]) =>
+    renderToStaticMarkup(
+      <ActiveGoals goals={[goal("g", "One", { progress })]} repositories={[]} onChanged={() => {}} />,
+    );
+  expect(render("planning")).toContain("No jobs yet: the planner is working");
+  expect(render("planning")).not.toContain("needs your approval");
+  expect(render("plan_failed")).toContain("No jobs yet: planning failed");
+  expect(render("plan_ready")).toContain("No jobs yet: the plan needs your approval");
+});
+
+test("only the planner jobs of waiting phases are kept off the board", () => {
+  const goals = [
+    goal("a", "First", { progress: "plan_ready", plannerJobId: "job-a" }),
+    goal("b", "Second", { progress: "waiting", plannerJobId: "job-b" }),
+  ];
+  expect([...waitingPlannerJobs(goals)]).toEqual(["job-b"]);
+});
+
+test("the goals section can be folded", () => {
+  const html = renderToStaticMarkup(
+    <ActiveGoals goals={[goal("g", "One", {})]} repositories={[]} onChanged={() => {}} />,
+  );
+  expect(html).toMatch(/<button[^>]*aria-expanded="true"/);
 });

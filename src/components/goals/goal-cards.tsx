@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Circle, CircleDot, Target } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Circle, CircleDot, Target } from "lucide-react";
 import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { NEW_PROJECT_ID } from "../../goals/new-project";
@@ -139,6 +139,30 @@ export function ArchiveGoalButton({ goal, onChanged }: { goal: GoalSummary; onCh
   );
 }
 
+/** The planner jobs of phases whose turn has not come: the goal card lists those phases, so the board does not. */
+export function waitingPlannerJobs(goals: readonly GoalSummary[]): Set<string> {
+  return new Set(
+    goals.flatMap((goal) => (goal.progress === "waiting" && goal.plannerJobId ? [goal.plannerJobId] : [])),
+  );
+}
+
+/** What to say about a goal that has no jobs yet. */
+function draftNote(goal: GoalSummary): string {
+  if (goal.discussing) {
+    return "Being talked through";
+  }
+  if (goal.progress === "plan_ready") {
+    return "No jobs yet: the plan needs your approval";
+  }
+  if (goal.progress === "plan_failed") {
+    return "No jobs yet: planning failed";
+  }
+  return goal.progress === "waiting" ? "Waiting for the phase before" : "No jobs yet: the planner is working";
+}
+
+// The person's choice to fold the goals away, kept on this device.
+const foldedKey = "factory.goalsFolded";
+
 function phaseStatus(phase: GoalSummary): string {
   if (phase.progress === "waiting") {
     return "Waiting";
@@ -217,6 +241,12 @@ export function ActiveGoals({
   onChanged: () => void;
 }) {
   const [showFinished, setShowFinished] = useState(false);
+  const [folded, setFolded] = useState(false);
+  useEffect(() => setFolded(window.localStorage.getItem(foldedKey) === "true"), []);
+  const fold = () => {
+    window.localStorage.setItem(foldedKey, String(!folded));
+    setFolded(!folded);
+  };
   // The phases of a split goal are listed inside its card. One whose split goal is not listed stands on its own.
   const listed = new Set(goals.map((goal) => goal.id));
   const phasesOf = (id: string) =>
@@ -229,13 +259,29 @@ export function ActiveGoals({
     return null;
   }
 
+  // Said on the folded heading, so folding never hides that something is waiting for the person.
+  const needYou = goals.filter(
+    (goal) => progressTone(goal.progress) === "warning" || goal.progress === "plan_failed",
+  ).length;
+  const Chevron = folded ? ChevronRight : ChevronDown;
+
   return (
     <section aria-labelledby="active-goals" className="mb-6">
       <div className="mb-3 flex items-center gap-3">
         <h2 id="active-goals" className="m-0 font-mono text-sm font-semibold text-muted-foreground">
-          {archived ? "Archived goals" : showFinished ? "All goals" : "Active goals"}
+          <button
+            type="button"
+            aria-expanded={!folded}
+            onClick={fold}
+            className="flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 font-[inherit] text-inherit"
+          >
+            <Chevron className="size-4" aria-hidden />
+            {archived ? "Archived goals" : showFinished ? "All goals" : "Active goals"}
+            {folded && ` (${active.length})`}
+          </button>
         </h2>
-        {!archived && finished.length > 0 && (
+        {folded && needYou > 0 && <Badge tone="warning">{needYou} waiting for you</Badge>}
+        {!folded && !archived && finished.length > 0 && (
           <button
             type="button"
             className="cursor-pointer border-0 bg-transparent p-0 text-xs text-primary"
@@ -245,8 +291,8 @@ export function ActiveGoals({
           </button>
         )}
       </div>
-      {active.length === 0 && <p className="m-0 text-sm text-muted-foreground">No active goals.</p>}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {!folded && active.length === 0 && <p className="m-0 text-sm text-muted-foreground">No active goals.</p>}
+      <div className={folded ? "hidden" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
         {active.map((goal) => {
           const repository = repositories.find((item) => item.id === goal.repositoryId);
           const phases = phasesOf(goal.id);
@@ -279,9 +325,7 @@ export function ActiveGoals({
                 <GoalProgressBar goal={goal} />
                 <span className="text-xs text-muted-foreground">
                   {goal.state === "draft"
-                    ? goal.discussing
-                      ? "Being talked through"
-                      : "No jobs yet: the plan needs your approval"
+                    ? draftNote(goal)
                     : `${goalCount(goal).done} of ${goalCount(goal).total} ${goalCount(goal).unit} done`}
                   {repository ? ` · ${repository.owner}/${repository.name}` : goal.newProject ? " · New project" : ""}
                 </span>

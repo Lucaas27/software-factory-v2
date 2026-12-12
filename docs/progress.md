@@ -91,3 +91,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Opening a pull request retries a network failure or gateway error, and a lasting failure names its cause.
 - The dashboard and worker log what jobs are doing; the tunnel logs only fatal errors by default.
 - The Work page shows a split goal as one card with its phases listed in order.
+- Goals on the Work page can be folded; waiting phases' planner jobs stay off the board; a planning goal no longer asks for approval.
