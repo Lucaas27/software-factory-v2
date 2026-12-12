@@ -201,12 +201,12 @@ function SplitGoalCard({
           {repository ? ` · ${repository.owner}/${repository.name}` : ""}
         </span>
       </Link>
-      <ol className="m-0 flex list-none flex-col p-0">
+      <ol className="m-0 list-none p-0 lg:columns-2 lg:gap-x-6">
         {phases.map((phase) => {
           const Icon = phase.progress === "done" ? Check : phase === current ? CircleDot : Circle;
 
           return (
-            <li key={phase.id}>
+            <li key={phase.id} className="break-inside-avoid">
               <Link
                 href={goalHref(phase)}
                 aria-current={phase === current ? "step" : undefined}
@@ -253,7 +253,10 @@ export function ActiveGoals({
     goals.filter((goal) => goal.parent?.id === id).sort((a, b) => a.parent!.phase - b.parent!.phase);
   const top = goals.filter((goal) => !goal.parent || !listed.has(goal.parent.id));
   const finished = top.filter(isFinished);
-  const active = archived || showFinished ? top : top.filter((goal) => !finished.includes(goal));
+  // A split goal takes a whole row, so those come first and leave no holes among the smaller cards.
+  const active = (archived || showFinished ? top : top.filter((goal) => !finished.includes(goal))).toSorted(
+    (a, b) => Math.sign(phasesOf(b.id).length) - Math.sign(phasesOf(a.id).length),
+  );
 
   if (goals.length === 0) {
     return null;
@@ -299,7 +302,7 @@ export function ActiveGoals({
 
           if (phases.length > 0) {
             return (
-              <div key={goal.id} className="flex min-w-0 flex-col items-start gap-1">
+              <div key={goal.id} className="col-span-full flex min-w-0 flex-col items-start gap-1">
                 <SplitGoalCard goal={goal} phases={phases} repository={repository} />
                 {(archived || isFinished(goal)) && <ArchiveGoalButton goal={goal} onChanged={onChanged} />}
               </div>
