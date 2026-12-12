@@ -40,7 +40,7 @@ export function JobProofs({ jobId }: { jobId: string }) {
       <summary>Proof it works</summary>
       {failed ? <p role="alert">Could not load the proof files.</p> : null}
       {proofs === null && !failed ? <p role="status">Loading…</p> : null}
-      {proofs?.length === 0 ? <p>The agent has not saved any proof yet. Files are kept for 30 days.</p> : null}
+      {proofs?.length === 0 ? <p>The agent has not saved any proof yet. Files are kept for 7 days.</p> : null}
       {proofs?.length ? (
         <ul className="job-proofs">
           {proofs.map((proof) => (

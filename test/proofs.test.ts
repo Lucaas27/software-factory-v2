@@ -84,7 +84,7 @@ test("proof files are validated, stored per job, replaced by name, capped, and n
   }
 });
 
-test("proof files older than 30 days are not listed or served", () => {
+test("proof files older than 7 days are not listed or served", () => {
   const dir = mkdtempSync(join(process.cwd(), ".factory-proofs-old-"));
   const path = join(dir, "factory.sqlite");
   const jobs = new JobStore(path);
@@ -95,7 +95,7 @@ test("proof files older than 30 days are not listed or served", () => {
     db.prepare(`
       INSERT INTO job_proofs (id, job_id, generation, name, kind, type, size, content, created_at)
       VALUES (?, ?, 1, 'old.txt', 'text', 'text/plain', 3, ?, ?)
-    `).run("11111111-1111-4111-8111-111111111111", job.id, Buffer.from("old"), Date.now() - 31 * 86_400_000);
+    `).run("11111111-1111-4111-8111-111111111111", job.id, Buffer.from("old"), Date.now() - 8 * 86_400_000);
 
     expect(jobs.proof(job.id, "11111111-1111-4111-8111-111111111111")).toBeNull();
     expect(jobs.proofs(job.id)).toEqual([]);

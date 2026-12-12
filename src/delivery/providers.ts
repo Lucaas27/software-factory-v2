@@ -98,7 +98,7 @@ export class PullRequestClient {
 
   private async call(
     provider: PublishProvider,
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
     path: string,
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> {
@@ -157,6 +157,45 @@ export class PullRequestClient {
       return { status: response.status, json: bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) : null };
     } catch {
       throw new ProviderError("The provider sent an unreadable response");
+    }
+  }
+
+  /**
+   * GitHub only. Deletes the branch of a merged pull request. It is kept when the pull request was not merged,
+   * comes from another repository, or the branch has commits the merge did not include.
+   */
+  async deleteMergedBranch(target: PublishTarget, number: number): Promise<void> {
+    if (target.provider !== "github") {
+      return;
+    }
+
+    const repository = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
+    const pull = (await this.call("github", "GET", `${repository}/pulls/${number}`)).json as {
+      merged?: boolean;
+      head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
+    } | null;
+    const head = pull?.head;
+    const own = `${target.owner}/${target.name}`.toLowerCase();
+
+    if (!pull?.merged || !head?.ref || head.repo?.full_name?.toLowerCase() !== own) {
+      return;
+    }
+
+    const ref = head.ref.split("/").map(encodeURIComponent).join("/");
+
+    try {
+      const current = (await this.call("github", "GET", `${repository}/git/ref/heads/${ref}`)).json as {
+        object?: { sha?: string };
+      } | null;
+
+      if (current?.object?.sha === head.sha) {
+        await this.call("github", "DELETE", `${repository}/git/refs/heads/${ref}`);
+      }
+    } catch (error) {
+      // Already gone, for example because the repository deletes merged branches itself.
+      if (!(error instanceof ProviderError && error.status === 404)) {
+        throw error;
+      }
     }
   }
 

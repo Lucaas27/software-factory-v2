@@ -194,6 +194,11 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
           request.merge,
         );
 
+        if (outcome.merged) {
+          // Tidying up: a branch left behind does not change what happened to the job.
+          await client.deleteMergedBranch(request.target, pull.number).catch(() => undefined);
+        }
+
         return outcome.merged
           ? { ...opened, status: "merged", detail: "Checks passed and the pull request was merged." }
           : { ...opened, status: "not_merged", detail: `Pull request opened, not merged: ${outcome.reason}` };
