@@ -154,3 +154,15 @@ test("Codex usage windows are read from its app server", async () => {
     ],
   });
 });
+
+test("a failed run says why in the agent's own words, without the token it was given", async () => {
+  const executable = fakeClaude(`
+    console.log(JSON.stringify({ type: "result", session_id: "${randomUUID()}", is_error: true,
+      result: "Invalid API key for sk-ant-test-0123456789abcdefghij" }));
+    process.exitCode = 1;
+  `);
+  const error = await (await startAgent(config(executable), "Do it")).completion.catch((reason: unknown) => reason);
+
+  expect(String(error)).toContain("Agent process failed (exit 1, signal null): Invalid API key for ••••");
+  expect(String(error)).not.toContain("0123456789");
+});

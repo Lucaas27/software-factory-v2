@@ -85,3 +85,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Commit author and committer are set in Settings (name and email), read for each job.
 - Dashboard and worker run in separate containers; `scripts/deploy.sh` restarts the worker only when needed, after draining it.
 - The container image includes a pinned Flutter, so jobs on Flutter projects can run `flutter test` and `dart`.
+- A failed agent run shows the agent's own error on the job, not just its exit code.
