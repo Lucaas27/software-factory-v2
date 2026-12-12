@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import type { AgentRun } from "../src/agents/runner.ts";
 import { PlanEditor } from "../src/components/goals/plan-editor";
+import { PlanIssues } from "../src/components/pages/goal-page";
 import { pullRequestBody } from "../src/delivery/publish.ts";
 import { goalPlan, plannerPrompt } from "../src/goals/plan.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
@@ -382,4 +383,23 @@ test("each planned job shows the issues it covers", () => {
   const output = renderToStaticMarkup(<PlanEditor plan={plan} onChange={() => {}} readOnly />);
   expect(output).toContain("Issue #5");
   expect(output).toContain("Issue #9");
+});
+
+test("a plan split into phases counts the issues its phases name as covered", () => {
+  const issues = [issue(5), issue(9), issue(12)];
+  const plan = goalPlan.parse({
+    summary: "s",
+    phases: [
+      { title: "Clean up (#5)", description: "Tidy the repo." },
+      { title: "Sign-in", description: "Covers #9." },
+    ],
+  });
+  const output = renderToStaticMarkup(<PlanIssues issues={issues} plan={plan} />);
+  expect(output).toContain("covers 2 of 3 GitHub issues");
+  expect(output).toContain("#12");
+  expect(output).not.toContain('Left out: <span><a href="https://github.com/acme/app/issues/5');
+});
+
+test("the planner is told to keep its summary short", () => {
+  expect(plannerPrompt({ title: "t", description: "" })).toContain("at most 3 sentences");
 });
