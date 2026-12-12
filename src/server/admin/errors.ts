@@ -19,6 +19,7 @@ import {
   SecretsNotConfiguredError,
 } from "../../storage/jobs.ts";
 import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
+import { SecretLimitError } from "../../storage/repository-secrets.ts";
 import { SettingsVersionConflictError } from "../../storage/settings.ts";
 import { TokenKeyMissingError } from "../../storage/tokens.ts";
 import { errorResponse, RequestError } from "../http.ts";
@@ -108,6 +109,10 @@ export function errorFor(
 
   if (error instanceof NoOpenQuestionError) {
     return errorResponse(409, "no_open_question", "The job is not waiting for an answer", requestId);
+  }
+
+  if (error instanceof SecretLimitError) {
+    return errorResponse(409, "secret_limit", error.message, requestId);
   }
 
   if (error instanceof SecretsNotConfiguredError) {

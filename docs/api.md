@@ -15,6 +15,8 @@ Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nex
 | `GET /repositories` | Registered repositories. |
 | `PUT /repositories/{provider}/{owner}/{name}` | Register or change one. Accepts `defaultBranch`, `deliveryMode` (`inherit`, `manual`, `open_pr`, `auto_merge`), `checks` (up to 10 shell commands that must pass before Review), `playbook` (up to 20,000 characters; empty removes it), `enabled`, `autoRelease` (GitHub only). Repeating is safe; a different branch for the same repository is a 409. |
 | `DELETE /repositories/{provider}/{owner}/{name}` | Take it out (204). 409 `repository_busy` while jobs are unfinished; finished work is archived, drafts are cancelled, nothing is deleted. Adding it again brings it back. |
+| `GET/PUT …/{provider}/{owner}/{name}/secrets` | The repository's secret names; PUT `{ name, value }` sets one (up to 20; 409 `secret_limit`). Values are never returned. 409 `secrets_not_configured` without a secret key. |
+| `DELETE …/secrets/{secret}` | Remove one; answers with the names left. |
 | `GET …/github/{owner}/{name}/issues` | Newest 50 open issues, with the `jobId` of any already imported. |
 | `POST …/issues/import` | `{ issues: [number], provider, changeType? }` (1–20) makes one held job per issue; already imported ones are skipped. |
 
@@ -41,6 +43,10 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | `GET /jobs/{id}/proofs`, `…/{proofId}` | Evidence files (screenshots, text), kept 7 days. |
 | `POST /jobs/{id}/archive` | `{ archived }` for done, failed, stopped or interrupted jobs. `POST /jobs/archive-done` archives every done job. |
 | `POST /jobs/{id}/fix-conflicts` | `{ version }` queues the agent to resolve a pull request that conflicts (409 `no_conflict`). |
+
+**Variables.** Every job gets its repository's secrets plus its own `environment`; on the same name the job's value
+wins. Both are masked in notes, questions and replies, and a push is refused if a commit holds one of the values (8
+characters or more). Images are not checked.
 
 **Dependencies.** A job is not claimed until everything it waits for is `done` and, on GitHub, merged (checked every
 30 seconds). A closed-unmerged pull request, a failed or a stopped dependency keeps dependents queued until it is fixed

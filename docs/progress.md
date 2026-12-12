@@ -100,3 +100,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A merged pull request's branch is deleted, whether the factory or a person merged it; proof files are kept 7 days.
 - A long goal title no longer makes the Work page wider than a phone screen.
 - Agents have a browser and must screenshot visible changes; GitHub pull requests show them from a factory-screenshots branch that keeps 7 days.
+- Repository secrets: set once on the Repositories page, given to every job there, masked, and never pushed in a commit.

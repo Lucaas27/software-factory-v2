@@ -141,6 +141,7 @@ export class RepositoryStore {
       }
 
       this.db.prepare("UPDATE repositories SET removed = 1 WHERE id = ?").run(value);
+      this.db.prepare("DELETE FROM repository_secrets WHERE repository_id = ?").run(value);
       this.db.prepare("UPDATE jobs SET archived = 1 WHERE repository_id = ?").run(value);
       this.db
         .prepare(`

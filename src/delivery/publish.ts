@@ -29,6 +29,8 @@ export type DeliveryRequest = {
   fetcher?: typeof fetch;
   merge?: MergeOptions;
   git?: typeof runGit;
+  /** Repository secrets by name. Work with one of their values in a commit is not pushed. */
+  secrets?: Readonly<Record<string, string>>;
   /** The waits before a failed push is tried again. */
   pushRetryDelaysMs?: readonly number[];
   listCommits?: (workspace: LocalWorkspace) => Promise<WorkspaceCommit[]>;
@@ -77,6 +79,24 @@ function usesWorktreeConfig(listing: string): boolean {
 
 function redact(message: string, token: string): string {
   return message.split(token).join("[redacted]").slice(0, 300);
+}
+
+/** The names of the secrets whose value is in any commit of the work, including one a later commit removed. */
+async function leakedSecrets(git: typeof runGit, request: DeliveryRequest): Promise<string[]> {
+  // Very short values would match by chance.
+  const secrets = Object.entries(request.secrets ?? {}).filter(([, value]) => value.length >= 8);
+
+  if (!secrets.length) {
+    return [];
+  }
+
+  const history = await git(
+    request.workspace.path,
+    ["log", "-p", "--text", "--diff-merges=first-parent", "--format=%B", `${request.workspace.commit}..HEAD`],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+
+  return secrets.filter(([, value]) => history.includes(value)).map(([name]) => name);
 }
 
 /** What Git said about a failed command, without the token or any sign-in inside a URL. */
@@ -166,6 +186,18 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         detail:
           `Not pushed: the repository config sets ${unsafe.slice(0, 5).join(", ")}. ` +
           "Review the branch on the worker and push it yourself.",
+      };
+    }
+
+    const leaked = await leakedSecrets(git, request);
+
+    if (leaked.length) {
+      return {
+        ...base,
+        status: "failed",
+        detail:
+          `Not pushed: a commit holds the value of ${leaked.join(", ")}. Send the job back to have it removed ` +
+          "from the history, and change that secret if it may have been seen.",
       };
     }
 

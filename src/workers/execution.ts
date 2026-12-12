@@ -144,6 +144,7 @@ const claimSchema = z.object({
       expiresAt: z.number().int().safe(),
       job: jobSchema,
       environment: jobEnvironmentMap.default({}),
+      secretNames: z.array(z.string().max(64)).max(40).default([]),
       deliveryMode: deliveryModeSchema.default("manual"),
       repository: z
         .object({
@@ -1237,6 +1238,7 @@ export async function executeOneJob(
       token,
       askpass: join(hooksPath, "askpass"),
       identity: options.commitIdentity,
+      secrets: Object.fromEntries(current.secretNames.map((name) => [name, current.environment[name] ?? ""])),
       ...(screenshots.length ? { screenshots } : {}),
       ...(current.conflict ? { existing: current.conflict } : {}),
     });

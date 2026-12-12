@@ -18,6 +18,7 @@ import type { Decision, personEntry } from "../../storage/decisions.ts";
 import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
 import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
 import type { Release, ReleaseCandidate } from "../../storage/releases.ts";
+import type { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import type { SettingsStore } from "../../storage/settings.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
@@ -151,6 +152,8 @@ export type Dependencies = {
   jobs: AdminJobs;
   repositories: AdminRepositories;
   workers: WorkerCredentialStore;
+  // Variables every job of a repository gets. Absent in tests that do not need them.
+  repositorySecrets?: Pick<RepositorySecretStore, "names" | "set" | "remove">;
   settings: SettingsStore;
   // Reads open issues from GitHub. Absent (or a getter returning null) when no read token is set.
   githubIssues?: IssueReader | (() => IssueReader | null) | null;
@@ -208,6 +211,9 @@ export type AdminAction =
   | "listRepositoryIssues"
   | "importRepositoryIssues"
   | "listRepositories"
+  | "listRepositorySecrets"
+  | "setRepositorySecret"
+  | "removeRepositorySecret"
   | "getSettings"
   | "listModels"
   | "setModelDefault"
@@ -253,6 +259,7 @@ export type Params = {
   provider?: string;
   owner?: string;
   name?: string;
+  secret?: string;
 };
 
 /** What every group of handlers is given: the stores, plus the two helpers the whole API shares. */
