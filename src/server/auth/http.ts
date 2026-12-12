@@ -1,4 +1,5 @@
 import type { AuthConfig, VerifiedIdentity } from "../../auth/config.ts";
+import { SESSION_MAX_MS } from "../../storage/sessions.ts";
 import { isLocalRequest, type LocalIdentity, localIdentity, loopbackHost } from "./local.ts";
 
 type Provider = "github" | "oidc";
@@ -186,7 +187,7 @@ export class AuthHttp {
       if (!OPAQUE.test(session.token) || !Number.isFinite(session.expiresAt)) {
         throw new Error("Invalid session");
       }
-      const maxAge = Math.min(12 * 60 * 60, Math.floor((session.expiresAt - this.now()) / 1000));
+      const maxAge = Math.min(SESSION_MAX_MS / 1000, Math.floor((session.expiresAt - this.now()) / 1000));
       if (maxAge <= 0) {
         this.sessions.revoke(session.token);
         throw new Error("Expired session");

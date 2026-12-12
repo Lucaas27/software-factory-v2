@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sessionFetch } from "../session-fetch";
 
 export const providers = ["claude", "codex", "copilot"] as const;
 export type Provider = (typeof providers)[number];
@@ -33,7 +34,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
 
   try {
-    response = await fetch(path, {
+    response = await sessionFetch(path, {
       ...init,
       cache: "no-store",
       credentials: "same-origin",
