@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { authorizeUrl, credential, discover, exchange, register, SignInNeededError } from "../src/gateway/oauth.ts";
 import { ConnectionStore } from "../src/storage/connections.ts";
 import { SignInStore } from "../src/storage/sign-ins.ts";
@@ -343,6 +343,24 @@ test("a state works once, only in the browser that started it, and not after ten
     start("two");
     expect(w.signIns.takeFlow("two", "browser", 1_000 + 600_001)).toBeNull();
   } finally {
+    w.remove();
+  }
+});
+
+test("a call waiting on another's renewal gets the token in hand while it still holds", async () => {
+  const w = await world({ expiresIn: 55 });
+
+  try {
+    await w.signIn();
+    // Someone else is renewing, and does not finish.
+    w.signIns.claimRefresh(w.id, w.signIns.tokens(w.id)!.version, Date.now(), Date.now() + 120_000);
+    vi.useFakeTimers();
+    const waiting = w.get();
+    const settled = expect(waiting).resolves.toMatchObject({ token: "access-1" });
+    await vi.advanceTimersByTimeAsync(31_000);
+    await settled;
+  } finally {
+    vi.useRealTimers();
     w.remove();
   }
 });

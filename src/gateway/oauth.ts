@@ -443,5 +443,12 @@ export async function credential(
     await new Promise((done) => setTimeout(done, 50));
   }
 
+  // Someone else's renewal is taking too long; the token in hand will do while it holds.
+  const held = signIns.tokens(id);
+
+  if (held && !held.needed && held.access !== options.rejected && held.expiresAt > now()) {
+    return { url: secret.url, token: held.access, version: held.version };
+  }
+
   throw new UpstreamError(`${name} did not answer.`);
 }

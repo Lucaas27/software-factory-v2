@@ -35,11 +35,31 @@ export function signInOutcome(search: string): { text: string; error: boolean } 
   return outcome === "done" || outcome === "failed" || outcome === "unlisted" ? outcomes[outcome] : null;
 }
 
-/** The last two names of a host, or three where the second is as short as in `co.uk`. */
+// Endings under which each name belongs to someone else. Not every one there is: this only decides a warning.
+const sharedEndings = new Set([
+  "github.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "herokuapp.com",
+  "azurewebsites.net",
+  "amazonaws.com",
+  "cloudfront.net",
+  "run.app",
+  "web.app",
+  "fly.dev",
+  "onrender.com",
+]);
+
+/** The part of a host that one owner holds: the last two names, or three under a shared ending such as `co.uk`. */
 function site(host: string): string {
   const names = host.split(".");
+  const [second = "", top = ""] = names.slice(-2);
+  const shared =
+    sharedEndings.has(`${second}.${top}`) || (top.length === 2 && /^(co|com|org|net|gov|ac|edu)$/.test(second));
 
-  return names.slice((names.at(-2)?.length ?? 4) <= 3 ? -3 : -2).join(".");
+  return names.slice(shared ? -3 : -2).join(".");
 }
 
 /** Whether the page to sign in at seems to belong to someone other than the server. Only ever a warning. */

@@ -456,3 +456,66 @@ test("signing in again asks for what the server wants now, and leaves the old si
     world.remove();
   }
 });
+
+const supabaseClient = {
+  issuer,
+  authorizationEndpoint: `${issuer}/authorize`,
+  tokenEndpoint: `${issuer}/token`,
+  resource: address,
+  scope: null,
+  clientId: "factory",
+  clientSecret: null,
+  authMethod: "none" as const,
+  redirectUri: "https://factory.example/api/v1/connections/oauth/callback",
+  issParameter: true,
+};
+
+test("switching changes off removes the browser sign-in without complaining that tools cannot be read", async () => {
+  const world = setup();
+
+  try {
+    const { id } = (await world.call("addConnection", {}, { name: "db", url: address, allowChanges: true })).body
+      .connection;
+    world.signIns.saveSignIn(id, supabaseClient, { access: "a", refresh: "r", expiresAt: 0 });
+    const reads = world.asked.length;
+    const changed = await world.call("setConnection", { id }, { allowChanges: false });
+
+    expect(changed.body).toMatchObject({ connection: { auth: "none" } });
+    expect(changed.body.warning).toBeUndefined();
+    expect(world.asked).toHaveLength(reads);
+  } finally {
+    world.remove();
+  }
+});
+
+test.each(["/register", "/token"])("changes switched off while %s is out keep no sign-in", async (path) => {
+  let switchOff = () => {};
+  const oauth = fakeOauth({ resource: { resource: address } });
+  const fetcher = oauth.fetcher;
+  oauth.fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (new URL(String(input)).pathname === path) {
+      switchOff();
+    }
+
+    return fetcher(input, init);
+  }) as typeof fetch;
+  const world = setup({ oauth });
+
+  try {
+    const { id } = (await world.call("addConnection", {}, { name: "db", url: address, allowChanges: true })).body
+      .connection;
+    switchOff = () => world.connections.setAllowChanges(id, false);
+    const left = await world.leave(id);
+
+    if (left.status === 200) {
+      const state = new URL(left.body.url).searchParams.get("state")!;
+      await world.comeBack({ code: "c", state, iss: issuer }, left.cookie);
+    } else {
+      expect(left.body.error.code).toBe("sign_in_refused");
+    }
+
+    expect(world.connections.get(id)).toMatchObject({ auth: "none", allowChanges: false });
+  } finally {
+    world.remove();
+  }
+});

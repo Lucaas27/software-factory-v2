@@ -82,4 +82,13 @@ it("warns when the sign-in page belongs to another site than the server", () => 
   expect(differentSites("mcp.linear.app", "mcp.linear.app")).toBe(false);
   expect(differentSites("api.supabase.com", "mcp.evil.com")).toBe(true);
   expect(differentSites("login.one.co.uk", "mcp.two.co.uk")).toBe(true);
+  expect(differentSites("login.one.com.au", "mcp.two.com.au")).toBe(true);
+});
+
+it("knows short names are not country suffixes, and that some suffixes are shared by strangers", () => {
+  expect(differentSites("account.box.com", "mcp.box.com")).toBe(false);
+  expect(differentSites("auth.x.ai", "mcp.x.ai")).toBe(false);
+  expect(differentSites("box.com", "mcp.box.com")).toBe(false);
+  expect(differentSites("a.vercel.app", "b.vercel.app")).toBe(true);
+  expect(differentSites("evil.github.io", "good.github.io")).toBe(true);
 });
