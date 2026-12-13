@@ -188,6 +188,19 @@ const claimSchema = z.object({
         })
         .nullable()
         .default(null),
+      // The open pull request of an earlier attempt, which this one carries on from.
+      continues: z
+        .object({
+          branch: z
+            .string()
+            .max(200)
+            .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
+            .refine((value) => !value.includes("..")),
+          pullRequestUrl: z.string().url(),
+          pullRequestNumber: z.number().int().positive(),
+        })
+        .nullable()
+        .default(null),
       // Present when this job plans a goal instead of changing code.
       plan: z
         .object({
@@ -396,6 +409,7 @@ function taskPrompt(
   decisionsFile = "",
   variables: string[] | null = null,
   outcomeFile = "",
+  continued = false,
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
@@ -442,6 +456,9 @@ function taskPrompt(
         "commit. Leave the file alone when the task was to change the code.",
     title,
     description,
+    continued &&
+      "Your previous attempt at this task is already on this branch and in an open pull request. Change it on top " +
+        "with new commits. Do not amend, rebase or reset the existing ones, or the push is refused.",
     feedback &&
       `A person reviewed an earlier attempt at this task and sent it back with this feedback. ` +
         `Address it in this attempt:\n\n${feedback}`,
@@ -1264,6 +1281,7 @@ export async function executeOneJob(
   async function deliverResult(
     current: NonNullable<z.infer<typeof claimSchema>["lease"]>,
     workspace: LocalWorkspace,
+    continuing?: { branch: string; pullRequestUrl: string; pullRequestNumber: number },
   ): Promise<DeliveryReport> {
     const failure = (detail: string): DeliveryReport => ({
       status: "failed",
@@ -1306,7 +1324,11 @@ export async function executeOneJob(
       identity: options.commitIdentity,
       secrets: Object.fromEntries(current.secretNames.map((name) => [name, current.environment[name] ?? ""])),
       ...(screenshots.length ? { screenshots } : {}),
-      ...(current.conflict ? { existing: current.conflict } : {}),
+      ...(current.conflict
+        ? { existing: current.conflict }
+        : continuing
+          ? { existing: { ...continuing, rework: true } }
+          : {}),
     });
   }
 
@@ -1350,6 +1372,21 @@ export async function executeOneJob(
       }
       const name = `${lease.job.id}-${lease.generation}`;
       const conflict = lease.conflict;
+      // Work sent back carries on from its pull request, unless that branch is gone.
+      const previous = conflict ? null : lease.continues;
+      const previousCommit = previous
+        ? await guard(
+            runGit(repository.repositoryPath, [
+              "rev-parse",
+              "--verify",
+              `refs/remotes/origin/${previous.branch}^{commit}`,
+            ]).then(
+              (commit) => commit.trim(),
+              () => undefined,
+            ),
+          )
+        : undefined;
+      const continuing = previous && previousCommit ? previous : undefined;
       // A conflict fix starts from the pull request's own branch, under a local name of its own.
       const startCommit = conflict
         ? await guard(
@@ -1361,13 +1398,17 @@ export async function executeOneJob(
               throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
             }),
           )
-        : repository.baseCommit;
+        : (previousCommit ?? repository.baseCommit);
       workspace = await guard(
         (options.createWorkspace ?? createLocalWorkspace)(
           { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
           {
             jobId: name,
-            branch: conflict ? `${conflict.branch}-fix-${lease.generation}` : branchName(lease.job, lease.generation),
+            branch: conflict
+              ? `${conflict.branch}-fix-${lease.generation}`
+              : continuing
+                ? `${continuing.branch}-r${lease.generation}`
+                : branchName(lease.job, lease.generation),
             commit: startCommit,
           },
         ),
@@ -1575,6 +1616,7 @@ export async function executeOneJob(
                   decisionsFile,
                   secretsFile ? Object.keys(lease.environment) : null,
                   outcomeFile,
+                  continuing !== undefined,
                 ),
       );
 
@@ -1771,7 +1813,7 @@ export async function executeOneJob(
       }
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
-        delivery = await guard(deliverResult(lease, workspace));
+        delivery = await guard(deliverResult(lease, workspace, continuing));
       }
       // The agent's doubt is for a person to read before the work is merged.
       if (review && delivery?.mergeWhenGreen) {
