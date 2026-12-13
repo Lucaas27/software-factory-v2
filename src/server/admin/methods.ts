@@ -44,6 +44,7 @@ export function methodFor(action: AdminAction): {
         action === "setJobEnvironment" ||
         action === "setRepositorySecret" ||
         action === "setRepositoryConnections" ||
+        action === "setConnection" ||
         action === "setJobDependencies" ||
         action === "answerJobQuestion" ||
         action === "setToken" ||

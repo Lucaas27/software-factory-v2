@@ -74,7 +74,7 @@ export function guardedLookup(resolve: typeof resolveName = resolveName): Lookup
 export function addressProblem(value: string): string | null {
   const url = URL.canParse(value) ? new URL(value) : null;
 
-  if (!url || url.protocol !== "https:") {
+  if (url?.protocol !== "https:") {
     return "The address must start with https://";
   }
 

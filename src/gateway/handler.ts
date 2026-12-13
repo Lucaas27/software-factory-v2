@@ -1,22 +1,27 @@
 import { z } from "zod";
-import type { ConnectionStore } from "../storage/connections.ts";
+import { type ConnectionStore, usableTools } from "../storage/connections.ts";
+import { type Answer, answerTo, readText, TooLargeError, UpstreamError } from "./mcp.ts";
 import { attemptIdFrom } from "./pass.ts";
-import { supabaseTools, supabaseUrl } from "./supabase.ts";
+import { remoteFetch } from "./remote.ts";
 
 // The gateway stands between a job and the service it was given. The job shows its pass; the gateway checks what is
-// switched on, passes on only what reads, and adds the token the job never sees.
+// switched on, passes on only the tools ticked there, and adds the token the job never sees.
 
 const maxRequestBytes = 1_000_000;
 const maxAnswerBytes = 8_000_000;
 const upstreamTimeoutMs = 120_000;
 // Per attempt. Past it, one job could push everyone's earlier calls out of the log, or bury its own.
 const maxCallsPerAttempt = 500;
+// Also per attempt: answers are held in memory. Tool calls stop first, so opening several servers still works.
+const maxCallsInFlight = 8;
+const maxRequestsInFlight = 32;
 const overLimit = "This job has made too many calls to its connections.";
+const tooMany = "Too many calls at once; wait for one to finish.";
+const tooLarge = "The answer is too large; ask for less.";
+const notTicked = "This tool is not switched on for the repository.";
 const requests = new Set(["initialize", "ping", "tools/list", "tools/call"]);
 const notifications = new Set(["notifications/initialized", "notifications/cancelled"]);
 const forwarded = ["mcp-session-id", "mcp-protocol-version"];
-const tokenRefused = "Supabase refused the factory's token. Replace it in Settings.";
-const noAnswer = "Supabase did not answer.";
 
 const messageInput = z.object({
   jsonrpc: z.literal("2.0"),
@@ -26,68 +31,11 @@ const messageInput = z.object({
 });
 
 type Message = z.infer<typeof messageInput>;
-type Answer = { jsonrpc: "2.0"; id: string | number; result?: any; error?: unknown };
-
-class UpstreamError extends Error {}
-class TooLargeError extends Error {}
 
 const empty = (status: number) => new Response(null, { status });
 
-async function readText(source: Request | Response, limit: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-
-  const reader = source.body?.getReader();
-
-  while (reader) {
-    const { done, value } = await reader.read();
-
-    if (done) {
-      break;
-    }
-
-    size += value.byteLength;
-
-    if (size > limit) {
-      await reader.cancel();
-      throw new TooLargeError();
-    }
-
-    chunks.push(value);
-  }
-
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-/** The message answering `id`, from a plain or a streamed reply. Anything else the server sent is dropped. */
-function answerTo(id: string | number, type: string, text: string): Answer {
-  const candidates = type.includes("text/event-stream")
-    ? text.split(/\r?\n\r?\n/).map((event) =>
-        event
-          .split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5))
-          .join("\n"),
-      )
-    : [text];
-
-  for (const candidate of candidates) {
-    if (!candidate.trim()) {
-      continue;
-    }
-
-    const value = JSON.parse(candidate) as Answer;
-
-    if (value?.id === id && (value.result !== undefined || value.error !== undefined)) {
-      return value;
-    }
-  }
-
-  throw new UpstreamError(noAnswer);
-}
-
-/** Keeps only what the factory offers the agent: no capability beyond tools, and no tool that writes. */
-function narrowed(method: string, answer: Answer): Answer {
+/** Keeps only what the factory offers the agent: no capability beyond tools, and no tool that is not ticked. */
+function narrowed(method: string, answer: Answer, allowed: ReadonlySet<string>): Answer {
   if (answer.error !== undefined) {
     return answer;
   }
@@ -99,7 +47,7 @@ function narrowed(method: string, answer: Answer): Answer {
   }
 
   if (method === "tools/list") {
-    const tools = (answer.result.tools as { name: string }[]).filter((tool) => supabaseTools.has(tool.name));
+    const tools = (answer.result.tools as { name: string }[]).filter((tool) => allowed.has(tool.name));
 
     return { ...answer, result: { ...answer.result, tools } };
   }
@@ -112,8 +60,10 @@ export function createGateway(options: {
   secretKey: Buffer;
   fetcher?: typeof fetch;
   now?: () => number;
+  // False when sign-in is off: connections made while it was on are then not served.
+  enabled?: boolean;
 }): (request: Request) => Promise<Response> {
-  const { connections, secretKey, fetcher = fetch, now = Date.now } = options;
+  const { connections, secretKey, fetcher = remoteFetch as typeof fetch, now = Date.now, enabled = true } = options;
 
   function json(body: unknown, token: string, headers: Record<string, string> = {}, status = 200): Response {
     // A service that echoes what it was sent must not hand the token to the job.
@@ -130,25 +80,26 @@ export function createGateway(options: {
 
   async function send(
     request: Request,
-    secret: { projectRef: string; token: string },
+    secret: { url: string; token: string | null },
+    name: string,
     method: "POST" | "DELETE",
     body?: Message,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
-      authorization: `Bearer ${secret.token}`,
+      ...(secret.token ? { authorization: `Bearer ${secret.token}` } : {}),
     };
 
-    for (const name of forwarded) {
-      const value = request.headers.get(name);
+    for (const header of forwarded) {
+      const value = request.headers.get(header);
 
       if (value) {
-        headers[name] = value;
+        headers[header] = value;
       }
     }
 
-    const response = await fetcher(supabaseUrl(secret.projectRef), {
+    const response = await fetcher(secret.url, {
       method,
       headers,
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -158,12 +109,12 @@ export function createGateway(options: {
 
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
-      throw new UpstreamError(tokenRefused);
+      throw new UpstreamError(`${name} refused the factory's sign-in. Replace it in Settings.`);
     }
 
     if (!response.ok) {
       await response.body?.cancel();
-      throw new UpstreamError(noAnswer);
+      throw new UpstreamError(`${name} did not answer.`);
     }
 
     return response;
@@ -171,8 +122,22 @@ export function createGateway(options: {
 
   // Calls let through and not yet on the log, by attempt: those made all at once must count against the limit too.
   const pending = new Map<string, number>();
+  const inFlight = new Map<string, number>();
+  const count = (map: Map<string, number>, key: string, by: 1 | -1) => {
+    const left = (map.get(key) ?? 0) + by;
+
+    if (left) {
+      map.set(key, left);
+    } else {
+      map.delete(key);
+    }
+  };
 
   return async (request) => {
+    if (!enabled) {
+      return empty(503);
+    }
+
     const name = /^\/mcp\/([a-z][a-z0-9-]{0,30})$/.exec(new URL(request.url).pathname)?.[1];
 
     if (!name) {
@@ -202,21 +167,23 @@ export function createGateway(options: {
       }
     }
 
-    const tool = message?.method === "tools/call" ? String(message.params?.name ?? "") : null;
+    const calling = message?.method === "tools/call";
+    const given = calling ? message?.params?.name : undefined;
+    const tool = calling ? (typeof given === "string" ? given : "(invalid name)") : null;
     const made = () => connections.callsMade(access.jobId, access.generation);
     // Tool calls are all logged. Opening a session and listing tools only when they fail, or a refused token would
     // leave the job with no sign of why it had no connection.
     const entry =
       tool ?? (message?.method === "initialize" || message?.method === "tools/list" ? message.method : null);
     const log = (status: "ok" | "refused" | "failed") => {
-      const count = entry === null || (tool === null && status === "ok") ? undefined : made();
+      const total = entry === null || (tool === null && status === "ok") ? undefined : made();
 
-      if (count === undefined || count > maxCallsPerAttempt) {
+      if (total === undefined || total > maxCallsPerAttempt) {
         return;
       }
 
       // The one row past the limit says that the rest are not listed.
-      const full = count === maxCallsPerAttempt;
+      const full = total === maxCallsPerAttempt;
       connections.logCall({
         jobId: access.jobId,
         generation: access.generation,
@@ -227,13 +194,17 @@ export function createGateway(options: {
     };
 
     // Read on every call, so switching a connection off takes effect on the next one.
-    if (!connections.forRepository(access.repositoryId).some((item) => item.name === name)) {
+    const connection = connections.forRepository(access.repositoryId).find((item) => item.name === name);
+
+    if (!connection) {
       log("refused");
       return empty(404);
     }
 
+    const allowed = usableTools(connection);
     let token = "";
     let admitted = false;
+    let flying = false;
 
     try {
       const secret = connections.secret(name);
@@ -242,17 +213,17 @@ export function createGateway(options: {
         return empty(404);
       }
 
-      token = secret.token;
+      token = secret.token ?? "";
 
       if (!message) {
-        await (await send(request, secret, "DELETE")).body?.cancel();
+        await (await send(request, secret, name, "DELETE")).body?.cancel();
         return empty(204);
       }
 
       const { id, method } = message;
 
       if (notifications.has(method) && id === undefined) {
-        await (await send(request, secret, "POST", message)).body?.cancel();
+        await (await send(request, secret, name, "POST", message)).body?.cancel();
         return empty(202);
       }
 
@@ -277,21 +248,34 @@ export function createGateway(options: {
           return json(failure(id, -32000, overLimit), token);
         }
 
-        pending.set(attemptId!, waiting + 1);
+        if (typeof given !== "string" || !allowed.has(given)) {
+          log("refused");
+          return json(failure(id, -32602, notTicked), token);
+        }
+      }
+
+      if ((inFlight.get(attemptId!) ?? 0) >= (tool === null ? maxRequestsInFlight : maxCallsInFlight)) {
+        log("refused");
+        return json(failure(id, -32000, tooMany), token);
+      }
+
+      count(inFlight, attemptId!, 1);
+      flying = true;
+
+      if (tool !== null) {
+        count(pending, attemptId!, 1);
         admitted = true;
       }
 
-      if (tool !== null && !supabaseTools.has(tool)) {
-        log("refused");
-        return json(failure(id, -32602, "The factory only passes on tools that read"), token);
+      const sent = method === "initialize" ? { ...message, params: { ...message.params, capabilities: {} } } : message;
+      const response = await send(request, secret, name, "POST", sent);
+      const found = answerTo(id, response.headers.get("content-type") ?? "", await readText(response, maxAnswerBytes));
+
+      if (!found) {
+        throw new UpstreamError(`${name} did not answer.`);
       }
 
-      const sent = method === "initialize" ? { ...message, params: { ...message.params, capabilities: {} } } : message;
-      const response = await send(request, secret, "POST", sent);
-      const answer = narrowed(
-        method,
-        answerTo(id, response.headers.get("content-type") ?? "", await readText(response, maxAnswerBytes)),
-      );
+      const answer = narrowed(method, found, allowed);
       const session = response.headers.get("mcp-session-id");
 
       log(answer.error !== undefined || answer.result?.isError ? "failed" : "ok");
@@ -299,18 +283,21 @@ export function createGateway(options: {
       return json(answer, token, session ? { "mcp-session-id": session } : {});
     } catch (error) {
       log("failed");
-      const reason = error instanceof UpstreamError ? error.message : noAnswer;
+      const reason =
+        error instanceof UpstreamError
+          ? error.message
+          : error instanceof TooLargeError
+            ? tooLarge
+            : `${name} did not answer.`;
 
       return message?.id === undefined ? empty(502) : json(failure(message.id, -32000, reason), token);
     } finally {
-      if (admitted) {
-        const left = pending.get(attemptId!)! - 1;
+      if (flying) {
+        count(inFlight, attemptId!, -1);
+      }
 
-        if (left) {
-          pending.set(attemptId!, left);
-        } else {
-          pending.delete(attemptId!);
-        }
+      if (admitted) {
+        count(pending, attemptId!, -1);
       }
     }
   };

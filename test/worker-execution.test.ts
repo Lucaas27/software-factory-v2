@@ -699,7 +699,7 @@ test("a job with connections is given the gateway and its pass in a file only it
     },
   });
   expect(statSync(config.mcp!.configFile).mode & 0o777).toBe(0o600);
-  expect(prompt).toContain("supabase (read only)");
+  expect(prompt).toContain("Change something there only when the task asks for it.");
   expect(prompt).not.toContain(mcp.pass);
   expect(JSON.stringify(config.env)).not.toContain(mcp.pass);
 
@@ -739,7 +739,7 @@ test.each([
   const [config, prompt] = f.start.mock.calls[0]!;
 
   expect(config.mcp).toBeUndefined();
-  expect(prompt).not.toContain("(read only)");
+  expect(prompt).not.toContain("through the factory:");
   f.done();
 });
 

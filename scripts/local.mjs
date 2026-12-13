@@ -100,6 +100,8 @@ if (gatewayOnly) {
     secretKey: Buffer.from(env.FACTORY_SECRET_KEY, "base64url"),
     host,
     port: 3100,
+    // The same two conditions the dashboard adds connections under: with sign-in off, none are served.
+    enabled: Boolean(env.FACTORY_PUBLIC_ORIGIN && env.FACTORY_AGENT_USER),
   });
   gateway.on("listening", () => console.log(`Gateway is listening on ${host}:3100.`));
   await new Promise((done) => {

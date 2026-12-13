@@ -30,9 +30,19 @@ async function serve(
 }
 
 /** Listens for jobs. It is reachable only inside the Compose network: no port of it is published. */
-export function startGateway(options: { databasePath: string; secretKey: Buffer; host: string; port: number }): Server {
+export function startGateway(options: {
+  databasePath: string;
+  secretKey: Buffer;
+  host: string;
+  port: number;
+  enabled?: boolean;
+}): Server {
   const connections = new ConnectionStore(options.databasePath, { secretKey: options.secretKey });
-  const handle = createGateway({ connections, secretKey: options.secretKey });
+  const handle = createGateway({
+    connections,
+    secretKey: options.secretKey,
+    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
+  });
   const server = createServer((incoming, outgoing) => {
     serve(handle, incoming, outgoing).catch((error: unknown) => {
       // The message may name an address or a file, never a token: tokens travel only in headers.

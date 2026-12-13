@@ -1,9 +1,10 @@
+import type { z } from "zod";
 import type { AgentModel, ModelDefault } from "../../agents/model-names";
 import type { AuditType } from "../../audit-types";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
-import type { Connection } from "../../storage/connections";
+import type { Connection, connectionInput, ToolInfo } from "../../storage/connections";
 import { sessionFetch } from "../session-fetch";
 
 export type Page<T> = {
@@ -1071,7 +1072,7 @@ export async function getStorage(): Promise<StorageSize> {
   return { bytes: body.bytes, freeBytes: body.freeBytes };
 }
 
-export type RepositoryConnection = { id: string; name: string; on: boolean };
+export type RepositoryConnection = { id: string; name: string; tools: ToolInfo[]; allowed: string[] };
 
 export async function listConnections(): Promise<Connection[]> {
   const body = (await (await request("/api/v1/connections")).json()) as { connections?: unknown };
@@ -1083,12 +1084,35 @@ export async function listConnections(): Promise<Connection[]> {
   return body.connections as Connection[];
 }
 
-export async function addConnection(input: { name: string; projectRef: string; token: string }): Promise<void> {
-  await request("/api/v1/connections", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+/** Why the server's tools could not be read, if they could not: the connection is saved either way. */
+async function warningFrom(response: Response): Promise<string | undefined> {
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  return isRecord(body) && typeof body.warning === "string" ? body.warning : undefined;
+}
+
+export async function addConnection(input: z.input<typeof connectionInput>): Promise<string | undefined> {
+  return warningFrom(
+    await request("/api/v1/connections", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
+export async function refreshConnectionTools(id: string): Promise<string | undefined> {
+  return warningFrom(await request(`/api/v1/connections/${encodeURIComponent(id)}/tools`, { method: "POST" }));
+}
+
+export async function setConnectionChanges(id: string, allowChanges: boolean): Promise<string | undefined> {
+  return warningFrom(
+    await request(`/api/v1/connections/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowChanges }),
+    }),
+  );
 }
 
 export async function removeConnection(id: string): Promise<void> {
@@ -1118,13 +1142,13 @@ export async function getRepositoryConnections(repository: Repository): Promise<
 
 export async function setRepositoryConnections(
   repository: Repository,
-  connectionIds: string[],
+  choices: { connectionId: string; tools: string[] }[],
 ): Promise<RepositoryConnection[]> {
   return switches(
     await request(connectionsPath(repository), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ connectionIds }),
+      body: JSON.stringify({ choices }),
     }),
   );
 }

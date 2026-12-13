@@ -20,7 +20,10 @@ const ref = "a".repeat(20);
 type Sent = { url: string; init: RequestInit; headers: Headers; body: any };
 
 /** A running Claude job on a repository with the connection on, and a Supabase that answers what the test says. */
-function setup(upstream: (sent: Sent) => Response | Promise<Response> = answer({})) {
+function setup(
+  upstream: (sent: Sent) => Response | Promise<Response> = answer({}),
+  options: { enabled?: boolean } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "factory-gateway-"));
   const path = join(dir, "factory.sqlite");
   const jobs = new JobStore(path);
@@ -30,8 +33,17 @@ function setup(upstream: (sent: Sent) => Response | Promise<Response> = answer({
   const workers = new WorkerCredentialStore(path);
   const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
   const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
-  const connection = connections.add({ name: "supabase", projectRef: ref, token });
-  connections.setForRepository(app.id, [connection.id]);
+  const connection = connections.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+  connections.saveTools(
+    connection.id,
+    ["list_tables", "execute_sql", "apply_migration", "get_logs"].map((name) => ({
+      name,
+      description: "",
+      readOnly: false,
+    })),
+  );
+  const ticked = [{ connectionId: connection.id, tools: ["list_tables", "execute_sql", "apply_migration"] }];
+  connections.setForRepository(app.id, ticked);
   const job = jobs.create({
     repositoryId: app.id,
     title: "Read",
@@ -51,7 +63,7 @@ function setup(upstream: (sent: Sent) => Response | Promise<Response> = answer({
     sent.push(item);
     return upstream(item);
   }) as typeof fetch;
-  const gateway = createGateway({ connections, secretKey: key, fetcher });
+  const gateway = createGateway({ connections, secretKey: key, fetcher, ...options });
 
   async function post(
     message: unknown,
@@ -83,6 +95,7 @@ function setup(upstream: (sent: Sent) => Response | Promise<Response> = answer({
     lease,
     connection,
     connections,
+    ticked,
     app,
     log: () => connections.calls(job.id).map((call) => `${call.tool} ${call.status}`),
     remove: () => {
@@ -152,11 +165,11 @@ test("a call goes to the project, read-only, with the stored token and nothing o
   }));
 
 test("a connection that is off or removed is refused on the very next call", () =>
-  using(setup(), async ({ post, sent, connections, connection, app, log }) => {
+  using(setup(), async ({ post, sent, connections, connection, ticked, app, log }) => {
     expect((await post(call("list_tables"), { name: "other" })).status).toBe(404);
     connections.setForRepository(app.id, []);
     expect((await post(call("list_tables"))).status).toBe(404);
-    connections.setForRepository(app.id, [connection.id]);
+    connections.setForRepository(app.id, ticked);
     expect((await post(call("list_tables"))).status).toBe(200);
     connections.remove(connection.id);
     expect((await post(call("list_tables"))).status).toBe(404);
@@ -225,27 +238,94 @@ test("opening a session promises the server nothing and offers the agent only to
     },
   ));
 
-test("only the reading tools are listed", () =>
-  using(
-    setup(answer({ tools: [{ name: "list_tables" }, { name: "apply_migration" }, { name: "execute_sql" }] })),
-    async ({ post }) => {
-      const reply = await post({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+const listed = answer({ tools: [{ name: "list_tables" }, { name: "apply_migration" }, { name: "get_logs" }] });
+const names = (reply: { body: any }) => reply.body.result.tools.map((tool: { name: string }) => tool.name);
 
-      expect(reply.body.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
-        "list_tables",
-        "execute_sql",
-      ]);
-    },
-  ));
+test("only ticked tools are listed, and a project that does not allow changes gets reading ones only", () =>
+  using(setup(listed), async ({ post, connections, connection }) => {
+    const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
 
-test("a writing tool is refused without being sent", () =>
-  using(setup(), async ({ post, sent, log }) => {
-    const reply = await post(call("apply_migration"));
-
-    expect(reply.body).toMatchObject({ id: 7, error: { code: -32602 } });
-    expect(sent).toEqual([]);
-    expect(log()).toEqual(["apply_migration refused"]);
+    expect(names(await post(list))).toEqual(["list_tables"]);
+    connections.setAllowChanges(connection.id, true);
+    expect(names(await post(list))).toEqual(["list_tables", "apply_migration"]);
   }));
+
+test("a tool that is not ticked, or writes where changes are off, is refused without being sent", () =>
+  using(setup(), async ({ post, sent, log }) => {
+    for (const tool of ["get_logs", "apply_migration"]) {
+      expect((await post(call(tool))).body).toMatchObject({ id: 7, error: { code: -32602 } });
+    }
+    expect(sent).toEqual([]);
+    expect(log()).toEqual(["apply_migration refused", "get_logs refused"]);
+  }));
+
+test("a ticked tool that changes things goes through once changes are allowed", () =>
+  using(setup(answer({ content: [] })), async ({ post, sent, connections, connection }) => {
+    connections.setAllowChanges(connection.id, true);
+    await post(call("apply_migration"));
+
+    expect(sent[0]!.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}`);
+  }));
+
+test("a tool renamed on the server is not allowed under its new name until ticked", () =>
+  using(setup(), async ({ post, sent, connections, connection, app }) => {
+    connections.saveTools(connection.id, [{ name: "tables", description: "", readOnly: true }]);
+    connections.setAllowChanges(connection.id, true);
+
+    expect((await post(call("tables"))).body.error.code).toBe(-32602);
+    expect(sent).toEqual([]);
+    expect(connections.forRepository(app.id)[0]!.allowed).not.toContain("tables");
+  }));
+
+test("a tool name that is not text is refused and logged", () =>
+  using(setup(), async ({ post, sent, log }) => {
+    const reply = await post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: ["list_tables"] } });
+
+    expect(reply.body.error.code).toBe(-32602);
+    expect(sent).toEqual([]);
+    expect(log()).toEqual(["(invalid name) refused"]);
+  }));
+
+test("any other server is called at its own address, with no sign-in when it has no token", () =>
+  using(setup(answer({ content: [] })), async ({ post, sent, connections, app }) => {
+    const other = connections.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    connections.saveTools(other.id, [{ name: "search", description: "", readOnly: false }]);
+    connections.setForRepository(app.id, [{ connectionId: other.id, tools: ["search"] }]);
+    await post(call("search"), { name: "docs" });
+
+    expect(sent[0]!.url).toBe("https://docs.example.com/mcp");
+    expect(sent[0]!.headers.has("authorization")).toBe(false);
+  }));
+
+test("with sign-in switched off nothing is served", () =>
+  using(setup(answer({}), { enabled: false }), async ({ post, sent }) => {
+    expect((await post(call("list_tables"))).status).toBe(503);
+    expect(sent).toEqual([]);
+  }));
+
+test("an attempt has at most eight tool calls in flight", () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  return using(
+    setup(async (sent) => {
+      await held;
+      return answer({ content: [] })(sent);
+    }),
+    async ({ post, sent }) => {
+      const replies = Array.from({ length: 12 }, () => post(call("list_tables")));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(sent).toHaveLength(8);
+      release();
+      const messages = (await Promise.all(replies)).map((reply) => reply.body.error?.message).filter(Boolean);
+
+      expect(messages).toEqual(Array(4).fill("Too many calls at once; wait for one to finish."));
+      expect((await post(call("list_tables"))).body.result).toBeDefined();
+    },
+  );
+});
 
 test("a streamed answer comes back as the one message asked for", () =>
   using(
@@ -265,14 +345,14 @@ test("a streamed answer comes back as the one message asked for", () =>
     },
   ));
 
-test.each([401, 403])("a token Supabase answers %i to is reported as refused, and the call as failed", (status) =>
+test.each([401, 403])("a token the server answers %i to is reported as refused, and the call as failed", (status) =>
   using(
     setup(() => new Response(`bad token ${token}`, { status })),
     async ({ post, log }) => {
       const reply = await post(call("list_tables"));
 
       expect(reply.status).toBe(200);
-      expect(reply.body.error.message).toBe("Supabase refused the factory's token. Replace it in Settings.");
+      expect(reply.body.error.message).toBe("supabase refused the factory's sign-in. Replace it in Settings.");
       expect(log()).toEqual(["list_tables failed"]);
     },
   ),
@@ -284,7 +364,7 @@ test.each(["initialize", "tools/list"])("a token refused already at %s is on the
     async ({ post, log }) => {
       const reply = await post({ jsonrpc: "2.0", id: 1, method });
 
-      expect(reply.body.error.message).toBe("Supabase refused the factory's token. Replace it in Settings.");
+      expect(reply.body.error.message).toBe("supabase refused the factory's sign-in. Replace it in Settings.");
       expect(log()).toEqual([`${method} failed`]);
     },
   ),
@@ -309,30 +389,40 @@ test("one attempt cannot flood the log: past its limit it is refused, and its ea
 
 test("calls made all at once cannot pass the limit unlogged", () =>
   using(setup(answer({ content: [] })), async ({ post, sent, connections, job }) => {
-    await Promise.all(Array.from({ length: 520 }, () => post(call("list_tables"))));
+    for (let index = 0; index < 496; index++) {
+      await post(call("list_tables"));
+    }
+    await Promise.all(Array.from({ length: 8 }, () => post(call("list_tables"))));
 
     expect(sent).toHaveLength(500);
     expect(connections.calls(job.id).filter((item) => item.status === "ok")).toHaveLength(500);
   }));
 
-test("any other failure says only that Supabase did not answer", async () => {
+test("any other failure says only that the server did not answer", async () => {
   const failures = [
     () => new Response("internal detail", { status: 500 }),
     () => Promise.reject(new Error("getaddrinfo internal detail")),
     () => new Response("internal detail"),
-    () => new Response("x".repeat(8_400_000), { headers: { "content-type": "application/json" } }),
   ];
 
   for (const failure of failures) {
     await using(setup(failure), async ({ post, log }) => {
       const reply = await post(call("list_tables"));
 
-      expect(reply.body.error.message).toBe("Supabase did not answer.");
+      expect(reply.body.error.message).toBe("supabase did not answer.");
       expect(reply.text).not.toContain("internal detail");
       expect(log()).toEqual(["list_tables failed"]);
     });
   }
 });
+
+test("an answer past the size limit asks for less", () =>
+  using(
+    setup(() => new Response("x".repeat(8_400_000), { headers: { "content-type": "application/json" } })),
+    async ({ post }) => {
+      expect((await post(call("list_tables"))).body.error.message).toBe("The answer is too large; ask for less.");
+    },
+  ));
 
 test("a tool that reports an error is logged as failed, and an echoed token is blanked", () =>
   using(

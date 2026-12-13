@@ -32,10 +32,16 @@ function setup(options: { switchedOn?: boolean } = {}) {
     workers.issueEnrollment({ name: "w", providers: ["claude", "codex"] }).token,
   );
   settings.update({ version: 1, maxConcurrent: 8, enabledProviders: ["claude", "codex"] });
-  const connection = connections.add({ name: "supabase", projectRef: "a".repeat(20), token: "sbp_token_value" });
+  const connection = connections.add({
+    kind: "supabase",
+    name: "supabase",
+    projectRef: "a".repeat(20),
+    token: "sbp_token_value",
+  });
+  connections.saveTools(connection.id, [{ name: "list_tables", description: "", readOnly: true }]);
 
   if (options.switchedOn !== false) {
-    connections.setForRepository(app.id, [connection.id]);
+    connections.setForRepository(app.id, [{ connectionId: connection.id, tools: ["list_tables"] }]);
   }
 
   const job = (provider: "claude" | "codex" = "claude") =>
