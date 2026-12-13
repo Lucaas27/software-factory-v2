@@ -384,8 +384,6 @@ test("signing in by browser leaves with a challenge and comes back signed in, wi
     // The same answer a second time changes nothing.
     expect(await world.comeBack(query, left.cookie)).toBe("https://factory.example/settings?signin=failed");
     expect(world.oauth.tokens()).toHaveLength(1);
-    await world.leave(world.id);
-    expect(world.oauth.seen.filter((item) => item.url === `${issuer}/register`)).toHaveLength(1);
   } finally {
     world.remove();
   }
@@ -446,12 +444,14 @@ test("signing in again asks for what the server wants now, and leaves the old si
     const second = await scopeAsked();
 
     expect(second.url.searchParams.get("scope")).toBe("read write offline_access");
+    // Leaving, and then not finishing, changes nothing.
     expect(world.signIns.client(world.id)!.scope).toBe("read offline_access");
     expect(world.connections.get(world.id).auth).toBe("oauth");
     const state = second.url.searchParams.get("state")!;
     await world.comeBack({ code: "c", state, iss: issuer }, second.left.cookie);
     expect(world.signIns.client(world.id)!.scope).toBe("read write offline_access");
-    expect(world.oauth.seen.filter((item) => item.url === `${issuer}/register`)).toHaveLength(1);
+    // Registered each time, so one the service has forgotten is never used again.
+    expect(world.oauth.seen.filter((item) => item.url === `${issuer}/register`)).toHaveLength(2);
   } finally {
     world.remove();
   }

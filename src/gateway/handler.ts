@@ -258,7 +258,8 @@ export function createGateway(options: {
           return await send(request, secret!, name, method, body);
         } catch (error) {
           if (error instanceof RefusedError && error.status === 401) {
-            signIns.needSignIn(connection.id, signIns.tokens(connection.id)?.version ?? 0);
+            // Only the sign-in that was refused: another may have been made while this call was out.
+            signIns.needSignIn(connection.id, secret!.version!);
             throw new SignInNeededError(name);
           }
 

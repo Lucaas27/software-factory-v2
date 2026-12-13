@@ -19,8 +19,6 @@ async function world(options: Parameters<typeof fakeOauth>[0] = {}) {
   const fake = fakeOauth(options);
   const { id } = connections.add({ name: "docs", url: server });
   const client = await register(await discover(server, fake.fetcher), redirect, fake.fetcher);
-  signIns.saveClient(id, client);
-
   return {
     path,
     id,
@@ -29,7 +27,7 @@ async function world(options: Parameters<typeof fakeOauth>[0] = {}) {
     client,
     ...fake,
     signIn: async (now = Date.now()) =>
-      signIns.saveTokens(id, await exchange(client, { code: "c", verifier: "v" }, fake.fetcher, now)),
+      signIns.saveSignIn(id, client, await exchange(client, { code: "c", verifier: "v" }, fake.fetcher, now)),
     get: ({ rejected, now }: { rejected?: string; now?: () => number } = {}) =>
       credential({ connections, signIns, fetcher: fake.fetcher, now }, "docs", { rejected }),
     remove: () => {
@@ -118,7 +116,7 @@ test("tokens and the client secret are sealed, and the connection says it is sig
 
     expect(w.connections.get(w.id)).toMatchObject({ auth: "oauth", signInNeeded: false, hint: "" });
     expect(JSON.stringify(w.connections.list())).not.toContain("access-1");
-    await expect(w.get()).resolves.toEqual({ url: server, token: "access-1" });
+    await expect(w.get()).resolves.toMatchObject({ url: server, token: "access-1" });
   } finally {
     w.remove();
   }
@@ -207,6 +205,65 @@ test("a service that is only down keeps the sign-in, and the next call tries aga
   }
 });
 
+test.each([
+  ["succeeds", () => Response.json({ access_token: "late", refresh_token: "late", token_type: "Bearer" })],
+  ["is refused", () => Response.json({ error: "invalid_grant" }, { status: 400 })],
+])("a renewal that %s after the person has signed in again changes nothing", async (_how, late) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let renewing = false;
+  const w = await world({
+    token: async (form) => {
+      if (form.get("grant_type") !== "refresh_token") {
+        return Response.json({ access_token: "first", refresh_token: "r", token_type: "Bearer", expires_in: 10 });
+      }
+
+      renewing = true;
+      await held;
+      return late();
+    },
+  });
+
+  try {
+    await w.signIn();
+    const running = w.get();
+    await expect.poll(() => renewing).toBe(true);
+    w.signIns.saveSignIn(w.id, w.client, { access: "again", refresh: "r2", expiresAt: 0 });
+    release();
+
+    await expect(running).resolves.toMatchObject({ token: "again" });
+    expect(w.connections.get(w.id).signInNeeded).toBe(false);
+    expect(w.signIns.tokens(w.id)).toMatchObject({ access: "again", refresh: "r2" });
+  } finally {
+    w.remove();
+  }
+});
+
+test.each([400, 401])("a renewal answered %i in another shape also asks to sign in again", async (status) => {
+  let first = true;
+  const w = await world({
+    token: () => {
+      if (!first) {
+        return Response.json({ message: "Unauthorized" }, { status });
+      }
+
+      first = false;
+      return Response.json({ access_token: "a", refresh_token: "r", token_type: "Bearer", expires_in: 10 });
+    },
+  });
+
+  try {
+    await w.signIn();
+
+    await expect(w.get()).rejects.toThrow(SignInNeededError);
+    expect(w.connections.get(w.id).signInNeeded).toBe(true);
+  } finally {
+    w.remove();
+  }
+});
+
 test("a state works once, only in the browser that started it, and not after ten minutes", async () => {
   const w = await world();
 
@@ -220,8 +277,11 @@ test("a state works once, only in the browser that started it, and not after ten
 
     expect(w.signIns.takeFlow("other", "browser", 2_000)).toBeNull();
     expect(w.signIns.takeFlow("one", "another browser", 2_000)).toBeNull();
-    const { clientSecret: _secret, ...client } = w.client;
-    expect(w.signIns.takeFlow("one", "browser", 2_000)).toEqual({ connectionId: w.id, verifier: "proof", client });
+    expect(w.signIns.takeFlow("one", "browser", 2_000)).toEqual({
+      connectionId: w.id,
+      verifier: "proof",
+      client: w.client,
+    });
     expect(w.signIns.takeFlow("one", "browser", 2_000)).toBeNull();
     start("two");
     expect(w.signIns.takeFlow("two", "browser", 1_000 + 600_001)).toBeNull();

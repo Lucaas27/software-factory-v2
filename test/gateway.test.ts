@@ -525,8 +525,8 @@ test("a session the server has ended is reported as gone, so the job opens anoth
 const tokenEndpoint = "https://auth.example.com/token";
 
 /** The connection signed in by browser, with an access token that has an hour left. */
-function signedIn(world: ReturnType<typeof setup>) {
-  world.signIns.saveClient(world.connection.id, {
+function signedIn(world: ReturnType<typeof setup>, access = "access-old") {
+  const client = {
     issuer: "https://auth.example.com",
     authorizationEndpoint: "https://auth.example.com/authorize",
     tokenEndpoint,
@@ -534,12 +534,12 @@ function signedIn(world: ReturnType<typeof setup>) {
     scope: null,
     clientId: "factory",
     clientSecret: null,
-    authMethod: "none",
+    authMethod: "none" as const,
     redirectUri: "https://factory.example/callback",
     issParameter: false,
-  });
-  world.signIns.saveTokens(world.connection.id, {
-    access: "access-old",
+  };
+  world.signIns.saveSignIn(world.connection.id, client, {
+    access,
     refresh: "refresh-old",
     expiresAt: Date.now() + 3_600_000,
   });
@@ -587,6 +587,31 @@ test.each([
     },
   ),
 );
+
+test("a sign-in made while the old one was being refused is not marked", () => {
+  let world: ReturnType<typeof setup>;
+
+  return using(
+    setup((sent) => {
+      if (sent.url === tokenEndpoint) {
+        return renewed();
+      }
+
+      if (sent.headers.get("authorization") === "Bearer access-new") {
+        signedIn(world, "access-fresh");
+      }
+
+      return new Response(null, { status: 401 });
+    }),
+    async (made) => {
+      world = made;
+      signedIn(world);
+      await world.post(call("list_tables"));
+
+      expect(world.connections.get(world.connection.id).signInNeeded).toBe(false);
+    },
+  );
+});
 
 test("there is no stream to open, and closing a session is passed on", () =>
   using(

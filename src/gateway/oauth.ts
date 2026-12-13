@@ -293,14 +293,12 @@ async function grant(
   });
   const body = await readText(response, maxBytes).then(JSON.parse, () => null);
 
-  // Only the service saying the grant is no good ends a sign-in. Anything else may pass.
+  // A refused grant ends a sign-in, however the service words it. Anything else may pass.
+  if (response.status === 400 || response.status === 401) {
+    throw new SignInError("The service did not accept the sign-in");
+  }
+
   if (!response.ok) {
-    const error = z.object({ error: z.string() }).safeParse(body).data?.error;
-
-    if (response.status < 500 && ["invalid_grant", "invalid_client", "unauthorized_client"].includes(error ?? "")) {
-      throw new SignInError(error === "invalid_grant" ? "The sign-in is no longer valid" : "invalid_client");
-    }
-
     throw new UpstreamError("The sign-in service did not answer.");
   }
 
@@ -357,7 +355,7 @@ export async function credential(
   },
   name: string,
   options: { rejected?: string | undefined } = {},
-): Promise<{ url: string; token: string | null } | null> {
+): Promise<{ url: string; token: string | null; version?: number } | null> {
   const { connections, signIns, fetcher = remoteFetch as typeof fetch, now = Date.now } = deps;
   const secret = connections.secret(name);
   const connection = connections.find(name);
@@ -380,7 +378,7 @@ export async function credential(
     const refused = options.rejected === signIn.access;
 
     if (!refused && !(signIn.expiresAt && signIn.expiresAt - now() < renewBeforeMs)) {
-      return { url: secret.url, token: signIn.access };
+      return { url: secret.url, token: signIn.access, version: signIn.version };
     }
 
     if (!signIn.refresh) {
@@ -389,7 +387,7 @@ export async function credential(
         throw new SignInNeededError(name);
       }
 
-      return { url: secret.url, token: signIn.access };
+      return { url: secret.url, token: signIn.access, version: signIn.version };
     }
 
     if (signIns.claimRefresh(id, signIn.version, Date.now(), Date.now() + lockMs)) {
@@ -401,12 +399,23 @@ export async function credential(
           now(),
         );
         // A service that sends no new refresh token means the old one still holds.
-        signIns.saveTokens(id, { ...tokens, refresh: tokens.refresh ?? signIn.refresh });
+        const renewed = { ...tokens, refresh: tokens.refresh ?? signIn.refresh };
 
-        return { url: secret.url, token: tokens.access };
+        // Signed in again meanwhile: what was renewed belongs to the old sign-in, so read the new one.
+        if (!signIns.renew(id, signIn.version, renewed)) {
+          continue;
+        }
+
+        return { url: secret.url, token: tokens.access, version: signIn.version + 1 };
       } catch (error) {
         if (error instanceof SignInError) {
           signIns.needSignIn(id, signIn.version);
+
+          // Does nothing if the person has signed in again meanwhile, which the next turn then finds.
+          if (signIns.tokens(id)?.version !== signIn.version) {
+            continue;
+          }
+
           throw new SignInNeededError(name);
         }
 

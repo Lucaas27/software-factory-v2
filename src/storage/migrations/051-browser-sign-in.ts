@@ -24,6 +24,7 @@ export const migration: Migration = {
         connection_id TEXT NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
         sealed_verifier TEXT NOT NULL,
         client TEXT NOT NULL,
+        sealed_secret TEXT NOT NULL,
         expires_at INTEGER NOT NULL
       );
     `);
