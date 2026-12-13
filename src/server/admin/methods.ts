@@ -19,6 +19,9 @@ export function methodFor(action: AdminAction): {
     action === "listRepositoryIssues" ||
     action === "listRepositories" ||
     action === "listRepositorySecrets" ||
+    action === "listConnections" ||
+    action === "getRepositoryConnections" ||
+    action === "listJobCalls" ||
     action === "getSettings" ||
     action === "listModels" ||
     action === "getGitIdentity" ||
@@ -40,6 +43,7 @@ export function methodFor(action: AdminAction): {
         action === "updateSettings" ||
         action === "setJobEnvironment" ||
         action === "setRepositorySecret" ||
+        action === "setRepositoryConnections" ||
         action === "setJobDependencies" ||
         action === "answerJobQuestion" ||
         action === "setToken" ||
@@ -54,6 +58,7 @@ export function methodFor(action: AdminAction): {
           action === "dropJobDependency" ||
           action === "removeRepository" ||
           action === "removeRepositorySecret" ||
+          action === "removeConnection" ||
           action === "deleteJob" ||
           action === "cancelAgentSignIn" ||
           action === "clearGoalPlanner"

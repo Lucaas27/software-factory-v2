@@ -2,6 +2,7 @@
 #   Local:       docker compose up -d --build        then open http://localhost:3000
 #   Production:  docker compose --profile tunnel up -d --build   (needs tunnel.env)
 # They are separate so a dashboard update never stops a running job: see scripts/deploy.sh.
+# The gateway holds the tokens of the services jobs may use, and passes on their calls.
 x-app: &app
   image: software-factory:local
   # Clears up processes an agent leaves behind; without it they linger and a stopped run never looks finished.
@@ -48,11 +49,24 @@ services:
     command: ["sh", "-c", "exec node scripts/local.mjs --worker"]
     environment:
       FACTORY_API_URL: http://factory:3000
+      FACTORY_GATEWAY_URL: http://gateway:3100
     # A stop signal makes it stop taking jobs and finish the running one, so give it time.
     stop_grace_period: 2h
     depends_on:
       prepare:
         condition: service_completed_successfully
+      factory:
+        condition: service_healthy
+
+  # Reachable only over the Compose network, and only with a running job's pass. It needs the database and the key,
+  # nothing an agent works in.
+  gateway:
+    <<: *app
+    build: .
+    command: ["sh", "-c", "exec node scripts/local.mjs --gateway"]
+    volumes:
+      - factory-data:/data
+    depends_on:
       factory:
         condition: service_healthy
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentsCard } from "../settings/agents-card";
+import { ConnectionsCard } from "../settings/connections-card";
 import { GitIdentityCard } from "../settings/git-identity-card";
 import { ModelsCard } from "../settings/models-card";
 import { StorageCard } from "../settings/storage-card";
@@ -15,6 +16,7 @@ export function SettingsPage() {
       <div className="flex flex-col gap-6">
         <AgentsCard />
         <TokensCard />
+        <ConnectionsCard />
         <ModelsCard />
         <GitIdentityCard />
         <ExecutionSettings />

@@ -36,6 +36,8 @@ const signIn = process.argv.includes("--sign-in");
 // Two containers can share the work: --web serves the dashboard only, --worker runs the jobs only.
 const webOnly = process.argv.includes("--web");
 const workerOnly = process.argv.includes("--worker");
+// --gateway passes jobs' calls on to the services they were given; it serves no dashboard and runs no jobs.
+const gatewayOnly = process.argv.includes("--gateway");
 const env = {
   ...process.env,
   FACTORY_LOCAL_MODE: "1",
@@ -89,6 +91,26 @@ if (loginAt !== -1) {
     console.error(String(error?.message ?? error));
     process.exit(1);
   }
+}
+
+if (gatewayOnly) {
+  const { startGateway } = await import(pathToFileURL(join(root, "src", "gateway", "server.ts")).href);
+  const gateway = startGateway({
+    databasePath: env.FACTORY_DATABASE_PATH,
+    secretKey: Buffer.from(env.FACTORY_SECRET_KEY, "base64url"),
+    host,
+    port: 3100,
+  });
+  gateway.on("listening", () => console.log(`Gateway is listening on ${host}:3100.`));
+  await new Promise((done) => {
+    const close = () => {
+      gateway.close(done);
+      gateway.closeAllConnections();
+    };
+    process.on("SIGINT", close);
+    process.on("SIGTERM", close);
+  });
+  process.exit(0);
 }
 
 function next(args) {

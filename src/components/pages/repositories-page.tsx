@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input, Select, Textarea } from "../ui/field";
 import { Pager, paginate } from "../ui/pager";
 import { Switch } from "../ui/switch";
+import { RepositoryConnections } from "./repository-connections";
 import { RepositorySecrets } from "./repository-secrets";
 
 const pageSize = 6;
@@ -334,6 +335,7 @@ function RepositoryCard({
           )}
         </div>
         <RepositorySecrets repository={repository} />
+        <RepositoryConnections repository={repository} />
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
           {removing ? (
             <>

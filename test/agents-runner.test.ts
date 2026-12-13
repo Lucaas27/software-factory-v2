@@ -197,3 +197,23 @@ test.skipIf(process.platform !== "win32")("Windows refuses unsupervised agent ex
   }
   await assert.rejects(startSupervisedCommand({ ...config("claude"), args: [] }), /supervision is unavailable/);
 });
+
+posixTest("claude is given only the factory's connections, and may use their tools", async () => {
+  const withConnections = {
+    ...config("claude"),
+    mcp: { configFile: "/factory/mcp.json", servers: ["supabase", "docs"] },
+  };
+  const run = await (await startAgent(withConnections, "prompt", sessionId)).completion;
+
+  assert.deepEqual(JSON.parse(run.stdout.split("\n")[0]!).args.slice(4), [
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "/factory/mcp.json",
+    "--strict-mcp-config",
+    "--allowedTools",
+    "mcp__supabase,mcp__docs",
+    "--resume",
+    sessionId,
+  ]);
+});

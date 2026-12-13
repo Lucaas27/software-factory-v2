@@ -133,6 +133,14 @@ no remote (local worker only; the server creates the GitHub repository when the 
   Copilot none).
 - The worker offers only agents whose CLI is on `PATH` and signed in, checking every ten seconds.
 
+## Connections
+
+A Claude job on a repository with a connection switched on is given `mcp.json` next to its other files (readable by the
+agent's user only) and run with `--mcp-config <file> --strict-mcp-config --allowedTools mcp__<name>`: only the
+factory's servers, whatever the repository or account has set up. The file holds the gateway's address
+(`FACTORY_GATEWAY_URL`) and a pass for this attempt, not the service's token; the pass is masked in notes and reports.
+Planner jobs, conflict fixes, Codex and Copilot get none.
+
 ## Merge conflicts
 
 When a person asks for a job's conflicts to be fixed, the claim carries `conflict`. The worker starts from the job's

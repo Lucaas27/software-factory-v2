@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -668,4 +668,77 @@ test("a dashboard that stays down past the lease still ends the job", async () =
   await outcome;
   expect(f.stop).toHaveBeenCalledOnce();
   expect(f.calls.filter((call) => call.action === "report").map((call) => call.body.state)).toEqual(["working"]);
+});
+
+const mcp = { pass: `${attemptId}.job-pass-signature`, servers: ["supabase"] };
+
+/** A job with connections, run in a real folder so the files the agent is given can be read. */
+function connected(extras: Record<string, unknown> = { mcp }) {
+  const f = fixture(extras);
+  const root = mkdtempSync(join(tmpdir(), "connections-"));
+  f.options.createWorkspace = vi.fn(async () => ({ ...workspace, path: join(root, "job") }));
+  f.options.isUnchanged = async () => false;
+  f.options.gatewayUrl = "http://gateway:3100";
+  return { ...f, root, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+test("a job with connections is given the gateway and its pass in a file only it reads", async () => {
+  const f = connected();
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const [config, prompt] = f.start.mock.calls[0];
+
+  expect(config.mcp?.servers).toEqual(["supabase"]);
+  expect(JSON.parse(readFileSync(config.mcp!.configFile, "utf8"))).toEqual({
+    mcpServers: {
+      supabase: {
+        type: "http",
+        url: "http://gateway:3100/mcp/supabase",
+        headers: { Authorization: `Bearer ${mcp.pass}` },
+      },
+    },
+  });
+  expect(statSync(config.mcp!.configFile).mode & 0o777).toBe(0o600);
+  expect(prompt).toContain("supabase (read only)");
+  expect(prompt).not.toContain(mcp.pass);
+  expect(JSON.stringify(config.env)).not.toContain(mcp.pass);
+
+  writeFileSync(config.env.FACTORY_PROGRESS_FILE!, `The pass is ${mcp.pass}\n`);
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await expect(result).resolves.toMatchObject({ status: "ready" });
+  const sent = JSON.stringify(f.calls.map((call) => call.body));
+  expect(sent).toContain("The pass is ••••");
+  expect(sent).not.toContain(mcp.pass);
+  f.done();
+});
+
+test("a resumed run keeps the connections", async () => {
+  const f = connected({
+    mcp,
+    repository: { provider: "github", owner: "owner", name: "repo", defaultBranch: "main", checks: ["npm test"] },
+  });
+  let checks = 0;
+  f.options.runCheck = async () => ({ passed: checks++ > 0, output: "one failing test" });
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+
+  expect(f.start).toHaveBeenCalledTimes(2);
+  expect(f.start.mock.calls[1]![0].mcp?.servers).toEqual(["supabase"]);
+  expect(f.start.mock.calls[1]![0].mcp).toEqual(f.start.mock.calls[0]![0].mcp);
+  f.done();
+});
+
+test.each([
+  ["the lease has no connections", {}, "http://gateway:3100"],
+  ["the worker has no gateway", { mcp }, undefined],
+])("no connection is set up when %s", async (_why, extras, gatewayUrl) => {
+  const f = connected(extras);
+  f.options.gatewayUrl = gatewayUrl;
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+  const [config, prompt] = f.start.mock.calls[0]!;
+
+  expect(config.mcp).toBeUndefined();
+  expect(prompt).not.toContain("(read only)");
+  f.done();
 });

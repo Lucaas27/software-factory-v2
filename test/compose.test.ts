@@ -2,7 +2,13 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 
-type Service = { networks?: string[] };
+type Service = {
+  networks?: string[];
+  volumes?: string[];
+  ports?: string[];
+  command?: string[];
+  environment?: Record<string, string>;
+};
 const { services, networks } = parse(readFileSync("compose.yaml", "utf8"), { merge: true }) as {
   services: Record<string, Service>;
   networks?: Record<string, { internal?: boolean } | null>;
@@ -29,6 +35,16 @@ test("the tunnel still reaches the dashboard and the log viewer, and the worker 
   expect(shares("tunnel", "factory")).toBe(true);
   expect(shares("tunnel", "logs")).toBe(true);
   expect(shares("worker", "factory")).toBe(true);
+});
+
+test("the gateway publishes nothing and sees only the factory's data", () => {
+  const gateway = services.gateway!;
+
+  expect(gateway.ports).toBeUndefined();
+  expect(gateway.volumes).toEqual(["factory-data:/data"]);
+  expect(gateway.command?.join(" ")).toContain("scripts/local.mjs --gateway");
+  expect(shares("worker", "gateway")).toBe(true);
+  expect(services.worker!.environment?.FACTORY_GATEWAY_URL).toBe("http://gateway:3100");
 });
 
 test("the image has a user and a closed folder for each job slot", () => {

@@ -9,7 +9,7 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Repositories: adding, changing and removing them, and importing their open issues. */
 export function repositoryHandlers(context: Context): Handler {
-  const { jobs, repositories, repositorySecrets, settings, log, openIssues } = context;
+  const { jobs, repositories, repositorySecrets, connections, settings, log, openIssues } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listRepositories") {
@@ -30,6 +30,8 @@ export function repositoryHandlers(context: Context): Handler {
       }
 
       repositories.remove(repository.id);
+      // Adding it again must not bring its connections back without the person choosing them.
+      connections?.setForRepository(repository.id, []);
       log({
         action: "repository.removed",
         summary: `Removed ${repository.owner}/${repository.name}`,

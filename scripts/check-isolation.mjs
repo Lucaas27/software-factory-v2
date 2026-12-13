@@ -80,6 +80,11 @@ async function checkSlots() {
     check("a slot cannot read another's copies of repositories", !(await as(other, `cat ${mirrored}`)).ok);
     check("a slot cannot read the agent user's folder", !(await as(one, `ls ${root} >/dev/null`)).ok);
     check("the factory can read a slot's files", readFileSync(secret, "utf8") === "slot-only");
+    // Where a job's pass to the gateway is written.
+    const connection = join(one.root, "tmp", "mcp.json");
+    await writeAgentFile(connection, "pass");
+    check("a slot reads its own connection file", (await as(one, `cat ${connection}`)).ok);
+    check("a slot cannot read another's connection file", !(await as(other, `cat ${connection}`)).ok);
     await as(one, `chmod 777 ${one.root} ${one.root}/tmp; chmod 777 ${join(one.root, "..")}; chmod 666 ${secret}`);
     check("a slot cannot open its folder to another", !(await as(other, `cat ${secret}`)).ok);
     await as(one, "touch /run/lock/check-slot /tmp/check-slot");

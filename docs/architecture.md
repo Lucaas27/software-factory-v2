@@ -25,6 +25,7 @@ flowchart LR
 | Goals and planner | A goal is a request in plain words. A planner agent turns it into a plan of jobs (or phases, for work too big), the person edits and approves it, and the jobs are created. | `src/goals`, `src/storage/goals.ts` |
 | Worker | Runs inside the server process. Claims a job, makes a worktree, runs the agent, runs checks, delivers (branch, PR, auto-merge), reports. | `src/workers`, `src/agents`, `src/delivery` |
 | Agents | One runner per CLI (Claude Code, Codex, Copilot): flags, sign-in, model lists, usage and limit detection. | `src/agents` |
+| Gateway | A service of its own (`scripts/local.mjs --gateway`) that speaks MCP to a job and to the service it was given, so the job never holds the token. The job shows a pass that works only while its attempt runs. Read-only tools only. | `src/gateway`, `src/storage/connections.ts` |
 | Source control | GitHub and Bitbucket Cloud adapters: read issues, create repositories, open and merge pull requests, publish releases. | `src/scm`, `src/releases` |
 | Knowledge | Decisions and notes the agents write and read, and the playbooks that shape every prompt. | `src/knowledge`, `playbook/` |
 | Auth | GitHub OAuth or OIDC with an allowlist, hashed session tokens, worker credentials, and local mode (no sign-in on loopback). | `src/auth`, `src/server/auth` |
@@ -48,5 +49,8 @@ flowchart LR
 - **Jobs belong to the factory**, not to GitHub issues. Issues can be imported as held jobs.
 - **Files, not logs, between agent and worker.** The agent writes progress, questions, proofs and plans to files whose
   paths are in environment variables; the worker reads them (`docs/worker.md`).
+- **Tokens stay behind the gateway.** A connection's token is in the database (sealed) and the gateway's memory, never in
+  a job's environment or files. That holds only where agents run as their own user, so elsewhere none can be added. A
+  Claude job can still read any row of the project it was given: connect development projects.
 - **Trust boundary.** In the image agents run as their own user, apart from the factory's database and keys (`docs/worker.md`); without that they are not separated at all. Either way, use trusted repositories.
 - **Live updates with SSE** for up to four active jobs and the open goal; a 60-second poll covers the rest.
