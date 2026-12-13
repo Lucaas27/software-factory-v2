@@ -70,6 +70,10 @@ export function connectionHandlers(context: Context): Handler {
     return { signIns, origin, redirectUri: `${origin}/api/v1/connections/oauth/callback` };
   }
 
+  /** A sign-in asked for while changes were allowed can write, so switching them off meanwhile ends it. */
+  const changesSwitchedOff = (before: { id: string; allowChanges: boolean }) =>
+    before.allowChanges && !connections!.get(before.id).allowChanges;
+
   /** Sends the person to the service, keeping here what the answer must match. */
   async function startSignIn(id: string): Promise<Response> {
     const store = available();
@@ -83,6 +87,11 @@ export function connectionHandlers(context: Context): Handler {
       const metadata = await discover(store.secret(found.name)!.url, fetcher);
       // Registered anew each time: a registration the service has forgotten would leave no way to sign in.
       const client = await register(metadata, redirectUri, fetcher);
+
+      if (changesSwitchedOff(found)) {
+        throw new SignInError("Changes were switched off meanwhile. Press Sign in again.");
+      }
+
       signIns.startFlow({ state, binding, connectionId: id, verifier, client });
 
       return Response.json(
@@ -133,7 +142,13 @@ export function connectionHandlers(context: Context): Handler {
     }
 
     try {
+      const before = connections!.get(flow.connectionId);
       const tokens = await exchange(client, { code, verifier: flow.verifier }, fetcher);
+
+      if (changesSwitchedOff(before)) {
+        return done("failed");
+      }
+
       signIns.saveSignIn(flow.connectionId, client, tokens);
     } catch {
       return done("failed");
@@ -208,9 +223,15 @@ export function connectionHandlers(context: Context): Handler {
     if (action === "setConnection") {
       const id = z.string().uuid().parse(params.id);
       const { allowChanges } = changeInput.parse(await readJson(request, 1_024));
+      const before = available().get(id);
       available().setAllowChanges(id, allowChanges);
       const verb = allowChanges ? "Allowed" : "Stopped";
       log({ action: "connection.changed", summary: `${verb} changes through ${connections!.get(id).name}` });
+
+      // Switching off removed a browser sign-in: the tools cannot be read until the person makes another.
+      if (before.auth === "oauth" && before.allowChanges && !allowChanges) {
+        return Response.json({ connection: connections!.get(id) }, { headers });
+      }
 
       // The server offers different tools once it is no longer asked to be read-only.
       return withTools(id);

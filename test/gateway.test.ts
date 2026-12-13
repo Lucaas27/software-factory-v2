@@ -525,7 +525,7 @@ test("a session the server has ended is reported as gone, so the job opens anoth
 const tokenEndpoint = "https://auth.example.com/token";
 
 /** The connection signed in by browser, with an access token that has an hour left. */
-function signedIn(world: ReturnType<typeof setup>, access = "access-old") {
+function signedIn(world: ReturnType<typeof setup>, access = "access-old", expiresAt = Date.now() + 3_600_000) {
   const client = {
     issuer: "https://auth.example.com",
     authorizationEndpoint: "https://auth.example.com/authorize",
@@ -541,7 +541,7 @@ function signedIn(world: ReturnType<typeof setup>, access = "access-old") {
   world.signIns.saveSignIn(world.connection.id, client, {
     access,
     refresh: "refresh-old",
-    expiresAt: Date.now() + 3_600_000,
+    expiresAt,
   });
 }
 
@@ -608,6 +608,103 @@ test("a sign-in made while the old one was being refused is not marked", () => {
       signedIn(world);
       await world.post(call("list_tables"));
 
+      expect(world.connections.get(world.connection.id).signInNeeded).toBe(false);
+    },
+  );
+});
+
+test.each([
+  ["a bare carriage return", "\r"],
+  ["a line feed", "\n"],
+  ["both", "\r\n"],
+])("a stream whose lines end in %s is understood while it stays open", (_name, end) =>
+  using(
+    setup(() =>
+      stream(
+        [
+          `event: message${end}data: {"jsonrpc":"2.0","method":"notifications/progress"}${end}${end}`,
+          `event: message${end}data: {"jsonrpc":"2.0","id":7,"result":{"content":[]}}${end}${end}`,
+        ],
+        true,
+      ),
+    ),
+    async ({ post }) => {
+      expect((await post(call("list_tables"))).body.result).toEqual({ content: [] });
+    },
+  ),
+);
+
+test("an answer made of millions of tiny values is refused before it is read into memory", () =>
+  using(
+    setup(
+      () =>
+        new Response(`{"jsonrpc":"2.0","id":7,"result":[${"[],".repeat(300_000)}[]]}`, {
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+    async ({ post }) => {
+      expect((await post(call("list_tables"))).body.error.message).toBe("The answer is too large; ask for less.");
+    },
+  ));
+
+test("a long text full of commas and brackets is not mistaken for many values", () => {
+  const text = `"${"[1,{2}],".repeat(200_000)}\\`;
+
+  return using(setup(answer({ content: [{ type: "text", text }] })), async ({ post }) => {
+    expect((await post(call("list_tables"))).body.result.content[0].text).toBe(text);
+  });
+});
+
+test("an unticked tool starts no renewal of an old sign-in", () =>
+  using(setup(), async (world) => {
+    signedIn(world, "access-old", Date.now() + 1_000);
+    await world.post(call("get_logs"));
+
+    expect(world.sent).toEqual([]);
+  }));
+
+test("calls held by a slow renewal count against those in flight", () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  return using(
+    setup(async (sent) => {
+      if (sent.url === tokenEndpoint) {
+        await held;
+        return renewed();
+      }
+
+      return answer({ content: [] })(sent);
+    }),
+    async (world) => {
+      signedIn(world, "access-old", Date.now() + 1_000);
+      const replies = Array.from({ length: 12 }, () => world.post(call("list_tables")));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      const messages = (await Promise.all(replies)).map((reply) => reply.body.error?.message).filter(Boolean);
+
+      expect(messages).toEqual(Array(4).fill("Too many calls at once; wait for one to finish."));
+    },
+  );
+});
+
+test("a server slow to accept a renewed token is given a moment before a new sign-in is asked for", () => {
+  let refused = 0;
+
+  return using(
+    setup((sent) => {
+      if (sent.url === tokenEndpoint) {
+        return renewed();
+      }
+
+      return refused++ < 2 ? new Response(null, { status: 401 }) : answer({ content: [] })(sent);
+    }),
+    async (world) => {
+      signedIn(world);
+
+      expect((await world.post(call("list_tables"))).body.result).toBeDefined();
       expect(world.connections.get(world.connection.id).signInNeeded).toBe(false);
     },
   );

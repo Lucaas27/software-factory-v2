@@ -232,34 +232,55 @@ export function createGateway(options: {
 
     const deps = { connections, signIns, fetcher, now };
 
-    try {
-      let secret = await credential(deps, name);
+    let secret: Awaited<ReturnType<typeof credential>> = null;
+    const use = async (rejected?: string) => {
+      secret = await credential(deps, name, { rejected });
 
+      // Removed since it was looked up.
       if (!secret) {
-        return empty(404);
+        throw new SessionEndedError();
       }
 
       token = secret.token ?? "";
 
+      return secret;
+    };
+
+    try {
       // A browser sign-in can be ended before its time: renew it once, and failing that ask for a new one.
       const upstream = async (method: "POST" | "DELETE", body?: Message): Promise<Response> => {
+        // Fetched only now, so a call that is turned away starts no renewal and one waiting for it is counted.
+        const current = secret ?? (await use());
+        const unauthorised = (error: unknown) =>
+          error instanceof RefusedError && error.status === 401 && connection.auth === "oauth";
+
         try {
-          return await send(request, secret!, name, method, body);
+          return await send(request, current, name, method, body);
         } catch (error) {
-          if (!(error instanceof RefusedError && error.status === 401 && connection.auth === "oauth")) {
+          if (!unauthorised(error)) {
             throw error;
           }
         }
 
-        secret = await credential(deps, name, { rejected: token });
-        token = secret!.token ?? "";
+        const renewed = await use(token);
 
         try {
-          return await send(request, secret!, name, method, body);
+          return await send(request, renewed, name, method, body);
         } catch (error) {
-          if (error instanceof RefusedError && error.status === 401) {
+          if (!unauthorised(error)) {
+            throw error;
+          }
+        }
+
+        // A service may take a moment to know a token it has just given.
+        await new Promise((done) => setTimeout(done, 1_000));
+
+        try {
+          return await send(request, renewed, name, method, body);
+        } catch (error) {
+          if (unauthorised(error)) {
             // Only the sign-in that was refused: another may have been made while this call was out.
-            signIns.needSignIn(connection.id, secret!.version!);
+            signIns.needSignIn(connection.id, renewed.version!);
             throw new SignInNeededError(name);
           }
 

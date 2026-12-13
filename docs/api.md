@@ -113,14 +113,16 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 - `GET /storage`: database size and free space.
 - `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST
   { name, url, token?, allowChanges? }`; `url` must be a public `https` address with no user name in it, and a Supabase
-  one (`https://mcp.supabase.com/mcp`) must end in `?project_ref=…` (400 `invalid_address`). The token is sealed and
+  one (`https://mcp.supabase.com/mcp`) must end in `?project_ref=…` (400 `invalid_address`; a `read_only` typed there is
+  dropped, since the factory decides it). The token is sealed and
   never returned, only its last four characters. Adding reads the server's tool list; `warning` says why when it could
   not. 409 `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
 - `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` stops the factory
   asking a Supabase server to stay read-only (404 for any other server), and reads the list again. Allowing changes
-  unticks the connection in every repository; a tool the server stops offering is unticked too.
+  unticks the connection in every repository; a tool the server stops offering is unticked too. Going back to reading
+  only removes a browser sign-in, which could still write, so the person signs in again.
 - Browser sign-in: `POST /connections/{id}/sign-in` answers `{ url, at, server }` (400 `sign_in_refused` with the
-  reason) and sets a ten-minute cookie; the service sends the browser back to `GET /connections/oauth/callback`, which
+  reason; the sign-in, token and registration addresses must be the authorization server's own) and sets a ten-minute cookie; the service sends the browser back to `GET /connections/oauth/callback`, which
   redirects to `/settings?signin=done|failed|unlisted`. Tokens are never returned; a connection shows `auth: "oauth"`
   and `signInNeeded` once the service has ended the sign-in.
 - `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never

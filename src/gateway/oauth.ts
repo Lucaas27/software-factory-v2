@@ -162,6 +162,12 @@ export async function discover(serverUrl: string, fetcher: typeof fetch = remote
   }
 
   const found = parsed.data;
+  // The person, the code and the tokens go to these, so they must be the authorization server's own.
+  const endpoints = [found.authorization_endpoint, found.token_endpoint, found.registration_endpoint];
+
+  if (endpoints.some((endpoint) => endpoint && new URL(endpoint).origin !== issuerUrl.origin)) {
+    throw new SignInError(noDetails);
+  }
 
   if (!found.code_challenge_methods_supported?.includes("S256")) {
     throw new SignInError("The server's sign-in does not support PKCE, so it was refused");
@@ -309,8 +315,12 @@ async function grant(
         .max(16_000)
         .regex(/^[\x21-\x7e]+$/),
       refresh_token: z.string().max(16_000).optional(),
-      token_type: z.string().regex(/^bearer$/i),
-      expires_in: z.coerce.number().positive().optional(),
+      // Refusing the answer over these would lose a refresh token the service has already replaced.
+      token_type: z
+        .string()
+        .regex(/^bearer$/i)
+        .optional(),
+      expires_in: z.coerce.number().positive().optional().catch(undefined),
     })
     .safeParse(body);
 
@@ -420,11 +430,24 @@ export async function credential(
         }
 
         signIns.releaseRefresh(id);
+
+        // Renewing was early: the token in hand still works.
+        if (!refused && signIn.expiresAt > now()) {
+          return { url: secret.url, token: signIn.access, version: signIn.version };
+        }
+
         throw new UpstreamError(`${name} did not answer.`);
       }
     }
 
     await new Promise((done) => setTimeout(done, 50));
+  }
+
+  // Someone else's renewal is taking too long; the token in hand will do while it holds.
+  const held = signIns.tokens(id);
+
+  if (held && !held.needed && held.access !== options.rejected && held.expiresAt > now()) {
+    return { url: secret.url, token: held.access, version: held.version };
   }
 
   throw new UpstreamError(`${name} did not answer.`);

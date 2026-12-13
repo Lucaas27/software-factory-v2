@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { authorizeUrl, credential, discover, exchange, register, SignInNeededError } from "../src/gateway/oauth.ts";
 import { ConnectionStore } from "../src/storage/connections.ts";
 import { SignInStore } from "../src/storage/sign-ins.ts";
@@ -68,6 +68,16 @@ test.each([
   ["naming another server's resource", { resource: { resource: "https://api.other.com/mcp" } }, /another server/],
   ["whose metadata names another issuer", { metadata: { issuer: "https://evil.example" } }, /sign-in details/],
   ["with a plain http endpoint", { metadata: { token_endpoint: "http://auth.example.com/token" } }, /sign-in details/],
+  [
+    "sending the person to another service's page",
+    { metadata: { authorization_endpoint: "https://api.supabase.com/v1/oauth/authorize" } },
+    /sign-in details/,
+  ],
+  [
+    "taking the code somewhere else",
+    { metadata: { token_endpoint: "https://other.example/token" } },
+    /sign-in details/,
+  ],
   ["with a private endpoint", { metadata: { authorization_endpoint: "https://10.0.0.1/a" } }, /sign-in details/],
 ])("a server %s is refused", async (_why, options, message) => {
   await expect(discover(server, fakeOauth(options).fetcher)).rejects.toThrow(message);
@@ -196,10 +206,11 @@ test("a service that is only down keeps the sign-in, and the next call tries aga
   try {
     await w.signIn();
     down = true;
-    await expect(w.get()).rejects.toThrow("did not answer");
+    const later = () => Date.now() + 20_000;
+    await expect(w.get({ now: later })).rejects.toThrow("did not answer");
     expect(w.connections.get(w.id).signInNeeded).toBe(false);
     down = false;
-    await expect(w.get()).resolves.toMatchObject({ token: "a" });
+    await expect(w.get({ now: later })).resolves.toMatchObject({ token: "a" });
   } finally {
     w.remove();
   }
@@ -264,6 +275,52 @@ test.each([400, 401])("a renewal answered %i in another shape also asks to sign 
   }
 });
 
+test("a hiccup at the service in the last minute does not fail a call whose token still holds", async () => {
+  let down = false;
+  const w = await world({
+    token: () =>
+      down
+        ? new Response("oops", { status: 503 })
+        : Response.json({ access_token: "a", refresh_token: "r", token_type: "Bearer", expires_in: 40 }),
+  });
+
+  try {
+    await w.signIn();
+    down = true;
+
+    await expect(w.get()).resolves.toMatchObject({ token: "a" });
+    await expect(w.get({ rejected: "a" })).rejects.toThrow("did not answer");
+  } finally {
+    w.remove();
+  }
+});
+
+test.each([
+  ["no token type", { expires_in: 3600 }],
+  ["no useful lifetime", { token_type: "Bearer", expires_in: 0 }],
+])("a renewal with %s still keeps its new refresh token", async (_why, extra) => {
+  let count = 0;
+  const w = await world({
+    token: () => {
+      count++;
+      return Response.json(
+        count === 1
+          ? { access_token: "a", refresh_token: "r1", token_type: "Bearer", expires_in: 10 }
+          : { access_token: "b", refresh_token: "r2", ...extra },
+      );
+    },
+  });
+
+  try {
+    await w.signIn();
+
+    await expect(w.get()).resolves.toMatchObject({ token: "b" });
+    expect(w.signIns.tokens(w.id)!.refresh).toBe("r2");
+  } finally {
+    w.remove();
+  }
+});
+
 test("a state works once, only in the browser that started it, and not after ten minutes", async () => {
   const w = await world();
 
@@ -286,6 +343,24 @@ test("a state works once, only in the browser that started it, and not after ten
     start("two");
     expect(w.signIns.takeFlow("two", "browser", 1_000 + 600_001)).toBeNull();
   } finally {
+    w.remove();
+  }
+});
+
+test("a call waiting on another's renewal gets the token in hand while it still holds", async () => {
+  const w = await world({ expiresIn: 55 });
+
+  try {
+    await w.signIn();
+    // Someone else is renewing, and does not finish.
+    w.signIns.claimRefresh(w.id, w.signIns.tokens(w.id)!.version, Date.now(), Date.now() + 120_000);
+    vi.useFakeTimers();
+    const waiting = w.get();
+    const settled = expect(waiting).resolves.toMatchObject({ token: "access-1" });
+    await vi.advanceTimersByTimeAsync(31_000);
+    await settled;
+  } finally {
+    vi.useRealTimers();
     w.remove();
   }
 });

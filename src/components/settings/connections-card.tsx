@@ -35,6 +35,38 @@ export function signInOutcome(search: string): { text: string; error: boolean } 
   return outcome === "done" || outcome === "failed" || outcome === "unlisted" ? outcomes[outcome] : null;
 }
 
+// Endings under which each name belongs to someone else. Not every one there is: this only decides a warning.
+const sharedEndings = new Set([
+  "github.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "herokuapp.com",
+  "azurewebsites.net",
+  "amazonaws.com",
+  "cloudfront.net",
+  "run.app",
+  "web.app",
+  "fly.dev",
+  "onrender.com",
+]);
+
+/** The part of a host that one owner holds: the last two names, or three under a shared ending such as `co.uk`. */
+function site(host: string): string {
+  const names = host.split(".");
+  const [second = "", top = ""] = names.slice(-2);
+  const shared =
+    sharedEndings.has(`${second}.${top}`) || (top.length === 2 && /^(co|com|org|net|gov|ac|edu)$/.test(second));
+
+  return names.slice(shared ? -3 : -2).join(".");
+}
+
+/** Whether the page to sign in at seems to belong to someone other than the server. Only ever a warning. */
+export function differentSites(at: string, server: string): boolean {
+  return site(at) !== site(server);
+}
+
 /** An action answers with what went wrong short of failing, or nothing. */
 type Run = (action: () => Promise<unknown>, done: string) => void;
 
@@ -65,6 +97,11 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
             You will sign in at <span className="font-medium">{leaving.at}</span>, and the access goes to{" "}
             <span className="font-medium">{leaving.server}</span>. Continue only if you expect both.
           </p>
+          {differentSites(leaving.at, leaving.server) && (
+            <p role="alert" className="m-0 text-danger">
+              These are two different sites. Continue only if you know the server uses that one to sign you in.
+            </p>
+          )}
           <div className="flex gap-2">
             <Button size="sm" onClick={() => window.location.assign(leaving.url)}>
               Continue
@@ -88,7 +125,9 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
                   ? `Changes are allowed. Its tools are now off: tick them again for each repository.${
                       item.auth === "oauth" ? " Press Sign in again so your sign-in covers changes." : ""
                     }`
-                  : "Reading only again.",
+                  : item.auth === "oauth"
+                    ? "Reading only again. The browser sign-in could make changes, so it was removed: press Sign in."
+                    : "Reading only again.",
               )
             }
           />

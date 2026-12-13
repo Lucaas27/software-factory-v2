@@ -1,3 +1,5 @@
+import { UpstreamError } from "./mcp.ts";
+
 // Every server is set up the same way, by its address. Supabase is the one the factory knows something about: its
 // server can be asked to stay read-only, so the factory asks that until the person allows changes.
 
@@ -35,10 +37,29 @@ export function supabaseProblem(address: string): string | null {
     : "End the address with ?project_ref= and your project reference, 20 lowercase letters and numbers";
 }
 
+/** The address as it is kept and shown: without a read_only of the person's own, which the factory would override. */
+export function storedAddress(address: string): string {
+  if (!isSupabase(address) || !new URL(address).searchParams.has("read_only")) {
+    return address;
+  }
+
+  const url = new URL(address);
+  url.searchParams.delete("read_only");
+
+  return url.href;
+}
+
 /** The address to call: the factory decides whether it asks for read-only, not what was typed. */
 export function addressToCall(address: string, allowChanges: boolean): string {
   if (!isSupabase(address)) {
     return address;
+  }
+
+  // Checked again here: an address saved before one project was asked for would reach all of the account's.
+  const problem = supabaseProblem(address);
+
+  if (problem) {
+    throw new UpstreamError(problem);
   }
 
   const url = new URL(address);

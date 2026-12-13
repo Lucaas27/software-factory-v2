@@ -130,6 +130,12 @@ export async function remoteFetch(
     throw new Error("The server answered with a redirect, which is not followed");
   }
 
+  // Outside this range there is no response to build, and the socket would be left open.
+  if (status < 200 || status > 599) {
+    incoming.destroy();
+    throw new Error("The server did not answer");
+  }
+
   const received = new Headers();
 
   for (const [name, value] of Object.entries(incoming.headers)) {

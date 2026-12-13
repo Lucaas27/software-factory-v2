@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { addressProblem } from "../gateway/remote.ts";
-import { addressToCall, isSupabase, supabaseProblem, supabaseTools } from "../gateway/supabase.ts";
+import { addressToCall, isSupabase, storedAddress, supabaseProblem, supabaseTools } from "../gateway/supabase.ts";
 import { open, seal } from "../secrets/crypto.ts";
 import { openDatabase } from "./database.ts";
 import { SecretsNotConfiguredError } from "./jobs.ts";
@@ -149,7 +149,7 @@ export class ConnectionStore {
       .run(
         id,
         data.name,
-        data.url,
+        storedAddress(data.url),
         token ? seal(this.secretKey!, token, `connection:${id}`) : "",
         token?.slice(-4) ?? "",
         data.allowChanges && isSupabase(data.url) ? 1 : 0,
@@ -222,6 +222,21 @@ export class ConnectionStore {
   }
 
   /**
+   * Going back to reading only ends a browser sign-in made while changes were allowed, and any on its way: its token
+   * can still write. The row stays so that its version never starts again.
+   */
+  private endSignIn(connectionId: string): void {
+    this.db
+      .prepare(`
+      UPDATE mcp_oauth SET sealed_access = '', sealed_refresh = '', version = version + 1, needs_sign_in = 0,
+        locked_until = 0
+      WHERE connection_id = ?
+    `)
+      .run(connectionId);
+    this.db.prepare("DELETE FROM mcp_sign_ins WHERE connection_id = ?").run(connectionId);
+  }
+
+  /**
    * Allowing changes unticks the connection everywhere: a tool ticked while it could only read, such as one that runs
    * SQL, must not start writing without being chosen again.
    */
@@ -234,6 +249,10 @@ export class ConnectionStore {
       }
 
       this.db.prepare("UPDATE mcp_connections SET allow_changes = ? WHERE id = ?").run(allow ? 1 : 0, id);
+
+      if (!allow && found.allowChanges) {
+        this.endSignIn(id);
+      }
 
       if (allow && !found.allowChanges) {
         this.db.prepare("DELETE FROM repository_connections WHERE connection_id = ?").run(id);
