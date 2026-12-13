@@ -51,7 +51,7 @@ flowchart LR
   paths are in environment variables; the worker reads them (`docs/worker.md`).
 - **Tokens stay behind the gateway.** A connection's token is in the database (sealed) and the gateway's memory, never in
   a job's environment or files. That holds only where agents run as their own user, so elsewhere none can be added. A
-  Claude job can still do whatever a ticked tool does: a Supabase connection is read-only until changes are allowed, but
+  job can still do whatever a ticked tool does: a Supabase connection is read-only until changes are allowed, but
   it can read any row, so connect development projects. Addresses a person typed are reached only over HTTPS and only
   when they resolve to a public address, without following redirects (`src/gateway/remote.ts`).
 - **Browser sign-in** follows the MCP authorization specification: PKCE, a single-use state tied to the browser that

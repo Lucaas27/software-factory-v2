@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { reservedNames } from "../agents/reserved-names.ts";
 import { addressProblem } from "../gateway/remote.ts";
 import { addressToCall, isSupabase, storedAddress, supabaseProblem, supabaseTools } from "../gateway/supabase.ts";
 import { open, seal } from "../secrets/crypto.ts";
@@ -11,7 +12,8 @@ import { tokenValue } from "./tokens.ts";
 const name = z
   .string()
   .trim()
-  .regex(/^[a-z][a-z0-9-]{0,30}$/, "A name is lowercase letters, numbers and dashes, starting with a letter");
+  .regex(/^[a-z][a-z0-9-]{0,30}$/, "A name is lowercase letters, numbers and dashes, starting with a letter")
+  .refine((value) => !reservedNames.has(value), "Copilot already uses this name. Choose another.");
 
 export const connectionInput = z
   .object({

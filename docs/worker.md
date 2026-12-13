@@ -135,11 +135,18 @@ no remote (local worker only; the server creates the GitHub repository when the 
 
 ## Connections
 
-A Claude job on a repository with a tool ticked on a connection is given `mcp.json` next to its other files (readable by the
-agent's user only) and run with `--mcp-config <file> --strict-mcp-config --allowedTools mcp__<name>`: only the
-factory's servers, whatever the repository or account has set up. The file holds the gateway's address
-(`FACTORY_GATEWAY_URL`) and a pass for this attempt, not the service's token; the pass is masked in notes and reports.
-Planner jobs, conflict fixes, Codex and Copilot get none. The gateway lists and passes on only the ticked tools, refuses
+A job on a repository with a tool ticked on a connection reaches it at `FACTORY_GATEWAY_URL` with a pass for that
+attempt, never the service's token; the pass is masked in notes and reports. Ticked tools are called without asking.
+
+- **Claude:** `mcp.json` next to its other files (readable by the agent's user only), run with `--mcp-config <file>
+  --strict-mcp-config --allowedTools mcp__<name>`: only the factory's servers, whatever the repository or account has
+  set up.
+- **Copilot:** the same file, added with `--additional-mcp-config @<file>` and `--allow-tool=<name>`.
+- **Codex:** `mcp_servers.<name>` settings on the command line; the pass is in `FACTORY_GATEWAY_PASS`, kept out of the
+  commands it runs.
+
+Copilot and Codex are not told to ignore other servers; in the image their home folders hold only the sign-in.
+Planner jobs and conflict fixes get no connections. The gateway lists and passes on only the ticked tools, refuses
 past 500 calls in an attempt or 8 at once, and refuses an answer over 8 MB. When a server has ended a job's session the
 job is told, and opens another.
 A job that only asks for information writes the answer to `FACTORY_OUTCOME_FILE`, so it goes to Review instead of

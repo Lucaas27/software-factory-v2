@@ -201,7 +201,7 @@ test.skipIf(process.platform !== "win32")("Windows refuses unsupervised agent ex
 posixTest("claude is given only the factory's connections, and may use their tools", async () => {
   const withConnections = {
     ...config("claude"),
-    mcp: { configFile: "/factory/mcp.json", servers: ["supabase", "docs"] },
+    mcp: { configFile: "/factory/mcp.json", gatewayUrl: "http://gateway:3100", servers: ["supabase", "docs"] },
   };
   const run = await (await startAgent(withConnections, "prompt", sessionId)).completion;
 
@@ -216,4 +216,59 @@ posixTest("claude is given only the factory's connections, and may use their too
     "--resume",
     sessionId,
   ]);
+});
+
+const connections = { gatewayUrl: "http://gateway:3100", servers: ["supabase", "my-docs"] };
+
+posixTest("codex is told where each connection is, how to show its pass, and to call without asking", async () => {
+  const run = await (await startAgent({ ...config("codex"), mcp: connections }, "prompt", sessionId)).completion;
+  const args: string[] = JSON.parse(run.stdout.split("\n")[0]!).args;
+  const settings = args.filter((_value, at) => args[at - 1] === "-c");
+
+  for (const name of connections.servers) {
+    assert.ok(settings.includes(`mcp_servers.${name}.url="http://gateway:3100/mcp/${name}"`));
+    assert.ok(settings.includes(`mcp_servers.${name}.bearer_token_env_var="FACTORY_GATEWAY_PASS"`));
+    assert.ok(settings.includes(`mcp_servers.${name}.default_tools_approval_mode="approve"`));
+  }
+  assert.ok(
+    settings.includes('shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY","FACTORY_GATEWAY_PASS"]'),
+  );
+  assert.deepEqual(args.slice(-3), ["resume", sessionId, "-"]);
+});
+
+posixTest("copilot is given the connections' file and may use their tools without asking", async () => {
+  const withConnections = { ...config("copilot"), mcp: { ...connections, configFile: "/factory/mcp.json" } };
+  const run = await (await startAgent(withConnections, "prompt")).completion;
+  const args: string[] = JSON.parse(run.stdout.split("\n")[0]!).args;
+
+  assert.deepEqual(
+    args.filter((value) => /mcp|--allow-tool=/.test(value)),
+    ["--additional-mcp-config=@/factory/mcp.json", "--allow-tool=supabase", "--allow-tool=my-docs"],
+  );
+});
+
+posixTest("the pass does not show in the words of a failed run", async () => {
+  const failing = {
+    ...config("codex", "fail"),
+    env: { ...config("codex", "fail").env, FACTORY_GATEWAY_PASS: "not-a-real-pass-value" },
+    mcp: connections,
+  };
+  const run = await startAgent(failing, "prompt");
+
+  await assert.rejects(run.completion, (error: Error) => !error.message.includes("not-a-real-pass-value"));
+});
+
+posixTest("copilot is never told to allow a name that means one of its own permissions", async () => {
+  const mcp = {
+    ...connections,
+    servers: ["shell", "write", "docs", "github-mcp-server"],
+    configFile: "/factory/m.json",
+  };
+  const run = await (await startAgent({ ...config("copilot"), mcp }, "prompt")).completion;
+  const args: string[] = JSON.parse(run.stdout.split("\n")[0]!).args;
+
+  assert.deepEqual(
+    args.filter((value) => value.startsWith("--allow-tool=")),
+    ["--allow-tool=docs"],
+  );
 });

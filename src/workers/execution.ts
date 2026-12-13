@@ -14,7 +14,13 @@ import {
   writeAgentFile,
 } from "../agents/agent-user.ts";
 import { effortName, modelName } from "../agents/model-names.ts";
-import { type AgentProvider, type AgentRun, type RunnerConfiguration, startAgent } from "../agents/runner.ts";
+import {
+  type AgentProvider,
+  type AgentRun,
+  codexPassVariable,
+  type RunnerConfiguration,
+  startAgent,
+} from "../agents/runner.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
 import { finishMerge, startMerge } from "../delivery/conflicts.ts";
 import { branchName, type ChangeType, changeType, commitMessageProblems } from "../delivery/conventional.ts";
@@ -1472,10 +1478,10 @@ export async function executeOneJob(
               ...(await guard((options.gitDirectories ?? commitDirectories)(workspace))),
               ...(options.extraWritableDirectories ?? []),
             ];
-      // Claude only: the other CLIs are not told about the gateway.
-      const connections = options.gatewayUrl && lease.job.provider === "claude" ? lease.mcp : null;
-      const mcpFile = join(factoryDirectory, "mcp.json");
-      if (connections) {
+      const connections = options.gatewayUrl ? lease.mcp : null;
+      // Codex reads the pass from its environment; the others from a file that says where each connection is.
+      const mcpFile = lease.job.provider === "codex" ? undefined : join(factoryDirectory, "mcp.json");
+      if (connections && mcpFile) {
         const servers = Object.fromEntries(
           connections.servers.map((name) => [
             name,
@@ -1483,11 +1489,15 @@ export async function executeOneJob(
               type: "http",
               url: `${options.gatewayUrl}/mcp/${name}`,
               headers: { Authorization: `Bearer ${connections.pass}` },
+              // Copilot offers only the tools listed here; the gateway has already left out those not ticked.
+              ...(lease.job.provider === "copilot" ? { tools: ["*"] } : {}),
             },
           ]),
         );
         // In a file, not an argument: arguments are visible to every process on the machine.
         await guard(writeAgentFile(mcpFile, JSON.stringify({ mcpServers: servers })));
+      }
+      if (connections) {
         say(`This job can use: ${connections.servers.join(", ")}.`);
       }
       const config: RunnerConfiguration = {
@@ -1507,10 +1517,19 @@ export async function executeOneJob(
           ...lease.environment,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
           ...options.providerCredentials?.[lease.job.provider],
+          ...(connections && lease.job.provider === "codex" ? { [codexPassVariable]: connections.pass } : {}),
         },
         cwd: workspace.path,
         provider: lease.job.provider,
-        ...(connections ? { mcp: { configFile: mcpFile, servers: connections.servers } } : {}),
+        ...(connections
+          ? {
+              mcp: {
+                gatewayUrl: options.gatewayUrl!,
+                servers: connections.servers,
+                ...(mcpFile ? { configFile: mcpFile } : {}),
+              },
+            }
+          : {}),
         ...(lease.job.model ? { model: lease.job.model } : {}),
         ...(lease.job.effort ? { effort: lease.job.effort } : {}),
       };

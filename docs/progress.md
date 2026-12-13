@@ -101,11 +101,12 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A long goal title no longer makes the Work page wider than a phone screen.
 - Agents have a browser and must screenshot visible changes; GitHub pull requests show them from a factory-screenshots branch that keeps 7 days.
 - Repository secrets: set once on the Repositories page, given to every job there, masked, and never pushed in a commit.
-- Connections: a Claude job can read a Supabase project through the factory's gateway, without holding its token; set up
+- Connections: a job can read a Supabase project through the factory's gateway, without holding its token; set up
   in Settings, switched on per repository, every call listed on the job (schema 48).
 - Connections can be any MCP server at a public https address, all added the same way (name, address, token); each repository ticks the tools
   its jobs may use.
 - A connection can be signed in through the browser, where the server offers it.
+- Codex and Copilot jobs use connections as Claude jobs do.
 - A running or waiting job can be stopped from its page.
 - A sent-back job carries on from its earlier attempt on the same pull request.
 - A job no longer holds a job place while its pull request checks run; the server merges it (schema 47).

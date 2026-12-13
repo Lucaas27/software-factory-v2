@@ -248,7 +248,7 @@ export function ConnectionsCard() {
           Connections
         </CardTitle>
         <p className="m-0 text-xs text-muted-foreground">
-          Lets Claude jobs use outside services. The factory keeps the token and makes the calls; the job never sees it.
+          Lets jobs use outside services. The factory keeps the token and makes the calls; the job never sees it.
           Nothing can be used until you tick tools for a repository. A ticked tool may change things, so give the token
           only the access jobs need. A job can read whatever its tools can: use a development project, not production.
         </p>

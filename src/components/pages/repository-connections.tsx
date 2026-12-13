@@ -115,7 +115,7 @@ export function RepositoryConnections({ repository }: { repository: Repository }
       <summary className="cursor-pointer font-medium">Connections</summary>
       <div className="mt-2 flex flex-col gap-2">
         <p className="m-0 text-xs text-muted-foreground">
-          Claude jobs of this repository can use the tools ticked here. Applies to the next job.
+          Jobs of this repository can use the tools ticked here. Applies to the next job.
         </p>
         {connections && (
           <ConnectionSwitches

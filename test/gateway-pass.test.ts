@@ -29,9 +29,9 @@ function setup(options: { switchedOn?: boolean } = {}) {
   const db = openDatabase(path);
   const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
   const { credential } = workers.redeemEnrollment(
-    workers.issueEnrollment({ name: "w", providers: ["claude", "codex"] }).token,
+    workers.issueEnrollment({ name: "w", providers: ["claude", "codex", "copilot"] }).token,
   );
-  settings.update({ version: 1, maxConcurrent: 8, enabledProviders: ["claude", "codex"] });
+  settings.update({ version: 1, maxConcurrent: 8, enabledProviders: ["claude", "codex", "copilot"] });
   const connection = connections.add({
     name: "supabase",
     url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}`,
@@ -43,7 +43,7 @@ function setup(options: { switchedOn?: boolean } = {}) {
     connections.setForRepository(app.id, [{ connectionId: connection.id, tools: ["list_tables"] }]);
   }
 
-  const job = (provider: "claude" | "codex" = "claude") =>
+  const job = (provider: "claude" | "codex" | "copilot" = "claude") =>
     jobs.create({ repositoryId: app.id, title: "Read the tables", description: "", provider, workerId: null }).job;
 
   return {
@@ -83,6 +83,19 @@ test("a pass names its attempt, and a changed one names nothing", () => {
   expect(attemptIdFrom(randomBytes(32), pass)).toBeNull();
 });
 
+test.each(["codex", "copilot"] as const)("a %s job on a switched-on repository is given a pass too", (provider) => {
+  const world = setup();
+
+  try {
+    world.job(provider);
+    const lease = world.claim();
+
+    expect(lease.mcp).toEqual({ pass: jobPass(key, lease.attemptId), servers: ["supabase"] });
+  } finally {
+    world.remove();
+  }
+});
+
 test("a Claude job on a switched-on repository is given a pass, the same one if the claim is replayed", () => {
   const world = setup();
 
@@ -98,14 +111,11 @@ test("a Claude job on a switched-on repository is given a pass, the same one if 
   }
 });
 
-test("other agents, planners, conflict fixes and switched-off repositories get no pass", () => {
+test("planners, conflict fixes and switched-off repositories get no pass", () => {
   const world = setup();
   const off = setup({ switchedOn: false });
 
   try {
-    world.job("codex");
-    expect(world.claim().mcp).toBeUndefined();
-
     const fix = world.job();
     world.db
       .prepare("INSERT INTO conflict_fixes (job_id, branch, pull_request_url, pull_request_number) VALUES (?, ?, ?, ?)")

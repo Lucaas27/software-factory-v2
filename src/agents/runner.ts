@@ -7,6 +7,7 @@ import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts"
 import { agentUser, agentUserFor, asAgent, killAgentGroup, readAgentBytes, removeAgentPath } from "./agent-user.ts";
 import { describeFailure } from "./failure.ts";
 import { effortName, modelName } from "./model-names.ts";
+import { reservedNames } from "./reserved-names.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
 
@@ -22,8 +23,9 @@ export type RunnerConfiguration = {
   // Left out, the CLI uses its own default.
   model?: string;
   effort?: string;
-  // Claude only: the connections the factory gives the job, and the file that says how to reach them.
-  mcp?: { configFile: string; servers: readonly string[] };
+  // The connections the factory gives the job: each is at `<gatewayUrl>/mcp/<name>`. Claude and Copilot read a file
+  // that says so; Codex is told on its command line and reads the pass from `codexPassVariable`.
+  mcp?: { gatewayUrl: string; servers: readonly string[]; configFile?: string };
   // Codex and Copilot only: the folders outside the working directory that the agent may write to.
   writableDirectories?: readonly string[];
 };
@@ -66,6 +68,8 @@ export type AgentRun = {
   // Not a hostile-code sandbox: escaped processes and remote work require separate isolation.
   stop(): Promise<void>;
 };
+
+export const codexPassVariable = "FACTORY_GATEWAY_PASS";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const helpTimeoutMs = 5_000;
@@ -402,8 +406,24 @@ function keptLine(provider: AgentProvider): (line: string) => string | undefined
   };
 }
 
+/** The job's connections as Codex settings. Their ticked tools are called without asking, as Claude's are. */
+function codexConnections(mcp: RunnerConfiguration["mcp"]): string[] {
+  return (mcp?.servers ?? []).flatMap((name) => {
+    const server = `mcp_servers.${name}`;
+
+    return [
+      "-c",
+      `${server}.url=${JSON.stringify(`${mcp!.gatewayUrl}/mcp/${name}`)}`,
+      "-c",
+      `${server}.bearer_token_env_var="${codexPassVariable}"`,
+      "-c",
+      `${server}.default_tools_approval_mode="approve"`,
+    ];
+  });
+}
+
 /** Codex runs commands in its own sandbox, which is read-only unless told otherwise. */
-function codexSandbox(writable: readonly string[]): string[] {
+function codexSandbox(writable: readonly string[], hidden: readonly string[]): string[] {
   return [
     // Commands run in the sandbox; Codex screens by itself whatever needs more than that.
     "--approve-for-me",
@@ -411,9 +431,9 @@ function codexSandbox(writable: readonly string[]): string[] {
     // Installing dependencies and calling APIs need the network.
     "-c",
     "sandbox_workspace_write.network_access=true",
-    // The sign-in stays out of the commands the agent runs.
+    // The sign-in, and the pass for connections, stay out of the commands the agent runs.
     "-c",
-    'shell_environment_policy.exclude=["CODEX_API_KEY","OPENAI_API_KEY"]',
+    `shell_environment_policy.exclude=${JSON.stringify(["CODEX_API_KEY", "OPENAI_API_KEY", ...hidden])}`,
   ];
 }
 
@@ -528,7 +548,7 @@ export async function startAgent(
     const connections = config.mcp
       ? [
           "--mcp-config",
-          config.mcp.configFile,
+          config.mcp.configFile!,
           "--strict-mcp-config",
           "--allowedTools",
           config.mcp.servers.map((name) => `mcp__${name}`).join(","),
@@ -586,7 +606,8 @@ export async function startAgent(
       "--json",
       "-C",
       config.cwd,
-      ...codexSandbox(writable),
+      ...codexSandbox(writable, config.mcp ? [codexPassVariable] : []),
+      ...codexConnections(config.mcp),
       ...choice,
       ...(sessionId ? ["resume", sessionId] : []),
       "-",
@@ -595,6 +616,14 @@ export async function startAgent(
   } else {
     const model = config.model ? modelName.parse(config.model) : undefined;
     const effort = config.effort ? effortName.parse(config.effort) : undefined;
+    // Added to whatever Copilot already has, and their tools used without being screened.
+    const connections = config.mcp
+      ? [
+          `--additional-mcp-config=@${config.mcp.configFile!}`,
+          // A connection saved before these names were refused is left to the screening.
+          ...config.mcp.servers.filter((name) => !reservedNames.has(name)).map((name) => `--allow-tool=${name}`),
+        ]
+      : [];
     const help = await verifyHelp(
       config,
       ["--help"],
@@ -609,6 +638,7 @@ export async function startAgent(
         ...(writable.length ? ["--add-dir"] : []),
         ...(model ? ["--model"] : []),
         ...(effort ? ["--reasoning-effort"] : []),
+        ...(config.mcp ? ["--additional-mcp-config", "--allow-tool"] : []),
       ],
       signal,
     );
@@ -630,6 +660,7 @@ export async function startAgent(
       ...writable.map((directory) => `--add-dir=${directory}`),
       ...(model ? [`--model=${model}`] : []),
       ...(effort ? [`--reasoning-effort=${effort}`] : []),
+      ...connections,
       `--usage-output-file=${usageFile}`,
     ];
     input = prompt;
@@ -669,7 +700,7 @@ export async function startAgent(
             stdout,
             result.stderr,
             Object.entries(config.env)
-              .filter(([name]) => /TOKEN|KEY|SECRET|PASSWORD/i.test(name))
+              .filter(([name]) => /TOKEN|KEY|SECRET|PASSWORD|_PASS$/i.test(name))
               .flatMap(([, value]) => (value ? [value] : [])),
           );
 
