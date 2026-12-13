@@ -8,6 +8,7 @@ import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { AgentSignIns } from "../agents/sign-in.ts";
+import { slotPaths } from "../agents/slots.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
@@ -18,6 +19,8 @@ import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstr
 import { WorkerCredentialStore } from "./credentials.ts";
 import { runLanes } from "./lanes.ts";
 import { localRepositories, scratchRepository } from "./local-repositories.ts";
+import { cleanSlot, prepareSlot } from "./slot.ts";
+import { flutterDirectory, workFolders } from "./slot-folders.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 /** Folders from FACTORY_AGENT_WRITABLE_DIRS (absolute paths separated by colons) that exist. */
@@ -212,7 +215,6 @@ export async function runLocalWorker(options: {
   // The factory's own files stay here. What agents work in is apart, and theirs, when they have their own user.
   const own = join(options.dataDir, "worker");
   const root = agentDirectory() ?? own;
-  const shared = process.env.FACTORY_SHARED_DIR;
   const homes = Object.fromEntries(
     [...providers, "verifier", "git"].map((name) => [name, join(root, "home", name)]),
   ) as Record<string, string>;
@@ -351,13 +353,6 @@ export async function runLocalWorker(options: {
 
     return { ...(github ? { github } : {}), ...(bitbucket ? { bitbucket } : {}) };
   };
-  const resolveTarget = localRepositories({
-    reposDir: join(root, "repositories"),
-    workspacesDir: join(root, "workspaces"),
-    gitEnvironment: { PATH: path, HOME: homes.git },
-    tokens,
-    ...(agentDirectory() && shared ? { mirrorsDir: join(shared, "mirrors"), hooksDir: shared } : {}),
-  });
 
   // What the CLIs are asked with when no job is running: their own sign-in and whatever token there is.
   const askingEnvironment = (provider: AgentProvider): NodeJS.ProcessEnv => {
@@ -451,15 +446,59 @@ export async function runLocalWorker(options: {
 
   const settings = new SettingsStore(options.databasePath);
   // One loop runs one job at a time; there is one loop for each job the settings allow at once.
-  const runJobs = () =>
-    runWorker(config, {
+  const runJobs = async (lane: number) => {
+    const folders = workFolders({
+      dataDir: options.dataDir,
+      slot: lane,
+      path,
+      writable: environment.FACTORY_AGENT_WRITABLE_DIRS,
+    });
+    await makeAgentDirectories(...Object.values(folders.homes), folders.temp, folders.repositories, folders.workspaces);
+    const resolveTarget = localRepositories({
+      reposDir: folders.repositories,
+      workspacesDir: folders.workspaces,
+      gitEnvironment: { PATH: folders.path, HOME: folders.homes.git },
+      tokens,
+      ...(folders.mirrorsDir ? { mirrorsDir: folders.mirrorsDir, hooksDir: folders.hooksDir } : {}),
+    });
+    const laneConfig: WorkerBootstrapConfig = {
+      ...config,
+      environment: { path: folders.path, tempDirectory: folders.temp },
+      runners: Object.fromEntries(
+        Object.entries(config.runners).map(([provider, runner]) => [
+          provider,
+          { ...runner, home: folders.homes[provider as AgentProvider] },
+        ]),
+      ),
+      verification: { ...config.verification, home: folders.homes.verifier },
+    };
+
+    const slot = slotPaths(lane);
+    const spec = slot && {
+      root: slot.root,
+      homes: folders.homes,
+      masterHomes: homes as Record<AgentProvider, string>,
+      kept: join(dirname(slot.shared), "kept"),
+      claim: join(dirname(slot.shared), "kept", "claims", `${slot.user}.json`),
+      mirrors: join(slot.shared, "mirrors"),
+      flutter: flutterDirectory,
+    };
+
+    // A worker that was stopped in the middle of a job left this slot as it was.
+    if (spec) {
+      await cleanSlot(spec);
+      await prepareSlot(spec);
+    }
+
+    await runWorker(laneConfig, {
+      ...(spec ? { slot: { claimed: (claim) => prepareSlot(spec, claim), finished: () => cleanSlot(spec) } } : {}),
       signal: options.signal,
       ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,
       log: options.log,
       commitIdentity: () => settings.gitIdentity() ?? undefined,
       readyProviders: () => [...readyNow],
-      writableDirectories: writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log),
+      writableDirectories: writableDirectories(folders.writable, options.log),
       agentCredentials: () => {
         const claude = tokenStore.read("claude_oauth");
         const codex = tokenStore.read("codex_api_key");
@@ -473,7 +512,12 @@ export async function runLocalWorker(options: {
       },
       resolveRepository: (target, repositoryId) =>
         repositoryId === NEW_PROJECT_ID
-          ? scratchRepository(root, { PATH: path, HOME: homes.git }, undefined, agentDirectory() ? shared : undefined)
+          ? scratchRepository(
+              folders.root,
+              { PATH: folders.path, HOME: folders.homes.git },
+              undefined,
+              folders.hooksDir,
+            )
           : resolveTarget(target),
       onResult(status, jobId) {
         if (status !== "empty") {
@@ -484,6 +528,7 @@ export async function runLocalWorker(options: {
         options.log(`${jobId ? `Job ${jobId}` : "Worker"} failed: ${error.message.slice(0, 300)}`);
       },
     });
+  };
 
   try {
     await runLanes({

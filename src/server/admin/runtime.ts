@@ -123,7 +123,11 @@ function adminApi(): AdminApi {
         return token ? githubReleases({ token }) : null;
       },
       // Local mode points this at the in-process worker's folder; nothing else is ever read.
-      source: sourceBrowser({ root: process.env.FACTORY_SOURCE_DIR?.trim() || null }),
+      source: sourceBrowser({
+        root: process.env.FACTORY_SOURCE_DIR?.trim() || null,
+        // Job slots are wiped after each job; their branches are copied here.
+        keptRoot: process.env.FACTORY_SHARED_DIR ? join(process.env.FACTORY_SHARED_DIR, "kept") : null,
+      }),
       builtInPlaybooks: () => readBuiltInPlaybooks(join(process.cwd(), "playbook")),
       isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
     });

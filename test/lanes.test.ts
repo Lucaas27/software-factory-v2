@@ -31,3 +31,29 @@ test("a lane that fails starts again without stopping the others", async () => {
   controller.abort();
   await running;
 });
+
+test("lanes are numbered from one and keep their number when they start again", async () => {
+  const controller = new AbortController();
+  const seen: number[] = [];
+  const running = runLanes({
+    count: () => 2,
+    signal: controller.signal,
+    recheckMs: 5,
+    retryMs: 5,
+    onError: () => {},
+    async run(lane) {
+      seen.push(lane);
+
+      if (seen.filter((each) => each === 2).length === 1 && lane === 2) {
+        throw new Error("lost the server");
+      }
+
+      await new Promise<void>((resolve) => controller.signal.addEventListener("abort", () => resolve()));
+    },
+  });
+
+  await vi.waitFor(() => expect(seen).toHaveLength(3));
+  expect([...seen].sort()).toEqual([1, 2, 2]);
+  controller.abort();
+  await running;
+});

@@ -63,7 +63,7 @@ export async function runGit(cwd: string, args: string[], options: GitOptions = 
   }
 
   const full = ["-c", `core.hooksPath=${gitNullPath}`, ...args];
-  const run = agent ? asAgent("git", full, env) : { executable: "git", args: full };
+  const run = agent ? asAgent("git", full, env, cwd) : { executable: "git", args: full };
 
   try {
     const result = await execFileAsync(run.executable, run.args, {

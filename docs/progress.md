@@ -104,3 +104,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - An agent can ask for the variables it needs; they are added on the job and the same session continues.
 - Fixed: agents could reach the log viewer's Docker proxy, which can hand out the factory's files and keys.
 - In the container image agents run as their own user and cannot open the factory's database, keys or tokens.
+- Each job that runs at once has its own user and folder, wiped after the job; its branch is kept for the Source page.

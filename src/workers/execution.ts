@@ -55,6 +55,7 @@ import {
   type WorkspaceCommit,
 } from "../workspaces/local.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
+import { type SlotClaim, slotClaim } from "./slot.ts";
 
 type Clock = {
   now(): number;
@@ -87,6 +88,8 @@ export type WorkerExecutionOptions = {
   repositories: ReadonlyMap<string, Repository>;
   // For repositories that are not listed above: finds or prepares a trusted checkout from what the server says about
   // the repository (provider, owner, name, default branch). Job-provided paths are never used.
+  /** Awaited once a job is claimed, before anything is made for it. */
+  onClaimed?: (claim: SlotClaim) => Promise<void>;
   resolveRepository?: (
     target: { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string } | null,
     repositoryId: string,
@@ -1296,6 +1299,10 @@ export async function executeOneJob(
       if (!supportedProviders.includes(lease.job.provider)) {
         throw new WorkerExecutionError("Claim returned an unsupported job provider");
       }
+
+      await guard(
+        Promise.resolve(options.onClaimed?.(slotClaim(lease.job, lease.generation, lease.repository ?? undefined))),
+      );
 
       const repository =
         options.repositories.get(lease.job.repositoryId) ??

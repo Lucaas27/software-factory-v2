@@ -7,6 +7,7 @@ import { type ChildProcess, execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { slotsDirectory, slotUserOf } from "./slots.ts";
 
 const sudo = "/usr/bin/sudo";
 // For the small file commands below: nothing of the factory's environment is passed on.
@@ -21,27 +22,34 @@ export function agentDirectory(): string | undefined {
 }
 
 export function inAgentDirectory(path: string): boolean {
-  const root = agentDirectory();
+  return [agentDirectory(), slotsDirectory()].some((root) => {
+    if (!root) {
+      return false;
+    }
 
-  if (!root) {
-    return false;
-  }
+    const difference = relative(resolve(root), resolve(path));
 
-  const difference = relative(resolve(root), resolve(path));
+    return difference === "" || (!isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`));
+  });
+}
 
-  return difference === "" || (!isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`));
+/** Who works with what is at `path`: the slot's user inside a slot, the agent user anywhere else. */
+export function agentUserFor(path?: string): string | undefined {
+  return (path ? slotUserOf(path) : undefined) ?? agentUser();
 }
 
 /**
- * The command that runs `executable` as the agent user. The environment given to the process is passed through, so it
- * must be one built for the agent, never the factory's own.
+ * The command that runs `executable` as the user that owns `cwd`, or else the one that owns the environment's HOME.
+ * The environment given to the process is passed through, so it must be one built for the agent, never the factory's
+ * own.
  */
 export function asAgent(
   executable: string,
   args: readonly string[],
   env?: NodeJS.ProcessEnv,
+  cwd?: string,
 ): { executable: string; args: string[] } {
-  const user = agentUser();
+  const user = agentUserFor(cwd ?? env?.HOME);
 
   if (!user) {
     return { executable, args: [...args] };
@@ -53,14 +61,22 @@ export function asAgent(
   return { executable: sudo, args: ["-n", "-u", user, "--", ...restored, executable, ...args] };
 }
 
-function runAgentCommand(command: string, args: string[], input?: Buffer | string, maxBuffer = 16 * 1024 * 1024) {
-  const run = asAgent(command, args);
+/** Runs a small file command as the user that owns `path`. */
+export function runAgentCommand(
+  path: string | undefined,
+  command: string,
+  args: string[],
+  input?: Buffer | string,
+  timeout = 30_000,
+) {
+  const run = asAgent(command, args, undefined, path);
+  const maxBuffer = 16 * 1024 * 1024;
 
   return new Promise<Buffer>((done, fail) => {
     const child = execFile(
       run.executable,
       run.args,
-      { env: plainEnvironment, encoding: "buffer", maxBuffer, timeout: 30_000 },
+      { env: plainEnvironment, encoding: "buffer", maxBuffer, timeout },
       (error, stdout) => (error ? fail(error) : done(stdout)),
     );
     child.stdin?.on("error", () => {});
@@ -69,10 +85,10 @@ function runAgentCommand(command: string, args: string[], input?: Buffer | strin
 }
 
 /** Stops every agent process in a group. The factory's user may not signal another user's processes itself. */
-export async function killAgentGroup(pid: number): Promise<void> {
+export async function killAgentGroup(pid: number, path?: string): Promise<void> {
   if (agentUser()) {
     // Fails when nothing is left to stop.
-    await runAgentCommand("/bin/sh", ["-c", `kill -s KILL -- -${Math.trunc(pid)}`]).catch(() => {});
+    await runAgentCommand(path, "/bin/sh", ["-c", `kill -s KILL -- -${Math.trunc(pid)}`]).catch(() => {});
   }
 }
 
@@ -91,7 +107,7 @@ export function killAgentChild(child: ChildProcess): void {
  */
 export async function readAgentBytes(path: string, maxBytes: number): Promise<Buffer | undefined> {
   if (inAgentDirectory(path)) {
-    const bytes = await runAgentCommand("/usr/bin/head", ["-c", String(maxBytes + 1), "--", path]).catch(
+    const bytes = await runAgentCommand(path, "/usr/bin/head", ["-c", String(maxBytes + 1), "--", path]).catch(
       () => undefined,
     );
 
@@ -117,7 +133,7 @@ export async function readAgentBytes(path: string, maxBytes: number): Promise<Bu
 export async function writeAgentFile(path: string, content: string, { exclusive = false } = {}): Promise<void> {
   if (inAgentDirectory(path)) {
     const script = exclusive ? 'umask 022; set -C; cat > "$1"' : 'umask 077; cat > "$1"';
-    await runAgentCommand("/bin/sh", ["-c", script, "sh", path], content);
+    await runAgentCommand(path, "/bin/sh", ["-c", script, "sh", path], content);
   } else {
     await writeFile(path, content, { mode: exclusive ? 0o644 : 0o600, flag: exclusive ? "wx" : "w" });
   }
@@ -127,8 +143,8 @@ export async function writeAgentFile(path: string, content: string, { exclusive 
 export async function makeAgentDirectories(...paths: string[]): Promise<void> {
   const own = paths.filter(inAgentDirectory);
 
-  if (own.length) {
-    await runAgentCommand("/bin/sh", ["-c", 'umask 022; mkdir -p -- "$@"', "sh", ...own]);
+  for (const [, theirs] of Map.groupBy(own, (path) => agentUserFor(path))) {
+    await runAgentCommand(theirs[0], "/bin/sh", ["-c", 'umask 022; mkdir -p -- "$@"', "sh", ...theirs]);
   }
 
   for (const path of paths.filter((path) => !inAgentDirectory(path))) {
@@ -138,7 +154,7 @@ export async function makeAgentDirectories(...paths: string[]): Promise<void> {
 
 export async function removeAgentPath(path: string): Promise<void> {
   if (inAgentDirectory(path)) {
-    await runAgentCommand("/bin/rm", ["-rf", "--", path]).catch(() => {});
+    await runAgentCommand(path, "/bin/rm", ["-rf", "--", path]).catch(() => {});
   } else {
     await rm(path, { recursive: true, force: true }).catch(() => {});
   }
@@ -147,7 +163,7 @@ export async function removeAgentPath(path: string): Promise<void> {
 /** Whether anything is at this path. An agent tool may keep a folder private, so it is asked with the agent's rights. */
 export async function agentPathExists(path: string): Promise<boolean> {
   if (inAgentDirectory(path)) {
-    return runAgentCommand("/bin/sh", ["-c", '[ -e "$1" ] || [ -L "$1" ]', "sh", path]).then(
+    return runAgentCommand(path, "/bin/sh", ["-c", '[ -e "$1" ] || [ -L "$1" ]', "sh", path]).then(
       () => true,
       () => false,
     );
@@ -168,7 +184,7 @@ export async function agentPathExists(path: string): Promise<boolean> {
 /** The names of the plain files directly in a folder. */
 export async function listAgentFiles(directory: string): Promise<string[]> {
   if (inAgentDirectory(directory)) {
-    const output = await runAgentCommand("/usr/bin/find", [
+    const output = await runAgentCommand(directory, "/usr/bin/find", [
       "-H",
       directory,
       "-mindepth",

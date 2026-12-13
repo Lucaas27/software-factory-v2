@@ -82,6 +82,17 @@ In the image, agents run as a user of their own and work in the `factory-agent` 
 the agent sign-ins across. The originals stay in `/data/worker/home`, `repositories` and `workspaces` under `/data/worker`
 are no longer used; delete them once you are sure you will not go back.
 
+**Disk.** Each slot that has run a job keeps its own copy of Flutter (about 1.5 GB) and up to 3 GB of package caches.
+"Jobs at once" in Settings decides how many slots are used. The first job in a new slot waits about a minute for the
+copy.
+
+**A branch the factory did not push** is kept in the worker, one repository for each you registered. To take it out:
+
+```sh
+docker compose exec -T worker git -C /agent/shared/kept/github/OWNER/NAME.git bundle create - BRANCH > branch.bundle
+git fetch branch.bundle BRANCH:BRANCH   # in your own clone of the repository
+```
+
 Everything else is created in the data folder: `secret.key` (seals tokens, repository secrets and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
 

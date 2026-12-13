@@ -264,9 +264,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       >
         <summary>Worker handoff</summary>
         <p>
-          The workspace and any uncommitted changes stay on the worker. Review and commit them there before pushing. The
-          branch shown is the expected name, not proof it exists; failed attempts may never create a workspace or
-          branch.
+          The branch and any uncommitted changes stay on the worker. Review them there before pushing. The branch shown
+          is the expected name, not proof it exists; failed attempts may never create a workspace or branch.
         </p>
         {handoffError && <p role="alert">{handoffError}</p>}
         {handoffOpen && !handoffLoaded && !handoffError && <p role="status">Loading worker handoff…</p>}

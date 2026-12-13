@@ -568,3 +568,26 @@ test("a drain that starts while the worker waits for work ends the wait at once"
   expect(waitedOn?.aborted).toBe(true);
   expect(controller.signal.aborted).toBe(false);
 });
+
+test("cleans up after a job that failed, and takes no more jobs when it cannot", async () => {
+  if (process.platform === "win32") {
+    return;
+  }
+  const root = await directory();
+  const settings = config(root);
+  await writeFile(settings.credentialFile, `${credential}\n`, { mode: 0o600 });
+  const finished = vi.fn(async () => {
+    throw new Error("could not clean the slot");
+  });
+  const execute = vi.fn(async () => ({ status: "failed" as const, jobId: job.id }));
+
+  await expect(
+    runWorker(settings, {
+      signal: new AbortController().signal,
+      execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
+      slot: { claimed: async () => {}, finished },
+    }),
+  ).rejects.toThrow("could not clean the slot");
+  expect(finished).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledTimes(1);
+});

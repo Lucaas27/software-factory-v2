@@ -9,9 +9,27 @@ request, and reports back. Code: `src/workers/execution.ts` (the run), `local.ts
 checkout and every read or write of a job's files run as `agent` (`src/agents/agent-user.ts`), which cannot open
 `/data` (database, keys, worker credential) or the factory processes' environment. The factory keeps its own copy of
 each repository, uses publishing tokens only there, and pushes from it. `scripts/check-isolation.mjs` checks this in
-the built image, and CI runs it. Still shared: jobs running at the same time use the same agent user, so one can read
-another's variables and files, and an agent can always use and read what its own job was given. Without
-`FACTORY_AGENT_USER` (local mode, or no container) there is no separation:
+the built image, and CI runs it. An agent can always use and read what its own job was given.
+
+**Each job that runs at once has a slot** (`src/agents/slots.ts`, `src/workers/slot.ts`): a user `agent1` to `agent32`
+with a folder under `/agent/slots` and copies of repositories that no other slot can open, so one job cannot read
+another's files, variables or processes. After each job, and when the worker starts, the slot is cleaned:
+
+1. Everything its user runs is stopped, detached processes included.
+2. The job's branch is copied to the factory (`/agent/shared/kept`), with work it did not commit in a commit named
+   `chore: keep uncommitted work`. The Source page reads it from there, so a branch appears when its job ends.
+3. A Codex or Claude sign-in the CLI refreshed is copied back; a job only ever works with a copy.
+4. Its temporary files and everything else in the folder are removed. A slot that cannot be cleaned takes no more jobs,
+   and the worker log says why.
+
+Kept between jobs: the slot's copy of Flutter and the package caches (`.npm`, `.pub-cache`, `.cache`), which are cleared
+once they pass 3 GB. **Known limits:** a job can change what is in them, and a later job in the same slot uses it. A
+job can also write a sign-in file that looks newer than yours for the same account; if an agent stops being signed in,
+sign in again in Settings. Codex allows each refresh token one use, so a refresh during one job can sign out another
+that is running at the same time.
+
+`agent` still keeps the sign-ins made in Settings, and no slot can open its folder. Without `FACTORY_AGENT_USER` (local
+mode, or no container) there is no separation:
 
 **A worker is not a sandbox.** The agent runs as the worker's user. In local mode that is also the user that runs the
 server, so a job can read the data folder and its `secret.key`. Use trusted repositories only; for anything else use a
