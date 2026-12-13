@@ -25,7 +25,8 @@ agents the real credentials. The same should apply to secrets saved in the dashb
 ## What the factory cannot protect
 
 - Values that are not sent as they are over HTTP: database passwords, signing keys, request signing (for example AWS).
-  These stay given to the agent, and the dashboard says so.
+  These stay given to the agent, and the dashboard says so. A service reached through MCP needs no database password,
+  so it can be removed from the dashboard then; it is still needed by a tool that connects to the database itself.
 - Misuse during a job. An agent can use what it was given access to; it cannot take the credential away.
 - Instructions hidden in a server's answers. Tool limits reduce the damage but do not remove it.
 - Services that only accept sign-in from apps they have approved may not connect.
@@ -46,6 +47,17 @@ How protected secrets work (the designer's call, please check):
 3. Factory-run commands ("deploy the Worker") instead of keys. Safest, but each service needs code.
 
 ## Parts
+
+### A user for each running job (chosen by the owner)
+
+Today every agent runs as one user, so a job can read another's environment, and with it the job pass. Each job slot
+(as many as jobs can run at once) gets its own system user, home folder and checkouts.
+
+- When a job ends, every process of its user is stopped and the agent tool's own settings are reset, so nothing is
+  left for the next job in that slot.
+- Package caches stay per user. Disk use is limited on the server, so caches have a size limit and are cleared past it.
+- Sign-ins kept as files (Codex) must work from several users. Whether copies survive token refresh needs a test.
+- Considered: one job at a time (less work, slower, leftovers remain) and accepting the risk.
 
 Both gateways run in a service of their own, reachable only inside the Compose network and never through the public
 tunnel. It is restarted only when its own code changes, so a dashboard update does not cut a running job. A job proves
@@ -97,15 +109,17 @@ interrupts calls for a few seconds.
 
 0. **Throwaway test first:** prove `wrangler`, the Supabase CLI and the three agent tools work through the proxy with a
    stand-in. An agent tool that cannot goes without protected secrets; if `wrangler` or the Supabase CLI cannot,
-   revisit approach 2. Stage 1 does not wait for this.
-1. MCP gateway with a pasted token, one server (Supabase), Claude, read-only tools, logging.
-2. Browser sign-in (OAuth), any server address, Codex and Copilot, per-tool choice.
-3. Protected secrets.
+   revisit approach 2. Stages 1 and 2 do not wait for this.
+1. A user for each running job.
+2. MCP gateway with a pasted token, one server (Supabase), Claude, read-only tools, logging.
+3. Browser sign-in (OAuth), any server address, Codex and Copilot, per-tool choice.
+4. Protected secrets.
 
 Each stage ships on its own.
 
 ## How we know it works
 
+- Two jobs running at once cannot read each other's environment or files.
 - A job lists and calls a ticked tool; an unticked one is refused.
 - The real token appears nowhere in the job's environment, files, notes or logs.
 - A job whose attempt has ended is refused.
