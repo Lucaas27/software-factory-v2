@@ -41,11 +41,13 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
             onCheckedChange={(allow) =>
               run(
                 () => setConnectionChanges(item.id, allow),
-                allow ? "Changes are allowed. Tick the tools on the Repositories page." : "Reading only again.",
+                allow
+                  ? "Changes are allowed. Its tools are now off: tick them again for each repository."
+                  : "Reading only again.",
               )
             }
           />
-          Allow changes
+          Allow changes (turns its tools off in every repository until ticked again)
         </div>
       )}
       <div className="flex flex-wrap gap-2">

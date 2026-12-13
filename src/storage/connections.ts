@@ -93,6 +93,7 @@ const connectionRow = z.object({
   hint: z.string(),
   createdAt: z.number().int(),
 });
+const choiceRow = z.object({ repository_id: z.string(), tools: z.string() });
 const callRow = z.object({
   at: z.number().int(),
   connection: z.string(),
@@ -175,23 +176,74 @@ export class ConnectionStore {
     }
   }
 
+  /** A tool the server stops offering is unticked: if the name comes back it may mean something else. */
   saveTools(id: string, tools: ToolInfo[]): void {
-    const saved = this.db
-      .prepare("UPDATE mcp_connections SET tools = ? WHERE id = ?")
-      .run(JSON.stringify(z.array(toolInfo).parse(tools)), id);
+    const offered = z.array(toolInfo).parse(tools);
+    const names = new Set(offered.map((tool) => tool.name));
 
-    if (Number(saved.changes) !== 1) {
-      throw new ConnectionNotFoundError();
-    }
+    this.transaction(() => {
+      const saved = this.db
+        .prepare("UPDATE mcp_connections SET tools = ? WHERE id = ?")
+        .run(JSON.stringify(offered), id);
+
+      if (Number(saved.changes) !== 1) {
+        throw new ConnectionNotFoundError();
+      }
+
+      const rows = this.db.prepare("SELECT repository_id, tools FROM repository_connections WHERE connection_id = ?");
+
+      for (const row of rows.all(id)) {
+        const { repository_id: repository, tools: ticked } = choiceRow.parse(row);
+        const kept = z
+          .array(z.string())
+          .parse(JSON.parse(ticked))
+          .filter((tool) => names.has(tool));
+
+        if (kept.length) {
+          this.db
+            .prepare("UPDATE repository_connections SET tools = ? WHERE repository_id = ? AND connection_id = ?")
+            .run(JSON.stringify(kept), repository, id);
+        } else {
+          this.db
+            .prepare("DELETE FROM repository_connections WHERE repository_id = ? AND connection_id = ?")
+            .run(repository, id);
+        }
+      }
+    });
   }
 
+  /**
+   * Allowing changes unticks the connection everywhere: a tool ticked while it could only read, such as one that runs
+   * SQL, must not start writing without being chosen again.
+   */
   setAllowChanges(id: string, allow: boolean): void {
-    const saved = this.db
-      .prepare("UPDATE mcp_connections SET allow_changes = ? WHERE id = ? AND kind = 'supabase'")
-      .run(allow ? 1 : 0, id);
+    this.transaction(() => {
+      const found = this.get(id);
 
-    if (Number(saved.changes) !== 1) {
-      throw new ConnectionNotFoundError();
+      if (found.kind !== "supabase") {
+        throw new ConnectionNotFoundError();
+      }
+
+      this.db.prepare("UPDATE mcp_connections SET allow_changes = ? WHERE id = ?").run(allow ? 1 : 0, id);
+
+      if (allow && !found.allowChanges) {
+        this.db.prepare("DELETE FROM repository_connections WHERE connection_id = ?").run(id);
+        this.db
+          .prepare("UPDATE mcp_connections SET tools = ? WHERE id = ?")
+          .run(JSON.stringify(found.tools.map((tool) => ({ ...tool, readOnly: false }))), id);
+      }
+    });
+  }
+
+  private transaction(change: () => void): void {
+    this.db.exec("BEGIN IMMEDIATE");
+
+    try {
+      change();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
     }
   }
 
@@ -218,9 +270,7 @@ export class ConnectionStore {
       return { connectionId, tools: tools.filter((tool) => known.has(tool)) };
     });
 
-    this.db.exec("BEGIN IMMEDIATE");
-
-    try {
+    this.transaction(() => {
       this.db.prepare("DELETE FROM repository_connections WHERE repository_id = ?").run(repositoryId);
       const insert = this.db.prepare(
         "INSERT OR REPLACE INTO repository_connections (repository_id, connection_id, tools) VALUES (?, ?, ?)",
@@ -231,12 +281,7 @@ export class ConnectionStore {
           insert.run(repositoryId, connectionId, JSON.stringify(tools));
         }
       }
-
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   /** The server's address and the token. For the gateway and for listing tools: it never goes to a person or a job. */

@@ -280,7 +280,8 @@ export function createGateway(options: {
 
       log(answer.error !== undefined || answer.result?.isError ? "failed" : "ok");
 
-      return json(answer, token, session ? { "mcp-session-id": session } : {});
+      // The server chose this header's text, so it is checked like the body.
+      return json(answer, token, session && !(token && session.includes(token)) ? { "mcp-session-id": session } : {});
     } catch (error) {
       log("failed");
       const reason =

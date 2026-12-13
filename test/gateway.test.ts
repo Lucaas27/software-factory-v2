@@ -242,11 +242,12 @@ const listed = answer({ tools: [{ name: "list_tables" }, { name: "apply_migratio
 const names = (reply: { body: any }) => reply.body.result.tools.map((tool: { name: string }) => tool.name);
 
 test("only ticked tools are listed, and a project that does not allow changes gets reading ones only", () =>
-  using(setup(listed), async ({ post, connections, connection }) => {
+  using(setup(listed), async ({ post, connections, connection, ticked, app }) => {
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
 
     expect(names(await post(list))).toEqual(["list_tables"]);
     connections.setAllowChanges(connection.id, true);
+    connections.setForRepository(app.id, ticked);
     expect(names(await post(list))).toEqual(["list_tables", "apply_migration"]);
   }));
 
@@ -260,8 +261,9 @@ test("a tool that is not ticked, or writes where changes are off, is refused wit
   }));
 
 test("a ticked tool that changes things goes through once changes are allowed", () =>
-  using(setup(answer({ content: [] })), async ({ post, sent, connections, connection }) => {
+  using(setup(answer({ content: [] })), async ({ post, sent, connections, connection, ticked, app }) => {
     connections.setAllowChanges(connection.id, true);
+    connections.setForRepository(app.id, ticked);
     await post(call("apply_migration"));
 
     expect(sent[0]!.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}`);
@@ -269,8 +271,10 @@ test("a ticked tool that changes things goes through once changes are allowed", 
 
 test("a tool renamed on the server is not allowed under its new name until ticked", () =>
   using(setup(), async ({ post, sent, connections, connection, app }) => {
-    connections.saveTools(connection.id, [{ name: "tables", description: "", readOnly: true }]);
-    connections.setAllowChanges(connection.id, true);
+    connections.saveTools(
+      connection.id,
+      ["tables", "execute_sql"].map((name) => ({ name, description: "", readOnly: true })),
+    );
 
     expect((await post(call("tables"))).body.error.code).toBe(-32602);
     expect(sent).toEqual([]);
@@ -432,6 +436,14 @@ test("a tool that reports an error is logged as failed, and an echoed token is b
       expect(log()).toEqual(["execute_sql failed"]);
     },
   ));
+
+test("a session id with the token in it is not handed to the job", () =>
+  using(setup(answer({ content: [] }, { "mcp-session-id": `s-${token}` })), async ({ post }) => {
+    const reply = await post(call("list_tables"));
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("mcp-session-id")).toBeNull();
+  }));
 
 test("there is no stream to open, and closing a session is passed on", () =>
   using(

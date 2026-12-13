@@ -116,7 +116,40 @@ test("a Supabase project stays read-only until changes are allowed, whatever is 
     expect([...usableTools(store.forRepository("repo")[0]!)]).toEqual(["list_tables"]);
     store.setAllowChanges(id, true);
     expect(store.secret("supabase")?.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}`);
+    store.setForRepository("repo", [{ connectionId: id, tools: ["list_tables", "apply_migration"] }]);
     expect([...usableTools(store.forRepository("repo")[0]!)]).toEqual(["list_tables", "apply_migration"]);
+  }));
+
+test("allowing changes unticks every repository, so nothing ticked for reading can write by itself", () =>
+  withStore((store) => {
+    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    store.saveTools(id, [tool("execute_sql")]);
+    for (const repository of ["one", "two"]) {
+      store.setForRepository(repository, [{ connectionId: id, tools: ["execute_sql"] }]);
+    }
+    store.setAllowChanges(id, true);
+
+    expect([...store.forRepository("one"), ...store.forRepository("two")]).toEqual([]);
+    // Not marked as only reading until the server has been asked again.
+    expect(store.get(id).tools.map((item) => item.readOnly)).toEqual([false]);
+
+    // Saying the same again takes nothing away.
+    store.setForRepository("one", [{ connectionId: id, tools: ["execute_sql"] }]);
+    store.setAllowChanges(id, true);
+    expect(store.forRepository("one")[0]!.allowed).toEqual(["execute_sql"]);
+  }));
+
+test("a tool the server no longer offers is unticked, and stays so if it comes back", () =>
+  withStore((store) => {
+    const { id } = store.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    store.saveTools(id, [tool("read"), tool("run")]);
+    store.setForRepository("one", [{ connectionId: id, tools: ["read", "run"] }]);
+    store.setForRepository("two", [{ connectionId: id, tools: ["run"] }]);
+    store.saveTools(id, [tool("read")]);
+    store.saveTools(id, [tool("read"), tool("run")]);
+
+    expect(store.forRepository("one")[0]!.allowed).toEqual(["read"]);
+    expect(store.forRepository("two")).toEqual([]);
   }));
 
 test("a connection and its choices from before this version keep working, with the reading tools", () => {

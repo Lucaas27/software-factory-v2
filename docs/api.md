@@ -117,7 +117,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   Adding reads the server's tool list; `warning` says why when it could not. 409 `connections_unavailable` without
   sign-in or without a user of its own for agents; 409 `connection_exists`.
 - `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` lets a Supabase
-  connection do more than read (404 for any other kind), and reads the list again.
+  connection do more than read (404 for any other kind), and reads the list again. Allowing changes unticks the
+  connection in every repository; a tool the server stops offering is unticked too.
 - `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never
   the arguments or answers. Opening a session or listing tools is logged only when it fails. An attempt is refused after
   500 calls; the factory keeps 5,000 rows in all.
