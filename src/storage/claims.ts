@@ -100,6 +100,8 @@ function checksOf(value: string): string[] {
 
 export type Lease = {
   conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
+  // The open pull request of an earlier attempt, which this one carries on from.
+  continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   attemptId: string;
   generation: number;
   workerId: string;
@@ -262,7 +264,7 @@ export class ClaimStore {
           feedback: this.feedbackFor(job.id, attempt.generation),
           plan: this.planFor(job.id),
           issues: this.issuesFor(job.id),
-          ...this.conflictFor(job.id),
+          ...this.earlierWorkFor(job.id, attempt.delivery_mode),
         },
       };
     }
@@ -347,9 +349,44 @@ export class ClaimStore {
         feedback: this.feedbackFor(job.id, generation),
         plan: this.planFor(job.id),
         issues: this.issuesFor(job.id),
-        ...this.conflictFor(job.id),
+        ...this.earlierWorkFor(job.id, mode),
       },
     };
+  }
+
+  /** A conflict fix, or else the pull request to carry on from: one that is neither merged nor closed. */
+  private earlierWorkFor(jobId: string, mode: DeliveryMode): Pick<Lease, "conflict" | "continues"> {
+    const conflict = this.conflictFor(jobId);
+
+    if (conflict.conflict || mode === "manual") {
+      return conflict;
+    }
+
+    const row = this.db
+      .prepare(`
+      SELECT status, closed, branch, pull_request_url AS pullRequestUrl, pull_request_number AS pullRequestNumber
+      FROM job_deliveries
+      WHERE job_id = ? AND pull_request_number IS NOT NULL AND pull_request_url IS NOT NULL
+      ORDER BY generation DESC LIMIT 1
+    `)
+      .get(jobId);
+
+    if (!row) {
+      return {};
+    }
+
+    const found = z
+      .object({
+        status: z.string(),
+        closed: z.number().int().nullable(),
+        branch: z.string(),
+        pullRequestUrl: z.string(),
+        pullRequestNumber: z.number().int(),
+      })
+      .parse(row);
+    const { status, closed, ...pull } = found;
+
+    return (status === "pull_request_open" || status === "not_merged") && !closed ? { continues: pull } : {};
   }
 
   /** Present when this attempt is to resolve the conflicts of the job's pull request, not to do the task again. */

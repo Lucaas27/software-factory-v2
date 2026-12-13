@@ -16,7 +16,8 @@ export type DeliveryJob = {
 };
 
 export type DeliveryRequest = {
-  existing?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
+  // An open pull request to push to. `rework` means the task was carried on there; otherwise conflicts were resolved.
+  existing?: { branch: string; pullRequestUrl: string; pullRequestNumber: number; rework?: boolean };
   job: DeliveryJob;
   generation: number;
   workspace: LocalWorkspace;
@@ -176,6 +177,17 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
     }
 
     if ((await list(workspace)).length === 0) {
+      if (existing?.rework) {
+        return {
+          ...base,
+          headSha: workspace.commit,
+          status: "pull_request_open",
+          pullRequestUrl: existing.pullRequestUrl,
+          pullRequestNumber: existing.pullRequestNumber,
+          detail: "The agent made no further changes; the pull request is as it was.",
+        };
+      }
+
       return { ...base, status: "no_changes", detail: "The agent made no changes, so nothing was pushed." };
     }
 
@@ -253,7 +265,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       }
     }
 
-    if (existing) {
+    if (existing && !existing.rework) {
       // Never merged automatically: a person should look at how the conflicts were resolved.
       return {
         ...base,
@@ -265,10 +277,23 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       };
     }
 
+    // Bitbucket is never merged, and its open request follows the branch by itself.
+    if (existing && request.target.provider !== "github") {
+      return {
+        ...base,
+        headSha,
+        status: "pull_request_open",
+        pullRequestUrl: existing.pullRequestUrl,
+        pullRequestNumber: existing.pullRequestNumber,
+        detail: "Changes pushed to the pull request. It is waiting for review.",
+      };
+    }
+
     const client = new PullRequestClient(request.token, request.fetcher);
     const title = pullRequestTitle(job);
+    // For work carried on, this returns the request already open, or opens one if it was merged or closed meanwhile.
     const pull = await client.open(request.target, {
-      branch: workspace.branch,
+      branch,
       base: request.target.defaultBranch,
       title,
       description: [pullRequestBody(job, request.generation), await screenshotsFor(client, request)]
@@ -279,7 +304,8 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
     if (request.mode === "auto_merge") {
       const opened = { ...base, headSha, pullRequestUrl: pull.url, pullRequestNumber: pull.number };
 
-      if (request.target.provider !== "github" || pull.headSha !== headSha) {
+      // GitHub can list the old head for a moment after a push; the server checks the head again before merging.
+      if (request.target.provider !== "github" || (!existing && pull.headSha !== headSha)) {
         return {
           ...opened,
           status: "not_merged",

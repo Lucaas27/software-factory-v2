@@ -73,6 +73,10 @@ five seconds. There are no remote workers: one server, one worker, as many jobs 
    The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
    automatically; confirm the old worker has stopped before retrying.
 
+**Sent-back jobs.** While the earlier attempt's pull request is neither merged nor closed, the next attempt starts from
+its branch, adds commits and pushes to the same pull request, which again merges by itself in `auto_merge` mode. If the
+branch is gone it starts from the default branch.
+
 ## Files shared with the agent
 
 All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.

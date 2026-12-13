@@ -113,7 +113,7 @@ test("a file changed on one side and deleted on the other is left to a person", 
   }
 });
 
-async function runFix(resolve: boolean) {
+async function runFix(resolve: boolean, lease: Record<string, unknown> = {}) {
   const repo = conflicted();
   const jobId = randomUUID();
   const prompts: string[] = [];
@@ -169,7 +169,8 @@ async function runFix(resolve: boolean) {
             generation: 2,
             expiresAt: Date.now() + 10_000,
             job,
-            conflict,
+            ...("continues" in lease ? {} : { conflict }),
+            ...lease,
             deliveryMode: "auto_merge",
             repository: {
               provider: "github",
@@ -208,9 +209,10 @@ async function runFix(resolve: boolean) {
 
   try {
     const result = await executeOneJob(options);
+    const branch = result.status === "empty" ? "" : result.workspace.branch;
     const workspace = join(repo.workspaces, `${jobId}-2`);
     const merged = existsSync(workspace) ? readFileSync(join(workspace, "a.txt"), "utf8") : "";
-    return { result, prompts, reports, deliver, merged };
+    return { result, prompts, reports, deliver, merged, branch };
   } finally {
     repo.remove();
   }
@@ -302,6 +304,7 @@ function open(path: string) {
   };
 
   return {
+    path,
     jobs,
     claims,
     admin,
@@ -416,4 +419,125 @@ test("markers the agent committed itself are caught too", async () => {
   } finally {
     repo.remove();
   }
+});
+
+const previous = { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" };
+
+test("a sent-back job starts from its previous attempt and delivers to the same pull request", async () => {
+  const { result, prompts, deliver, merged, branch } = await runFix(false, {
+    continues: previous,
+    feedback: "Use blue.",
+  });
+
+  expect(result).toMatchObject({ status: "ready" });
+  expect(merged).toBe("from the branch\n");
+  expect(branch).toBe("feat/x-r2");
+  expect(prompts[0]).toContain("already on this branch");
+  expect(prompts[0]).toContain("Use blue.");
+  expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ existing: { ...previous, rework: true } }));
+});
+
+test("when the previous branch is gone the job starts again from the default branch", async () => {
+  const { result, prompts, deliver, branch } = await runFix(false, {
+    continues: { ...previous, branch: "feat/gone" },
+  });
+
+  expect(result).toMatchObject({ status: "ready" });
+  expect(branch).not.toContain("gone");
+  expect(prompts[0]).not.toContain("already on this branch");
+  expect(deliver).toHaveBeenCalledWith(expect.not.objectContaining({ existing: expect.anything() }));
+});
+
+test.each([
+  ["waiting for review", { status: "pull_request_open" }, true],
+  ["not merged", { status: "not_merged" }, true],
+  ["merged", { status: "merged" }, false],
+  ["closed", { status: "pull_request_open", closed: 1 }, false],
+] as const)("a sent-back job whose pull request is %s continues it: %#", (_name, delivery, continues) =>
+  withFactory(({ jobs, claims, delivered, credential, path }) => {
+    const job = delivered("ready");
+    const db = openDatabase(path);
+    db.prepare("UPDATE job_deliveries SET status = ?, closed = ? WHERE job_id = ?").run(
+      delivery.status,
+      "closed" in delivery ? delivery.closed : 0,
+      job.id,
+    );
+    db.prepare("UPDATE execution_settings SET delivery_mode = 'open_pr'").run();
+    db.close();
+    jobs.sendBack(job.id, jobs.get(job.id)!.version, "again");
+
+    const lease = claims.claimForCredential(credential, randomUUID(), ["claude"])!;
+
+    expect(lease.continues).toEqual(
+      continues
+        ? { branch: "feat/x", pullRequestNumber: 7, pullRequestUrl: "https://github.com/acme/app/pull/7" }
+        : undefined,
+    );
+  }),
+);
+
+/** Delivery of a continued attempt, with GitHub faked: `commit` says whether the agent added anything. */
+async function redeliver(mode: "auto_merge" | "open_pr", commit: boolean) {
+  const repo = conflicted();
+  const requests: string[] = [];
+
+  try {
+    const workspace = branchWorkspace(repo);
+
+    if (commit) {
+      writeFileSync(join(workspace.path, "b.txt"), "more\n");
+    }
+
+    const fetcher = vi.fn(async (input: URL | string, init?: RequestInit) => {
+      const call = `${init?.method} ${new URL(input).pathname}`;
+      requests.push(call);
+      // The pull request is already open, so GitHub refuses a second one and lists the first.
+      return call.startsWith("POST")
+        ? Response.json({}, { status: 422 })
+        : Response.json([{ number: 7, html_url: previous.pullRequestUrl, head: { sha: "c".repeat(40) } }]);
+    });
+    const report = await deliverWork({
+      job: { id: randomUUID(), title: "T", description: "", changeType: "feat" },
+      generation: 2,
+      workspace,
+      target: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+      mode,
+      token: "token-token",
+      askpass: join(repo.root, "askpass"),
+      identity,
+      fetcher: fetcher as unknown as typeof fetch,
+      existing: { ...previous, rework: true },
+      git: async (cwd, args, options) => (args[0] === "push" ? "" : runGit(cwd, args, options)),
+    });
+
+    return { report, requests };
+  } finally {
+    repo.remove();
+  }
+}
+
+test("new commits go to the same pull request, which merges by itself again", async () => {
+  const { report } = await redeliver("auto_merge", true);
+
+  expect(report).toMatchObject({
+    status: "pull_request_open",
+    branch: "feat/x",
+    pullRequestNumber: 7,
+    mergeWhenGreen: true,
+  });
+});
+
+test("with review delivery the same pull request waits for the person", async () => {
+  const { report } = await redeliver("open_pr", true);
+
+  expect(report).toMatchObject({ status: "pull_request_open", pullRequestNumber: 7 });
+  expect(report.mergeWhenGreen).toBeUndefined();
+});
+
+test("an attempt that adds nothing keeps the pull request as it was", async () => {
+  const { report, requests } = await redeliver("auto_merge", false);
+
+  expect(report).toMatchObject({ status: "pull_request_open", pullRequestNumber: 7 });
+  expect(report.mergeWhenGreen).toBeUndefined();
+  expect(requests).toEqual([]);
 });
