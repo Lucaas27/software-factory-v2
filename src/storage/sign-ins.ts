@@ -64,27 +64,37 @@ export class SignInStore {
     return value ? open(this.key(), value, `oauth:${id}:${field}`) : null;
   }
 
-  startFlow(flow: { state: string; binding: string; connectionId: string; verifier: string }, now = Date.now()): void {
+  startFlow(
+    flow: { state: string; binding: string; connectionId: string; verifier: string; client: Client },
+    now = Date.now(),
+  ): void {
+    const { clientSecret: _secret, ...client } = flow.client;
     this.db.prepare("DELETE FROM mcp_sign_ins WHERE expires_at < ?").run(now);
     this.db
-      .prepare(
-        "INSERT INTO mcp_sign_ins (state, binding, connection_id, sealed_verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
-      )
+      .prepare(`
+      INSERT INTO mcp_sign_ins (state, binding, connection_id, sealed_verifier, client, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `)
       .run(
         digest(flow.state),
         digest(flow.binding),
         flow.connectionId,
         this.sealed(flow.verifier, flow.connectionId, "verifier"),
+        JSON.stringify(storedClient.parse(client)),
         now + flowMs,
       );
   }
 
   /** A sign-in coming back: once only, and only to the browser that started it. */
-  takeFlow(state: string, binding: string, now = Date.now()): { connectionId: string; verifier: string } | null {
+  takeFlow(
+    state: string,
+    binding: string,
+    now = Date.now(),
+  ): { connectionId: string; verifier: string; client: Omit<Client, "clientSecret"> } | null {
     const row = this.db
       .prepare(`
       DELETE FROM mcp_sign_ins WHERE state = ? AND binding = ? AND expires_at >= ?
-      RETURNING connection_id AS id, sealed_verifier AS verifier
+      RETURNING connection_id AS id, sealed_verifier AS verifier, client
     `)
       .get(digest(state), digest(binding), now);
 
@@ -92,9 +102,13 @@ export class SignInStore {
       return null;
     }
 
-    const { id, verifier } = z.object({ id: z.string(), verifier: z.string() }).parse(row);
+    const { id, verifier, client } = z.object({ id: z.string(), verifier: z.string(), client: z.string() }).parse(row);
 
-    return { connectionId: id, verifier: this.opened(verifier, id, "verifier")! };
+    return {
+      connectionId: id,
+      verifier: this.opened(verifier, id, "verifier")!,
+      client: storedClient.parse(JSON.parse(client)),
+    };
   }
 
   client(connectionId: string): Client | null {

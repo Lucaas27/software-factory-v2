@@ -85,7 +85,9 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
               run(
                 () => setConnectionChanges(item.id, allow),
                 allow
-                  ? "Changes are allowed. Its tools are now off: tick them again for each repository."
+                  ? `Changes are allowed. Its tools are now off: tick them again for each repository.${
+                      item.auth === "oauth" ? " Press Sign in again so your sign-in covers changes." : ""
+                    }`
                   : "Reading only again.",
               )
             }

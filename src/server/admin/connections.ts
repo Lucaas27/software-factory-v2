@@ -12,6 +12,7 @@ import {
 import { listTools } from "../../gateway/tools.ts";
 import { repositoryInput } from "../../repositories/model.ts";
 import { connectionInput, usableTools } from "../../storage/connections.ts";
+import type { Client } from "../../storage/sign-ins.ts";
 import { RequestError, readJson } from "../http.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
@@ -81,15 +82,20 @@ export function connectionHandlers(context: Context): Handler {
 
     try {
       const metadata = await discover(store.secret(found.name)!.url, fetcher);
-      let client = signIns.client(id);
+      const known = signIns.client(id);
+      let client: Client;
 
-      // Registering again for every sign-in would leave the service a list of unused apps.
-      if (client?.issuer !== metadata.issuer || client.redirectUri !== redirectUri) {
+      // Registering again for every sign-in would leave the service a list of unused apps. What is asked for is
+      // taken from the server each time: it changes when changes are allowed.
+      if (known?.issuer === metadata.issuer && known.redirectUri === redirectUri) {
+        const { authorizationEndpoint, tokenEndpoint, resource, scope, issParameter } = metadata;
+        client = { ...known, authorizationEndpoint, tokenEndpoint, resource, scope, issParameter };
+      } else {
         client = await register(metadata, redirectUri, fetcher);
         signIns.saveClient(id, client);
       }
 
-      signIns.startFlow({ state, binding, connectionId: id, verifier });
+      signIns.startFlow({ state, binding, connectionId: id, verifier, client });
 
       return Response.json(
         {
@@ -120,7 +126,11 @@ export function connectionHandlers(context: Context): Handler {
       request.headers.get("cookie") ?? "",
     )?.[1];
     const flow = state && binding ? signIns.takeFlow(state, binding) : null;
-    const client = flow ? signIns.client(flow.connectionId) : null;
+    const registered = flow ? signIns.client(flow.connectionId) : null;
+    const client =
+      registered?.clientId === flow?.client.clientId
+        ? registered && { ...flow!.client, clientSecret: registered.clientSecret }
+        : null;
 
     if (!flow || !client) {
       return done("failed");
@@ -138,7 +148,9 @@ export function connectionHandlers(context: Context): Handler {
     }
 
     try {
-      signIns.saveTokens(flow.connectionId, await exchange(client, { code, verifier: flow.verifier }, fetcher));
+      const tokens = await exchange(client, { code, verifier: flow.verifier }, fetcher);
+      signIns.saveClient(flow.connectionId, client);
+      signIns.saveTokens(flow.connectionId, tokens);
     } catch (error) {
       // The service no longer knows the registration: make a new one next time.
       if (error instanceof SignInError && error.message === "invalid_client") {

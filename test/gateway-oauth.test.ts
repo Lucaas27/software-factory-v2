@@ -212,12 +212,16 @@ test("a state works once, only in the browser that started it, and not after ten
 
   try {
     const start = (state: string) =>
-      w.signIns.startFlow({ state, binding: "browser", connectionId: w.id, verifier: "proof" }, 1_000);
+      w.signIns.startFlow(
+        { state, binding: "browser", connectionId: w.id, verifier: "proof", client: w.client },
+        1_000,
+      );
     start("one");
 
     expect(w.signIns.takeFlow("other", "browser", 2_000)).toBeNull();
     expect(w.signIns.takeFlow("one", "another browser", 2_000)).toBeNull();
-    expect(w.signIns.takeFlow("one", "browser", 2_000)).toEqual({ connectionId: w.id, verifier: "proof" });
+    const { clientSecret: _secret, ...client } = w.client;
+    expect(w.signIns.takeFlow("one", "browser", 2_000)).toEqual({ connectionId: w.id, verifier: "proof", client });
     expect(w.signIns.takeFlow("one", "browser", 2_000)).toBeNull();
     start("two");
     expect(w.signIns.takeFlow("two", "browser", 1_000 + 600_001)).toBeNull();

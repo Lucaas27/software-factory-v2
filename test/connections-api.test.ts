@@ -132,6 +132,7 @@ function setup(
     comeBack,
     leave,
     asked,
+    signIns,
     audit,
     app,
     jobs,
@@ -425,6 +426,32 @@ test("a server that cannot be signed in to safely says why", async () => {
     expect(left.status).toBe(400);
     expect(left.body.error.code).toBe("sign_in_refused");
     expect(left.body.error.message).toContain("PKCE");
+  } finally {
+    world.remove();
+  }
+});
+
+test("signing in again asks for what the server wants now, and leaves the old sign-in be until it comes back", async () => {
+  const options = { challenge: null, resource: { scopes_supported: ["read"] } as Record<string, unknown> };
+  const world = await signingIn(fakeOauth(options));
+  const scopeAsked = async () => {
+    const left = await world.leave(world.id);
+    return { left, url: new URL(left.body.url) };
+  };
+
+  try {
+    const first = await scopeAsked();
+    await world.comeBack({ code: "c", state: first.url.searchParams.get("state")!, iss: issuer }, first.left.cookie);
+    options.resource = { scopes_supported: ["read", "write"] };
+    const second = await scopeAsked();
+
+    expect(second.url.searchParams.get("scope")).toBe("read write offline_access");
+    expect(world.signIns.client(world.id)!.scope).toBe("read offline_access");
+    expect(world.connections.get(world.id).auth).toBe("oauth");
+    const state = second.url.searchParams.get("state")!;
+    await world.comeBack({ code: "c", state, iss: issuer }, second.left.cookie);
+    expect(world.signIns.client(world.id)!.scope).toBe("read write offline_access");
+    expect(world.oauth.seen.filter((item) => item.url === `${issuer}/register`)).toHaveLength(1);
   } finally {
     world.remove();
   }

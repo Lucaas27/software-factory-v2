@@ -34,7 +34,7 @@ title check. Never run `npm audit`.
 | Background upkeep | `src/server/claim-maintenance.ts` |
 | Storage | `src/storage/*.ts` one store per area; `database.ts` opens the file and runs `migrations/` |
 | Claims and leases | `src/storage/claims.ts` |
-| MCP gateway and connections | `src/gateway/` (handler, pass, Supabase, outside addresses, tool list), `src/storage/connections.ts` |
+| MCP gateway and connections | `src/gateway/` (handler, pass, Supabase, outside addresses, tool list, browser sign-in), `src/storage/connections.ts`, `src/storage/sign-ins.ts` |
 | Worker and agents | `src/workers/execution.ts`, `local.ts`, `isolation.ts`, `lanes.ts`, `slot.ts`, `slot-folders.ts`; `src/agents/runner.ts`, `sign-in.ts`, `slots.ts` |
 | Delivery and SCM | `src/delivery`, `src/scm`, `src/releases` |
 | Goals and planner | `src/goals/plan.ts`, `src/storage/goals.ts`, `src/server/events/goal-runtime.ts` |
