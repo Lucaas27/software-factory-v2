@@ -84,6 +84,42 @@ test("browses folders, files and job branches of the worker's checkout", async (
   expect(await sourceBrowser({ root: null }).view(target, {})).toMatchObject({ available: false });
 });
 
+test("lists job branches the factory kept from job slots, with the default branch of the newest fetch", async () => {
+  const kept = mkdtempSync(join(tmpdir(), "factory-kept-"));
+  const bare = join(kept, "github", "acme", "app.git");
+  const work = join(kept, "work");
+  mkdirSync(bare, { recursive: true });
+  mkdirSync(work);
+  git(bare, "init", "-q", "--bare");
+  git(work, "init", "-q", "-b", "main");
+  writeFileSync(join(work, "new.txt"), "newer\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "newer default");
+  git(work, "push", "-q", bare, "HEAD:refs/remotes/origin/main");
+  git(work, "checkout", "-q", "-b", "fix/2-slot");
+  writeFileSync(join(work, "slot.txt"), "from a slot\n");
+  git(work, "add", "-A");
+  git(work, "commit", "-q", "-m", "fix: slot");
+  git(work, "push", "-q", bare, "HEAD:refs/heads/fix/2-slot");
+  writeFileSync(join(bare, "FETCH_HEAD"), "");
+
+  const browser = sourceBrowser({ root, keptRoot: kept });
+  const top = await browser.view(target, {});
+  if (!top.available) throw new Error(top.reason);
+  expect(top.branches.map((branch) => branch.name).sort()).toEqual(["feat/1-export", "fix/2-slot", "main"]);
+  expect(top.branches[0]).toMatchObject({ name: "main", kind: "default" });
+  expect(top.entries?.map((entry) => entry.name)).toEqual(["new.txt"]);
+
+  const old = await browser.view(target, { branch: "feat/1-export", path: "src/export.ts" });
+  expect(old.available && old.file?.text).toBe("export const csv = true;\n");
+  const fresh = await browser.view(target, { branch: "fix/2-slot", path: "slot.txt" });
+  expect(fresh.available && fresh.file?.text).toBe("from a slot\n");
+
+  const onlyKept = await sourceBrowser({ root: join(kept, "nothing"), keptRoot: kept }).view(target, {});
+  expect(onlyKept.available && onlyKept.branch).toBe("main");
+  rmSync(kept, { recursive: true, force: true });
+});
+
 test("the API answers for registered repositories only", async () => {
   const dir = mkdtempSync(join(tmpdir(), "factory-source-api-"));
   const path = join(dir, "factory.sqlite");

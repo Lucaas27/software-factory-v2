@@ -84,24 +84,40 @@ export function cleanPath(value: string | null): string {
   return path;
 }
 
-export function sourceBrowser(options: { root: string | null; git?: Git }) {
+export function sourceBrowser(options: { root: string | null; keptRoot?: string | null; git?: Git }) {
   const git = options.git ?? defaultGit;
 
-  async function checkout(target: SourceTarget): Promise<string | null> {
+  /**
+   * Where this repository's branches can be read: the copy the factory keeps of what jobs did in their slots, and the
+   * checkout that jobs without a slot work in. The one fetched last comes first.
+   */
+  async function sources(target: SourceTarget): Promise<string[]> {
     if (!options.root || !segment.test(target.owner) || !segment.test(target.name)) {
-      return null;
+      return [];
     }
 
-    const path = join(options.root, "repositories", target.provider, target.owner, target.name);
+    const checkout = join(options.root, "repositories", target.provider, target.owner, target.name);
+    const kept = options.keptRoot && join(options.keptRoot, target.provider, target.owner, `${target.name}.git`);
+    const found: { path: string; fetched: number }[] = [];
 
-    try {
-      return (await stat(join(path, ".git"))).isDirectory() ? path : null;
-    } catch {
-      return null;
+    for (const [path, gitDirectory] of [...(kept ? [[kept, kept]] : []), [checkout, join(checkout, ".git")]]) {
+      try {
+        if ((await stat(gitDirectory)).isDirectory()) {
+          const fetched = await stat(join(gitDirectory, "FETCH_HEAD")).then(
+            (info) => info.mtimeMs,
+            () => 0,
+          );
+          found.push({ path, fetched });
+        }
+      } catch {
+        // Not there.
+      }
     }
+
+    return found.sort((left, right) => right.fetched - left.fetched).map(({ path }) => path);
   }
 
-  async function branches(path: string, target: SourceTarget): Promise<SourceBranch[]> {
+  async function branchesOf(path: string, target: SourceTarget): Promise<SourceBranch[]> {
     const output = (
       await git(
         [
@@ -133,12 +149,26 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
       }
     }
 
-    const defaults = found.filter((branch) => branch.kind === "default");
-    const rest = found
-      .filter((branch) => branch.kind !== "default")
-      .sort((left, right) => (left.kind === right.kind ? 0 : left.kind === "job" ? -1 : 1));
+    return found;
+  }
 
-    return [...defaults, ...rest].slice(0, maxBranches);
+  /** Every branch once, from the first source that has it, and which source that was. */
+  async function branches(paths: string[], target: SourceTarget) {
+    const found = new Map<string, SourceBranch & { repository: string }>();
+
+    for (const repository of paths) {
+      for (const branch of await branchesOf(repository, target)) {
+        const key = `${branch.kind}:${branch.name}`;
+
+        if (!found.has(key)) {
+          found.set(key, { ...branch, repository });
+        }
+      }
+    }
+
+    const order = { default: 0, job: 1, remote: 2 };
+
+    return [...found.values()].sort((left, right) => order[left.kind] - order[right.kind]).slice(0, maxBranches);
   }
 
   function parseTree(output: Buffer): SourceEntry[] {
@@ -177,16 +207,16 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
         return { available: false, reason: "Browsing source needs the worker on this machine (local mode)." };
       }
 
-      const path = await checkout(target);
+      const paths = await sources(target);
 
-      if (!path) {
+      if (!paths.length) {
         return {
           available: false,
           reason: "The worker has not downloaded this repository yet. It does when it runs the first job for it.",
         };
       }
 
-      const list = await branches(path, target);
+      const list = await branches(paths, target);
       const chosen = input.branch ? list.find((branch) => branch.name === input.branch) : list[0];
 
       if (!chosen) {
@@ -197,8 +227,14 @@ export function sourceBrowser(options: { root: string | null; git?: Git }) {
         return { available: false, reason: "No branches were found in the downloaded repository." };
       }
 
+      const path = chosen.repository;
       const inside = cleanPath(input.path ?? "");
-      const base = { available: true as const, branches: list, branch: chosen.name, path: inside };
+      const base = {
+        available: true as const,
+        branches: list.map(({ repository: _, ...branch }) => branch),
+        branch: chosen.name,
+        path: inside,
+      };
 
       if (!inside) {
         return { ...base, entries: parseTree(await git(["ls-tree", "-z", "--long", chosen.commit], path)) };
