@@ -22,8 +22,15 @@ const deliveryLabels = {
   failed: "Delivery failed.",
 } as const;
 
+const runningStates: readonly JobState[] = ["claimed", "working", "waiting", "verifying"];
+
 function actionsFor(state: JobState): { label: string; state: JobState }[] {
   switch (state) {
+    case "claimed":
+    case "working":
+    case "waiting":
+    case "verifying":
+      return [{ label: "Stop job", state: "stopped" }];
     case "queued":
       return [{ label: "Stop job", state: "stopped" }];
     case "ready":
@@ -209,7 +216,9 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
               <p>
                 {job.state === "interrupted" && confirmation.state === "queued"
                   ? "The previous worker may still be running. Verify that it has stopped before retrying."
-                  : `Confirm moving this job from ${job.state} to ${confirmation.state}?`}
+                  : runningStates.includes(job.state)
+                    ? "Stop the agent? It stops within about half a minute. Its work so far is kept on the worker."
+                    : `Confirm moving this job from ${job.state} to ${confirmation.state}?`}
               </p>
               <button
                 type="button"

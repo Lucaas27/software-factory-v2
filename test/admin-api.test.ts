@@ -299,7 +299,7 @@ test("admin operations require a session and same-origin writes, with safe job r
           request("PATCH", "/", {
             token,
             origin: config.publicOrigin,
-            body: { version: 4, state: "stopped" },
+            body: { version: 4, state: "done" },
           }),
           jobParams,
         )
