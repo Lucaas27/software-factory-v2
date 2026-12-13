@@ -64,3 +64,13 @@ test("caches left from before jobs had slots are removed, with the agent user's 
   expect(prepare).toContain("runuser -u agent --");
   expect(prepare).toContain('rm -rf "$home/.cache" "$home/.npm" "$home/.pub-cache" "$home/.dartServer"');
 });
+
+test("the image has the tools repository checks commonly call", () => {
+  const packages = readFileSync("Dockerfile", "utf8").match(
+    /apt-get install -y --no-install-recommends git [^\\]*/,
+  )?.[0];
+
+  for (const name of ["python3", "make", "jq", "ripgrep"]) {
+    expect(packages?.split(/\s+/)).toContain(name);
+  }
+});

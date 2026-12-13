@@ -13,7 +13,7 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh sudo \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh sudo python3 make jq ripgrep \
  && rm -rf /var/lib/apt/lists/*
 
 # Agents run as users of their own, which cannot open the factory's database or keys (/data). The factory's user may
