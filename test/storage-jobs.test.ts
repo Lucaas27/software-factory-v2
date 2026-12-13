@@ -162,7 +162,7 @@ test("manual job transitions are owner-scoped, versioned and refuse active attem
       db.close();
     }
 
-    assert.throws(() => store.transitionManually(active.id, active.version, "stopped"), ActiveJobAttemptConflictError);
+    assert.throws(() => store.transitionManually(active.id, active.version, "done"), ActiveJobAttemptConflictError);
     assert.deepEqual(store.latestAttempt(active.id), { workerId: "worker-id", generation: 1 });
     assert.equal(store.events(active.id).length, 1);
   } finally {

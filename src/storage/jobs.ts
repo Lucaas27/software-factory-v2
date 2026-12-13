@@ -1439,10 +1439,16 @@ export class JobStore {
         .get(id);
 
       if (activeAttempt) {
-        throw new ActiveJobAttemptConflictError();
-      }
+        // Stopping is the one change the owner can make under a worker. Ending the attempt frees its place at once,
+        // and the worker's next heartbeat is refused, which stops the agent.
+        if (state !== "stopped") {
+          throw new ActiveJobAttemptConflictError();
+        }
 
-      if (!ownerTransitions[current.state]?.includes(state)) {
+        this.db
+          .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE job_id = ? AND id = ?")
+          .run(Date.now(), id, z.object({ id: z.string() }).parse(activeAttempt).id);
+      } else if (!ownerTransitions[current.state]?.includes(state)) {
         throw new InvalidJobTransitionError(current.state, state);
       }
 

@@ -73,11 +73,15 @@ describe("job actions component", () => {
     expect(html).toContain("failed attempts may never create");
   });
 
-  it("does not offer manual transitions for active or terminal jobs", () => {
-    for (const state of ["claimed", "working", "waiting", "verifying", "done"] as const) {
+  it("offers only stopping for a running job, and nothing for a finished one", () => {
+    for (const state of ["claimed", "working", "waiting", "verifying"] as const) {
       const html = renderToStaticMarkup(<JobActions job={{ ...job, state }} onRefresh={() => {}} />);
-      expect(html).not.toContain("Manual controls");
+      expect(html).toContain("Stop job");
+      expect(html).not.toContain("Retry job");
+      expect(html).not.toContain("Mark done");
     }
+    const done = renderToStaticMarkup(<JobActions job={{ ...job, state: "done" }} onRefresh={() => {}} />);
+    expect(done).not.toContain("Manual controls");
   });
 
   it("renders a closed handoff disclosure without requesting handoff data", () => {

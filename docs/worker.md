@@ -67,7 +67,9 @@ five seconds. There are no remote workers: one server, one worker, as many jobs 
    with the reason. A conflicting pull request is given up on at once, and work the agent
    was unsure about is never merged by itself. Sending it back, stopping or archiving it cancels the merge. Bitbucket pull requests are never
    merged. A failed push never loses work: the job is `ready` and the handoff says what happened.
-6. **Report.** A report that could not reach the dashboard (it is restarting) is sent again while the lease lasts.
+6. **Report.** You can stop a job at any point before this: its place is free at once, the agent is stopped at the
+   next heartbeat and its branch is kept on the worker.
+   A report that could not reach the dashboard (it is restarting) is sent again while the lease lasts.
    The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
    automatically; confirm the old worker has stopped before retrying.
 
