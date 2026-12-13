@@ -12,6 +12,7 @@ import {
 import { installCommitHooks } from "../delivery/commit-hook.ts";
 import { executeOneJob, WorkerExecutionError, type WorkerExecutionOptions } from "./execution.ts";
 import { homeProblems, readRepositoryConfigProblems } from "./isolation.ts";
+import type { SlotClaim } from "./slot.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 const safeEnvironmentNames = ["PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "TERM", "NO_COLOR", "TZ"] as const;
@@ -498,7 +499,7 @@ export async function runWorker(
      * The slot this loop works in: made ready once a job is claimed, and cleaned after it. When cleaning fails the
      * loop stops with that error rather than take another job.
      */
-    slot?: { claimed(): Promise<void>; finished(): Promise<void> };
+    slot?: { claimed(claim: SlotClaim): Promise<void>; finished(): Promise<void> };
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -635,7 +636,7 @@ export async function runWorker(
         signal: options.signal,
         fetch: trackClaim,
         ...(options.log ? { log: options.log } : {}),
-        ...(options.slot ? { onClaimed: () => options.slot!.claimed() } : {}),
+        ...(options.slot ? { onClaimed: (claim) => options.slot!.claimed(claim) } : {}),
       });
     } catch (error) {
       const expectedShutdown =

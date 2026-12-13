@@ -23,7 +23,10 @@ another's files, variables or processes. After each job, and when the worker sta
    and the worker log says why.
 
 Kept between jobs: the slot's copy of Flutter and the package caches (`.npm`, `.pub-cache`, `.cache`), which are cleared
-once they pass 3 GB. **Known limit:** a job can change what is in them, and a later job in the same slot uses it.
+once they pass 3 GB. **Known limits:** a job can change what is in them, and a later job in the same slot uses it. A
+job can also write a sign-in file that looks newer than yours for the same account; if an agent stops being signed in,
+sign in again in Settings. Codex allows each refresh token one use, so a refresh during one job can sign out another
+that is running at the same time.
 
 `agent` still keeps the sign-ins made in Settings, and no slot can open its folder. Without `FACTORY_AGENT_USER` (local
 mode, or no container) there is no separation:

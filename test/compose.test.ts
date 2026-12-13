@@ -37,7 +37,9 @@ test("the image has a user and a closed folder for each job slot", () => {
 
   expect(image).toContain("FACTORY_AGENT_SLOTS_DIR=/agent/slots");
   expect(image).toContain("node ALL=(%agents) NOPASSWD: ALL");
-  expect(prepare).toContain('-m 750 "/agent/slots/agent$n"');
+  // Root's, so a job cannot open its slot to the others by changing the folder's permissions.
+  expect(prepare).toContain('install -d -o root -g "agent$n" -m 750 "/agent/slots/agent$n"');
+  expect(prepare).toContain('-m 750 "/agent/slots/agent$n/work"');
   expect(prepare).toContain('-m 2750 "/agent/shared/agent$n"');
   // What the agent user keeps, the sign-ins included, is closed to the slots.
   expect(prepare).toContain("chmod 750 /agent/work");

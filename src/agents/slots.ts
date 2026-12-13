@@ -26,7 +26,8 @@ export function slotPaths(n: number): { user: string; root: string; shared: stri
 
   const user = slotUser(n);
 
-  return { user, root: join(directory, user), shared: join(shared, user) };
+  // The folder above is root's and only the slot and the factory can enter it, whatever a job does with its own.
+  return { user, root: join(directory, user, "work"), shared: join(shared, user) };
 }
 
 /** The user of the slot whose folder holds `path`. */

@@ -58,6 +58,7 @@ async function checkSlots() {
     homes: homes(one.root),
     masterHomes: homes(join(temporary, "sign-ins")),
     kept: join(temporary, "kept"),
+    claim: join(temporary, "claim.json"),
     mirrors: join(one.shared, "mirrors"),
     flutter: join(temporary, "no-flutter"),
   };
@@ -66,7 +67,7 @@ async function checkSlots() {
 
   try {
     await cleanSlot(spec);
-    await prepareSlot(spec);
+    await prepareSlot(spec, { repository: ["github", "check", "app"], workspace: "check" });
     writeFileSync(mirrored, "mirror", { mode: 0o640 });
     await as(one, `printf slot-only > ${secret}`);
     check(
@@ -78,6 +79,9 @@ async function checkSlots() {
     check("a slot cannot read another's copies of repositories", !(await as(other, `cat ${mirrored}`)).ok);
     check("a slot cannot read the agent user's folder", !(await as(one, `ls ${root} >/dev/null`)).ok);
     check("the factory can read a slot's files", readFileSync(secret, "utf8") === "slot-only");
+    await as(one, `chmod 777 ${one.root} ${one.root}/tmp; chmod 777 ${join(one.root, "..")}; chmod 666 ${secret}`);
+    check("a slot cannot open its folder to another", !(await as(other, `cat ${secret}`)).ok);
+    await as(one, "touch /run/lock/check-slot /tmp/check-slot");
 
     const started = await as(one, "setsid sleep 900 >/dev/null 2>&1 & echo $!");
     const pid = Number(started.out.trim());
@@ -101,6 +105,10 @@ async function checkSlots() {
     await cleanSlot(spec);
     check("cleaning stops what the slot left running", !existsSync(`/proc/${pid}`));
     check("cleaning removes the slot's files", !existsSync(secret) && !existsSync(workspaces));
+    check(
+      "cleaning removes what it left in shared folders",
+      !existsSync("/run/lock/check-slot") && !existsSync("/tmp/check-slot"),
+    );
     const kept = join(spec.kept, "github", "check", "app.git");
     check(
       "the job's branch and loose work are kept by the factory",

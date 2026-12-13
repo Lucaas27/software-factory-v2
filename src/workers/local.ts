@@ -479,6 +479,7 @@ export async function runLocalWorker(options: {
       homes: folders.homes,
       masterHomes: homes as Record<AgentProvider, string>,
       kept: join(dirname(slot.shared), "kept"),
+      claim: join(dirname(slot.shared), "kept", "claims", `${slot.user}.json`),
       mirrors: join(slot.shared, "mirrors"),
       flutter: flutterDirectory,
     };
@@ -490,7 +491,7 @@ export async function runLocalWorker(options: {
     }
 
     await runWorker(laneConfig, {
-      ...(spec ? { slot: { claimed: () => prepareSlot(spec), finished: () => cleanSlot(spec) } } : {}),
+      ...(spec ? { slot: { claimed: (claim) => prepareSlot(spec, claim), finished: () => cleanSlot(spec) } } : {}),
       signal: options.signal,
       ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,

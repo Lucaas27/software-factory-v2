@@ -1,7 +1,7 @@
 // A slot is wiped after each job, so what one job left behind (processes, settings, shell profiles, files) is not there
 // for the next. The job's branch and the sign-ins the CLI refreshed are copied out first.
-import { mkdir, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   agentPathExists,
   makeAgentDirectories,
@@ -10,6 +10,7 @@ import {
   writeAgentFile,
 } from "../agents/agent-user.ts";
 import { slotUserOf } from "../agents/slots.ts";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { runGit } from "../workspaces/local.ts";
 
 type Homes = Record<"claude" | "codex" | "copilot", string>;
@@ -22,6 +23,8 @@ export type SlotSpec = {
   masterHomes: Homes;
   /** The factory's own copies of job branches. No agent can open it. */
   kept: string;
+  /** The factory's note of the job this slot is working on. No agent can open it. */
+  claim: string;
   /** The factory's copies of the repositories this slot works on. */
   mirrors: string;
   flutter: string;
@@ -33,10 +36,32 @@ const caches = [".npm", ".pub-cache", ".cache"];
 const defaultCacheLimitKb = 3 * 1024 * 1024;
 const longMs = 10 * 60_000;
 const maxSignInBytes = 256 * 1024;
+// A date further ahead than a real refresh gives was made up, and would win over every real one.
+const minuteMs = 60_000;
+const dayMs = 24 * 60 * minuteMs;
 const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const branchName = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 type Json = Record<string, unknown>;
+
+/** Which folder of the slot's workspaces is the job's: the only one whose branch is kept. */
+export type SlotClaim = { repository: string[]; workspace: string };
+
+export function slotClaim(
+  job: { id: string; repositoryId: string },
+  generation: number,
+  repository: { provider: string; owner: string; name: string } | undefined,
+): SlotClaim {
+  return {
+    repository:
+      job.repositoryId === NEW_PROJECT_ID
+        ? ["new-project"]
+        : repository
+          ? [repository.provider, repository.owner, repository.name]
+          : [],
+    workspace: `${job.id}-${generation}`,
+  };
+}
 
 function parse(bytes: Buffer | undefined): Json | undefined {
   try {
@@ -58,7 +83,12 @@ const signIns: { home: keyof Homes; file: string; newer?: (slot: Json, master: J
       const account = (value: Json) => (value.tokens as Json | undefined)?.account_id;
       const refreshed = (value: Json) => Date.parse(String(value.last_refresh));
 
-      return account(slot) !== undefined && account(slot) === account(master) && refreshed(slot) > refreshed(master);
+      return (
+        account(slot) !== undefined &&
+        account(slot) === account(master) &&
+        refreshed(slot) > refreshed(master) &&
+        refreshed(slot) < Date.now() + 5 * minuteMs
+      );
     },
   },
   {
@@ -67,7 +97,7 @@ const signIns: { home: keyof Homes; file: string; newer?: (slot: Json, master: J
     newer(slot, master) {
       const expires = (value: Json) => Number((value.claudeAiOauth as Json | undefined)?.expiresAt);
 
-      return expires(slot) > expires(master);
+      return expires(slot) > expires(master) && expires(slot) < Date.now() + dayMs;
     },
   },
   { home: "copilot", file: ".copilot/config.json" },
@@ -75,7 +105,12 @@ const signIns: { home: keyof Homes; file: string; newer?: (slot: Json, master: J
 ];
 
 /** Gets the slot ready for one job: its folders, a copy of each sign-in, and its own copy of Flutter. */
-export async function prepareSlot(spec: SlotSpec): Promise<void> {
+export async function prepareSlot(spec: SlotSpec, claim?: SlotClaim): Promise<void> {
+  if (claim) {
+    await mkdir(dirname(spec.claim), { recursive: true, mode: 0o700 });
+    await writeFile(spec.claim, JSON.stringify(claim), { mode: 0o600 });
+  }
+
   const { claude, codex, copilot } = spec.homes;
   await makeAgentDirectories(
     ...["verifier", "git"].map((home) => join(spec.root, "home", home)),
@@ -93,28 +128,44 @@ export async function prepareSlot(spec: SlotSpec): Promise<void> {
     }
   }
 
-  const flutter = join(spec.root, "flutter");
-  const installed = await stat(spec.flutter).then(
-    () => true,
-    () => false,
+  await copyFlutter(spec);
+}
+
+/** Copies Flutter into the slot when it has none, or the image has another one since it was copied. */
+async function copyFlutter(spec: SlotSpec): Promise<void> {
+  const image = await stat(spec.flutter).then(
+    (info) => String(info.mtimeMs),
+    () => undefined,
   );
 
-  if (installed && !(await agentPathExists(flutter))) {
-    // Under another name until it is complete, so a half-made copy is never used.
-    await runAgentCommand(
-      spec.root,
-      "/bin/sh",
-      [
-        "-c",
-        'rm -rf -- "$2.part" && cp -R -P -p -- "$1" "$2.part" && mv -- "$2.part" "$2"',
-        "sh",
-        spec.flutter,
-        flutter,
-      ],
-      undefined,
-      longMs,
-    );
+  if (image === undefined) {
+    return;
   }
+
+  const flutter = join(spec.root, "flutter");
+  const marker = `${spec.claim}.flutter`;
+  const copied = await readFile(marker, "utf8").catch(() => undefined);
+
+  if (copied === image && (await agentPathExists(flutter))) {
+    return;
+  }
+
+  // Under another name until it is complete, so a half-made copy is never used.
+  await runAgentCommand(
+    spec.root,
+    "/bin/sh",
+    [
+      "-c",
+      'rm -rf -- "$2.part" && cp -R -P -p -- "$1" "$2.part" && rm -rf -- "$2" && mv -- "$2.part" "$2"',
+      "sh",
+      spec.flutter,
+      flutter,
+    ],
+    undefined,
+    longMs,
+  );
+  await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
+  await writeFile(marker, image, { mode: 0o600 });
 }
 
 /**
@@ -122,13 +173,33 @@ export async function prepareSlot(spec: SlotSpec): Promise<void> {
  * not be cleaned, and then it must not take another job.
  */
 export async function cleanSlot(spec: SlotSpec): Promise<void> {
-  await stopProcesses(spec.root);
-  await keepBranches(spec);
-  // Git ran what the job's repository names, so anything that left running is stopped too.
-  await stopProcesses(spec.root);
-  await keepSignIns(spec);
-  await removeTemporaryFiles(spec.root);
-  await wipe(spec);
+  try {
+    await stopProcesses(spec.root);
+    // A job can lock its own folders, which would stop the rest of the cleaning.
+    await unlock(spec.root);
+    await keepClaimedBranch(spec);
+    // Git ran what the job's repository names, so anything that left running is stopped too.
+    await stopProcesses(spec.root);
+    await keepSignIns(spec);
+    await removeTemporaryFiles(spec.root);
+    await wipe(spec);
+    await rm(spec.claim, { force: true });
+  } catch (error) {
+    // A failed command's message starts with the whole command; the reason is at its end.
+    const reason = (error as Error).message.split("\n").filter(Boolean).slice(-2).join(" ").slice(-200);
+    const slot = slotUserOf(spec.root) ?? basename(spec.root);
+    throw new Error(`Slot ${slot} could not be cleaned: ${reason}`, { cause: error });
+  }
+}
+
+async function unlock(root: string): Promise<void> {
+  await runAgentCommand(
+    root,
+    "/bin/sh",
+    ["-c", '[ ! -d "$1" ] || chmod -R u+rwX -- "$1"', "sh", root],
+    undefined,
+    longMs,
+  );
 }
 
 /** Stops everything the slot's user runs, detached processes included. */
@@ -161,46 +232,31 @@ async function stopProcesses(root: string): Promise<void> {
 }
 
 /**
- * Copies each workspace's branch, with work the job did not commit, to the factory, so it can still be browsed or
- * pushed by hand. A workspace Git cannot read is left out, so that it cannot stop the slot from being cleaned.
+ * Copies the job's branch, with work it did not commit, to the factory, so it can still be browsed or pushed by hand.
+ * A workspace Git cannot read is left out, so that it cannot stop the slot from being cleaned.
  */
-async function keepBranches(spec: SlotSpec): Promise<void> {
-  const workspaces = join(spec.root, "workspaces");
+async function keepClaimedBranch(spec: SlotSpec): Promise<void> {
+  const claim = parse(await readFile(spec.claim).catch(() => undefined)) as SlotClaim | undefined;
+  const repository = claim?.repository ?? [];
 
-  if (!(await agentPathExists(workspaces))) {
+  if (!claim || !repository.length || !repository.every((part) => name.test(part)) || !name.test(claim.workspace)) {
     return;
   }
 
-  const found = await runAgentCommand(spec.root, "/usr/bin/find", [
-    workspaces,
-    "-mindepth",
-    "2",
-    "-maxdepth",
-    "5",
-    "-name",
-    ".git",
-    "-printf",
-    "%h\\0",
-    "-prune",
-  ]);
+  const workspace = join(spec.root, "workspaces", ...repository, claim.workspace);
+
+  if (!(await agentPathExists(join(workspace, ".git")))) {
+    return;
+  }
+
   const outbox = join(spec.root, "keep");
   await runAgentCommand(spec.root, "/bin/rm", ["-rf", "--", outbox]);
   await makeAgentDirectories(outbox);
 
-  for (const [index, workspace] of found.toString("utf8").split("\0").filter(Boolean).entries()) {
-    const parts = relative(workspaces, workspace).split(sep);
-    const repository = parts.slice(0, -1);
-
-    // provider/owner/name/job, or new-project/job.
-    if ((parts.length !== 4 && parts.length !== 2) || !repository.every((part) => name.test(part))) {
-      continue;
-    }
-
-    try {
-      await keepBranch(spec, workspace, repository, join(outbox, `${index}.bundle`));
-    } catch (error) {
-      console.error(`The branch of ${repository.join("/")} could not be kept: ${(error as Error).message}`);
-    }
+  try {
+    await keepBranch(spec, workspace, repository, join(outbox, "job.bundle"));
+  } catch (error) {
+    console.error(`The branch of ${repository.join("/")} could not be kept: ${(error as Error).message}`);
   }
 }
 
@@ -286,8 +342,8 @@ async function removeTemporaryFiles(root: string): Promise<void> {
     "/bin/sh",
     [
       "-c",
-      `find /tmp /var/tmp /dev/shm -mindepth 1 -user "$1" -prune -exec rm -rf -- {} + 2>/dev/null
-find /tmp /var/tmp /dev/shm -mindepth 1 -user "$1" -prune -print 2>/dev/null
+      `find /tmp /var/tmp /run/lock /dev/shm /dev/mqueue -mindepth 1 -user "$1" -prune -exec rm -rf -- {} + 2>/dev/null
+find /tmp /var/tmp /run/lock /dev/shm /dev/mqueue -mindepth 1 -user "$1" -prune -print 2>/dev/null
 true`,
       "sh",
       user,
@@ -306,7 +362,9 @@ const wipeScript = `set -eu
 root=$1
 limit=$2
 [ -d "$root" ] || exit 0
-chmod -R u+rwX -- "$root"
+# What stays is for this slot's user alone to change, and none of it runs as another.
+chmod -R u+rwX,go-w -- "$root"
+find "$root" ! -type l -perm /6000 -exec chmod ug-s -- {} +
 find "$root" -mindepth 1 -maxdepth 1 ! -name home ! -name flutter -exec rm -rf -- {} +
 [ ! -L "$root/home" ] || rm -f -- "$root/home"
 [ ! -L "$root/flutter" ] || rm -f -- "$root/flutter"

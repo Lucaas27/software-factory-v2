@@ -29,17 +29,17 @@ test("each slot has its own homes, checkouts, copies and Flutter", () => {
 
   const [first, second] = [1, 2].map((slot) => workFolders({ ...options, slot }));
 
-  expect(first!.homes.claude).toBe("/agent/slots/agent1/home/claude");
-  expect(second!.homes.claude).toBe("/agent/slots/agent2/home/claude");
-  expect(second!.homes.verifier).toBe("/agent/slots/agent2/home/verifier");
+  expect(first!.homes.claude).toBe("/agent/slots/agent1/work/home/claude");
+  expect(second!.homes.claude).toBe("/agent/slots/agent2/work/home/claude");
+  expect(second!.homes.verifier).toBe("/agent/slots/agent2/work/home/verifier");
   expect([second!.temp, second!.repositories, second!.workspaces]).toEqual([
-    "/agent/slots/agent2/tmp",
-    "/agent/slots/agent2/repositories",
-    "/agent/slots/agent2/workspaces",
+    "/agent/slots/agent2/work/tmp",
+    "/agent/slots/agent2/work/repositories",
+    "/agent/slots/agent2/work/workspaces",
   ]);
   expect(second!.mirrorsDir).toBe("/agent/shared/agent2/mirrors");
   // The commit hook is the factory's and the same for every slot.
   expect(second!.hooksDir).toBe("/agent/shared");
-  expect(second!.path).toBe("/usr/bin:/agent/slots/agent2/flutter/bin");
-  expect(second!.writable).toBe("/agent/slots/agent2/flutter/bin/cache:/opt/sdk");
+  expect(second!.path).toBe("/usr/bin:/agent/slots/agent2/work/flutter/bin");
+  expect(second!.writable).toBe("/agent/slots/agent2/work/flutter/bin/cache:/opt/sdk");
 });

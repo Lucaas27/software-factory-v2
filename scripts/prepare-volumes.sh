@@ -15,12 +15,14 @@ if [ -d /data/worker/home ] && [ ! -e /data/.homes-moved ]; then
   touch /data/.homes-moved
 fi
 
-# Each job slot: a folder only its user and the factory can enter, and the copies of repositories only it can read.
+# Each job slot: a folder only its user and the factory can enter, the folder it works in below that, and the copies of
+# repositories only it can read.
 # The folders above them are root's, so no agent can put something else in their place.
 mkdir -p /agent/slots
 n=1
 while [ "$n" -le 32 ]; do
-  install -d -o "agent$n" -g "agent$n" -m 750 "/agent/slots/agent$n"
+  install -d -o root -g "agent$n" -m 750 "/agent/slots/agent$n"
+  install -d -o "agent$n" -g "agent$n" -m 750 "/agent/slots/agent$n/work"
   install -d -o node -g "agent$n" -m 2750 "/agent/shared/agent$n"
   n=$((n + 1))
 done

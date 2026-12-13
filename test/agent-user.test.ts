@@ -53,7 +53,7 @@ test("a command in a slot's folder runs as that slot's user", () => {
   expect(userOf(asAgent("git", ["status"], env, "/agent/slots/agent4/repositories"))).toBe("agent4");
   expect(userOf(asAgent("git", ["status"]))).toBe("agent");
   expect(inAgentDirectory("/agent/slots/agent1/tmp")).toBe(true);
-  expect(slotPaths(3)).toEqual({ user: "agent3", root: "/agent/slots/agent3", shared: "/agent/shared/agent3" });
+  expect(slotPaths(3)).toEqual({ user: "agent3", root: "/agent/slots/agent3/work", shared: "/agent/shared/agent3" });
 });
 
 test("without slots configured there are none", () => {
