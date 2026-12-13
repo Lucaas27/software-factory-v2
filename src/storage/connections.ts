@@ -155,6 +155,21 @@ export class ConnectionStore {
     };
   }
 
+  /** What a pass for this attempt may reach, while the attempt is running and its lease holds. */
+  access(attemptId: string, now = Date.now()): { jobId: string; generation: number; repositoryId: string } | null {
+    const row = this.db
+      .prepare(`
+      SELECT a.job_id AS jobId, a.generation, j.repository_id AS repositoryId
+      FROM job_attempts a JOIN jobs j ON j.id = a.job_id
+      WHERE a.id = ? AND a.state IN ('claimed', 'working', 'waiting', 'verifying') AND a.lease_expires_at > ?
+    `)
+      .get(attemptId, now);
+
+    return row
+      ? z.object({ jobId: z.string(), generation: z.number().int(), repositoryId: z.string() }).parse(row)
+      : null;
+  }
+
   logCall(call: {
     jobId: string;
     generation: number;

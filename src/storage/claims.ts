@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { type DeliveryMode, deliveryMode, effectiveDeliveryMode } from "../delivery/policy.ts";
 import { type DeliveryReport, deliveryReport } from "../delivery/report.ts";
+import { jobPass } from "../gateway/pass.ts";
 import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalIssue, goalIssue, goalPlan } from "../goals/plan.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
@@ -102,6 +103,8 @@ export type Lease = {
   conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   // The open pull request of an earlier attempt, which this one carries on from.
   continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
+  // The connections this attempt may use, and what it shows the gateway to use them.
+  mcp?: { pass: string; servers: string[] };
   attemptId: string;
   generation: number;
   workerId: string;
@@ -264,7 +267,7 @@ export class ClaimStore {
           feedback: this.feedbackFor(job.id, attempt.generation),
           plan: this.planFor(job.id),
           issues: this.issuesFor(job.id),
-          ...this.earlierWorkFor(job.id, attempt.delivery_mode),
+          ...this.extrasFor(job, attempt.id, attempt.delivery_mode),
         },
       };
     }
@@ -349,9 +352,32 @@ export class ClaimStore {
         feedback: this.feedbackFor(job.id, generation),
         plan: this.planFor(job.id),
         issues: this.issuesFor(job.id),
-        ...this.earlierWorkFor(job.id, mode),
+        ...this.extrasFor(job, attemptId, mode),
       },
     };
+  }
+
+  private extrasFor(job: Job, attemptId: string, mode: DeliveryMode): Pick<Lease, "conflict" | "continues" | "mcp"> {
+    const earlier = this.earlierWorkFor(job.id, mode);
+
+    return { ...earlier, ...(earlier.conflict ? {} : this.connectionsFor(job, attemptId)) };
+  }
+
+  /** The pass for the connections switched on for the job's repository. Claude only, and never for planning. */
+  private connectionsFor(job: Job, attemptId: string): Pick<Lease, "mcp"> {
+    if (!this.secretKey || job.provider !== "claude" || this.planFor(job.id)) {
+      return {};
+    }
+
+    const servers = this.db
+      .prepare(`
+      SELECT c.name FROM repository_connections r JOIN mcp_connections c ON c.id = r.connection_id
+      WHERE r.repository_id = ? ORDER BY c.name
+    `)
+      .all(job.repositoryId)
+      .map((row) => z.object({ name: z.string() }).parse(row).name);
+
+    return servers.length ? { mcp: { pass: jobPass(this.secretKey, attemptId), servers } } : {};
   }
 
   /** A conflict fix, or else the pull request to carry on from: one that is neither merged nor closed. */
