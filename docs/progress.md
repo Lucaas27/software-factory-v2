@@ -88,7 +88,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A split goal spans the Work page with its phases in two columns on wide screens; status badges never wrap.
 - Jobs install development dependencies (no `NODE_ENV=production`), so their checks can run.
 - A push uses the current GitHub token, is retried, and records git's reason when it fails.
-- Deploys keep the Docker build cache (capped at 15 GB), so an update rebuilds only what changed.
+- Deploys keep the Docker build cache (capped at 5 GB), so an update rebuilds only what changed.
 - The container image includes a pinned Flutter, so jobs on Flutter projects can run `flutter test` and `dart`.
 - A failed agent run shows the agent's own error on the job, not just its exit code.
 - Optional `monitor` Compose profile: Dozzle log viewer behind a read-only Docker socket proxy.
