@@ -47,16 +47,21 @@ How protected secrets work (the designer's call, please check):
 
 ## Parts
 
-Both gateways run in the dashboard service, on a port of their own that is reachable only inside the Compose network.
-The public tunnel points at the dashboard's port, so neither gateway is ever public. A job proves who it is with a
-pass that is made when the job is claimed and stops working when the attempt ends.
+Both gateways run in a service of their own, reachable only inside the Compose network and never through the public
+tunnel. It is restarted only when its own code changes, so a dashboard update does not cut a running job. A job proves
+who it is with a pass that is made when the job is claimed and stops working when the attempt ends.
+
+Both features need sign-in turned on and agents running as their own user (the Compose production setup). Elsewhere
+they are refused: without that, an agent could read the factory's key or change these settings itself.
 
 ### MCP gateway
 
 - **Settings page "Connections":** name, server address, sign-in (browser sign-in (OAuth), a pasted token, or none).
   Tokens are sealed with the factory's key, like other stored tokens, and refreshed by the factory.
-- **Per repository:** which connections are on and which tools. Nothing is on by default. When a connection is added to
-  a repository, only tools the server marks read-only are ticked; the person can tick more.
+- **Per repository:** which connections are on and which tools. Nothing is on until the person saves the choice. The
+  form suggests the tools the server marks read-only, which is the server's own claim.
+- **One connection per project.** A sign-in often reaches a whole account. Where the server can be limited by its
+  address (Supabase takes a project), add one connection per project.
 - **In a job:** the agent's MCP configuration lists one address per connection plus the job pass. Claude gets
   `--mcp-config` with `--strict-mcp-config`; Codex and Copilot get their equivalents.
 - **On each call:** check the pass, refuse tools that are not ticked (and leave them out of the tool list), drop any
@@ -68,13 +73,18 @@ pass that is made when the job is claimed and stops working when the attempt end
 
 - Each repository secret and job variable can be "given to the agent" (as today) or "kept by the factory", with the
   hosts it may be sent to. Known names suggest their host (`CLOUDFLARE_API_TOKEN`: `api.cloudflare.com`;
-  `SUPABASE_ACCESS_TOKEN`: `api.supabase.com`). Existing secrets keep working unchanged until switched.
+  `SUPABASE_ACCESS_TOKEN`: `api.supabase.com`). Existing secrets keep working unchanged until switched. A new secret
+  with a known name is suggested as "kept by the factory", also on the screen where an agent asks for one.
 - The job gets a stand-in with the same prefix, length and character set, because some tools check a token's shape.
-- The job's commands are given the proxy address and the factory's certificate. The proxy opens encrypted traffic only
+- The agent tool and its commands are given the proxy address (model traffic is excluded) and the factory's certificate. The proxy opens encrypted traffic only
   for hosts that have a protected secret; everything else passes through untouched.
 - The stand-in is swapped for the real value only for that secret's hosts, in request headers (including basic
   authentication). Swapping in request bodies is off unless ticked for that secret (needed, for example, to upload a
   provider key to a Worker). A stand-in sent anywhere else is just a useless string.
+- Real values in responses are replaced with the stand-in. With body swapping ticked, an agent that sets out to can
+  still recover the value (store it at the service, then read it back changed), and the dashboard says so.
+- The proxy serves only requests carrying a job pass, and refuses the machine itself, private addresses and other
+  services of the factory.
 - The certificate's private key stays in the factory's data folder, out of the agents' reach.
 - The worker no longer receives protected values at all. Masking in notes and reports stays.
 
@@ -86,7 +96,8 @@ interrupts calls for a few seconds.
 ## Order of work
 
 0. **Throwaway test first:** prove `wrangler`, the Supabase CLI and the three agent tools work through the proxy with a
-   stand-in. If they do not, stop and revisit approach 2.
+   stand-in. An agent tool that cannot goes without protected secrets; if `wrangler` or the Supabase CLI cannot,
+   revisit approach 2. Stage 1 does not wait for this.
 1. MCP gateway with a pasted token, one server (Supabase), Claude, read-only tools, logging.
 2. Browser sign-in (OAuth), any server address, Codex and Copilot, per-tool choice.
 3. Protected secrets.
