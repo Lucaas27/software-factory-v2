@@ -145,8 +145,8 @@ attempt, never the service's token; the pass is masked in notes and reports. Tic
 - **Codex:** `mcp_servers.<name>` settings on the command line; the pass is in `FACTORY_GATEWAY_PASS`, kept out of the
   commands it runs.
 
-Copilot and Codex also keep whatever servers their own account settings add. Planner jobs and conflict fixes get no
-connections. The gateway lists and passes on only the ticked tools, refuses
+Copilot and Codex are not told to ignore other servers; in the image their home folders hold only the sign-in.
+Planner jobs and conflict fixes get no connections. The gateway lists and passes on only the ticked tools, refuses
 past 500 calls in an attempt or 8 at once, and refuses an answer over 8 MB. When a server has ended a job's session the
 job is told, and opens another.
 A job that only asks for information writes the answer to `FACTORY_OUTCOME_FILE`, so it goes to Review instead of

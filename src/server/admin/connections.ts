@@ -199,6 +199,12 @@ export function connectionHandlers(context: Context): Handler {
           throw new RequestError(400, "invalid_address", address.message);
         }
 
+        const name = input.error.issues.find((issue) => issue.path[0] === "name" && issue.code === "custom");
+
+        if (name) {
+          throw new RequestError(400, "invalid_name", name.message);
+        }
+
         throw input.error;
       }
 

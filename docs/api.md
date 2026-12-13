@@ -116,7 +116,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   one (`https://mcp.supabase.com/mcp`) must end in `?project_ref=…` (400 `invalid_address`; a `read_only` typed there is
   dropped, since the factory decides it). The token is sealed and
   never returned, only its last four characters. Adding reads the server's tool list; `warning` says why when it could
-  not. 409 `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
+  not. 409 `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`; 400
+  `invalid_name` for a name an agent already uses, such as `shell` or `write`.
 - `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` stops the factory
   asking a Supabase server to stay read-only (404 for any other server), and reads the list again. Allowing changes
   unticks the connection in every repository; a tool the server stops offering is unticked too. Going back to reading

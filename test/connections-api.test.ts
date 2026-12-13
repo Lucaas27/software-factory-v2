@@ -519,3 +519,17 @@ test.each(["/register", "/token"])("changes switched off while %s is out keep no
     world.remove();
   }
 });
+
+test("a name an agent already uses is refused with the reason", async () => {
+  const world = setup();
+
+  try {
+    const added = await world.call("addConnection", {}, { name: "shell", url: address, token });
+
+    expect(added.status).toBe(400);
+    expect(added.body.error).toMatchObject({ code: "invalid_name" });
+    expect(added.body.error.message).toContain("Copilot");
+  } finally {
+    world.remove();
+  }
+});

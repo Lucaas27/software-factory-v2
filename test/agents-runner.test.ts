@@ -257,3 +257,18 @@ posixTest("the pass does not show in the words of a failed run", async () => {
 
   await assert.rejects(run.completion, (error: Error) => !error.message.includes("not-a-real-pass-value"));
 });
+
+posixTest("copilot is never told to allow a name that means one of its own permissions", async () => {
+  const mcp = {
+    ...connections,
+    servers: ["shell", "write", "docs", "github-mcp-server"],
+    configFile: "/factory/m.json",
+  };
+  const run = await (await startAgent({ ...config("copilot"), mcp }, "prompt")).completion;
+  const args: string[] = JSON.parse(run.stdout.split("\n")[0]!).args;
+
+  assert.deepEqual(
+    args.filter((value) => value.startsWith("--allow-tool=")),
+    ["--allow-tool=docs"],
+  );
+});

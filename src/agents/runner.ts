@@ -7,6 +7,7 @@ import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts"
 import { agentUser, agentUserFor, asAgent, killAgentGroup, readAgentBytes, removeAgentPath } from "./agent-user.ts";
 import { describeFailure } from "./failure.ts";
 import { effortName, modelName } from "./model-names.ts";
+import { reservedNames } from "./reserved-names.ts";
 
 export type AgentProvider = "claude" | "codex" | "copilot";
 
@@ -619,7 +620,8 @@ export async function startAgent(
     const connections = config.mcp
       ? [
           `--additional-mcp-config=@${config.mcp.configFile!}`,
-          ...config.mcp.servers.map((name) => `--allow-tool=${name}`),
+          // A connection saved before these names were refused is left to the screening.
+          ...config.mcp.servers.filter((name) => !reservedNames.has(name)).map((name) => `--allow-tool=${name}`),
         ]
       : [];
     const help = await verifyHelp(

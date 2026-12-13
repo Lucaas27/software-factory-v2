@@ -251,3 +251,10 @@ test("a connection and its choices from before this version keep working, with t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test.each(["shell", "write", "read", "url", "memory", "github-mcp-server", "githubiq"])(
+  "a connection cannot be called %s, which already means something to an agent",
+  (name) => {
+    expect(connectionInput.safeParse({ name, url: "https://mcp.example.com/mcp" }).success).toBe(false);
+  },
+);
