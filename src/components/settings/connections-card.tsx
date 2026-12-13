@@ -26,7 +26,7 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2 text-sm">
-      <span className="break-all">
+      <span className="break-words [overflow-wrap:anywhere]">
         <span className="font-medium">{item.name}</span>{" "}
         <span className="text-xs text-muted-foreground">
           {where}, {signIn}, {count}

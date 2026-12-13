@@ -17,6 +17,7 @@ const input = { kind: "supabase", name: "supabase", projectRef: "a".repeat(20), 
 const offered = [
   { name: "list_tables", description: "Lists tables", readOnly: true },
   { name: "apply_migration", description: "", readOnly: false },
+  { name: "execute_sql", description: "", readOnly: false },
 ];
 const params = { provider: "github", owner: "acme", name: "app" };
 const methods: Partial<Record<AdminAction, string>> = {
@@ -140,7 +141,8 @@ test("a connection is added, switched on for a repository and removed, and its t
     expect((await world.call("addConnection", {}, { ...input, name: "x", projectRef: "a&b" })).status).toBe(400);
     expect((await world.call("listConnections")).body.connections).toHaveLength(1);
 
-    const reading = [offered[0]];
+    // Asked to be read-only, the server cannot write through execute_sql, so no warning is due for it.
+    const reading = [offered[0], { ...offered[2], readOnly: true }];
     expect((await world.call("getRepositoryConnections", params)).body).toEqual({
       connections: [{ id, name: "supabase", tools: reading, allowed: [] }],
     });

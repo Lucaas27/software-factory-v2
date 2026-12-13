@@ -130,7 +130,12 @@ export function connectionHandlers(context: Context): Handler {
           const chosen = ticked.get(item.id);
           const allowed = chosen ? [...usableTools(chosen)] : [];
 
-          return { id: item.id, name: item.name, tools: item.tools.filter((tool) => offered.has(tool.name)), allowed };
+          const readingOnly = item.kind === "supabase" && !item.allowChanges;
+          const tools = item.tools
+            .filter((tool) => offered.has(tool.name))
+            .map((tool) => (readingOnly ? { ...tool, readOnly: true } : tool));
+
+          return { id: item.id, name: item.name, tools, allowed };
         }),
       },
       { headers },
