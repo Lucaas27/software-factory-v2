@@ -106,3 +106,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - In the container image agents run as their own user and cannot open the factory's database, keys or tokens.
 - Each job that runs at once has its own user and folder, wiped after the job; its branch is kept for the Source page.
 - A job's Flutter copy is about 200 MB and removed after it; Copilot is unpacked once in the image.
+- The image has Python 3, make, jq and ripgrep, so jobs can run checks that call them.
