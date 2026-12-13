@@ -21,6 +21,7 @@ import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSumma
 import type { Release, ReleaseCandidate } from "../../storage/releases.ts";
 import type { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import type { SettingsStore } from "../../storage/settings.ts";
+import type { SignInStore } from "../../storage/sign-ins.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
 
@@ -162,6 +163,7 @@ export type Dependencies = {
     ConnectionStore,
     | "list"
     | "add"
+    | "find"
     | "get"
     | "remove"
     | "saveTools"
@@ -173,6 +175,12 @@ export type Dependencies = {
   >;
   // Whether one may be added: sign-in is on and agents run as their own user.
   connectionsAllowed?: boolean;
+  // Browser sign-ins of connections. Absent in tests that do not need them.
+  signIns?: SignInStore;
+  // The address the factory is reached on, which a service sends the browser back to.
+  publicOrigin?: string;
+  // Reaches authorization servers. Tests answer for it.
+  oauthFetcher?: typeof fetch;
   // Asks a server which tools it has. Tests answer for it.
   listTools?: (server: { url: string; token: string | null }) => Promise<ToolInfo[]>;
   // Reads open issues from GitHub. Absent (or a getter returning null) when no read token is set.
@@ -236,6 +244,8 @@ export type AdminAction =
   | "removeConnection"
   | "setConnection"
   | "refreshConnectionTools"
+  | "startConnectionSignIn"
+  | "finishConnectionSignIn"
   | "getRepositoryConnections"
   | "setRepositoryConnections"
   | "listJobCalls"

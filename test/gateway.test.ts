@@ -11,6 +11,7 @@ import { ClaimStore } from "../src/storage/claims.ts";
 import { ConnectionStore } from "../src/storage/connections.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
+import { SignInStore } from "../src/storage/sign-ins.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const key = randomBytes(32);
@@ -62,12 +63,13 @@ function setup(
       url: String(url),
       init,
       headers: new Headers(init.headers),
-      body: init.body ? JSON.parse(String(init.body)) : null,
+      body: String(init.body ?? "").startsWith("{") ? JSON.parse(String(init.body)) : (init.body ?? null),
     };
     sent.push(item);
     return upstream(item);
   }) as typeof fetch;
-  const gateway = createGateway({ connections, secretKey: key, fetcher, ...options });
+  const signIns = new SignInStore(path, { secretKey: key });
+  const gateway = createGateway({ connections, signIns, secretKey: key, fetcher, ...options });
 
   async function post(
     message: unknown,
@@ -99,6 +101,7 @@ function setup(
     lease,
     connection,
     connections,
+    signIns,
     ticked,
     app,
     log: () => connections.calls(job.id).map((call) => `${call.tool} ${call.status}`),
@@ -106,6 +109,7 @@ function setup(
       workers.close();
       repositories.close();
       connections.close();
+      signIns.close();
       claims.close();
       jobs.close();
       rmSync(dir, { recursive: true, force: true });
@@ -517,6 +521,72 @@ test("a session the server has ended is reported as gone, so the job opens anoth
       expect((await post(call("list_tables"))).body.error.message).toBe("supabase did not answer.");
     },
   ));
+
+const tokenEndpoint = "https://auth.example.com/token";
+
+/** The connection signed in by browser, with an access token that has an hour left. */
+function signedIn(world: ReturnType<typeof setup>) {
+  world.signIns.saveClient(world.connection.id, {
+    issuer: "https://auth.example.com",
+    authorizationEndpoint: "https://auth.example.com/authorize",
+    tokenEndpoint,
+    resource: "https://mcp.supabase.com/mcp",
+    scope: null,
+    clientId: "factory",
+    clientSecret: null,
+    authMethod: "none",
+    redirectUri: "https://factory.example/callback",
+    issParameter: false,
+  });
+  world.signIns.saveTokens(world.connection.id, {
+    access: "access-old",
+    refresh: "refresh-old",
+    expiresAt: Date.now() + 3_600_000,
+  });
+}
+
+const renewed = () =>
+  Response.json({ access_token: "access-new", refresh_token: "refresh-new", token_type: "Bearer", expires_in: 3600 });
+
+test("a browser sign-in the server refuses early is renewed once, and the call goes through", () =>
+  using(
+    setup((sent) =>
+      sent.url === tokenEndpoint
+        ? renewed()
+        : sent.headers.get("authorization") === "Bearer access-new"
+          ? answer({ content: [{ type: "text", text: "access-new" }] })(sent)
+          : new Response(null, { status: 401 }),
+    ),
+    async (world) => {
+      signedIn(world);
+      const reply = await world.post(call("list_tables"));
+
+      expect(reply.body.result.content[0].text).toBe("[hidden]");
+      expect(world.sent.map((item) => item.headers.get("authorization"))).toEqual([
+        "Bearer access-old",
+        null,
+        "Bearer access-new",
+      ]);
+      expect(world.log()).toEqual(["list_tables ok"]);
+    },
+  ));
+
+test.each([
+  ["revoked at the service", () => Response.json({ error: "invalid_grant" }, { status: 400 })],
+  ["refused even when renewed", renewed],
+])("a sign-in %s asks the person to sign in again, and the job's log says so", (_why, token) =>
+  using(
+    setup((sent) => (sent.url === tokenEndpoint ? token() : new Response(null, { status: 401 }))),
+    async (world) => {
+      signedIn(world);
+      const reply = await world.post(call("list_tables"));
+
+      expect(reply.body.error.message).toBe("supabase needs you to sign in again in Settings.");
+      expect(world.connections.get(world.connection.id).signInNeeded).toBe(true);
+      expect(world.log()).toEqual(["list_tables (sign in again) failed"]);
+    },
+  ),
+);
 
 test("there is no stream to open, and closing a session is passed on", () =>
   using(

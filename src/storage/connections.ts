@@ -39,7 +39,9 @@ export type Connection = {
   id: string;
   name: string;
   url: string;
-  auth: "token" | "none";
+  auth: "token" | "none" | "oauth";
+  // The service has ended the browser sign-in: the person has to make it again.
+  signInNeeded: boolean;
   // A Supabase address, whose server the factory can ask to stay read-only; allowChanges stops it asking.
   supabase: boolean;
   allowChanges: boolean;
@@ -80,12 +82,16 @@ export class ConnectionNotFoundError extends Error {
 
 const maxCalls = 5_000;
 const columns = `c.id, c.name, c.url, c.sealed_token <> '' AS hasToken,
+  EXISTS (SELECT 1 FROM mcp_oauth o WHERE o.connection_id = c.id AND o.sealed_access <> '') AS signedIn,
+  EXISTS (SELECT 1 FROM mcp_oauth o WHERE o.connection_id = c.id AND o.needs_sign_in = 1) AS signInNeeded,
   c.allow_changes AS allowChanges, c.tools, c.hint, c.created_at AS createdAt`;
 const connectionRow = z.object({
   id: z.string(),
   name: z.string(),
   url: z.string(),
   hasToken: z.number(),
+  signedIn: z.number(),
+  signInNeeded: z.number(),
   allowChanges: z.number(),
   tools: z.string(),
   hint: z.string(),
@@ -100,12 +106,13 @@ const callRow = z.object({
 });
 
 function toConnection(row: unknown): Connection {
-  const { hasToken, allowChanges, tools, ...found } = connectionRow.parse(row);
+  const { hasToken, signedIn, signInNeeded, allowChanges, tools, ...found } = connectionRow.parse(row);
 
   return {
     ...found,
     supabase: isSupabase(found.url),
-    auth: hasToken ? "token" : "none",
+    auth: signedIn ? "oauth" : hasToken ? "token" : "none",
+    signInNeeded: signInNeeded === 1,
     allowChanges: allowChanges === 1,
     tools: z.array(toolInfo).parse(JSON.parse(tools)),
   };
@@ -164,6 +171,12 @@ export class ConnectionStore {
     }
 
     return toConnection(row);
+  }
+
+  find(name: string): Connection | null {
+    const row = this.db.prepare(`SELECT ${columns} FROM mcp_connections c WHERE c.name = ?`).get(name);
+
+    return row ? toConnection(row) : null;
   }
 
   remove(id: string): void {

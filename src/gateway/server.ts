@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { ConnectionStore } from "../storage/connections.ts";
+import { SignInStore } from "../storage/sign-ins.ts";
 import { createGateway } from "./handler.ts";
 
 async function serve(
@@ -38,8 +39,10 @@ export function startGateway(options: {
   enabled?: boolean;
 }): Server {
   const connections = new ConnectionStore(options.databasePath, { secretKey: options.secretKey });
+  const signIns = new SignInStore(options.databasePath, { secretKey: options.secretKey });
   const handle = createGateway({
     connections,
+    signIns,
     secretKey: options.secretKey,
     ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
   });
@@ -56,7 +59,10 @@ export function startGateway(options: {
     });
   });
 
-  server.on("close", () => connections.close());
+  server.on("close", () => {
+    connections.close();
+    signIns.close();
+  });
   server.listen(options.port, options.host);
 
   return server;

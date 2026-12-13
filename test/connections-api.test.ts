@@ -3,13 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { listTools } from "../src/gateway/tools.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import type { AdminAction } from "../src/server/admin/types.ts";
 import { ConnectionStore } from "../src/storage/connections.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
+import { SignInStore } from "../src/storage/sign-ins.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
+import { fakeOauth, issuer, server } from "./fake-oauth.ts";
 
 const key = randomBytes(32);
 const token = "sbp_secret_token_value";
@@ -30,10 +33,20 @@ const methods: Partial<Record<AdminAction, string>> = {
   listJobCalls: "GET",
   refreshConnectionTools: "POST",
   setConnection: "PUT",
+  startConnectionSignIn: "POST",
+  finishConnectionSignIn: "GET",
   removeRepository: "DELETE",
 };
 
-function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: boolean; listFails?: string } = {}) {
+function setup(
+  options: {
+    allowed?: boolean;
+    signedIn?: boolean;
+    sameOrigin?: boolean;
+    listFails?: string;
+    oauth?: ReturnType<typeof fakeOauth>;
+  } = {},
+) {
   const asked: { url: string; token: string | null }[] = [];
   const dir = mkdtempSync(join(tmpdir(), "factory-connections-api-"));
   const path = join(dir, "factory.sqlite");
@@ -42,6 +55,7 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
   const workers = new WorkerCredentialStore(path);
   const settings = new SettingsStore(path);
   const connections = new ConnectionStore(path, { secretKey: key });
+  const signIns = new SignInStore(path, { secretKey: key });
   const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
   const audit: string[] = [];
   const handle = createAdminApi({
@@ -54,8 +68,14 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
     workers,
     settings,
     connections,
+    signIns,
+    publicOrigin: "https://factory.example",
+    ...(options.oauth ? { oauthFetcher: options.oauth.fetcher } : {}),
     connectionsAllowed: options.allowed !== false,
     listTools: async (server) => {
+      if (options.oauth) {
+        return listTools(server, options.oauth.fetcher);
+      }
       asked.push(server);
       if (options.listFails) {
         throw new Error(options.listFails);
@@ -83,8 +103,34 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
 
+  /** The callback as the browser makes it: a plain GET carrying the cookie set when it left. */
+  const comeBack = async (query: Record<string, string>, cookie?: string) => {
+    const url = `https://factory.example/api/v1/connections/oauth/callback?${new URLSearchParams(query)}`;
+    const response = await handle(
+      "finishConnectionSignIn",
+      new Request(url, cookie ? { headers: { cookie } } : {}),
+      {},
+    );
+
+    return response.headers.get("location") ?? String(response.status);
+  };
+  /** Starts a sign-in and returns what the browser holds: where it was sent, and the cookie. */
+  const leave = async (id: string) => {
+    const response = await handle(
+      "startConnectionSignIn",
+      new Request("https://factory.example/", { method: "POST" }),
+      { id },
+    );
+    const body = await response.json();
+    const set = response.headers.get("set-cookie") ?? "";
+
+    return { status: response.status, body, set, cookie: set.split(";")[0]! };
+  };
+
   return {
     call,
+    comeBack,
+    leave,
     asked,
     audit,
     app,
@@ -92,6 +138,7 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
     connections,
     remove: () => {
       connections.close();
+      signIns.close();
       settings.close();
       workers.close();
       repositories.close();
@@ -302,6 +349,82 @@ test("a job's connection calls are listed", async () => {
       { connection: "supabase", tool: "list_tables", status: "ok" },
     ]);
     expect((await world.call("listJobCalls", { id: randomUUID() })).status).toBe(404);
+  } finally {
+    world.remove();
+  }
+});
+
+async function signingIn(oauth = fakeOauth()) {
+  const world = setup({ oauth });
+  const { id } = (await world.call("addConnection", {}, { name: "docs", url: server })).body.connection;
+
+  return { ...world, oauth, id };
+}
+
+test("signing in by browser leaves with a challenge and comes back signed in, with the server's tools", async () => {
+  const world = await signingIn();
+
+  try {
+    const left = await world.leave(world.id);
+    const url = new URL(left.body.url);
+    expect(left.body).toMatchObject({ at: "auth.example.com", server: "mcp.example.com" });
+    expect(url.searchParams.get("redirect_uri")).toBe("https://factory.example/api/v1/connections/oauth/callback");
+    expect(left.set).toContain("HttpOnly");
+    expect(left.set).toContain("SameSite=Lax");
+    expect(left.set).toContain("Secure");
+    const query = { code: "c", state: url.searchParams.get("state")!, iss: issuer };
+
+    expect(await world.comeBack(query, left.cookie)).toBe("https://factory.example/settings?signin=done");
+    const [found] = (await world.call("listConnections")).body.connections;
+    expect(found).toMatchObject({ auth: "oauth", signInNeeded: false, tools: [{ name: "read" }] });
+    expect(JSON.stringify([found, world.audit, left.body])).not.toMatch(/access-\d|refresh-\d|client-secret/);
+    expect(world.audit.at(-1)).toBe("connection.signed_in: Signed in to docs");
+
+    // The same answer a second time changes nothing.
+    expect(await world.comeBack(query, left.cookie)).toBe("https://factory.example/settings?signin=failed");
+    expect(world.oauth.tokens()).toHaveLength(1);
+    await world.leave(world.id);
+    expect(world.oauth.seen.filter((item) => item.url === `${issuer}/register`)).toHaveLength(1);
+  } finally {
+    world.remove();
+  }
+});
+
+test("an answer with the wrong state, browser or issuer, or a refusal, changes nothing", async () => {
+  const world = await signingIn();
+  const failed = "https://factory.example/settings?signin=failed";
+
+  try {
+    const wrong: ((query: Record<string, string>, cookie: string) => Promise<string>)[] = [
+      (query, cookie) => world.comeBack({ ...query, state: "other" }, cookie),
+      (query) => world.comeBack(query),
+      (query) => world.comeBack(query, "factory_sign_in=someone-else"),
+      (query, cookie) => world.comeBack({ ...query, iss: "https://evil.example" }, cookie),
+      (query, cookie) => world.comeBack({ state: query.state!, error: "access_denied", iss: issuer }, cookie),
+    ];
+
+    for (const attempt of wrong) {
+      const left = await world.leave(world.id);
+      const state = new URL(left.body.url).searchParams.get("state")!;
+
+      expect(await attempt({ code: "c", state, iss: issuer }, left.cookie)).toBe(failed);
+    }
+    expect(world.oauth.tokens()).toEqual([]);
+    expect(world.connections.get(world.id).auth).toBe("none");
+  } finally {
+    world.remove();
+  }
+});
+
+test("a server that cannot be signed in to safely says why", async () => {
+  const world = await signingIn(fakeOauth({ metadata: { code_challenge_methods_supported: ["plain"] } }));
+
+  try {
+    const left = await world.leave(world.id);
+
+    expect(left.status).toBe(400);
+    expect(left.body.error.code).toBe("sign_in_refused");
+    expect(left.body.error.message).toContain("PKCE");
   } finally {
     world.remove();
   }

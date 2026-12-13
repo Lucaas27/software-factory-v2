@@ -19,6 +19,7 @@ import { ReleaseStore } from "../../storage/releases.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import { SettingsStore } from "../../storage/settings.ts";
+import { SignInStore } from "../../storage/sign-ins.ts";
 import { TokenStore } from "../../storage/tokens.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
@@ -87,6 +88,8 @@ function adminApi(): AdminApi {
       workers,
       settings,
       connections: new ConnectionStore(databasePath, { secretKey }),
+      signIns: new SignInStore(databasePath, { secretKey }),
+      ...(process.env.FACTORY_PUBLIC_ORIGIN ? { publicOrigin: process.env.FACTORY_PUBLIC_ORIGIN } : {}),
       connectionsAllowed: !process.env.FACTORY_LOCAL_MODE && Boolean(process.env.FACTORY_AGENT_USER),
       // Reading issues needs a token that can only read. Without one, importing is switched off.
       githubIssues: () => githubReader(storedTokens),

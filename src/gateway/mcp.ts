@@ -3,6 +3,14 @@
 export class UpstreamError extends Error {}
 export class TooLargeError extends Error {}
 export class SessionEndedError extends Error {}
+export class RefusedError extends UpstreamError {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export type Answer = { jsonrpc: "2.0"; id: string | number; result?: any; error?: unknown };
 
