@@ -7,7 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
  */
 export async function runLanes(options: {
   count: () => number;
-  run: () => Promise<void>;
+  /** `lane` is its number, from 1. It keeps it when it starts again. */
+  run: (lane: number) => Promise<void>;
   signal: AbortSignal;
   recheckMs: number;
   retryMs: number;
@@ -15,10 +16,10 @@ export async function runLanes(options: {
 }): Promise<void> {
   const lanes: Promise<void>[] = [];
   const pause = (milliseconds: number) => sleep(milliseconds, undefined, { signal: options.signal }).catch(() => {});
-  const lane = async () => {
+  const lane = async (number: number) => {
     while (!options.signal.aborted) {
       try {
-        await options.run();
+        await options.run(number);
       } catch (error) {
         options.onError(error);
       }
@@ -31,7 +32,7 @@ export async function runLanes(options: {
 
   while (!options.signal.aborted) {
     while (lanes.length < options.count()) {
-      lanes.push(lane());
+      lanes.push(lane(lanes.length + 1));
     }
 
     await pause(options.recheckMs);
