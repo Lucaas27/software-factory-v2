@@ -25,7 +25,7 @@ import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 
 // How long the server keeps trying to merge a delivered pull request while its checks run.
-const mergeWaitMs = 15 * 60_000;
+const mergeWaitMs = 60 * 60_000;
 const provider = z.enum(["claude", "codex", "copilot"]);
 export const requestedProvidersSchema = z
   .array(provider)

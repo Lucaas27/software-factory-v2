@@ -810,6 +810,32 @@ export async function executeOneJob(
     }
   }
 
+  /** The request never reached the dashboard: it is restarting, so sending it again cannot apply it twice. */
+  function neverArrived(error: unknown): boolean {
+    if (error instanceof WorkerExecutionError) {
+      return /\(50[234]\)$/.test(error.message);
+    }
+
+    const code = (error as { cause?: { code?: unknown } }).cause?.code;
+
+    return code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "EAI_AGAIN";
+  }
+
+  /** A state report that did not arrive is sent again every second until the lease would be unsafe. */
+  async function postReport(body: unknown): Promise<unknown> {
+    for (;;) {
+      try {
+        return await post("report", body, deadline - clock.now());
+      } catch (error) {
+        if (!neverArrived(error) || lostError || options.signal?.aborted || clock.now() + 2_000 >= deadline) {
+          throw error;
+        }
+
+        await new Promise<void>((resolve) => clock.setTimeout(resolve, 1_000));
+      }
+    }
+  }
+
   function scheduleHeartbeat() {
     if (terminal || lostError) {
       return;
@@ -1182,22 +1208,18 @@ export async function executeOneJob(
       await collectAgentNotes();
       const notes = takeNotes();
       const response = await guard(
-        post(
-          "report",
-          {
-            ...reference,
-            state,
-            ...(delivery ? { delivery } : {}),
-            ...(question ? { question } : {}),
-            ...(review ? { review } : {}),
-            ...(plan ? { plan } : {}),
-            ...(decisions?.length ? { decisions } : {}),
-            ...(reply ? { reply } : {}),
-            ...(secretRequest?.length ? { secretRequest } : {}),
-            ...(notes ? { notes } : {}),
-          },
-          deadline - clock.now(),
-        ),
+        postReport({
+          ...reference,
+          state,
+          ...(delivery ? { delivery } : {}),
+          ...(question ? { question } : {}),
+          ...(review ? { review } : {}),
+          ...(plan ? { plan } : {}),
+          ...(decisions?.length ? { decisions } : {}),
+          ...(reply ? { reply } : {}),
+          ...(secretRequest?.length ? { secretRequest } : {}),
+          ...(notes ? { notes } : {}),
+        }),
       );
       z.object({ job: z.object({ id: z.literal(lease.job.id), state: z.literal(state) }) }).parse(response);
       if (lostError || clock.now() >= deadline) {
@@ -1750,6 +1772,14 @@ export async function executeOneJob(
       let delivery: DeliveryReport | undefined;
       if (verified && lease.deliveryMode !== "manual") {
         delivery = await guard(deliverResult(lease, workspace));
+      }
+      // The agent's doubt is for a person to read before the work is merged.
+      if (review && delivery?.mergeWhenGreen) {
+        const { mergeWhenGreen: _, ...opened } = delivery;
+        delivery = {
+          ...opened,
+          detail: "Pull request opened. It was not merged by itself because the agent was unsure; check it.",
+        };
       }
       if (delivery?.status === "failed") {
         jobLog(`delivery failed. ${delivery.detail}`);

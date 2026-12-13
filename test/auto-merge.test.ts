@@ -70,7 +70,8 @@ test.each([
     "A check failed",
   ],
   ["a review is required", { pull: { mergeable_state: "blocked" } }, "branch rule"],
-  ["there are conflicts", { pull: { mergeable_state: "dirty" } }, "not ready to merge (dirty)"],
+  ["there are conflicts", { pull: { mergeable_state: "dirty" } }, "conflicts with the main branch"],
+  ["there are conflicts and no check has run", { runs: [], pull: { mergeable_state: "dirty" } }, "Fix conflicts"],
   ["the branch moved", { pull: { head: { sha: "d".repeat(40) } } }, "branch changed"],
   ["it is a draft", { pull: { draft: true } }, "closed or still a draft"],
 ] as const)("does not merge when %s", async (_name, state, reason) => {

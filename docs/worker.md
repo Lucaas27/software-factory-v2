@@ -62,11 +62,13 @@ five seconds. There are no remote workers: one server, one worker, as many jobs 
    `checks.txt`.
 5. **Deliver.** By the repository's mode: `manual` leaves the branch, `open_pr` pushes it and opens a pull request,
    `auto_merge` opens the pull request and the worker is finished, so the job holds no place while checks run. The
-   server then looks every 15 seconds, for up to 15 minutes, and squash-merges when every check on the exact head
+   server then looks every 15 seconds, for up to an hour, and squash-merges when every check on the exact head
    commit has passed and GitHub says it is cleanly mergeable; the job is then `done`. Otherwise it stays in Review
-   with the reason. Sending it back, stopping or archiving it cancels the merge. Bitbucket pull requests are never
+   with the reason. A conflicting pull request is given up on at once, and work the agent
+   was unsure about is never merged by itself. Sending it back, stopping or archiving it cancels the merge. Bitbucket pull requests are never
    merged. A failed push never loses work: the job is `ready` and the handoff says what happened.
-6. **Report.** The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
+6. **Report.** A report that could not reach the dashboard (it is restarting) is sent again while the lease lasts.
+   The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
    automatically; confirm the old worker has stopped before retrying.
 
 ## Files shared with the agent

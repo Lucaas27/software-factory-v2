@@ -190,3 +190,82 @@ test("the worker passes feedback to the agent and sends back what the agent was 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("work the agent was unsure about is not left to merge by itself", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-review-worker-"));
+  const jobId = randomUUID();
+  const job = { ...jobInput, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z" };
+  const calls: { action: string; body: Record<string, unknown> }[] = [];
+  const prompts: string[] = [];
+
+  try {
+    const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const action = String(input).split("/").pop()!;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      calls.push({ action, body });
+      if (action === "claim") {
+        return Response.json({
+          lease: {
+            attemptId: randomUUID(),
+            generation: 2,
+            expiresAt: Date.now() + 3_000,
+            job,
+            deliveryMode: "auto_merge",
+            repository: { provider: "github", owner: "acme", name: "app", defaultBranch: "main" },
+          },
+          serverNow: Date.now(),
+        });
+      }
+      if (action === "heartbeat")
+        return Response.json({ expiresAt: Date.now() + 3_000, answer: null, serverNow: Date.now() });
+      return Response.json({ job: { id: jobId, state: body.state } });
+    });
+    const options: WorkerExecutionOptions = {
+      apiUrl: "https://factory.example",
+      credential: `worker_${"a".repeat(43)}`,
+      repositories: new Map([
+        [
+          job.repositoryId,
+          { repositoryPath: "/repo", workspaceRoot: root, baseCommit: "a".repeat(40), hooksPath: join(root, "hooks") },
+        ],
+      ]),
+      runner: { executable: "agent", env: { PATH: "/bin" }, timeoutMs: 60_000, maxOutputBytes: 10_000 },
+      supportedProviders: ["claude"],
+      platform: "linux",
+      fetch: fetchStub as typeof fetch,
+      start: async (config: RunnerConfiguration, prompt: string): Promise<AgentRun> => {
+        prompts.push(prompt);
+        writeFileSync(config.env.FACTORY_REVIEW_FILE!, "  I could not check dark mode.\n");
+        return {
+          completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
+          stop: async () => {},
+        };
+      },
+      createWorkspace: async () => ({ path: join(root, "job"), branch: "feat/x", commit: "a".repeat(40) }),
+      verify: async () => true,
+      listCommits: async () => [],
+      inspectRepositoryConfig: async () => [],
+      safetyMarginMs: 100,
+      publish: { tokens: { github: "gh-token" } },
+      deliver: async () => ({
+        status: "pull_request_open",
+        mergeWhenGreen: true,
+        branch: "feat/x",
+        headSha: "c".repeat(40),
+        pullRequestUrl: "https://github.com/acme/app/pull/1",
+        pullRequestNumber: 1,
+        detail: "Pull request opened. It merges by itself once its checks pass.",
+      }),
+    };
+
+    await expect(executeOneJob(options)).resolves.toMatchObject({ status: "ready" });
+    const final = calls.filter((call) => call.action === "report").at(-1)!;
+    expect(final.body.delivery).toMatchObject({
+      status: "pull_request_open",
+      detail: "Pull request opened. It was not merged by itself because the agent was unsure; check it.",
+    });
+    expect(final.body.delivery).not.toHaveProperty("mergeWhenGreen");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

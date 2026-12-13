@@ -148,16 +148,16 @@ test("once the checks pass the pull request is merged, its branch deleted and th
     expect(summaries).toContain("worker: Done, its pull request was merged: Add login");
   }));
 
-test("while checks run it is left alone, and after 15 minutes it stays in Review with the reason", () =>
+test("while checks run it is left alone, and after an hour it stays in Review with the reason", () =>
   withFactory(async ({ deliver, latest, state, jobs }) => {
     const id = deliver();
     const github = merger({ waiting: "Checks were still running" });
     const start = Date.now();
 
-    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(14) });
+    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(59) });
     expect(latest(id).mergeWhenGreen).toBe(true);
 
-    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(16) });
+    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(61) });
     expect(state(id)).toBe("ready");
     expect(latest(id)).toMatchObject({
       status: "not_merged",
@@ -189,7 +189,7 @@ test("a GitHub error is tried again until the deadline", () =>
     await mergePendingPullRequests(jobs, github, { now: () => start });
     expect(latest(id).mergeWhenGreen).toBe(true);
 
-    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(16) });
+    await mergePendingPullRequests(jobs, github, { now: () => start + minutes(61) });
     expect(latest(id)).toMatchObject({ status: "not_merged" });
     expect(latest(id).detail).toContain("an unexpected error");
     error.mockRestore();
@@ -270,7 +270,7 @@ test("without a token the wait ends at the deadline", () =>
   withFactory(async ({ deliver, latest, jobs }) => {
     const id = deliver();
 
-    await mergePendingPullRequests(jobs, null, { now: () => Date.now() + minutes(16) });
+    await mergePendingPullRequests(jobs, null, { now: () => Date.now() + minutes(61) });
 
     expect(latest(id)).toMatchObject({ status: "not_merged" });
     expect(latest(id).detail).toContain("no GitHub token");
@@ -353,3 +353,51 @@ test("the board is told which jobs merge by themselves", () =>
       }
     }
   }));
+
+test("what the server did with a merge is told to whoever listens", () =>
+  withFactory(async ({ deliver, jobs }) => {
+    const merged = deliver("One");
+    const refused = deliver("Two");
+    const outcomes: [string, boolean, string | undefined][] = [];
+    const github = merger({ merged: false, reason: "A check failed." }, { merged: true });
+    // Oldest deadline first: "One" is looked at before "Two".
+    await mergePendingPullRequests(jobs, github, {
+      onOutcome: (item, outcome) => outcomes.push([item.jobId, outcome.merged, outcome.reason]),
+    });
+
+    expect(outcomes).toEqual([
+      [merged, false, "A check failed."],
+      [refused, true, undefined],
+    ]);
+  }));
+
+test("the server records a given-up merge in the log", async () => {
+  vi.useFakeTimers();
+  const factory = open();
+  const lines = vi.spyOn(console, "log").mockImplementation(() => {});
+  let maintenance: ReturnType<typeof startClaimMaintenance> | undefined;
+
+  try {
+    const id = factory.deliver();
+    maintenance = startClaimMaintenance(factory.path, () => ({
+      pullState: async () => "open",
+      ...merger({ merged: false, reason: "A check failed." }),
+    }));
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(factory.audit.timeline({ limit: 20 })).toContainEqual(
+      expect.objectContaining({
+        actor: "factory",
+        action: "delivery.merge_gave_up",
+        summary: "Did not merge pull request #9 by itself: A check failed.",
+        jobId: id,
+      }),
+    );
+    expect(lines.mock.calls.flat().join("\n")).toContain("[delivery] did not merge pull request #9 of acme/app");
+  } finally {
+    maintenance?.stop();
+    factory.close();
+    lines.mockRestore();
+    vi.useRealTimers();
+  }
+});
