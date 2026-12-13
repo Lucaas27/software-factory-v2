@@ -72,9 +72,11 @@ export function jobHandlers(context: Context): Handler {
       const waiting = jobs.waitsFor(ids);
       const held = jobs.heldIds(ids);
       const conflicts = jobs.conflicting(ids);
+      const merging = jobs.awaitingMerge(ids);
       const listed = page.jobs.map((job) => ({
         ...job,
         ...(conflicts.has(job.id) ? { conflictingPullRequest: conflicts.get(job.id) } : {}),
+        ...(merging.has(job.id) ? { mergePending: true } : {}),
         waitsFor: waiting.get(job.id) ?? [],
         held: held.has(job.id),
       }));
@@ -97,6 +99,7 @@ export function jobHandlers(context: Context): Handler {
           job: {
             ...job,
             ...(conflict ? { conflictingPullRequest: conflict } : {}),
+            ...(jobs.awaitingMerge([id]).has(id) ? { mergePending: true } : {}),
             waitsFor: jobs.waitsFor([id]).get(id) ?? [],
             held: jobs.heldIds([id]).has(id),
           },
@@ -137,7 +140,9 @@ export function jobHandlers(context: Context): Handler {
       const unsure = notes.filter((note) => note.kind === "unsure" && note.generation === generation).at(-1);
       const reasons = attempt
         ? reviewReasons({
-            delivery: delivery ? { status: delivery.status, detail: delivery.detail } : null,
+            delivery: delivery
+              ? { status: delivery.status, detail: delivery.detail, mergeWhenGreen: delivery.mergeWhenGreen }
+              : null,
             unsure: unsure?.text ?? null,
             questionsAsked: jobs.questionCount(id, generation),
             proofs: jobs.proofs(id).filter((proof) => proof.generation === generation).length,

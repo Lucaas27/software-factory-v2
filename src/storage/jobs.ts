@@ -277,6 +277,18 @@ export function deleteHeldJob(db: DatabaseSync, id: string): void {
   db.prepare("DELETE FROM jobs WHERE id = ?").run(id);
 }
 
+export type PendingMerge = {
+  jobId: string;
+  generation: number;
+  owner: string;
+  name: string;
+  number: number;
+  headSha: string;
+  until: number;
+  title: string;
+  changeType: Job["changeType"];
+};
+
 export class JobStore {
   private readonly db: DatabaseSync;
   private readonly secretKey: Buffer | undefined;
@@ -798,13 +810,91 @@ export class JobStore {
     );
   }
 
-  markMerged(jobId: string, generation: number): void {
+  /** A job the server was waiting to merge is done once merged: merging was the review. */
+  markMerged(jobId: string, generation: number, detail = "Pull request merged."): void {
+    this.transaction(() => {
+      const pending = this.mergeIsPending(jobId, generation);
+
+      this.db
+        .prepare(`
+        UPDATE job_deliveries SET status = 'merged', detail = ?, merge_until = NULL
+        WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
+      `)
+        .run(detail, jobId, generation);
+      const job = pending ? this.get(jobId) : null;
+
+      if (job?.state === "ready") {
+        this.updateStateInside(job, "done", true);
+      }
+    });
+  }
+
+  /** Pull requests the server is to merge once their checks pass. */
+  pendingMerges(): PendingMerge[] {
+    const rows = this.db
+      .prepare(`
+      SELECT j.id AS jobId, delivery.generation, repository.owner, repository.name,
+        delivery.pull_request_number AS number, delivery.head_sha AS headSha, delivery.merge_until AS until
+      FROM job_deliveries delivery
+      JOIN jobs j ON j.id = delivery.job_id
+      JOIN repositories repository ON repository.id = j.repository_id AND repository.provider = 'github'
+      WHERE delivery.merge_until IS NOT NULL AND delivery.status = 'pull_request_open'
+        AND delivery.pull_request_number IS NOT NULL AND delivery.head_sha IS NOT NULL
+      ORDER BY delivery.merge_until
+      LIMIT 50
+    `)
+      .all();
+
+    return rows.flatMap((row) => {
+      const found = z
+        .object({
+          jobId: z.string(),
+          generation: z.number().int(),
+          owner: z.string(),
+          name: z.string(),
+          number: z.number().int(),
+          headSha: z.string(),
+          until: z.number().int(),
+        })
+        .parse(row);
+      const job = this.get(found.jobId);
+
+      return job ? [{ ...found, title: job.title, changeType: job.changeType }] : [];
+    });
+  }
+
+  /** Which of these jobs have a pull request that merges by itself once its checks pass. */
+  awaitingMerge(ids: readonly string[]): Set<string> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+
+    const rows = this.db
+      .prepare(`
+      SELECT job_id AS id FROM job_deliveries
+      WHERE job_id IN (${placeholders(ids)}) AND merge_until IS NOT NULL
+    `)
+      .all(...ids);
+
+    return new Set(rows.map((row) => z.object({ id: z.string() }).parse(row).id));
+  }
+
+  mergeIsPending(jobId: string, generation: number): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM job_deliveries WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL")
+        .get(jobId, generation),
+    );
+  }
+
+  /** The server stops trying: the pull request stays open and the job stays where it is. */
+  giveUpMerge(jobId: string, generation: number, reason: string): void {
     this.db
       .prepare(`
-      UPDATE job_deliveries SET status = 'merged', detail = 'Pull request merged.'
-      WHERE job_id = ? AND generation = ? AND status IN ('pull_request_open', 'not_merged')
+      UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
+      WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL
     `)
-      .run(jobId, generation);
+      .run(`Pull request opened, not merged: ${reason}`.slice(0, 4_000), jobId, generation);
   }
 
   /** The latest pull requests of jobs in Review or Done that are neither merged nor archived, plus any waited for. */
@@ -1148,7 +1238,7 @@ export class JobStore {
   deliveries(jobId: string): StoredDelivery[] {
     return this.db
       .prepare(`
-      SELECT generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at
+      SELECT generation, status, branch, head_sha, pull_request_url, pull_request_number, detail, created_at, merge_until
       FROM job_deliveries WHERE job_id = ? ORDER BY generation DESC LIMIT 20
     `)
       .all(jobId)
@@ -1163,6 +1253,7 @@ export class JobStore {
             pull_request_number: z.number().int().nullable(),
             detail: z.string(),
             created_at: z.number().int(),
+            merge_until: z.number().int().nullable(),
           })
           .parse(value);
 
@@ -1174,6 +1265,7 @@ export class JobStore {
             pullRequestUrl: row.pull_request_url,
             pullRequestNumber: row.pull_request_number,
             detail: row.detail,
+            ...(row.merge_until === null ? {} : { mergeWhenGreen: true }),
           }),
           generation: row.generation,
           createdAt: row.created_at,
@@ -1368,7 +1460,7 @@ export class JobStore {
     });
   }
 
-  private updateStateInside(current: Job, state: JobState): Job {
+  private updateStateInside(current: Job, state: JobState, automatic = false): Job {
     if (state === "queued") {
       assertNotRemoved(this.db, current.repositoryId);
     }
@@ -1400,7 +1492,12 @@ export class JobStore {
       INSERT INTO job_events (job_id, sequence, type, data, created_at)
       VALUES (?, ?, 'state_changed', ?, ?)
     `)
-      .run(current.id, version, JSON.stringify({ from: current.state, to: state }), new Date().toISOString());
+      .run(
+        current.id,
+        version,
+        JSON.stringify({ from: current.state, to: state, ...(automatic ? { automatic: true } : {}) }),
+        new Date().toISOString(),
+      );
 
     return { ...current, state, version };
   }

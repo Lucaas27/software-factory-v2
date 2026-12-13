@@ -116,6 +116,8 @@ export type Job = {
   archived?: boolean;
   // Added by the API: the number of the job's pull request while it conflicts with the default branch.
   conflictingPullRequest?: number;
+  // Added by the API. True while the server waits for checks to merge the job's pull request by itself.
+  mergePending?: boolean;
   // Added by the API. True while a person has not released the job; workers do not claim it.
   held?: boolean;
 };

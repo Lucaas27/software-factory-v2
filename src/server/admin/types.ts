@@ -29,6 +29,7 @@ type AdminAuth = {
 };
 
 type AdminJobs = {
+  awaitingMerge(ids: readonly string[]): Set<string>;
   setAgent: JobStore["setAgent"];
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;

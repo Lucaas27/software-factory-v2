@@ -13,16 +13,6 @@ const token = "secret-token-value";
 const sha = "c".repeat(40);
 const target = { provider: "github" as const, owner: "acme", name: "app" };
 const pull = { number: 7, headSha: sha, title: "feat: Add login" };
-const fast = {
-  pollMs: 1,
-  waitMs: 5,
-  sleep: async () => {},
-  now: (() => {
-    let time = 0;
-    return () => time++;
-  })(),
-};
-
 type State = {
   pull?: Record<string, unknown>;
   runs?: { status: string; conclusion: string | null }[];
@@ -65,7 +55,7 @@ function github(state: State) {
 test("merges with a squash, naming the exact head commit, once checks pass", async () => {
   const { client, calls } = github({});
 
-  await expect(client.mergeWhenChecksPass(target, pull, fast)).resolves.toEqual({ merged: true });
+  await expect(client.tryMerge(target, pull)).resolves.toEqual({ merged: true });
   const merge = calls.find((call) => call.path.endsWith("/merge"))!;
   expect(merge.method).toBe("PUT");
   expect(merge.body).toEqual({ sha, merge_method: "squash", commit_title: "feat: Add login" });
@@ -85,112 +75,52 @@ test.each([
   ["it is a draft", { pull: { draft: true } }, "closed or still a draft"],
 ] as const)("does not merge when %s", async (_name, state, reason) => {
   const { client, calls } = github(state as State);
-  const outcome = await client.mergeWhenChecksPass(target, pull, fast);
+  const outcome = await client.tryMerge(target, pull);
 
   expect(outcome).toMatchObject({ merged: false });
   expect((outcome as { reason: string }).reason).toContain(reason);
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-test("never merges when no check ever reports, or checks stay pending", async () => {
-  const none = github({ runs: [] });
-  const noneOutcome = await none.client.mergeWhenChecksPass(target, pull, fast);
-  expect((noneOutcome as { reason: string }).reason).toContain("No checks have reported");
+test.each([
+  ["no check has reported", { runs: [] }, "No checks have reported"],
+  ["checks are running", { runs: [{ status: "in_progress", conclusion: null }] }, "still running"],
+  ["GitHub has not worked out mergeability", { pull: { mergeable_state: "unknown" } }, "working out"],
+] as const)("says to wait, without merging, while %s", async (_name, state, waiting) => {
+  const { client, calls } = github(state as unknown as State);
+  const outcome = await client.tryMerge(target, pull);
 
-  const running = github({ runs: [{ status: "in_progress", conclusion: null }] });
-  const runningOutcome = await running.client.mergeWhenChecksPass(target, pull, fast);
-  expect((runningOutcome as { reason: string }).reason).toContain("still running");
-  expect([...none.calls, ...running.calls].some((call) => call.method === "PUT")).toBe(false);
+  expect((outcome as { waiting: string }).waiting).toContain(waiting);
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
-test("waits while checks run and merges when they finish", async () => {
-  let polls = 0;
-  const calls: string[] = [];
-  const fetcher = vi.fn(async (url: URL, init: RequestInit) => {
-    const path = url.pathname;
-    calls.push(`${init.method ?? "GET"} ${path}`);
-    if (path.endsWith("/merge")) return Response.json({});
-    if (path.includes("/check-runs")) {
-      polls++;
-      const done = polls > 2;
-      return Response.json({
-        total_count: 1,
-        check_runs: [{ status: done ? "completed" : "queued", conclusion: done ? "success" : null }],
-      });
-    }
-    if (path.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
-    return Response.json({ state: "open", draft: false, mergeable_state: "clean", head: { sha } });
-  }) as unknown as typeof fetch;
-  let time = 0;
-  const outcome = await new PullRequestClient(token, fetcher).mergeWhenChecksPass(target, pull, {
-    pollMs: 10,
-    waitMs: 1_000,
-    sleep: async () => {
-      time += 10;
-    },
-    now: () => time,
-  });
-
-  expect(outcome).toEqual({ merged: true });
-  expect(polls).toBe(3);
-});
-
-test("GitHub lags a moment behind the last check: a branch that reads unstable is looked at again", async () => {
-  let reads = 0;
-  const fetcher = vi.fn(async (url: URL) => {
-    const path = url.pathname;
-    if (path.endsWith("/merge")) return Response.json({});
-    if (path.includes("/check-runs"))
-      return Response.json({ total_count: 1, check_runs: [{ status: "completed", conclusion: "success" }] });
-    if (path.endsWith("/status")) return Response.json({ state: "pending", total_count: 0 });
-    reads++;
-    return Response.json({
-      state: "open",
-      draft: false,
-      mergeable_state: reads < 3 ? "unstable" : "clean",
-      head: { sha },
-    });
-  }) as unknown as typeof fetch;
-  let time = 0;
-  const outcome = await new PullRequestClient(token, fetcher).mergeWhenChecksPass(target, pull, {
-    pollMs: 10,
-    waitMs: 1_000,
-    sleep: async () => {
-      time += 10;
-    },
-    now: () => time,
-  });
-
-  expect(outcome).toEqual({ merged: true });
-  expect(reads).toBe(3);
-});
-
-test("a branch that stays unstable is not merged, and says so", async () => {
+test("an unstable branch is a wait the caller can count", async () => {
   const { client, calls } = github({ pull: { mergeable_state: "unstable" } });
-  const outcome = await client.mergeWhenChecksPass(target, pull, {
-    pollMs: 10,
-    waitMs: 100_000,
-    sleep: async () => {},
-    now: () => 0,
-  });
 
-  expect((outcome as { reason: string }).reason).toContain("(unstable)");
+  await expect(client.tryMerge(target, pull)).resolves.toMatchObject({ unstable: true });
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+});
+
+test("does not merge when the merge is no longer wanted by the time the checks have been read", async () => {
+  const { client, calls } = github({});
+  const outcome = await client.tryMerge(target, pull, () => false);
+
+  expect(outcome).toHaveProperty("waiting");
   expect(calls.some((call) => call.method === "PUT")).toBe(false);
 });
 
 test("a refused merge (the branch moved at the last moment) is reported, not thrown", async () => {
   const { client } = github({ mergeStatus: 409 });
-  const outcome = await client.mergeWhenChecksPass(target, pull, fast);
+  const outcome = await client.tryMerge(target, pull);
 
   expect(outcome).toMatchObject({ merged: false });
   expect((outcome as { reason: string }).reason).toContain("refused the merge");
 });
 
 test("Bitbucket is never merged", async () => {
-  const outcome = await new PullRequestClient(token, vi.fn() as unknown as typeof fetch).mergeWhenChecksPass(
+  const outcome = await new PullRequestClient(token, vi.fn() as unknown as typeof fetch).tryMerge(
     { provider: "bitbucket", owner: "a", name: "b" },
     pull,
-    fast,
   );
 
   expect(outcome).toMatchObject({ merged: false });
@@ -218,7 +148,7 @@ function repo() {
   return { root, git, workspace: { path: root, branch: "feat/add-login-12345678", commit } };
 }
 
-test("delivery in auto_merge mode opens the pull request, then merges it", async () => {
+test("delivery in auto_merge mode opens the pull request and leaves the merge to the server", async () => {
   const { root, git: plain, workspace } = repo();
   const askpass = await installAskpass(join(root, ".hooks"));
   const git: typeof runGit = async (cwd, args, options) => (args[0] === "push" ? "" : runGit(cwd, args, options));
@@ -248,18 +178,18 @@ test("delivery in auto_merge mode opens the pull request, then merges it", async
     askpass,
     git,
     fetcher,
-    merge: fast,
   };
 
-  const merged = await deliverWork({ ...request, mode: "auto_merge" });
+  const waiting = await deliverWork({ ...request, mode: "auto_merge" });
 
-  expect(merged).toMatchObject({ status: "merged", pullRequestNumber: 3 });
-  expect(requests).toContain("PUT /repos/acme/app/pulls/3/merge");
-  expect(JSON.stringify(merged)).not.toContain(token);
+  expect(waiting).toMatchObject({ status: "pull_request_open", pullRequestNumber: 3, mergeWhenGreen: true });
+  expect(requests.some((entry) => entry.endsWith("/merge"))).toBe(false);
+  expect(JSON.stringify(waiting)).not.toContain(token);
 
   requests.length = 0;
   const opened = await deliverWork({ ...request, mode: "open_pr" });
   expect(opened.status).toBe("pull_request_open");
+  expect(opened.mergeWhenGreen).toBeUndefined();
   expect(requests.some((entry) => entry.endsWith("/merge"))).toBe(false);
 });
 

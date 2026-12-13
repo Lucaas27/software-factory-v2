@@ -1,0 +1,83 @@
+// Merges the pull requests of jobs in auto-merge mode once their checks pass. The worker only opens them, so a job
+// does not hold a place while the checks run.
+
+import { pullRequestTitle } from "../delivery/conventional.ts";
+import { ProviderError } from "../delivery/providers.ts";
+import type { PendingMerge } from "../storage/jobs.ts";
+import type { MergeChecker } from "./merge-watch.ts";
+
+// How many times a branch that reads unstable after every check passed is looked at again before giving up.
+const maxUnstableReads = 6;
+
+type PendingStore = {
+  pendingMerges(): PendingMerge[];
+  mergeIsPending(jobId: string, generation: number): boolean;
+  markMerged(jobId: string, generation: number, detail: string): void;
+  giveUpMerge(jobId: string, generation: number, reason: string): void;
+};
+
+/** One look at each waiting pull request. Without a merger (no token) they wait until their deadline. */
+export async function mergePendingPullRequests(
+  store: PendingStore,
+  merger: Pick<MergeChecker, "tryMerge" | "deleteMergedBranch"> | null,
+  options: { now?: () => number; unstable?: Map<string, number> } = {},
+): Promise<void> {
+  const now = options.now ?? Date.now;
+  const unstable = options.unstable ?? new Map<string, number>();
+
+  for (const item of store.pendingMerges()) {
+    const key = `${item.jobId}:${item.generation}`;
+    const expired = () => now() >= item.until;
+    const giveUp = (reason: string) => {
+      unstable.delete(key);
+      store.giveUpMerge(item.jobId, item.generation, reason);
+    };
+
+    try {
+      if (!merger?.tryMerge) {
+        if (expired()) {
+          giveUp("The factory has no GitHub token to merge it with.");
+        }
+        continue;
+      }
+
+      const step = await merger.tryMerge(
+        item.owner,
+        item.name,
+        { number: item.number, headSha: item.headSha, title: pullRequestTitle(item) },
+        () => store.mergeIsPending(item.jobId, item.generation),
+      );
+
+      // Sent back or stopped while GitHub was asked: leave the delivery as it is.
+      if (!("merged" in step && step.merged) && !store.mergeIsPending(item.jobId, item.generation)) {
+        continue;
+      }
+
+      if ("waiting" in step) {
+        const reads = step.unstable ? (unstable.get(key) ?? 0) + 1 : 0;
+        unstable.set(key, reads);
+
+        if (reads >= maxUnstableReads) {
+          giveUp("Checks passed, but GitHub says the branch is not ready to merge (unstable).");
+        } else if (expired()) {
+          giveUp(`${step.waiting} when the factory stopped waiting.`);
+        }
+      } else if (step.merged) {
+        unstable.delete(key);
+        store.markMerged(item.jobId, item.generation, "Checks passed and the pull request was merged.");
+        // Tidying up: a branch left behind does not change what happened to the job.
+        await merger.deleteMergedBranch?.(item.owner, item.name, item.number).catch(() => {
+          console.error(`Could not delete the branch of merged pull request #${item.number}`);
+        });
+      } else {
+        giveUp(step.reason);
+      }
+    } catch (error) {
+      console.error(`Could not merge pull request #${item.number} of ${item.owner}/${item.name}`);
+
+      if (expired()) {
+        giveUp(`${error instanceof ProviderError ? error.message : "an unexpected error"}.`);
+      }
+    }
+  }
+}

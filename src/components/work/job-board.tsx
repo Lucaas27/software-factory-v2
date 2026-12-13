@@ -344,6 +344,7 @@ function JobCard({
         <StateBadge job={job} />
         <Badge>{agentNames[job.provider]}</Badge>
         {job.conflictingPullRequest && <Badge tone="warning">Has conflicts</Badge>}
+        {job.mergePending && <Badge>Waiting for checks, merges by itself</Badge>}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
           <Clock className="size-3" aria-hidden />
           {ago(job.createdAt)}

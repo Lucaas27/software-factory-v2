@@ -20,8 +20,8 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 
 - Worktree per job on `<type>/<slug>-<id8>`; Conventional Commit branch and PR names; a commit hook strips agent
   attribution and a post-run check enforces it.
-- Delivery modes: manual, open PR, auto-merge on GitHub (waits for checks on the exact head commit; retries while GitHub
-  still reports "unstable"). Quality gates per repository; a failing gate resumes the agent, up to two fixes.
+- Delivery modes: manual, open PR, auto-merge on GitHub (the server merges once checks on the exact head commit pass, so a job
+  holds no place while they run). Quality gates per repository; a failing gate resumes the agent, up to two fixes.
 - Agents: Claude Code, Codex, Copilot, each with its own flags, sign-in, model and effort choice, usage and limit
   handling. A run stopped by a limit is queued again after the reset (schema 38).
 - Isolation: explicit agent environment, fail-closed HOME and Git-config checks, sealed per-job variables (20 each).
@@ -101,6 +101,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - A long goal title no longer makes the Work page wider than a phone screen.
 - Agents have a browser and must screenshot visible changes; GitHub pull requests show them from a factory-screenshots branch that keeps 7 days.
 - Repository secrets: set once on the Repositories page, given to every job there, masked, and never pushed in a commit.
+- A job no longer holds a job place while its pull request checks run; the server merges it (schema 47).
 - An agent can ask for the variables it needs; they are added on the job and the same session continues.
 - Fixed: agents could reach the log viewer's Docker proxy, which can hand out the factory's files and keys.
 - In the container image agents run as their own user and cannot open the factory's database, keys or tokens.

@@ -11,12 +11,15 @@ import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { activityLog } from "./activity-log.ts";
+import { mergePendingPullRequests } from "./merge-pending.ts";
 import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
 const intervalMs = 30_000;
 // Pull requests nothing waits for are only checked for conflicts, so every tenth round (five minutes) is enough.
 const fullCheckEvery = 10;
+// Pull requests waiting to be merged are looked at this often.
+const mergeEveryMs = 15_000;
 // Old job detail is dropped and the file compacted at start and then every six hours.
 const tidyEveryMs = 6 * 60 * 60 * 1_000;
 // How often new activity is written to the log.
@@ -63,6 +66,12 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       ...githubReleases({ token }),
       deleteMergedBranch: (owner: string, name: string, number: number) =>
         pulls.deleteMergedBranch({ provider: "github", owner, name }, number),
+      tryMerge: (
+        owner: string,
+        name: string,
+        pull: { number: number; headSha: string; title: string },
+        stillWanted: () => boolean,
+      ) => pulls.tryMerge({ provider: "github", owner, name }, pull, stillWanted),
     };
   };
   const checker = mergeChecker ?? publisher;
@@ -85,6 +94,25 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       console.error("Merge check maintenance failed");
     } finally {
       checking = false;
+    }
+  };
+  let merging = false;
+  const unstable = new Map<string, number>();
+  const mergeRound = async () => {
+    if (merging) {
+      return;
+    }
+
+    merging = true;
+
+    try {
+      if (jobs.pendingMerges().length > 0) {
+        await mergePendingPullRequests(jobs, checker(), { unstable });
+      }
+    } catch {
+      console.error("Merging pull requests failed");
+    } finally {
+      merging = false;
     }
   };
   const close = () => {
@@ -163,6 +191,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
 
   let timer: ReturnType<typeof setInterval>;
+  let mergeTimer: ReturnType<typeof setInterval>;
   let releaseTimer: ReturnType<typeof setInterval>;
   let tidyTimer: ReturnType<typeof setInterval>;
   let activityTimer: ReturnType<typeof setInterval>;
@@ -177,6 +206,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   try {
     timer = setInterval(sweep, intervalMs);
     timer.unref();
+    mergeTimer = setInterval(() => void mergeRound(), mergeEveryMs);
+    mergeTimer.unref();
     tidyTimer = setInterval(tidy, tidyEveryMs);
     tidyTimer.unref();
     releaseTimer = setInterval(() => void releaseRound(), releaseEveryMs);
@@ -194,6 +225,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       if (state[maintenanceKey] === maintenance) {
         delete state[maintenanceKey];
         clearInterval(timer);
+        clearInterval(mergeTimer);
         clearInterval(tidyTimer);
         clearInterval(releaseTimer);
         clearInterval(activityTimer);

@@ -50,14 +50,8 @@ const passedConclusions = new Set(["success", "neutral", "skipped"]);
 
 export { ProviderError };
 
-export type MergeOutcome = { merged: true } | { merged: false; reason: string };
-
-export type MergeOptions = {
-  waitMs?: number;
-  pollMs?: number;
-  sleep?: (ms: number) => Promise<void>;
-  now?: () => number;
-};
+/** One look at a pull request the factory wants merged. `waiting` means look again later. */
+export type MergeStep = { merged: true } | { merged: false; reason: string } | { waiting: string; unstable?: true };
 
 export function remoteUrl(target: PublishTarget): string {
   const user = target.provider === "github" ? "x-access-token" : "x-token-auth";
@@ -70,9 +64,6 @@ export function remoteUrl(target: PublishTarget): string {
  * Minimal write client for opening pull requests. Hosts are fixed, redirects are errors, responses are bounded,
  * and error messages carry the status only, never a response body or the token.
  */
-// How many times a branch that reads unstable after every check passed is looked at again before giving up.
-const maxUnstableReads = 6;
-
 export class PullRequestClient {
   private readonly token: string;
   private readonly fetcher: typeof fetch;
@@ -217,113 +208,109 @@ export class PullRequestClient {
   }
 
   /**
-   * GitHub only. Squash-merges the pull request once every check on the exact head commit has passed and GitHub
-   * reports the branch as cleanly mergeable. It never merges when the head changed, when no check reported, when
-   * any check failed, or when branch rules (such as a required review) still block it. The merge request names the
-   * head commit, so GitHub itself refuses if the branch moved in the meantime. Returns why it did not merge.
+   * GitHub only. Looks once: squash-merges the pull request when every check on the exact head commit has passed and
+   * GitHub reports the branch as cleanly mergeable. It never merges when the head changed, when no check reported,
+   * when any check failed, or when branch rules (such as a required review) still block it. The merge request names
+   * the head commit, so GitHub itself refuses if the branch moved in the meantime. `stillWanted` is asked right
+   * before merging. Returns why it did not merge, or what it is still waiting for.
    */
-  async mergeWhenChecksPass(
+  async tryMerge(
     target: PublishTarget,
     pull: { number: number; headSha: string; title: string },
-    options: MergeOptions = {},
-  ): Promise<MergeOutcome> {
+    stillWanted: () => boolean = () => true,
+  ): Promise<MergeStep> {
     if (target.provider !== "github") {
       return { merged: false, reason: "Only GitHub pull requests are merged automatically." };
     }
 
-    const owner = encodeURIComponent(target.owner);
-    const name = encodeURIComponent(target.name);
-    const waitMs = options.waitMs ?? 15 * 60_000;
-    const pollMs = options.pollMs ?? 15_000;
-    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-    const now = options.now ?? Date.now;
-    const deadline = now() + waitMs;
-    const repo = `repos/${owner}/${name}`;
-    let lastWait = "Checks were still running";
-    let unstableReads = 0;
+    const repo = `repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
+    const state = githubPullState.parse((await this.call("github", "GET", `${repo}/pulls/${pull.number}`)).json);
 
-    for (;;) {
-      const state = githubPullState.parse((await this.call("github", "GET", `${repo}/pulls/${pull.number}`)).json);
-
-      if (state.merged) {
-        return { merged: true };
-      }
-
-      if (state.state !== "open" || state.draft) {
-        return { merged: false, reason: "The pull request is closed or still a draft." };
-      }
-
-      if (state.head.sha !== pull.headSha) {
-        return { merged: false, reason: "The branch changed after the work was delivered, so it was not merged." };
-      }
-
-      const runs = githubCheckRuns.parse(
-        (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/check-runs?per_page=100`)).json,
-      );
-      const combined = githubCombinedStatus.parse(
-        (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/status`)).json,
-      );
-
-      if (
-        runs.check_runs.some(
-          (run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion),
-        ) ||
-        (["failure", "error"].includes(combined.state) && combined.total_count > 0)
-      ) {
-        return { merged: false, reason: "A check failed, so the pull request was not merged." };
-      }
-
-      const total = runs.total_count + combined.total_count;
-      const running =
-        runs.check_runs.some((run) => run.status !== "completed") ||
-        (combined.total_count > 0 && combined.state === "pending");
-      const allPassed =
-        runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
-        runs.check_runs.length === runs.total_count;
-
-      if (total === 0) {
-        lastWait = "No checks have reported yet";
-      } else if (running) {
-        lastWait = "Checks were still running";
-      } else if (!allPassed) {
-        return { merged: false, reason: "The checks did not all pass, so the pull request was not merged." };
-      } else if (state.mergeable_state === "clean" || state.mergeable_state === "has_hooks") {
-        try {
-          await this.call("github", "PUT", `${repo}/pulls/${pull.number}/merge`, {
-            sha: pull.headSha,
-            merge_method: "squash",
-            commit_title: pull.title,
-          });
-        } catch (error) {
-          if (error instanceof ProviderError && (error.status === 405 || error.status === 409)) {
-            return { merged: false, reason: "GitHub refused the merge, for example because the branch changed." };
-          }
-
-          throw error;
-        }
-
-        return { merged: true };
-      } else if (state.mergeable_state === "unknown") {
-        lastWait = "GitHub was still working out whether the branch can merge";
-      } else if (state.mergeable_state === "unstable" && unstableReads++ < maxUnstableReads) {
-        // GitHub updates this a moment after the last check finishes, so it can still read unstable.
-        lastWait = "GitHub was still updating the branch's status";
-      } else {
-        return {
-          merged: false,
-          reason:
-            state.mergeable_state === "blocked"
-              ? "Checks passed, but a branch rule (such as a required review) still blocks the merge."
-              : `Checks passed, but GitHub says the branch is not ready to merge (${state.mergeable_state}).`,
-        };
-      }
-
-      if (now() + pollMs >= deadline) {
-        return { merged: false, reason: `${lastWait} when the factory stopped waiting.` };
-      }
-
-      await sleep(pollMs);
+    if (state.merged) {
+      return { merged: true };
     }
+
+    if (state.state !== "open" || state.draft) {
+      return { merged: false, reason: "The pull request is closed or still a draft." };
+    }
+
+    if (state.head.sha !== pull.headSha) {
+      return { merged: false, reason: "The branch changed after the work was delivered, so it was not merged." };
+    }
+
+    const runs = githubCheckRuns.parse(
+      (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/check-runs?per_page=100`)).json,
+    );
+    const combined = githubCombinedStatus.parse(
+      (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/status`)).json,
+    );
+
+    if (
+      runs.check_runs.some(
+        (run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion),
+      ) ||
+      (["failure", "error"].includes(combined.state) && combined.total_count > 0)
+    ) {
+      return { merged: false, reason: "A check failed, so the pull request was not merged." };
+    }
+
+    const running =
+      runs.check_runs.some((run) => run.status !== "completed") ||
+      (combined.total_count > 0 && combined.state === "pending");
+    const allPassed =
+      runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
+      runs.check_runs.length === runs.total_count;
+
+    if (runs.total_count + combined.total_count === 0) {
+      return { waiting: "No checks have reported yet" };
+    }
+
+    if (running) {
+      return { waiting: "Checks were still running" };
+    }
+
+    if (!allPassed) {
+      return { merged: false, reason: "The checks did not all pass, so the pull request was not merged." };
+    }
+
+    if (state.mergeable_state === "unknown") {
+      return { waiting: "GitHub was still working out whether the branch can merge" };
+    }
+
+    // GitHub updates this a moment after the last check finishes, so it can still read unstable.
+    if (state.mergeable_state === "unstable") {
+      return { waiting: "GitHub was still updating the branch's status", unstable: true };
+    }
+
+    if (state.mergeable_state !== "clean" && state.mergeable_state !== "has_hooks") {
+      return {
+        merged: false,
+        reason:
+          state.mergeable_state === "blocked"
+            ? "Checks passed, but a branch rule (such as a required review) still blocks the merge."
+            : `Checks passed, but GitHub says the branch is not ready to merge (${state.mergeable_state}).`,
+      };
+    }
+
+    if (!stillWanted()) {
+      return { waiting: "The merge was cancelled" };
+    }
+
+    try {
+      await this.call("github", "PUT", `${repo}/pulls/${pull.number}/merge`, {
+        sha: pull.headSha,
+        merge_method: "squash",
+        commit_title: pull.title,
+      });
+    } catch (error) {
+      if (error instanceof ProviderError && (error.status === 405 || error.status === 409)) {
+        return { merged: false, reason: "GitHub refused the merge, for example because the branch changed." };
+      }
+
+      throw error;
+    }
+
+    return { merged: true };
   }
 
   /** Opens a pull request, or returns the open one that already exists for the branch. */
