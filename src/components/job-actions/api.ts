@@ -198,6 +198,29 @@ export async function getJobProofs(jobId: string): Promise<JobProof[]> {
   }
 }
 
+export type JobCall = { at: number; connection: string; tool: string; status: "ok" | "refused" | "failed" };
+
+export async function getJobCalls(jobId: string): Promise<JobCall[]> {
+  try {
+    const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/calls`);
+
+    return z
+      .object({
+        calls: z.array(
+          z.object({
+            at: z.number().int(),
+            connection: z.string(),
+            tool: z.string(),
+            status: z.enum(["ok", "refused", "failed"]),
+          }),
+        ),
+      })
+      .parse(await response.json()).calls;
+  } catch (error) {
+    throw error instanceof JobActionsApiError ? error : new JobActionsApiError(null);
+  }
+}
+
 export function proofUrl(jobId: string, proofId: string): string {
   return `/api/v1/jobs/${encodeURIComponent(jobId)}/proofs/${encodeURIComponent(proofId)}`;
 }

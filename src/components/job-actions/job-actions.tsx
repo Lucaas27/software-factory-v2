@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Job, JobState } from "../../jobs/model";
 import { getJob, getJobHandoff, JobActionsApiError, type JobHandoff, transitionJob } from "./api";
+import { JobCalls } from "./job-calls";
 import { JobEnvironment } from "./job-environment";
 import { JobProgress } from "./job-progress";
 import { JobProofs } from "./job-proofs";
@@ -255,6 +256,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       <JobQuestionPanel jobId={job.id} waiting={job.state === "waiting"} />
 
       <JobProgress jobId={job.id} live={["claimed", "working", "waiting", "verifying"].includes(job.state)} />
+
+      <JobCalls jobId={job.id} live={["claimed", "working", "waiting", "verifying"].includes(job.state)} />
 
       <JobProofs jobId={job.id} />
 

@@ -29,11 +29,12 @@ title check. Never run `npm audit`.
 | --- | --- |
 | Pages | `src/app/(app)/*`, page bodies in `src/components/pages`, shell in `src/components/shell`, UI kit `src/components/ui` |
 | API routes | `src/app/api/v1/**` (thin) calling `createAdminApi` |
-| API handlers | `src/server/admin/`: `api.ts` (auth, method, origin, dispatch), `jobs.ts`, `goals.ts`, `repositories.ts`, `settings.ts`, `reference.ts`, `workers.ts`; `errors.ts`, `methods.ts`, `request.ts`, `types.ts` |
+| API handlers | `src/server/admin/`: `api.ts` (auth, method, origin, dispatch), `jobs.ts`, `goals.ts`, `repositories.ts`, `settings.ts`, `reference.ts`, `connections.ts`, `workers.ts`; `errors.ts`, `methods.ts`, `request.ts`, `types.ts` |
 | Live updates | `src/server/events/` (job and goal streams) |
 | Background upkeep | `src/server/claim-maintenance.ts` |
 | Storage | `src/storage/*.ts` one store per area; `database.ts` opens the file and runs `migrations/` |
 | Claims and leases | `src/storage/claims.ts` |
+| MCP gateway and connections | `src/gateway/` (handler, pass, Supabase), `src/storage/connections.ts` |
 | Worker and agents | `src/workers/execution.ts`, `local.ts`, `isolation.ts`, `lanes.ts`, `slot.ts`, `slot-folders.ts`; `src/agents/runner.ts`, `sign-in.ts`, `slots.ts` |
 | Delivery and SCM | `src/delivery`, `src/scm`, `src/releases` |
 | Goals and planner | `src/goals/plan.ts`, `src/storage/goals.ts`, `src/server/events/goal-runtime.ts` |
@@ -64,7 +65,7 @@ releases (manual and automatic); dependencies waiting for merges; archiving and 
 
 **Tested with fakes or stand-in models only:** Codex and Copilot on a real account (sign-in flow, usage-limit
 messages), agent questions and session resume, decisions written by agents, screenshot proofs, Bitbucket anything,
-quality gates running a real project's tests, OIDC sign-in, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
+quality gates running a real project's tests, OIDC sign-in, the MCP gateway against the real Supabase server, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
 
 ## Next steps
 

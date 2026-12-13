@@ -9,6 +9,7 @@ import { parseSecretKey } from "../../secrets/crypto.ts";
 import { sourceBrowser } from "../../source/browse.ts";
 import { AgentModelStore } from "../../storage/agent-models.ts";
 import { AuditStore } from "../../storage/audit.ts";
+import { ConnectionStore } from "../../storage/connections.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
@@ -85,6 +86,8 @@ function adminApi(): AdminApi {
       repositorySecrets: new RepositorySecretStore(databasePath, { secretKey }),
       workers,
       settings,
+      connections: new ConnectionStore(databasePath, { secretKey }),
+      connectionsAllowed: !process.env.FACTORY_LOCAL_MODE && Boolean(process.env.FACTORY_AGENT_USER),
       // Reading issues needs a token that can only read. Without one, importing is switched off.
       githubIssues: () => githubReader(storedTokens),
       tokens: storedTokens,

@@ -5,7 +5,7 @@ export const auditTypes = {
   delivery: { label: "Pull requests and releases", prefixes: ["delivery", "release"] },
   repository: { label: "Repositories", prefixes: ["repository"] },
   reference: { label: "Reference", prefixes: ["reference"] },
-  settings: { label: "Settings", prefixes: ["settings", "token", "worker"] },
+  settings: { label: "Settings", prefixes: ["settings", "token", "worker", "connection"] },
 } as const;
 
 export type AuditType = keyof typeof auditTypes;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
 import { RepositoryConflictError } from "../../repositories/model.ts";
 import { ScmReadError } from "../../scm/index.ts";
+import { ConnectionExistsError, ConnectionNotFoundError } from "../../storage/connections.ts";
 import { GoalNotFoundError } from "../../storage/goals.ts";
 import {
   ActiveJobAttemptConflictError,
@@ -109,6 +110,14 @@ export function errorFor(
 
   if (error instanceof NoOpenQuestionError) {
     return errorResponse(409, "no_open_question", "The job is not waiting for an answer", requestId);
+  }
+
+  if (error instanceof ConnectionExistsError) {
+    return errorResponse(409, "connection_exists", error.message, requestId);
+  }
+
+  if (error instanceof ConnectionNotFoundError) {
+    return errorResponse(404, "not_found", error.message, requestId);
   }
 
   if (error instanceof SecretLimitError) {

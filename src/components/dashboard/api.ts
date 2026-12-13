@@ -3,6 +3,7 @@ import type { AuditType } from "../../audit-types";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
+import type { Connection } from "../../storage/connections";
 import { sessionFetch } from "../session-fetch";
 
 export type Page<T> = {
@@ -87,6 +88,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "issue_not_found",
           "job_not_deletable",
           "tokens_unavailable",
+          "connections_unavailable",
+          "connection_exists",
           "goal_state",
           "goals_unavailable",
           "repository_not_created",
@@ -1066,4 +1069,62 @@ export async function getStorage(): Promise<StorageSize> {
   }
 
   return { bytes: body.bytes, freeBytes: body.freeBytes };
+}
+
+export type RepositoryConnection = { id: string; name: string; on: boolean };
+
+export async function listConnections(): Promise<Connection[]> {
+  const body = (await (await request("/api/v1/connections")).json()) as { connections?: unknown };
+
+  if (!Array.isArray(body.connections)) {
+    throw new DashboardApiError(null, "The server sent connections in an unexpected shape.");
+  }
+
+  return body.connections as Connection[];
+}
+
+export async function addConnection(input: { name: string; projectRef: string; token: string }): Promise<void> {
+  await request("/api/v1/connections", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function removeConnection(id: string): Promise<void> {
+  await request(`/api/v1/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+function connectionsPath(repository: Repository): string {
+  return (
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+    `/${encodeURIComponent(repository.name)}/connections`
+  );
+}
+
+async function switches(response: Response): Promise<RepositoryConnection[]> {
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  if (!isRecord(body) || !Array.isArray(body.connections)) {
+    throw new DashboardApiError(response.status);
+  }
+
+  return body.connections as RepositoryConnection[];
+}
+
+export async function getRepositoryConnections(repository: Repository): Promise<RepositoryConnection[]> {
+  return switches(await request(connectionsPath(repository)));
+}
+
+export async function setRepositoryConnections(
+  repository: Repository,
+  connectionIds: string[],
+): Promise<RepositoryConnection[]> {
+  return switches(
+    await request(connectionsPath(repository), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ connectionIds }),
+    }),
+  );
 }

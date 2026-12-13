@@ -17,6 +17,7 @@ Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nex
 | `DELETE /repositories/{provider}/{owner}/{name}` | Take it out (204). 409 `repository_busy` while jobs are unfinished; finished work is archived, drafts are cancelled, nothing is deleted. Adding it again brings it back. |
 | `GET/PUT …/{provider}/{owner}/{name}/secrets` | The repository's secret names; PUT `{ name, value }` sets one (up to 20; 409 `secret_limit`). Values are never returned. 409 `secrets_not_configured` without a secret key. |
 | `DELETE …/secrets/{secret}` | Remove one; answers with the names left. |
+| `GET/PUT …/{provider}/{owner}/{name}/connections` | Which connections the repository's jobs may use: `[{ id, name, on }]`; PUT `{ connectionIds }` replaces what is on. |
 | `GET …/github/{owner}/{name}/issues` | Newest 50 open issues, with the `jobId` of any already imported. |
 | `POST …/issues/import` | `{ issues: [number], provider, changeType? }` (1–20) makes one held job per issue; already imported ones are skipped. |
 
@@ -110,6 +111,11 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   and the sign-in ones). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
+- `GET/POST /connections`, `DELETE /connections/{id}`: outside services jobs may read, Supabase only. `POST
+  { name, projectRef, token }`; the token is sealed and never returned, only its last four characters. 409
+  `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
+- `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never
+  the arguments or answers. The newest 100; the factory keeps 5,000 in all.
 
 **Storage upkeep.** At start and every six hours the server deletes notes, review notes and questions of archived
 jobs finished over 90 days ago and compacts the file when a quarter (and 8 MB) is free. The database is in WAL mode:
