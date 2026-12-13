@@ -91,6 +91,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "tokens_unavailable",
           "connections_unavailable",
           "connection_exists",
+          "invalid_address",
           "goal_state",
           "goals_unavailable",
           "repository_not_created",

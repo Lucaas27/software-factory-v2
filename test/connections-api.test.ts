@@ -13,7 +13,8 @@ import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const key = randomBytes(32);
 const token = "sbp_secret_token_value";
-const input = { kind: "supabase", name: "supabase", projectRef: "a".repeat(20), token };
+const address = `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}`;
+const input = { name: "supabase", url: address, token };
 const offered = [
   { name: "list_tables", description: "Lists tables", readOnly: true },
   { name: "apply_migration", description: "", readOnly: false },
@@ -138,7 +139,10 @@ test("a connection is added, switched on for a repository and removed, and its t
     expect(added.status).toBe(201);
     const { id } = added.body.connection;
     expect((await world.call("addConnection", {}, input)).body.error.code).toBe("connection_exists");
-    expect((await world.call("addConnection", {}, { ...input, name: "x", projectRef: "a&b" })).status).toBe(400);
+    expect(
+      (await world.call("addConnection", {}, { ...input, name: "x", url: "https://mcp.supabase.com/mcp" })).body.error
+        .message,
+    ).toContain("project_ref");
     expect((await world.call("listConnections")).body.connections).toHaveLength(1);
 
     // Asked to be read-only, the server cannot write through execute_sql, so no warning is due for it.
@@ -168,6 +172,22 @@ test("a connection is added, switched on for a repository and removed, and its t
   }
 });
 
+test("a repository can be saved however many connections there are", async () => {
+  const world = setup();
+
+  try {
+    const choices = [];
+    for (let index = 0; index < 25; index++) {
+      const added = await world.call("addConnection", {}, { name: `server-${index}`, url: "https://a.example/mcp" });
+      choices.push({ connectionId: added.body.connection.id, tools: ["list_tables"] });
+    }
+
+    expect((await world.call("setRepositoryConnections", params, { choices })).status).toBe(200);
+  } finally {
+    world.remove();
+  }
+});
+
 test("adding a connection reads its tools with its token, and they can be read again", async () => {
   const world = setup();
 
@@ -178,8 +198,8 @@ test("adding a connection reads its tools with its token, and they can be read a
     expect(added.body.warning).toBeUndefined();
     expect((await world.call("refreshConnectionTools", { id })).body.connection.tools).toEqual(offered);
     expect(world.asked).toEqual([
-      { url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}&read_only=true`, token },
-      { url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}&read_only=true`, token },
+      { url: `${address}&read_only=true`, token },
+      { url: `${address}&read_only=true`, token },
     ]);
   } finally {
     world.remove();
@@ -219,7 +239,7 @@ test.each([
   const world = setup();
 
   try {
-    expect((await world.call("addConnection", {}, { kind: "custom", name: "other", url })).status).toBe(400);
+    expect((await world.call("addConnection", {}, { name: "other", url })).status).toBe(400);
     expect(world.asked).toEqual([]);
   } finally {
     world.remove();
@@ -234,15 +254,11 @@ test("a Supabase project can be allowed to change things, which shows its other 
     const changed = await world.call("setConnection", { id }, { allowChanges: true });
 
     expect(changed.body.connection.allowChanges).toBe(true);
-    expect(world.asked.at(-1)!.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}`);
+    expect(world.asked.at(-1)!.url).toBe(address);
     expect((await world.call("getRepositoryConnections", params)).body.connections[0].tools).toEqual(offered);
     expect(world.audit.at(-1)).toBe("connection.changed: Allowed changes through supabase");
 
-    const custom = await world.call(
-      "addConnection",
-      {},
-      { kind: "custom", name: "docs", url: "https://a.example/mcp" },
-    );
+    const custom = await world.call("addConnection", {}, { name: "docs", url: "https://a.example/mcp" });
     const refused = await world.call("setConnection", { id: custom.body.connection.id }, { allowChanges: true });
     expect(refused.status).toBe(404);
   } finally {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type ConnectionStore, usableTools } from "../storage/connections.ts";
-import { type Answer, answerTo, readText, TooLargeError, UpstreamError } from "./mcp.ts";
+import { type Answer, readAnswer, readText, SessionEndedError, TooLargeError, UpstreamError } from "./mcp.ts";
 import { attemptIdFrom } from "./pass.ts";
 import { remoteFetch } from "./remote.ts";
 
@@ -110,6 +110,12 @@ export function createGateway(options: {
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
       throw new UpstreamError(`${name} refused the factory's sign-in. Replace it in Settings.`);
+    }
+
+    // The job must open a new session, and only a 404 tells it to.
+    if (response.status === 404 && headers["mcp-session-id"]) {
+      await response.body?.cancel();
+      throw new SessionEndedError();
     }
 
     if (!response.ok) {
@@ -269,7 +275,7 @@ export function createGateway(options: {
 
       const sent = method === "initialize" ? { ...message, params: { ...message.params, capabilities: {} } } : message;
       const response = await send(request, secret, name, "POST", sent);
-      const found = answerTo(id, response.headers.get("content-type") ?? "", await readText(response, maxAnswerBytes));
+      const found = await readAnswer(response, id, maxAnswerBytes);
 
       if (!found) {
         throw new UpstreamError(`${name} did not answer.`);
@@ -284,6 +290,11 @@ export function createGateway(options: {
       return json(answer, token, session && !(token && session.includes(token)) ? { "mcp-session-id": session } : {});
     } catch (error) {
       log("failed");
+
+      if (error instanceof SessionEndedError) {
+        return empty(404);
+      }
+
       const reason =
         error instanceof UpstreamError
           ? error.message

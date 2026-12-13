@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { addressProblem } from "../gateway/remote.ts";
-import { projectRef, supabaseTools, supabaseUrl } from "../gateway/supabase.ts";
+import { addressToCall, isSupabase, supabaseProblem, supabaseTools } from "../gateway/supabase.ts";
 import { open, seal } from "../secrets/crypto.ts";
 import { openDatabase } from "./database.ts";
 import { SecretsNotConfiguredError } from "./jobs.ts";
@@ -13,23 +13,24 @@ const name = z
   .trim()
   .regex(/^[a-z][a-z0-9-]{0,30}$/, "A name is lowercase letters, numbers and dashes, starting with a letter");
 
-export const connectionInput = z.discriminatedUnion("kind", [
-  z
-    .object({ kind: z.literal("supabase"), name, projectRef, token: tokenValue, allowChanges: z.boolean().optional() })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("custom"),
-      name,
-      url: z
-        .string()
-        .trim()
-        .max(2_000)
-        .refine((value) => addressProblem(value) === null, "The address must be a public https one"),
-      token: tokenValue.optional(),
-    })
-    .strict(),
-]);
+export const connectionInput = z
+  .object({
+    name,
+    url: z
+      .string()
+      .trim()
+      .max(2_000)
+      .superRefine((value, context) => {
+        const problem = addressProblem(value) ?? supabaseProblem(value);
+
+        if (problem) {
+          context.addIssue({ code: "custom", message: problem });
+        }
+      }),
+    token: tokenValue.optional(),
+    allowChanges: z.boolean().optional(),
+  })
+  .strict();
 
 export const toolInfo = z.object({ name: z.string(), description: z.string(), readOnly: z.boolean() });
 export type ToolInfo = z.infer<typeof toolInfo>;
@@ -37,11 +38,10 @@ export type ToolInfo = z.infer<typeof toolInfo>;
 export type Connection = {
   id: string;
   name: string;
-  kind: "supabase" | "custom";
   url: string;
-  projectRef: string;
   auth: "token" | "none";
-  // Supabase only: whether its server is asked for more than reading.
+  // A Supabase address, whose server the factory can ask to stay read-only; allowChanges stops it asking.
+  supabase: boolean;
   allowChanges: boolean;
   tools: ToolInfo[];
   hint: string;
@@ -56,7 +56,7 @@ export type Choice = { connectionId: string; tools: string[] };
 /** The tools a job may call. A Supabase project that does not allow changes gets reading tools only. */
 export function usableTools(connection: RepositoryChoice): Set<string> {
   return new Set(
-    connection.kind === "supabase" && !connection.allowChanges
+    connection.supabase && !connection.allowChanges
       ? connection.allowed.filter((tool) => supabaseTools.has(tool))
       : connection.allowed,
   );
@@ -79,14 +79,12 @@ export class ConnectionNotFoundError extends Error {
 }
 
 const maxCalls = 5_000;
-const columns = `c.id, c.name, c.kind, c.url, c.project_ref AS projectRef, c.sealed_token <> '' AS hasToken,
+const columns = `c.id, c.name, c.url, c.sealed_token <> '' AS hasToken,
   c.allow_changes AS allowChanges, c.tools, c.hint, c.created_at AS createdAt`;
 const connectionRow = z.object({
   id: z.string(),
   name: z.string(),
-  kind: z.enum(["supabase", "custom"]),
   url: z.string(),
-  projectRef: z.string(),
   hasToken: z.number(),
   allowChanges: z.number(),
   tools: z.string(),
@@ -106,7 +104,7 @@ function toConnection(row: unknown): Connection {
 
   return {
     ...found,
-    url: found.kind === "supabase" ? supabaseUrl(found.projectRef, allowChanges === 1) : found.url,
+    supabase: isSupabase(found.url),
     auth: hasToken ? "token" : "none",
     allowChanges: allowChanges === 1,
     tools: z.array(toolInfo).parse(JSON.parse(tools)),
@@ -138,18 +136,16 @@ export class ConnectionStore {
     const added = this.db
       .prepare(`
       INSERT OR IGNORE INTO mcp_connections
-        (id, name, kind, url, project_ref, sealed_token, hint, allow_changes, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, name, url, project_ref, sealed_token, hint, allow_changes, created_at)
+      VALUES (?, ?, ?, '', ?, ?, ?, ?)
     `)
       .run(
         id,
         data.name,
-        data.kind,
-        data.kind === "custom" ? data.url : "",
-        data.kind === "supabase" ? data.projectRef : "",
+        data.url,
         token ? seal(this.secretKey!, token, `connection:${id}`) : "",
         token?.slice(-4) ?? "",
-        data.kind === "supabase" && data.allowChanges ? 1 : 0,
+        data.allowChanges && isSupabase(data.url) ? 1 : 0,
         Date.now(),
       );
 
@@ -220,7 +216,7 @@ export class ConnectionStore {
     this.transaction(() => {
       const found = this.get(id);
 
-      if (found.kind !== "supabase") {
+      if (!found.supabase) {
         throw new ConnectionNotFoundError();
       }
 
@@ -294,7 +290,8 @@ export class ConnectionStore {
       return null;
     }
 
-    const { id, url } = toConnection(row);
+    const { id, url: stored, allowChanges } = toConnection(row);
+    const url = addressToCall(stored, allowChanges);
     const { sealed } = z.object({ sealed: z.string() }).parse(row);
 
     if (!sealed) {

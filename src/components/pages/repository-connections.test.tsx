@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { Repository } from "../../repositories/model";
-import { ConnectionSwitches, RepositoryConnections } from "./repository-connections";
+import { ConnectionSwitches, choicesAfter, RepositoryConnections } from "./repository-connections";
 
 const repository = { provider: "github", owner: "acme", name: "app" } as Repository;
 const tools = [
@@ -29,4 +29,14 @@ it("says how many are on, and where to go when there is nothing to tick", () => 
   expect(show([{ id: "1", name: "supabase", tools, allowed: ["execute"] }])).toContain("1 of 2 on");
   expect(show([{ id: "1", name: "docs", tools: [], allowed: [] }])).toContain("Refresh its tools in Settings");
   expect(show([])).toContain("Add one in Settings");
+});
+
+it("saves only the connections with something ticked", () => {
+  const connections = [
+    { id: "1", name: "supabase", tools, allowed: ["execute"] },
+    { id: "2", name: "docs", tools, allowed: [] },
+    { id: "3", name: "other", tools, allowed: ["list_tables"] },
+  ];
+
+  expect(choicesAfter(connections, "3", [])).toEqual([{ connectionId: "1", tools: ["execute"] }]);
 });

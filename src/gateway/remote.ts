@@ -119,6 +119,8 @@ export async function remoteFetch(
       resolve,
     );
     request.on("error", reject);
+    // A server that switches protocols gives neither an answer nor an error. After an answer this does nothing.
+    request.on("close", () => reject(new Error("The server did not answer")));
     request.end(body);
   });
   const status = incoming.statusCode ?? 502;

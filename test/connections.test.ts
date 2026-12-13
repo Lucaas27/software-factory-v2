@@ -4,13 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
-import { projectRef, supabaseTools, supabaseUrl } from "../src/gateway/supabase.ts";
+import { supabaseTools } from "../src/gateway/supabase.ts";
 import { seal } from "../src/secrets/crypto.ts";
 import { ConnectionExistsError, ConnectionStore, connectionInput, usableTools } from "../src/storage/connections.ts";
 import { migrations } from "../src/storage/migrations/index.ts";
 
 const key = randomBytes(32);
 const ref = "a".repeat(20);
+const address = `https://mcp.supabase.com/mcp?project_ref=${ref}`;
+const reading = `${address}&read_only=true`;
 const token = "sbp_secret_token_value";
 
 const tool = (name: string) => ({ name, description: "", readOnly: false });
@@ -29,13 +31,12 @@ function withStore(run: (store: ConnectionStore, path: string) => void) {
 
 test("a saved connection lists without its token, which only the gateway can read back", () =>
   withStore((store) => {
-    const added = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    const added = store.add({ name: "supabase", url: address, token });
 
     expect(added).toMatchObject({
       name: "supabase",
-      kind: "supabase",
-      projectRef: ref,
-      url: supabaseUrl(ref),
+      url: address,
+      supabase: true,
       auth: "token",
       allowChanges: false,
       tools: [],
@@ -43,16 +44,14 @@ test("a saved connection lists without its token, which only the gateway can rea
     });
     expect(store.list()).toEqual([added]);
     expect(JSON.stringify(store.list())).not.toContain(token);
-    expect(store.secret("supabase")).toEqual({ url: supabaseUrl(ref), token });
+    expect(store.secret("supabase")).toEqual({ url: reading, token });
     expect(store.secret("other")).toBeNull();
-    expect(() => store.add({ kind: "supabase", name: "supabase", projectRef: ref, token })).toThrow(
-      ConnectionExistsError,
-    );
+    expect(() => store.add({ name: "supabase", url: address, token })).toThrow(ConnectionExistsError);
   }));
 
 test("nothing is on for a repository until it is switched on, and removing a connection switches it off", () =>
   withStore((store) => {
-    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    const { id } = store.add({ name: "supabase", url: address, token });
 
     expect(store.forRepository("repo")).toEqual([]);
     store.saveTools(id, [tool("list_tables"), tool("execute_sql")]);
@@ -85,31 +84,48 @@ test("calls are kept newest first, and only the last 5,000", () =>
     expect(store.callCount()).toBe(5_000);
   }));
 
-test("a project reference cannot change the address's other settings", () => {
-  for (const bad of ["abc&read_only=false", `${"a".repeat(20)}/x`, `${"a".repeat(20)}?b`, "short", "A".repeat(20)]) {
-    expect(projectRef.safeParse(bad).success, bad).toBe(false);
+test("a Supabase address is asked to be read-only whatever was typed into it", () =>
+  withStore((store) => {
+    const typed = `${address}&read_only=false&read_only=0`;
+    const { id } = store.add({ name: "db", url: typed, token });
+
+    expect(store.secret("db")?.url).toBe(reading);
+    store.setAllowChanges(id, true);
+    expect(store.secret("db")?.url).toBe(address);
+    // A dot after the host is the same server.
+    store.add({ name: "dotted", url: address.replace(".com/", ".com./"), token });
+    expect(store.secret("dotted")?.url).toContain("read_only=true");
+  }));
+
+test("a Supabase address names one project", () => {
+  const base = "https://mcp.supabase.com/mcp";
+
+  for (const url of [
+    base,
+    `${base}?project_ref=`,
+    `${base}?project_ref=short`,
+    `${address}&project_ref=${"b".repeat(20)}`,
+  ]) {
+    expect(connectionInput.safeParse({ name: "db", url }).success, url).toBe(false);
   }
-  expect(supabaseUrl(ref)).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}&read_only=true`);
-  expect(supabaseTools.has("execute_sql")).toBe(true);
-  expect(supabaseTools.has("apply_migration")).toBe(false);
 });
 
 test("any server is an https address, with a token or without one", () =>
   withStore((store) => {
-    const open = store.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    const open = store.add({ name: "docs", url: "https://docs.example.com/mcp" });
 
-    expect(open).toMatchObject({ kind: "custom", auth: "none", hint: "", url: "https://docs.example.com/mcp" });
+    expect(open).toMatchObject({ supabase: false, auth: "none", hint: "", url: "https://docs.example.com/mcp" });
     expect(store.secret("docs")).toEqual({ url: "https://docs.example.com/mcp", token: null });
-    store.add({ kind: "custom", name: "keyed", url: "https://api.example.com/mcp", token });
+    store.add({ name: "keyed", url: "https://api.example.com/mcp", token });
     expect(store.secret("keyed")?.token).toBe(token);
     for (const url of ["http://a.example.com", "https://u:p@example.com", "https://127.0.0.1/mcp", "ftp://x", "nope"]) {
-      expect(connectionInput.safeParse({ kind: "custom", name: "bad", url }).success, url).toBe(false);
+      expect(connectionInput.safeParse({ name: "bad", url }).success, url).toBe(false);
     }
   }));
 
 test("a Supabase project stays read-only until changes are allowed, whatever is ticked", () =>
   withStore((store) => {
-    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    const { id } = store.add({ name: "supabase", url: address, token });
     store.saveTools(id, [tool("list_tables"), tool("apply_migration")]);
     store.setForRepository("repo", [{ connectionId: id, tools: ["list_tables", "apply_migration"] }]);
 
@@ -122,7 +138,7 @@ test("a Supabase project stays read-only until changes are allowed, whatever is 
 
 test("allowing changes unticks every repository, so nothing ticked for reading can write by itself", () =>
   withStore((store) => {
-    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    const { id } = store.add({ name: "supabase", url: address, token });
     store.saveTools(id, [tool("execute_sql")]);
     for (const repository of ["one", "two"]) {
       store.setForRepository(repository, [{ connectionId: id, tools: ["execute_sql"] }]);
@@ -139,9 +155,16 @@ test("allowing changes unticks every repository, so nothing ticked for reading c
     expect(store.forRepository("one")[0]!.allowed).toEqual(["execute_sql"]);
   }));
 
+test("only a Supabase connection can be told to allow changes", () =>
+  withStore((store) => {
+    const { id } = store.add({ name: "docs", url: "https://docs.example.com/mcp" });
+
+    expect(() => store.setAllowChanges(id, true)).toThrow("Connection not found");
+  }));
+
 test("a tool the server no longer offers is unticked, and stays so if it comes back", () =>
   withStore((store) => {
-    const { id } = store.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    const { id } = store.add({ name: "docs", url: "https://docs.example.com/mcp" });
     store.saveTools(id, [tool("read"), tool("run")]);
     store.setForRepository("one", [{ connectionId: id, tools: ["read", "run"] }]);
     store.setForRepository("two", [{ connectionId: id, tools: ["run"] }]);
@@ -174,10 +197,10 @@ test("a connection and its choices from before this version keep working, with t
     const store = new ConnectionStore(path, { secretKey: key });
     try {
       const [found] = store.forRepository("repo");
-      expect(found).toMatchObject({ kind: "supabase", auth: "token", allowChanges: false });
+      expect(found).toMatchObject({ supabase: true, url: address, auth: "token", allowChanges: false });
       expect(new Set(found!.allowed)).toEqual(supabaseTools);
       expect(found!.tools.every((item) => item.readOnly)).toBe(true);
-      expect(store.secret("supabase")).toEqual({ url: supabaseUrl(ref), token });
+      expect(store.secret("supabase")).toEqual({ url: reading, token });
     } finally {
       store.close();
     }

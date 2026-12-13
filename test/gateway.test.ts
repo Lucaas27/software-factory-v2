@@ -33,7 +33,11 @@ function setup(
   const workers = new WorkerCredentialStore(path);
   const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
   const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
-  const connection = connections.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+  const connection = connections.add({
+    name: "supabase",
+    url: `https://mcp.supabase.com/mcp?project_ref=${ref}`,
+    token,
+  });
   connections.saveTools(
     connection.id,
     ["list_tables", "execute_sql", "apply_migration", "get_logs"].map((name) => ({
@@ -292,7 +296,7 @@ test("a tool name that is not text is refused and logged", () =>
 
 test("any other server is called at its own address, with no sign-in when it has no token", () =>
   using(setup(answer({ content: [] })), async ({ post, sent, connections, app }) => {
-    const other = connections.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    const other = connections.add({ name: "docs", url: "https://docs.example.com/mcp" });
     connections.saveTools(other.id, [{ name: "search", description: "", readOnly: false }]);
     connections.setForRepository(app.id, [{ connectionId: other.id, tools: ["search"] }]);
     await post(call("search"), { name: "docs" });
@@ -444,6 +448,75 @@ test("a session id with the token in it is not handed to the job", () =>
     expect(reply.status).toBe(200);
     expect(reply.headers.get("mcp-session-id")).toBeNull();
   }));
+
+const stream = (chunks: string[], open: boolean) =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(new TextEncoder().encode(chunk));
+        }
+        if (!open) {
+          controller.close();
+        }
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+
+test("an answer is passed on as soon as it arrives, though the server keeps its stream open", () =>
+  using(
+    setup(() =>
+      stream(
+        [
+          'data: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\n',
+          'data: {"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"é"}]}}\n\n',
+        ],
+        true,
+      ),
+    ),
+    async ({ post }) => {
+      expect((await post(call("list_tables"))).body.result.content[0].text).toBe("é");
+    },
+  ));
+
+test("an answer arriving a byte at a time is put back together", () => {
+  const text = 'event: message\r\ndata: {"jsonrpc":"2.0","id":7,"result":{"content":["é€"]}}\r\n\r\n';
+  const bytes = [...new TextEncoder().encode(text)];
+
+  return using(
+    setup(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const byte of bytes) {
+                controller.enqueue(Uint8Array.of(byte));
+              }
+              controller.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    ),
+    async ({ post }) => {
+      expect((await post(call("list_tables"))).body.result.content).toEqual(["é€"]);
+    },
+  );
+});
+
+test("a session the server has ended is reported as gone, so the job opens another", () =>
+  using(
+    setup(() => new Response("expired", { status: 404 })),
+    async ({ post, log }) => {
+      const gone = await post(call("list_tables"), { headers: { "mcp-session-id": "old" } });
+
+      expect(gone.status).toBe(404);
+      expect(gone.text).toBe("");
+      expect(log()).toEqual(["list_tables failed"]);
+      expect((await post(call("list_tables"))).body.error.message).toBe("supabase did not answer.");
+    },
+  ));
 
 test("there is no stream to open, and closing a session is passed on", () =>
   using(

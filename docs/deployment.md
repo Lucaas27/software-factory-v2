@@ -35,7 +35,7 @@ request says so. Images cannot be masked, so jobs should only show test data.
 **Connections.** The `gateway` service makes the calls a job makes to an outside MCP server, so the job never holds the
 token. It publishes no port and is reached only by jobs, over the Compose network, with a pass that ends
 with their attempt. Add a connection in Settings and tick its tools per repository; this needs sign-in, and with sign-in off the gateway
-serves nothing.
+serves nothing. The gateway is held to 1 GB of memory.
 
 **Public access with a Cloudflare Tunnel.** Create a tunnel in Cloudflare Zero Trust, point its public hostname at
 `http://factory:3000`, and put `TUNNEL_TOKEN=...` in `tunnel.env` (a separate file, so agents never see it):
