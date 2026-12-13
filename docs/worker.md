@@ -140,6 +140,8 @@ agent's user only) and run with `--mcp-config <file> --strict-mcp-config --allow
 factory's servers, whatever the repository or account has set up. The file holds the gateway's address
 (`FACTORY_GATEWAY_URL`) and a pass for this attempt, not the service's token; the pass is masked in notes and reports.
 Planner jobs, conflict fixes, Codex and Copilot get none.
+A job that only asks for information writes the answer to `FACTORY_OUTCOME_FILE`, so it goes to Review instead of
+failing for having changed nothing; an agent that could not get the answer leaves the file alone and the job fails.
 
 ## Merge conflicts
 

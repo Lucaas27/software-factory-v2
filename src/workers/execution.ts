@@ -471,6 +471,10 @@ function taskPrompt(
         "works, then write what you changed and how you checked it, in a few plain sentences, to the file named in " +
         "the FACTORY_OUTCOME_FILE environment variable. Never include secrets, and do not commit just to have a " +
         "commit. Leave the file alone when the task was to change the code.",
+    outcomeFile &&
+      connections.length > 0 &&
+      "When the task only asks for information, such as what a connection shows, and you got it, write the answer " +
+        "to the FACTORY_OUTCOME_FILE file too. Leave the file alone if you could not get it.",
     title,
     description,
     continued &&

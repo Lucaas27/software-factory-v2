@@ -742,3 +742,33 @@ test.each([
   expect(prompt).not.toContain("(read only)");
   f.done();
 });
+
+test("a question answered from a connection, with no change to the files, waits for review", async () => {
+  const f = connected();
+  f.options.verify = async () => false;
+  f.options.isUnchanged = async () => true;
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const [config, prompt] = f.start.mock.calls[0];
+
+  expect(prompt).toContain("only asks for information");
+  writeFileSync(config.env.FACTORY_OUTCOME_FILE!, "The public schema has no tables.");
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+
+  await expect(result).resolves.toMatchObject({ status: "ready" });
+  const final = f.calls.find((call) => call.action === "report" && call.body.state === "ready");
+  expect(final?.body.delivery).toMatchObject({
+    status: "no_changes",
+    detail: "Done outside the repository: The public schema has no tables.",
+  });
+  f.done();
+});
+
+test("a job without connections is not told to report answers", async () => {
+  const f = connected({});
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+
+  expect(f.start.mock.calls[0]![1]).not.toContain("only asks for information");
+  f.done();
+});
