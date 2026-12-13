@@ -3,21 +3,101 @@
 import { Plug } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { Connection } from "../../storage/connections";
-import { addConnection, listConnections, removeConnection } from "../dashboard/api";
+import {
+  addConnection,
+  listConnections,
+  refreshConnectionTools,
+  removeConnection,
+  setConnectionChanges,
+} from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { Field, Input } from "../ui/field";
+import { Field, Input, Select } from "../ui/field";
+import { Switch } from "../ui/switch";
 
-/** Outside services jobs may read through the factory. A token is stored encrypted and never shown again. */
+/** An action answers with what went wrong short of failing, or nothing. */
+type Run = (action: () => Promise<unknown>, done: string) => void;
+
+export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boolean; run: Run }) {
+  const [removing, setRemoving] = useState(false);
+  const where = item.kind === "supabase" ? `project ${item.projectRef}` : item.url;
+  const signIn = item.auth === "token" ? `token ends in ${item.hint}` : "no token";
+  const count = `${item.tools.length} ${item.tools.length === 1 ? "tool" : "tools"}`;
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2 text-sm">
+      <span className="break-words [overflow-wrap:anywhere]">
+        <span className="font-medium">{item.name}</span>{" "}
+        <span className="text-xs text-muted-foreground">
+          {where}, {signIn}, {count}
+        </span>
+      </span>
+      {item.kind === "supabase" && (
+        <div className="flex items-center gap-2 text-xs">
+          <Switch
+            checked={item.allowChanges}
+            disabled={busy}
+            aria-label={`Allow changes through ${item.name}`}
+            onCheckedChange={(allow) =>
+              run(
+                () => setConnectionChanges(item.id, allow),
+                allow
+                  ? "Changes are allowed. Its tools are now off: tick them again for each repository."
+                  : "Reading only again.",
+              )
+            }
+          />
+          Allow changes (turns its tools off in every repository until ticked again)
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => run(() => refreshConnectionTools(item.id), `Read the tools of ${item.name}.`)}
+        >
+          Refresh tools
+        </Button>
+        {removing ? (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => {
+                setRemoving(false);
+                run(() => removeConnection(item.id), `Removed ${item.name}.`);
+              }}
+            >
+              Remove {item.name}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setRemoving(false)}>
+              Keep
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setRemoving(true)}>
+            Remove
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Outside services jobs may use through the factory. A token is stored encrypted and never shown again. */
 export function ConnectionsCard() {
   const [connections, setConnections] = useState<Connection[] | null>(null);
+  const [kind, setKind] = useState<Connection["kind"]>("supabase");
   const [name, setName] = useState("supabase");
   const [projectRef, setProjectRef] = useState("");
+  const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
-  const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const loading = busy || connections === null;
+  const supabase = kind === "supabase";
 
   const failed = useCallback((reason: unknown) => {
     setMessage({ text: reason instanceof Error ? reason.message : "Could not save.", error: true });
@@ -27,28 +107,39 @@ export function ConnectionsCard() {
     listConnections().then(setConnections, failed);
   }, [failed]);
 
-  async function run(action: () => Promise<void>, done: string) {
+  const run: Run = async (action, done) => {
     setBusy(true);
     setMessage(null);
 
     try {
-      await action();
+      const warning = await action();
       setConnections(await listConnections());
-      setMessage({ text: done, error: false });
+      setMessage(
+        typeof warning === "string"
+          ? { text: `Saved, but its tools could not be read: ${warning}.`, error: true }
+          : { text: done, error: false },
+      );
     } catch (reason) {
       failed(reason);
     } finally {
       setBusy(false);
     }
-  }
+  };
 
   function add(event: FormEvent) {
     event.preventDefault();
-    void run(async () => {
-      await addConnection({ name: name.trim(), projectRef: projectRef.trim(), token: token.trim() });
+    run(async () => {
+      const secret = token.trim();
+      const warning = await addConnection(
+        supabase
+          ? { kind, name: name.trim(), projectRef: projectRef.trim(), token: secret }
+          : { kind, name: name.trim(), url: url.trim(), ...(secret ? { token: secret } : {}) },
+      );
       setProjectRef("");
+      setUrl("");
       setToken("");
-    }, "Saved. Switch it on for a repository on the Repositories page.");
+      return warning;
+    }, "Saved. Tick its tools for a repository on the Repositories page.");
   }
 
   return (
@@ -59,44 +150,30 @@ export function ConnectionsCard() {
           Connections
         </CardTitle>
         <p className="m-0 text-xs text-muted-foreground">
-          Lets Claude jobs read a Supabase project. The factory keeps the token and makes the calls, read-only; the job
-          never sees it. Use a development project, not production: a job can read any row in it.
+          Lets Claude jobs use outside services. The factory keeps the token and makes the calls; the job never sees it.
+          Nothing can be used until you tick tools for a repository.
         </p>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {connections?.map((item) => (
-          <div key={item.id} className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="min-w-0 flex-1 break-all">
-              <span className="font-medium">{item.name}</span>{" "}
-              <span className="text-xs text-muted-foreground">
-                project {item.projectRef}, token ends in {item.hint}
-              </span>
-            </span>
-            {removing === item.id ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setRemoving(null);
-                    void run(() => removeConnection(item.id), `Removed ${item.name}.`);
-                  }}
-                >
-                  Remove {item.name}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
-                  Keep
-                </Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setRemoving(item.id)}>
-                Remove
-              </Button>
-            )}
-          </div>
+          <ConnectionRow key={item.id} item={item} busy={busy} run={run} />
         ))}
         <form className="flex flex-col gap-3" onSubmit={add}>
+          <Field label="Kind">
+            <Select
+              value={kind}
+              disabled={busy}
+              onChange={(event) => setKind(event.target.value === "custom" ? "custom" : "supabase")}
+            >
+              <option value="supabase">Supabase project</option>
+              <option value="custom">Other MCP server</option>
+            </Select>
+          </Field>
+          <p className="m-0 text-xs text-muted-foreground">
+            {supabase
+              ? "Read-only until you allow changes. Use a development project, not production: a job can read any row in it."
+              : "A ticked tool may change things, and one that runs any command cannot be limited further. Give the token only the access jobs need."}
+          </p>
           <Field label="Name" hint="Lowercase letters, numbers and dashes. The agent sees it.">
             <Input
               required
@@ -107,21 +184,40 @@ export function ConnectionsCard() {
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
-          <Field label="Project reference" hint="In Supabase: Project Settings, General.">
+          {supabase ? (
+            <Field label="Project reference" hint="In Supabase: Project Settings, General.">
+              <Input
+                required
+                value={projectRef}
+                disabled={loading}
+                pattern="[a-z0-9]{16,40}"
+                autoComplete="off"
+                autoCapitalize="none"
+                className="font-mono text-xs"
+                onChange={(event) => setProjectRef(event.target.value)}
+              />
+            </Field>
+          ) : (
+            <Field label="Address" hint="The server's https address. Do not put a key in it: use the token box.">
+              <Input
+                required
+                type="url"
+                value={url}
+                disabled={loading}
+                placeholder="https://mcp.example.com/mcp"
+                autoComplete="off"
+                autoCapitalize="none"
+                className="font-mono text-xs"
+                onChange={(event) => setUrl(event.target.value)}
+              />
+            </Field>
+          )}
+          <Field
+            label={supabase ? "Access token" : "Access token (if it needs one)"}
+            hint={supabase ? "Made in your Supabase account under Access Tokens." : "Sent as a Bearer token."}
+          >
             <Input
-              required
-              value={projectRef}
-              disabled={loading}
-              pattern="[a-z0-9]{16,40}"
-              autoComplete="off"
-              autoCapitalize="none"
-              className="font-mono text-xs"
-              onChange={(event) => setProjectRef(event.target.value)}
-            />
-          </Field>
-          <Field label="Access token" hint="Made in your Supabase account under Access Tokens.">
-            <Input
-              required
+              required={supabase}
               type="password"
               value={token}
               disabled={loading}
@@ -130,7 +226,7 @@ export function ConnectionsCard() {
             />
           </Field>
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" size="sm" disabled={loading || !name || !projectRef || !token}>
+            <Button type="submit" size="sm" disabled={loading || !name || (supabase ? !projectRef || !token : !url)}>
               Add connection
             </Button>
             {message && (

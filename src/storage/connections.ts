@@ -1,24 +1,66 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { projectRef } from "../gateway/supabase.ts";
+import { addressProblem } from "../gateway/remote.ts";
+import { projectRef, supabaseTools, supabaseUrl } from "../gateway/supabase.ts";
 import { open, seal } from "../secrets/crypto.ts";
 import { openDatabase } from "./database.ts";
 import { SecretsNotConfiguredError } from "./jobs.ts";
 import { tokenValue } from "./tokens.ts";
 
-export const connectionInput = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .regex(/^[a-z][a-z0-9-]{0,30}$/, "A name is lowercase letters, numbers and dashes, starting with a letter"),
-    projectRef,
-    token: tokenValue,
-  })
-  .strict();
+const name = z
+  .string()
+  .trim()
+  .regex(/^[a-z][a-z0-9-]{0,30}$/, "A name is lowercase letters, numbers and dashes, starting with a letter");
 
-export type Connection = { id: string; name: string; projectRef: string; hint: string; createdAt: number };
+export const connectionInput = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("supabase"), name, projectRef, token: tokenValue, allowChanges: z.boolean().optional() })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("custom"),
+      name,
+      url: z
+        .string()
+        .trim()
+        .max(2_000)
+        .refine((value) => addressProblem(value) === null, "The address must be a public https one"),
+      token: tokenValue.optional(),
+    })
+    .strict(),
+]);
+
+export const toolInfo = z.object({ name: z.string(), description: z.string(), readOnly: z.boolean() });
+export type ToolInfo = z.infer<typeof toolInfo>;
+
+export type Connection = {
+  id: string;
+  name: string;
+  kind: "supabase" | "custom";
+  url: string;
+  projectRef: string;
+  auth: "token" | "none";
+  // Supabase only: whether its server is asked for more than reading.
+  allowChanges: boolean;
+  tools: ToolInfo[];
+  hint: string;
+  createdAt: number;
+};
+
+/** A connection as a repository has it: with the tools ticked there. */
+export type RepositoryChoice = Connection & { allowed: string[] };
+
+export type Choice = { connectionId: string; tools: string[] };
+
+/** The tools a job may call. A Supabase project that does not allow changes gets reading tools only. */
+export function usableTools(connection: RepositoryChoice): Set<string> {
+  return new Set(
+    connection.kind === "supabase" && !connection.allowChanges
+      ? connection.allowed.filter((tool) => supabaseTools.has(tool))
+      : connection.allowed,
+  );
+}
 
 export type ConnectionCall = { at: number; connection: string; tool: string; status: "ok" | "refused" | "failed" };
 
@@ -37,20 +79,39 @@ export class ConnectionNotFoundError extends Error {
 }
 
 const maxCalls = 5_000;
-const columns = "c.id, c.name, c.project_ref AS projectRef, c.hint, c.created_at AS createdAt";
+const columns = `c.id, c.name, c.kind, c.url, c.project_ref AS projectRef, c.sealed_token <> '' AS hasToken,
+  c.allow_changes AS allowChanges, c.tools, c.hint, c.created_at AS createdAt`;
 const connectionRow = z.object({
   id: z.string(),
   name: z.string(),
+  kind: z.enum(["supabase", "custom"]),
+  url: z.string(),
   projectRef: z.string(),
+  hasToken: z.number(),
+  allowChanges: z.number(),
+  tools: z.string(),
   hint: z.string(),
   createdAt: z.number().int(),
 });
+const choiceRow = z.object({ repository_id: z.string(), tools: z.string() });
 const callRow = z.object({
   at: z.number().int(),
   connection: z.string(),
   tool: z.string(),
   status: z.enum(["ok", "refused", "failed"]),
 });
+
+function toConnection(row: unknown): Connection {
+  const { hasToken, allowChanges, tools, ...found } = connectionRow.parse(row);
+
+  return {
+    ...found,
+    url: found.kind === "supabase" ? supabaseUrl(found.projectRef, allowChanges === 1) : found.url,
+    auth: hasToken ? "token" : "none",
+    allowChanges: allowChanges === 1,
+    tools: z.array(toolInfo).parse(JSON.parse(tools)),
+  };
+}
 
 export class ConnectionStore {
   private readonly db: DatabaseSync;
@@ -62,32 +123,51 @@ export class ConnectionStore {
   }
 
   list(): Connection[] {
-    return this.db
-      .prepare(`SELECT ${columns} FROM mcp_connections c ORDER BY c.name`)
-      .all()
-      .map((row) => connectionRow.parse(row));
+    return this.db.prepare(`SELECT ${columns} FROM mcp_connections c ORDER BY c.name`).all().map(toConnection);
   }
 
   add(input: z.input<typeof connectionInput>): Connection {
-    const { name, projectRef: ref, token } = connectionInput.parse(input);
+    const data = connectionInput.parse(input);
+    const { token } = data;
 
-    if (!this.secretKey) {
+    if (token && !this.secretKey) {
       throw new SecretsNotConfiguredError();
     }
 
     const id = randomUUID();
     const added = this.db
       .prepare(`
-      INSERT OR IGNORE INTO mcp_connections (id, name, project_ref, sealed_token, hint, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT OR IGNORE INTO mcp_connections
+        (id, name, kind, url, project_ref, sealed_token, hint, allow_changes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
-      .run(id, name, ref, seal(this.secretKey, token, `connection:${id}`), token.slice(-4), Date.now());
+      .run(
+        id,
+        data.name,
+        data.kind,
+        data.kind === "custom" ? data.url : "",
+        data.kind === "supabase" ? data.projectRef : "",
+        token ? seal(this.secretKey!, token, `connection:${id}`) : "",
+        token?.slice(-4) ?? "",
+        data.kind === "supabase" && data.allowChanges ? 1 : 0,
+        Date.now(),
+      );
 
     if (Number(added.changes) !== 1) {
       throw new ConnectionExistsError();
     }
 
-    return this.list().find((item) => item.id === id)!;
+    return this.get(id);
+  }
+
+  get(id: string): Connection {
+    const row = this.db.prepare(`SELECT ${columns} FROM mcp_connections c WHERE c.id = ?`).get(id);
+
+    if (!row) {
+      throw new ConnectionNotFoundError();
+    }
+
+    return toConnection(row);
   }
 
   remove(id: string): void {
@@ -96,36 +176,70 @@ export class ConnectionStore {
     }
   }
 
-  forRepository(repositoryId: string): Connection[] {
-    return this.db
-      .prepare(`
-      SELECT ${columns} FROM repository_connections r JOIN mcp_connections c ON c.id = r.connection_id
-      WHERE r.repository_id = ? ORDER BY c.name
-    `)
-      .all(repositoryId)
-      .map((row) => connectionRow.parse(row));
+  /** A tool the server stops offering is unticked: if the name comes back it may mean something else. */
+  saveTools(id: string, tools: ToolInfo[]): void {
+    const offered = z.array(toolInfo).parse(tools);
+    const names = new Set(offered.map((tool) => tool.name));
+
+    this.transaction(() => {
+      const saved = this.db
+        .prepare("UPDATE mcp_connections SET tools = ? WHERE id = ?")
+        .run(JSON.stringify(offered), id);
+
+      if (Number(saved.changes) !== 1) {
+        throw new ConnectionNotFoundError();
+      }
+
+      const rows = this.db.prepare("SELECT repository_id, tools FROM repository_connections WHERE connection_id = ?");
+
+      for (const row of rows.all(id)) {
+        const { repository_id: repository, tools: ticked } = choiceRow.parse(row);
+        const kept = z
+          .array(z.string())
+          .parse(JSON.parse(ticked))
+          .filter((tool) => names.has(tool));
+
+        if (kept.length) {
+          this.db
+            .prepare("UPDATE repository_connections SET tools = ? WHERE repository_id = ? AND connection_id = ?")
+            .run(JSON.stringify(kept), repository, id);
+        } else {
+          this.db
+            .prepare("DELETE FROM repository_connections WHERE repository_id = ? AND connection_id = ?")
+            .run(repository, id);
+        }
+      }
+    });
   }
 
-  /** Replaces what is on for the repository. */
-  setForRepository(repositoryId: string, connectionIds: string[]): void {
-    const known = new Set(this.list().map((item) => item.id));
+  /**
+   * Allowing changes unticks the connection everywhere: a tool ticked while it could only read, such as one that runs
+   * SQL, must not start writing without being chosen again.
+   */
+  setAllowChanges(id: string, allow: boolean): void {
+    this.transaction(() => {
+      const found = this.get(id);
 
-    if (connectionIds.some((id) => !known.has(id))) {
-      throw new ConnectionNotFoundError();
-    }
+      if (found.kind !== "supabase") {
+        throw new ConnectionNotFoundError();
+      }
 
+      this.db.prepare("UPDATE mcp_connections SET allow_changes = ? WHERE id = ?").run(allow ? 1 : 0, id);
+
+      if (allow && !found.allowChanges) {
+        this.db.prepare("DELETE FROM repository_connections WHERE connection_id = ?").run(id);
+        this.db
+          .prepare("UPDATE mcp_connections SET tools = ? WHERE id = ?")
+          .run(JSON.stringify(found.tools.map((tool) => ({ ...tool, readOnly: false }))), id);
+      }
+    });
+  }
+
+  private transaction(change: () => void): void {
     this.db.exec("BEGIN IMMEDIATE");
 
     try {
-      this.db.prepare("DELETE FROM repository_connections WHERE repository_id = ?").run(repositoryId);
-      const insert = this.db.prepare(
-        "INSERT OR IGNORE INTO repository_connections (repository_id, connection_id) VALUES (?, ?)",
-      );
-
-      for (const id of connectionIds) {
-        insert.run(repositoryId, id);
-      }
-
+      change();
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -133,26 +247,65 @@ export class ConnectionStore {
     }
   }
 
-  /** The address's project and the token. For the gateway only: it never goes to the dashboard or a job. */
-  secret(name: string): { projectRef: string; token: string } | null {
+  /** The connections with at least one tool ticked for the repository. */
+  forRepository(repositoryId: string): RepositoryChoice[] {
+    return this.db
+      .prepare(`
+      SELECT ${columns}, r.tools AS allowed
+      FROM repository_connections r JOIN mcp_connections c ON c.id = r.connection_id
+      WHERE r.repository_id = ? ORDER BY c.name
+    `)
+      .all(repositoryId)
+      .map((row) => ({
+        ...toConnection(row),
+        allowed: z.array(z.string()).parse(JSON.parse(z.object({ allowed: z.string() }).parse(row).allowed)),
+      }));
+  }
+
+  /** Replaces what is on for the repository. Only tools the connection has can be ticked. */
+  setForRepository(repositoryId: string, choices: Choice[]): void {
+    const rows = choices.map(({ connectionId, tools }) => {
+      const known = new Set(this.get(connectionId).tools.map((tool) => tool.name));
+
+      return { connectionId, tools: tools.filter((tool) => known.has(tool)) };
+    });
+
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM repository_connections WHERE repository_id = ?").run(repositoryId);
+      const insert = this.db.prepare(
+        "INSERT OR REPLACE INTO repository_connections (repository_id, connection_id, tools) VALUES (?, ?, ?)",
+      );
+
+      for (const { connectionId, tools } of rows) {
+        if (tools.length) {
+          insert.run(repositoryId, connectionId, JSON.stringify(tools));
+        }
+      }
+    });
+  }
+
+  /** The server's address and the token. For the gateway and for listing tools: it never goes to a person or a job. */
+  secret(name: string): { url: string; token: string | null } | null {
     const row = this.db
-      .prepare("SELECT id, project_ref AS projectRef, sealed_token AS sealed FROM mcp_connections WHERE name = ?")
+      .prepare(`SELECT ${columns}, c.sealed_token AS sealed FROM mcp_connections c WHERE c.name = ?`)
       .get(name);
 
     if (!row) {
       return null;
     }
 
+    const { id, url } = toConnection(row);
+    const { sealed } = z.object({ sealed: z.string() }).parse(row);
+
+    if (!sealed) {
+      return { url, token: null };
+    }
+
     if (!this.secretKey) {
       throw new SecretsNotConfiguredError();
     }
 
-    const found = z.object({ id: z.string(), projectRef: z.string(), sealed: z.string() }).parse(row);
-
-    return {
-      projectRef: found.projectRef,
-      token: open(this.secretKey, found.sealed, `connection:${found.id}`),
-    };
+    return { url, token: open(this.secretKey, sealed, `connection:${id}`) };
   }
 
   /** What a pass for this attempt may reach, while the attempt is running and its lease holds. */

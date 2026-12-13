@@ -13,7 +13,12 @@ import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const key = randomBytes(32);
 const token = "sbp_secret_token_value";
-const input = { name: "supabase", projectRef: "a".repeat(20), token };
+const input = { kind: "supabase", name: "supabase", projectRef: "a".repeat(20), token };
+const offered = [
+  { name: "list_tables", description: "Lists tables", readOnly: true },
+  { name: "apply_migration", description: "", readOnly: false },
+  { name: "execute_sql", description: "", readOnly: false },
+];
 const params = { provider: "github", owner: "acme", name: "app" };
 const methods: Partial<Record<AdminAction, string>> = {
   listConnections: "GET",
@@ -22,10 +27,13 @@ const methods: Partial<Record<AdminAction, string>> = {
   getRepositoryConnections: "GET",
   setRepositoryConnections: "PUT",
   listJobCalls: "GET",
+  refreshConnectionTools: "POST",
+  setConnection: "PUT",
   removeRepository: "DELETE",
 };
 
-function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: boolean } = {}) {
+function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: boolean; listFails?: string } = {}) {
+  const asked: { url: string; token: string | null }[] = [];
   const dir = mkdtempSync(join(tmpdir(), "factory-connections-api-"));
   const path = join(dir, "factory.sqlite");
   const jobs = new JobStore(path);
@@ -46,6 +54,13 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
     settings,
     connections,
     connectionsAllowed: options.allowed !== false,
+    listTools: async (server) => {
+      asked.push(server);
+      if (options.listFails) {
+        throw new Error(options.listFails);
+      }
+      return offered;
+    },
     audit: {
       record: (entry) => audit.push(`${entry.action}: ${entry.summary}`),
       timeline: () => [],
@@ -69,6 +84,7 @@ function setup(options: { allowed?: boolean; signedIn?: boolean; sameOrigin?: bo
 
   return {
     call,
+    asked,
     audit,
     app,
     jobs,
@@ -91,7 +107,8 @@ test("connections need a session and, to change them, the factory's own origin",
   try {
     expect((await signedOut.call("listConnections")).status).toBe(401);
     expect((await elsewhere.call("addConnection", {}, input)).status).toBe(403);
-    expect((await elsewhere.call("setRepositoryConnections", params, { connectionIds: [] })).status).toBe(403);
+    expect((await elsewhere.call("setRepositoryConnections", params, { choices: [] })).status).toBe(403);
+    expect((await elsewhere.call("refreshConnectionTools", { id: randomUUID() })).status).toBe(403);
     expect((await elsewhere.call("listConnections")).status).toBe(200);
   } finally {
     signedOut.remove();
@@ -124,13 +141,17 @@ test("a connection is added, switched on for a repository and removed, and its t
     expect((await world.call("addConnection", {}, { ...input, name: "x", projectRef: "a&b" })).status).toBe(400);
     expect((await world.call("listConnections")).body.connections).toHaveLength(1);
 
+    // Asked to be read-only, the server cannot write through execute_sql, so no warning is due for it.
+    const reading = [offered[0], { ...offered[2], readOnly: true }];
     expect((await world.call("getRepositoryConnections", params)).body).toEqual({
-      connections: [{ id, name: "supabase", on: false }],
+      connections: [{ id, name: "supabase", tools: reading, allowed: [] }],
     });
-    expect((await world.call("setRepositoryConnections", params, { connectionIds: [id] })).body).toEqual({
-      connections: [{ id, name: "supabase", on: true }],
+    const choices = [{ connectionId: id, tools: ["list_tables"] }];
+    expect((await world.call("setRepositoryConnections", params, { choices })).body).toEqual({
+      connections: [{ id, name: "supabase", tools: reading, allowed: ["list_tables"] }],
     });
-    expect((await world.call("setRepositoryConnections", params, { connectionIds: [randomUUID()] })).status).toBe(404);
+    const unknown = { choices: [{ connectionId: randomUUID(), tools: [] }] };
+    expect((await world.call("setRepositoryConnections", params, unknown)).status).toBe(404);
     expect((await world.call("getRepositoryConnections", { ...params, name: "other" })).status).toBe(404);
 
     expect((await world.call("removeConnection", { id })).status).toBe(204);
@@ -147,12 +168,94 @@ test("a connection is added, switched on for a repository and removed, and its t
   }
 });
 
+test("adding a connection reads its tools with its token, and they can be read again", async () => {
+  const world = setup();
+
+  try {
+    const added = await world.call("addConnection", {}, input);
+    const { id } = added.body.connection;
+    expect(added.body.connection.tools).toEqual(offered);
+    expect(added.body.warning).toBeUndefined();
+    expect((await world.call("refreshConnectionTools", { id })).body.connection.tools).toEqual(offered);
+    expect(world.asked).toEqual([
+      { url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}&read_only=true`, token },
+      { url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}&read_only=true`, token },
+    ]);
+  } finally {
+    world.remove();
+  }
+});
+
+test("a server whose tools cannot be read is still saved, and why is said", async () => {
+  const world = setup({ listFails: "The server refused the sign-in" });
+
+  try {
+    const added = await world.call("addConnection", {}, input);
+
+    expect(added.status).toBe(201);
+    expect(added.body.warning).toBe("The server refused the sign-in");
+    expect((await world.call("listConnections")).body.connections).toHaveLength(1);
+  } finally {
+    world.remove();
+  }
+});
+
+test("an error from below is not passed to the person", async () => {
+  const world = setup({ listFails: `getaddrinfo ${token}` });
+
+  try {
+    expect((await world.call("addConnection", {}, input)).body.warning).toBe("The server did not answer");
+  } finally {
+    world.remove();
+  }
+});
+
+test.each([
+  "http://mcp.example.com/mcp",
+  "https://127.0.0.1/mcp",
+  "https://169.254.169.254/latest",
+  "https://user:pass@mcp.example.com/mcp",
+])("the address %s is refused", async (url) => {
+  const world = setup();
+
+  try {
+    expect((await world.call("addConnection", {}, { kind: "custom", name: "other", url })).status).toBe(400);
+    expect(world.asked).toEqual([]);
+  } finally {
+    world.remove();
+  }
+});
+
+test("a Supabase project can be allowed to change things, which shows its other tools", async () => {
+  const world = setup();
+
+  try {
+    const { id } = (await world.call("addConnection", {}, input)).body.connection;
+    const changed = await world.call("setConnection", { id }, { allowChanges: true });
+
+    expect(changed.body.connection.allowChanges).toBe(true);
+    expect(world.asked.at(-1)!.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}`);
+    expect((await world.call("getRepositoryConnections", params)).body.connections[0].tools).toEqual(offered);
+    expect(world.audit.at(-1)).toBe("connection.changed: Allowed changes through supabase");
+
+    const custom = await world.call(
+      "addConnection",
+      {},
+      { kind: "custom", name: "docs", url: "https://a.example/mcp" },
+    );
+    const refused = await world.call("setConnection", { id: custom.body.connection.id }, { allowChanges: true });
+    expect(refused.status).toBe(404);
+  } finally {
+    world.remove();
+  }
+});
+
 test("removing a repository switches its connections off, so adding it again starts with none", async () => {
   const world = setup();
 
   try {
     const { id } = (await world.call("addConnection", {}, input)).body.connection;
-    await world.call("setRepositoryConnections", params, { connectionIds: [id] });
+    await world.call("setRepositoryConnections", params, { choices: [{ connectionId: id, tools: ["list_tables"] }] });
     await world.call("removeRepository", params);
     expect(world.connections.forRepository(world.app.id)).toEqual([]);
   } finally {

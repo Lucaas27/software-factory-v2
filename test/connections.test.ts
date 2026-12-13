@@ -2,13 +2,18 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { projectRef, supabaseTools, supabaseUrl } from "../src/gateway/supabase.ts";
-import { ConnectionExistsError, ConnectionStore } from "../src/storage/connections.ts";
+import { seal } from "../src/secrets/crypto.ts";
+import { ConnectionExistsError, ConnectionStore, connectionInput, usableTools } from "../src/storage/connections.ts";
+import { migrations } from "../src/storage/migrations/index.ts";
 
 const key = randomBytes(32);
 const ref = "a".repeat(20);
 const token = "sbp_secret_token_value";
+
+const tool = (name: string) => ({ name, description: "", readOnly: false });
 
 function withStore(run: (store: ConnectionStore, path: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), "factory-connections-"));
@@ -24,24 +29,41 @@ function withStore(run: (store: ConnectionStore, path: string) => void) {
 
 test("a saved connection lists without its token, which only the gateway can read back", () =>
   withStore((store) => {
-    const added = store.add({ name: "supabase", projectRef: ref, token });
+    const added = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
 
-    expect(added).toMatchObject({ name: "supabase", projectRef: ref, hint: "alue" });
+    expect(added).toMatchObject({
+      name: "supabase",
+      kind: "supabase",
+      projectRef: ref,
+      url: supabaseUrl(ref),
+      auth: "token",
+      allowChanges: false,
+      tools: [],
+      hint: "alue",
+    });
     expect(store.list()).toEqual([added]);
     expect(JSON.stringify(store.list())).not.toContain(token);
-    expect(store.secret("supabase")).toEqual({ projectRef: ref, token });
+    expect(store.secret("supabase")).toEqual({ url: supabaseUrl(ref), token });
     expect(store.secret("other")).toBeNull();
-    expect(() => store.add({ name: "supabase", projectRef: ref, token })).toThrow(ConnectionExistsError);
+    expect(() => store.add({ kind: "supabase", name: "supabase", projectRef: ref, token })).toThrow(
+      ConnectionExistsError,
+    );
   }));
 
 test("nothing is on for a repository until it is switched on, and removing a connection switches it off", () =>
   withStore((store) => {
-    const { id } = store.add({ name: "supabase", projectRef: ref, token });
+    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
 
     expect(store.forRepository("repo")).toEqual([]);
-    store.setForRepository("repo", [id]);
-    expect(store.forRepository("repo").map((item) => item.name)).toEqual(["supabase"]);
-    expect(() => store.setForRepository("repo", ["00000000-0000-4000-8000-000000000000"])).toThrow();
+    store.saveTools(id, [tool("list_tables"), tool("execute_sql")]);
+    store.setForRepository("repo", [{ connectionId: id, tools: ["list_tables", "not_a_tool"] }]);
+    expect(store.forRepository("repo")).toMatchObject([{ name: "supabase", allowed: ["list_tables"] }]);
+    expect(() =>
+      store.setForRepository("repo", [{ connectionId: "00000000-0000-4000-8000-000000000000", tools: ["x"] }]),
+    ).toThrow();
+    store.setForRepository("repo", [{ connectionId: id, tools: [] }]);
+    expect(store.forRepository("repo")).toEqual([]);
+    store.setForRepository("repo", [{ connectionId: id, tools: ["execute_sql"] }]);
     store.remove(id);
     expect(store.forRepository("repo")).toEqual([]);
     expect(store.secret("supabase")).toBeNull();
@@ -70,4 +92,96 @@ test("a project reference cannot change the address's other settings", () => {
   expect(supabaseUrl(ref)).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}&read_only=true`);
   expect(supabaseTools.has("execute_sql")).toBe(true);
   expect(supabaseTools.has("apply_migration")).toBe(false);
+});
+
+test("any server is an https address, with a token or without one", () =>
+  withStore((store) => {
+    const open = store.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+
+    expect(open).toMatchObject({ kind: "custom", auth: "none", hint: "", url: "https://docs.example.com/mcp" });
+    expect(store.secret("docs")).toEqual({ url: "https://docs.example.com/mcp", token: null });
+    store.add({ kind: "custom", name: "keyed", url: "https://api.example.com/mcp", token });
+    expect(store.secret("keyed")?.token).toBe(token);
+    for (const url of ["http://a.example.com", "https://u:p@example.com", "https://127.0.0.1/mcp", "ftp://x", "nope"]) {
+      expect(connectionInput.safeParse({ kind: "custom", name: "bad", url }).success, url).toBe(false);
+    }
+  }));
+
+test("a Supabase project stays read-only until changes are allowed, whatever is ticked", () =>
+  withStore((store) => {
+    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    store.saveTools(id, [tool("list_tables"), tool("apply_migration")]);
+    store.setForRepository("repo", [{ connectionId: id, tools: ["list_tables", "apply_migration"] }]);
+
+    expect([...usableTools(store.forRepository("repo")[0]!)]).toEqual(["list_tables"]);
+    store.setAllowChanges(id, true);
+    expect(store.secret("supabase")?.url).toBe(`https://mcp.supabase.com/mcp?project_ref=${ref}`);
+    store.setForRepository("repo", [{ connectionId: id, tools: ["list_tables", "apply_migration"] }]);
+    expect([...usableTools(store.forRepository("repo")[0]!)]).toEqual(["list_tables", "apply_migration"]);
+  }));
+
+test("allowing changes unticks every repository, so nothing ticked for reading can write by itself", () =>
+  withStore((store) => {
+    const { id } = store.add({ kind: "supabase", name: "supabase", projectRef: ref, token });
+    store.saveTools(id, [tool("execute_sql")]);
+    for (const repository of ["one", "two"]) {
+      store.setForRepository(repository, [{ connectionId: id, tools: ["execute_sql"] }]);
+    }
+    store.setAllowChanges(id, true);
+
+    expect([...store.forRepository("one"), ...store.forRepository("two")]).toEqual([]);
+    // Not marked as only reading until the server has been asked again.
+    expect(store.get(id).tools.map((item) => item.readOnly)).toEqual([false]);
+
+    // Saying the same again takes nothing away.
+    store.setForRepository("one", [{ connectionId: id, tools: ["execute_sql"] }]);
+    store.setAllowChanges(id, true);
+    expect(store.forRepository("one")[0]!.allowed).toEqual(["execute_sql"]);
+  }));
+
+test("a tool the server no longer offers is unticked, and stays so if it comes back", () =>
+  withStore((store) => {
+    const { id } = store.add({ kind: "custom", name: "docs", url: "https://docs.example.com/mcp" });
+    store.saveTools(id, [tool("read"), tool("run")]);
+    store.setForRepository("one", [{ connectionId: id, tools: ["read", "run"] }]);
+    store.setForRepository("two", [{ connectionId: id, tools: ["run"] }]);
+    store.saveTools(id, [tool("read")]);
+    store.saveTools(id, [tool("read"), tool("run")]);
+
+    expect(store.forRepository("one")[0]!.allowed).toEqual(["read"]);
+    expect(store.forRepository("two")).toEqual([]);
+  }));
+
+test("a connection and its choices from before this version keep working, with the reading tools", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-upgrade-"));
+  const path = join(dir, "factory.sqlite");
+
+  try {
+    const db = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 48)) {
+      migration.up(db);
+    }
+    db.exec("PRAGMA user_version = 48");
+    const id = "11111111-1111-4111-8111-111111111111";
+    db.prepare("INSERT INTO mcp_connections VALUES (?, 'supabase', ?, ?, 'alue', 1)").run(
+      id,
+      ref,
+      seal(key, token, `connection:${id}`),
+    );
+    db.prepare("INSERT INTO repository_connections VALUES ('repo', ?)").run(id);
+    db.close();
+
+    const store = new ConnectionStore(path, { secretKey: key });
+    try {
+      const [found] = store.forRepository("repo");
+      expect(found).toMatchObject({ kind: "supabase", auth: "token", allowChanges: false });
+      expect(new Set(found!.allowed)).toEqual(supabaseTools);
+      expect(found!.tools.every((item) => item.readOnly)).toBe(true);
+      expect(store.secret("supabase")).toEqual({ url: supabaseUrl(ref), token });
+    } finally {
+      store.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

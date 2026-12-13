@@ -17,7 +17,7 @@ Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nex
 | `DELETE /repositories/{provider}/{owner}/{name}` | Take it out (204). 409 `repository_busy` while jobs are unfinished; finished work is archived, drafts are cancelled, nothing is deleted. Adding it again brings it back. |
 | `GET/PUT …/{provider}/{owner}/{name}/secrets` | The repository's secret names; PUT `{ name, value }` sets one (up to 20; 409 `secret_limit`). Values are never returned. 409 `secrets_not_configured` without a secret key. |
 | `DELETE …/secrets/{secret}` | Remove one; answers with the names left. |
-| `GET/PUT …/{provider}/{owner}/{name}/connections` | Which connections the repository's jobs may use: `[{ id, name, on }]`; PUT `{ connectionIds }` replaces what is on. |
+| `GET/PUT …/{provider}/{owner}/{name}/connections` | Which tools of which connections the repository's jobs may use: `[{ id, name, tools, allowed }]`; PUT `{ choices: [{ connectionId, tools }] }` replaces what is ticked. |
 | `GET …/github/{owner}/{name}/issues` | Newest 50 open issues, with the `jobId` of any already imported. |
 | `POST …/issues/import` | `{ issues: [number], provider, changeType? }` (1–20) makes one held job per issue; already imported ones are skipped. |
 
@@ -111,9 +111,14 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   and the sign-in ones). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
-- `GET/POST /connections`, `DELETE /connections/{id}`: outside services jobs may read, Supabase only. `POST
-  { name, projectRef, token }`; the token is sealed and never returned, only its last four characters. 409
-  `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
+- `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST` either `{ kind:
+  "supabase", name, projectRef, token, allowChanges? }` or `{ kind: "custom", name, url, token? }`; `url` must be a
+  public `https` address with no user name in it. The token is sealed and never returned, only its last four characters.
+  Adding reads the server's tool list; `warning` says why when it could not. 409 `connections_unavailable` without
+  sign-in or without a user of its own for agents; 409 `connection_exists`.
+- `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` lets a Supabase
+  connection do more than read (404 for any other kind), and reads the list again. Allowing changes unticks the
+  connection in every repository; a tool the server stops offering is unticked too.
 - `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never
   the arguments or answers. Opening a session or listing tools is logged only when it fails. An attempt is refused after
   500 calls; the factory keeps 5,000 rows in all.

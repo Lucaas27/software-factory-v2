@@ -103,6 +103,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Repository secrets: set once on the Repositories page, given to every job there, masked, and never pushed in a commit.
 - Connections: a Claude job can read a Supabase project through the factory's gateway, without holding its token; set up
   in Settings, switched on per repository, every call listed on the job (schema 48).
+- Connections can be any MCP server at a public https address, or a Supabase project; each repository ticks the tools
+  its jobs may use.
 - A running or waiting job can be stopped from its page.
 - A sent-back job carries on from its earlier attempt on the same pull request.
 - A job no longer holds a job place while its pull request checks run; the server merges it (schema 47).

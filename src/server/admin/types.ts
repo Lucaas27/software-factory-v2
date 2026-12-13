@@ -14,7 +14,7 @@ import type { JobEnvironmentInput } from "../../secrets/env.ts";
 import type { SourceTarget, SourceView } from "../../source/browse.ts";
 import type { AgentModelStore } from "../../storage/agent-models.ts";
 import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
-import type { ConnectionStore } from "../../storage/connections.ts";
+import type { ConnectionStore, ToolInfo } from "../../storage/connections.ts";
 import type { Decision, personEntry } from "../../storage/decisions.ts";
 import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
 import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
@@ -158,9 +158,23 @@ export type Dependencies = {
   repositorySecrets?: Pick<RepositorySecretStore, "names" | "set" | "remove">;
   settings: SettingsStore;
   // Outside services jobs may use. Absent in tests that do not need them.
-  connections?: Pick<ConnectionStore, "list" | "add" | "remove" | "forRepository" | "setForRepository" | "calls">;
+  connections?: Pick<
+    ConnectionStore,
+    | "list"
+    | "add"
+    | "get"
+    | "remove"
+    | "saveTools"
+    | "setAllowChanges"
+    | "secret"
+    | "forRepository"
+    | "setForRepository"
+    | "calls"
+  >;
   // Whether one may be added: sign-in is on and agents run as their own user.
   connectionsAllowed?: boolean;
+  // Asks a server which tools it has. Tests answer for it.
+  listTools?: (server: { url: string; token: string | null }) => Promise<ToolInfo[]>;
   // Reads open issues from GitHub. Absent (or a getter returning null) when no read token is set.
   githubIssues?: IssueReader | (() => IssueReader | null) | null;
   // Tokens entered in Settings. Absent where the server keeps tokens only in its environment.
@@ -220,6 +234,8 @@ export type AdminAction =
   | "listConnections"
   | "addConnection"
   | "removeConnection"
+  | "setConnection"
+  | "refreshConnectionTools"
   | "getRepositoryConnections"
   | "setRepositoryConnections"
   | "listJobCalls"

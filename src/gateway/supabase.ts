@@ -22,6 +22,8 @@ export const supabaseTools: ReadonlySet<string> = new Set([
   "search_docs",
 ]);
 
-export function supabaseUrl(ref: string): string {
-  return `https://mcp.supabase.com/mcp?project_ref=${projectRef.parse(ref)}&read_only=true`;
+export function supabaseUrl(ref: string, allowChanges = false): string {
+  const readOnly = allowChanges ? "" : "&read_only=true";
+
+  return `https://mcp.supabase.com/mcp?project_ref=${projectRef.parse(ref)}${readOnly}`;
 }
