@@ -49,7 +49,11 @@ wins. Both are masked in notes, questions and replies, and a push is refused if 
 characters or more). Images are not checked.
 
 **Dependencies.** A job is not claimed until everything it waits for is `done` and, on GitHub, merged (checked every
-30 seconds). A closed-unmerged pull request, a failed or a stopped dependency keeps dependents queued until it is fixed
+30 seconds).
+
+**Merging by itself.** In `auto_merge` mode a job reaches Review as soon as its pull request is open and carries
+`mergePending` while the server waits for the checks (up to 15 minutes, looked at every 15 seconds). Sending it back,
+stopping or archiving it cancels the merge. A closed-unmerged pull request, a failed or a stopped dependency keeps dependents queued until it is fixed
 or the list changes. **Conflicts** on open pull requests are checked every five minutes.
 
 ## Goals

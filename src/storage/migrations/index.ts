@@ -44,6 +44,7 @@ import { migration as m043 } from "./043-goal-phases.ts";
 import { migration as m044 } from "./044-git-identity.ts";
 import { migration as m045 } from "./045-repository-secrets.ts";
 import { migration as m046 } from "./046-question-secrets.ts";
+import { migration as m047 } from "./047-pending-merges.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -94,6 +95,7 @@ export const migrations: readonly Migration[] = [
   m044,
   m045,
   m046,
+  m047,
 ];
 
 export const currentVersion = migrations.length;

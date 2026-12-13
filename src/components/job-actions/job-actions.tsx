@@ -284,7 +284,9 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
               <>
                 <dt>Delivery</dt>
                 <dd>
-                  {deliveryLabels[handoff.delivery.status]}
+                  {handoff.delivery.mergeWhenGreen
+                    ? "Waiting for checks, merges by itself."
+                    : deliveryLabels[handoff.delivery.status]}
                   {handoff.delivery.pullRequestUrl && (
                     <>
                       {" "}

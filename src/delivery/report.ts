@@ -27,6 +27,8 @@ export const deliveryReport = z
       }, "Pull request links must be https links on github.com or bitbucket.org"),
     pullRequestNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
     detail: z.string().max(4_000),
+    // The server merges the pull request once its checks pass. Also set on a stored delivery while that is pending.
+    mergeWhenGreen: z.literal(true).optional(),
   })
   .strict();
 

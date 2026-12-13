@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type LocalWorkspace, listWorkspaceCommits, runGit, type WorkspaceCommit } from "../workspaces/local.ts";
 import { type ChangeType, pullRequestTitle } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
-import { type MergeOptions, ProviderError, type PublishTarget, PullRequestClient, remoteUrl } from "./providers.ts";
+import { ProviderError, type PublishTarget, PullRequestClient, remoteUrl } from "./providers.ts";
 import type { DeliveryReport } from "./report.ts";
 import { type Screenshot, screenshotSection } from "./screenshots.ts";
 
@@ -27,7 +27,6 @@ export type DeliveryRequest = {
   askpass: string;
   identity?: { name: string; email: string };
   fetcher?: typeof fetch;
-  merge?: MergeOptions;
   git?: typeof runGit;
   /**
    * The factory's own copy of the repository, and where the commits are handed over. Used when the checkout belongs to
@@ -288,30 +287,13 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         };
       }
 
-      try {
-        const outcome = await client.mergeWhenChecksPass(
-          request.target,
-          { number: pull.number, headSha, title },
-          request.merge,
-        );
-
-        if (outcome.merged) {
-          // Tidying up: a branch left behind does not change what happened to the job.
-          await client.deleteMergedBranch(request.target, pull.number).catch(() => undefined);
-        }
-
-        return outcome.merged
-          ? { ...opened, status: "merged", detail: "Checks passed and the pull request was merged." }
-          : { ...opened, status: "not_merged", detail: `Pull request opened, not merged: ${outcome.reason}` };
-      } catch (error) {
-        const reason = error instanceof ProviderError ? error.message : "an unexpected error";
-
-        return {
-          ...opened,
-          status: "not_merged",
-          detail: redact(`Pull request opened, not merged: ${reason}.`, request.token),
-        };
-      }
+      // The server merges it once its checks pass, so the job does not hold a place while they run.
+      return {
+        ...opened,
+        status: "pull_request_open",
+        mergeWhenGreen: true,
+        detail: "Pull request opened. It merges by itself once its checks pass.",
+      };
     }
 
     return {

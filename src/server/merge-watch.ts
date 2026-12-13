@@ -1,6 +1,7 @@
 // Follows the pull requests the factory opened: notices a merge, so waiting jobs can start, a close, so they can be
 // told, and conflicts, so a person can ask for them to be fixed.
 
+import type { MergeStep } from "../delivery/providers.ts";
 import type { PullState } from "../releases/github.ts";
 
 type Watched = { jobId: string; generation: number; owner: string; name: string; number: number };
@@ -16,6 +17,12 @@ type MergeStore = {
 export type MergeChecker = {
   pullState(owner: string, name: string, number: number): Promise<PullState>;
   deleteMergedBranch?(owner: string, name: string, number: number): Promise<void>;
+  tryMerge?(
+    owner: string,
+    name: string,
+    pull: { number: number; headSha: string; title: string },
+    stillWanted: () => boolean,
+  ): Promise<MergeStep>;
 };
 
 /** `everything` also looks at pull requests no job is waiting for, which is done less often. */

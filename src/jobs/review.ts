@@ -3,6 +3,7 @@
 type ReviewReasonKind =
   | "merged"
   | "pull_request_open"
+  | "merge_pending"
   | "not_merged"
   | "delivery_failed"
   | "no_changes"
@@ -22,7 +23,7 @@ export type ReviewReason = {
 
 export type ReviewFacts = {
   // The latest attempt's delivery, if the worker reported one.
-  delivery: { status: string; detail: string } | null;
+  delivery: { status: string; detail: string; mergeWhenGreen?: boolean } | null;
   // What the agent wrote about being unsure, for the latest attempt.
   unsure: string | null;
   questionsAsked: number;
@@ -44,6 +45,13 @@ export function reviewReasons(facts: ReviewFacts): ReviewReason[] {
     });
   } else if (delivery.status === "merged") {
     reasons.push({ kind: "merged", tone: "info", title: "Merged", detail: delivery.detail });
+  } else if (delivery.status === "pull_request_open" && delivery.mergeWhenGreen) {
+    reasons.push({
+      kind: "merge_pending",
+      tone: "info",
+      title: "Waiting for checks",
+      detail: "It merges by itself once they pass. Send it back to stop that.",
+    });
   } else if (delivery.status === "pull_request_open") {
     reasons.push({
       kind: "pull_request_open",

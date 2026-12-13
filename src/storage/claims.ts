@@ -24,6 +24,8 @@ import { openRepositorySecrets } from "./repository-secrets.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 
+// How long the server keeps trying to merge a delivered pull request while its checks run.
+const mergeWaitMs = 15 * 60_000;
 const provider = z.enum(["claude", "codex", "copilot"]);
 export const requestedProvidersSchema = z
   .array(provider)
@@ -1008,6 +1010,15 @@ export class ClaimStore {
           delivery.detail,
           now,
         );
+    }
+
+    if (state === "ready" && delivery?.mergeWhenGreen && delivery.status === "pull_request_open") {
+      this.db
+        .prepare(`
+        UPDATE job_deliveries SET merge_until = ? WHERE job_id = ? AND generation = ?
+          AND EXISTS (SELECT 1 FROM job_attempts WHERE id = ? AND delivery_mode = 'auto_merge')
+      `)
+        .run(now + mergeWaitMs, attempt.job_id, attempt.generation, attempt.id);
     }
 
     // Merging was the review: nobody is left to approve it.
