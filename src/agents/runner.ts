@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { AgentLimitError, type AgentLimits, jsonLines, parseLimits } from "../usage/limits.ts";
 import { parseCopilotUsage, parseUsage, type RunUsage } from "../usage/model.ts";
-import { agentUser, asAgent, killAgentGroup, readAgentBytes, removeAgentPath } from "./agent-user.ts";
+import { agentUser, agentUserFor, asAgent, killAgentGroup, readAgentBytes, removeAgentPath } from "./agent-user.ts";
 import { describeFailure } from "./failure.ts";
 import { effortName, modelName } from "./model-names.ts";
 
@@ -176,7 +176,7 @@ function launch(
       if (!pid || child.exitCode !== null || child.signalCode !== null) {
         throw new Error("Agent supervisor exited before its process group could be safely terminated");
       }
-      await killAgentGroup(pid);
+      await killAgentGroup(pid, config.cwd);
       try {
         process.kill(-pid, "SIGKILL");
       } catch (error) {
@@ -273,8 +273,8 @@ function launch(
     return { completion, stop: terminate };
   }
   child.send({
-    ...asAgent(config.executable, [...(config.executableArguments ?? []), ...args], config.env),
-    agent: agentUser(),
+    ...asAgent(config.executable, [...(config.executableArguments ?? []), ...args], config.env, config.cwd),
+    agent: agentUserFor(config.cwd),
   });
   child.stdin!.end(input);
   return {

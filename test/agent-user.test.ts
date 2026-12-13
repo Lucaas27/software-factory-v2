@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { asAgent, inAgentDirectory } from "../src/agents/agent-user.ts";
+import { agentUserFor, asAgent, inAgentDirectory } from "../src/agents/agent-user.ts";
+import { slotPaths } from "../src/agents/slots.ts";
 import { deliverWork } from "../src/delivery/publish.ts";
 import { localRepositories } from "../src/workers/local-repositories.ts";
 import { runGit } from "../src/workspaces/local.ts";
@@ -34,6 +35,32 @@ test("with one, commands go through sudo and keep TMPDIR, which the loader would
   expect(inAgentDirectory("/agent/work/repositories/a")).toBe(true);
   expect(inAgentDirectory("/agent/work/../shared")).toBe(false);
   expect(inAgentDirectory("/agent/workshop")).toBe(false);
+});
+
+test("a command in a slot's folder runs as that slot's user", () => {
+  separate("/agent/work");
+  vi.stubEnv("FACTORY_AGENT_SLOTS_DIR", "/agent/slots");
+  vi.stubEnv("FACTORY_SHARED_DIR", "/agent/shared");
+  const userOf = (run: { args: string[] }) => run.args[2];
+
+  expect(agentUserFor("/agent/slots/agent2/workspaces/x")).toBe("agent2");
+  expect(agentUserFor("/agent/slots/agent2/../agent3/x")).toBe("agent3");
+  expect(agentUserFor("/agent/slots/other/x")).toBe("agent");
+  expect(agentUserFor("/agent/slots/agent33/x")).toBe("agent");
+  const env = { HOME: "/agent/slots/agent1/home/git" } as unknown as NodeJS.ProcessEnv;
+  expect(userOf(asAgent("git", ["status"], env))).toBe("agent1");
+  // The folder worked in decides, whatever HOME says.
+  expect(userOf(asAgent("git", ["status"], env, "/agent/slots/agent4/repositories"))).toBe("agent4");
+  expect(userOf(asAgent("git", ["status"]))).toBe("agent");
+  expect(inAgentDirectory("/agent/slots/agent1/tmp")).toBe(true);
+  expect(slotPaths(3)).toEqual({ user: "agent3", root: "/agent/slots/agent3", shared: "/agent/shared/agent3" });
+});
+
+test("without slots configured there are none", () => {
+  separate("/agent/work");
+
+  expect(slotPaths(1)).toBeUndefined();
+  expect(inAgentDirectory("/agent/slots/agent1/tmp")).toBe(false);
 });
 
 test("a publishing token is never used in a folder agents can change", async () => {

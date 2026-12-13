@@ -27,7 +27,7 @@ const defaultGit: Git = async (args, cwd, env) => {
     throw new Error("A publishing token cannot be used in a folder agents can change");
   }
 
-  const command = agent ? asAgent("git", args, env as unknown as NodeJS.ProcessEnv) : { executable: "git", args };
+  const command = agent ? asAgent("git", args, env as unknown as NodeJS.ProcessEnv, cwd) : { executable: "git", args };
   const { stdout } = await run(command.executable, command.args, {
     cwd,
     env: env as NodeJS.ProcessEnv,

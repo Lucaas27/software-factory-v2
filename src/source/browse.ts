@@ -43,7 +43,7 @@ const defaultGit: Git = async (args, cwd) => {
   emptyHome ??= mkdtemp(join(tmpdir(), "factory-source-home-"));
   const full = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never", ...args];
   const agent = inAgentDirectory(cwd);
-  const command = agent ? asAgent("git", full) : { executable: "git", args: full };
+  const command = agent ? asAgent("git", full, undefined, cwd) : { executable: "git", args: full };
   const { stdout } = await run(command.executable, command.args, {
     cwd,
     encoding: "buffer",
