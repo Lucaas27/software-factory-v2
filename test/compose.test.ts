@@ -30,3 +30,15 @@ test("the tunnel still reaches the dashboard and the log viewer, and the worker 
   expect(shares("tunnel", "logs")).toBe(true);
   expect(shares("worker", "factory")).toBe(true);
 });
+
+test("the image has a user and a closed folder for each job slot", () => {
+  const image = readFileSync("Dockerfile", "utf8");
+  const prepare = readFileSync("scripts/prepare-volumes.sh", "utf8");
+
+  expect(image).toContain("FACTORY_AGENT_SLOTS_DIR=/agent/slots");
+  expect(image).toContain("node ALL=(%agents) NOPASSWD: ALL");
+  expect(prepare).toContain('-m 750 "/agent/slots/agent$n"');
+  expect(prepare).toContain('-m 2750 "/agent/shared/agent$n"');
+  // What the agent user keeps, the sign-ins included, is closed to the slots.
+  expect(prepare).toContain("chmod 750 /agent/work");
+});

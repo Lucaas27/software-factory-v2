@@ -16,17 +16,26 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git openssh-client ca-certificates curl gh sudo \
  && rm -rf /var/lib/apt/lists/*
 
-# Agents run as a user of their own, which cannot open the factory's database or keys (/data). The factory's user may
-# become the agent user, and nothing else; the environment it gives is passed on as it is.
+# Agents run as users of their own, which cannot open the factory's database or keys (/data). The factory's user may
+# become one of them, and nothing else; the environment it gives is passed on as it is. `agent` keeps the sign-ins made
+# in Settings. Each job that runs at once has a user too (agent1 to agent32), so jobs cannot reach each other.
 RUN useradd --create-home --uid 1001 --shell /bin/sh agent \
+ && groupadd --gid 1100 agents \
+ && for n in $(seq 1 32); do \
+      groupadd --gid $((1100 + n)) agent$n \
+   && useradd --uid $((1100 + n)) --gid agent$n --groups agents --no-create-home --home-dir /nonexistent \
+        --shell /bin/sh agent$n || exit 1; \
+    done \
+ && usermod --append --groups "agent,$(seq -s, -f 'agent%g' 1 32)" node \
  && printf '%s\n' \
       'Defaults:node !env_reset, !secure_path, !set_home, !always_set_home, !requiretty, !use_pty' \
-      'node ALL=(agent) NOPASSWD: ALL' > /etc/sudoers.d/factory \
+      'node ALL=(agent) NOPASSWD: ALL' \
+      'node ALL=(%agents) NOPASSWD: ALL' > /etc/sudoers.d/factory \
  && chmod 440 /etc/sudoers.d/factory \
  && visudo -c -q \
  && mkdir -p /etc/factory \
  && printf '[safe]\n\tdirectory = *\n' > /etc/factory/agent-gitconfig \
- && mkdir -p /agent/work /agent/shared \
+ && mkdir -p /agent/work /agent/shared /agent/slots \
  && chown agent:agent /agent/work \
  && chown node:node /agent/shared
 
@@ -86,6 +95,7 @@ RUN npm run build \
 
 ENV FACTORY_AGENT_USER=agent \
     FACTORY_AGENT_DIR=/agent/work \
+    FACTORY_AGENT_SLOTS_DIR=/agent/slots \
     FACTORY_SHARED_DIR=/agent/shared \
     FACTORY_AGENT_GITCONFIG=/etc/factory/agent-gitconfig
 
