@@ -8,6 +8,7 @@ import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { AgentSignIns } from "../agents/sign-in.ts";
+import { slotPaths } from "../agents/slots.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
@@ -18,7 +19,8 @@ import { loginDirectory, runWorker, type WorkerBootstrapConfig } from "./bootstr
 import { WorkerCredentialStore } from "./credentials.ts";
 import { runLanes } from "./lanes.ts";
 import { localRepositories, scratchRepository } from "./local-repositories.ts";
-import { workFolders } from "./slot-folders.ts";
+import { cleanSlot, prepareSlot } from "./slot.ts";
+import { flutterDirectory, workFolders } from "./slot-folders.ts";
 
 const providers = ["claude", "codex", "copilot"] as const satisfies readonly AgentProvider[];
 /** Folders from FACTORY_AGENT_WRITABLE_DIRS (absolute paths separated by colons) that exist. */
@@ -471,7 +473,24 @@ export async function runLocalWorker(options: {
       verification: { ...config.verification, home: folders.homes.verifier },
     };
 
+    const slot = slotPaths(lane);
+    const spec = slot && {
+      root: slot.root,
+      homes: folders.homes,
+      masterHomes: homes as Record<AgentProvider, string>,
+      kept: join(dirname(slot.shared), "kept"),
+      mirrors: join(slot.shared, "mirrors"),
+      flutter: flutterDirectory,
+    };
+
+    // A worker that was stopped in the middle of a job left this slot as it was.
+    if (spec) {
+      await cleanSlot(spec);
+      await prepareSlot(spec);
+    }
+
     await runWorker(laneConfig, {
+      ...(spec ? { slot: { claimed: () => prepareSlot(spec), finished: () => cleanSlot(spec) } } : {}),
       signal: options.signal,
       ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,

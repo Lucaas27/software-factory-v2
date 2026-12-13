@@ -62,7 +62,13 @@ export function asAgent(
 }
 
 /** Runs a small file command as the user that owns `path`. */
-function runAgentCommand(path: string | undefined, command: string, args: string[], input?: Buffer | string) {
+export function runAgentCommand(
+  path: string | undefined,
+  command: string,
+  args: string[],
+  input?: Buffer | string,
+  timeout = 30_000,
+) {
   const run = asAgent(command, args, undefined, path);
   const maxBuffer = 16 * 1024 * 1024;
 
@@ -70,7 +76,7 @@ function runAgentCommand(path: string | undefined, command: string, args: string
     const child = execFile(
       run.executable,
       run.args,
-      { env: plainEnvironment, encoding: "buffer", maxBuffer, timeout: 30_000 },
+      { env: plainEnvironment, encoding: "buffer", maxBuffer, timeout },
       (error, stdout) => (error ? fail(error) : done(stdout)),
     );
     child.stdin?.on("error", () => {});

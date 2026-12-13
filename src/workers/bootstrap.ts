@@ -494,6 +494,11 @@ export async function runWorker(
     readyProviders?: () => readonly AgentProvider[];
     // More folders Codex and Copilot may write to.
     writableDirectories?: readonly string[];
+    /**
+     * The slot this loop works in: made ready once a job is claimed, and cleaned after it. When cleaning fails the
+     * loop stops with that error rather than take another job.
+     */
+    slot?: { claimed(): Promise<void>; finished(): Promise<void> };
     startVerifier?: typeof startSupervisedCommand;
     wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     random?: () => number;
@@ -582,7 +587,7 @@ export async function runWorker(
   let emptyClaims = 0;
   const claiming = options.drain ? AbortSignal.any([options.signal, options.drain]) : options.signal;
   while (!claiming.aborted) {
-    let result: Awaited<ReturnType<typeof executeOneJob>>;
+    let result: Awaited<ReturnType<typeof executeOneJob>> | undefined;
     let activeVerification: Promise<boolean> | undefined;
     activeJobId = undefined;
     const ready = options.readyProviders
@@ -630,6 +635,7 @@ export async function runWorker(
         signal: options.signal,
         fetch: trackClaim,
         ...(options.log ? { log: options.log } : {}),
+        ...(options.slot ? { onClaimed: () => options.slot!.claimed() } : {}),
       });
     } catch (error) {
       const expectedShutdown =
@@ -653,6 +659,14 @@ export async function runWorker(
       }
       options.onError?.(error instanceof Error ? error : new Error("Worker execution failed"), activeJobId);
       throw error;
+    } finally {
+      // After a failed or interrupted job too.
+      if (result?.status !== "empty") {
+        await options.slot?.finished();
+      }
+    }
+    if (!result) {
+      return;
     }
     if (result.status === "empty") {
       activeJobId = undefined;
