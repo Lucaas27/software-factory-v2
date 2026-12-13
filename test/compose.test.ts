@@ -48,3 +48,19 @@ test("the image has a user and a closed folder for each job slot", () => {
 test("every slot can read the whole Flutter install it takes its copy from", () => {
   expect(readFileSync("Dockerfile", "utf8")).toContain("chmod -R a+rX /opt/flutter");
 });
+
+test("Flutter is root's, so no agent can change what every job's copy shares", () => {
+  expect(readFileSync("Dockerfile", "utf8")).toContain("chown -R root:root /opt/flutter");
+});
+
+test("Copilot is unpacked once, in the image, not into every home that runs it", () => {
+  const image = readFileSync("Dockerfile", "utf8");
+  expect(image).toContain("COPILOT_CACHE_HOME=/opt/copilot");
+  expect(image).toContain("export COPILOT_CLI_DIST_DIR=/opt/copilot/dist");
+});
+
+test("caches left from before jobs had slots are removed, with the agent user's rights", () => {
+  const prepare = readFileSync("scripts/prepare-volumes.sh", "utf8");
+  expect(prepare).toContain("runuser -u agent --");
+  expect(prepare).toContain('rm -rf "$home/.cache" "$home/.npm" "$home/.pub-cache" "$home/.dartServer"');
+});

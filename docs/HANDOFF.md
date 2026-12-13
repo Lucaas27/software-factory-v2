@@ -70,8 +70,8 @@ quality gates running a real project's tests, OIDC sign-in, starting from a rest
 
 1. **Local mode still has no separation.** There the agent runs as the app's user and can read the data folder
    including `secret.key`: keep to trusted repositories. In the image each running job has its own user (`worker.md`);
-   known limit: package caches and Flutter stay in the slot, so one job can change what a later one uses. Each used slot
-   takes about 1.5 GB for Flutter plus up to 3 GB of caches.
+   known limit: package caches stay in the slot, so one job can change what a later one uses. Each slot keeps up to 1 GB
+   of them.
 2. Try quality gates and auto-merge on a throwaway repository.
 3. Work through the unproven list, starting with a restore from backup.
 4. Turn on the lint rules switched off in `biome.jsonc`, one at a time.

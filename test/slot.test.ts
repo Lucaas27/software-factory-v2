@@ -2,12 +2,13 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,14 +135,29 @@ test("package caches are cleared once they pass the limit", async () => {
   expect(existsSync(join(slot.homes.claude, ".npm"))).toBe(false);
 });
 
-test("the slot gets its own copy of Flutter, which is kept between jobs", async () => {
+test("a job gets a light copy of Flutter that shares the large parts and is gone after it", async () => {
   const slot = fixture();
   slot.write(join(slot.flutter, "bin", "flutter"), "tool");
+  slot.write(join(slot.flutter, "bin", "cache", "dart-sdk", "version"), "3");
+  slot.write(join(slot.flutter, "bin", "cache", "artifacts", "engine", "lib"), "engine");
+  slot.write(join(slot.flutter, "bin", "cache", "artifacts", "fonts"), "fonts");
+  const copy = join(slot.root, "flutter");
 
+  // Nothing is copied while the slot waits for a job.
   await prepareSlot(slot);
+  expect(existsSync(copy)).toBe(false);
+
+  await prepareSlot(slot, { repository: [], workspace: "job-1" });
+  expect(lstatSync(join(copy, "bin", "flutter")).isFile()).toBe(true);
+  expect(lstatSync(join(copy, "bin", "cache", "artifacts", "fonts")).isFile()).toBe(true);
+  for (const shared of [join("bin", "cache", "dart-sdk"), join("bin", "cache", "artifacts", "engine")]) {
+    expect(readlinkSync(join(copy, shared))).toBe(join(slot.flutter, shared));
+  }
+
   await cleanSlot(slot);
 
-  expect(readFileSync(join(slot.root, "flutter", "bin", "flutter"), "utf8")).toBe("tool");
+  expect(existsSync(copy)).toBe(false);
+  expect(readFileSync(join(slot.flutter, "bin", "cache", "dart-sdk", "version"), "utf8")).toBe("3");
 });
 
 test("a claim names the workspace the worker makes for the job", () => {
@@ -176,18 +192,6 @@ test("what is kept between jobs cannot be written by others or run as its owner"
 
   expect(statSync(cached).mode & 0o6022).toBe(0);
   expect(statSync(slot.root).mode & 0o022).toBe(0);
-});
-
-test("a new Flutter in the image replaces the slot's copy", async () => {
-  const slot = fixture();
-  slot.write(join(slot.flutter, "version"), "1");
-  await prepareSlot(slot);
-  slot.write(join(slot.flutter, "version"), "2");
-  utimesSync(slot.flutter, new Date(), new Date(Date.now() + 60_000));
-
-  await prepareSlot(slot);
-
-  expect(readFileSync(join(slot.root, "flutter", "version"), "utf8")).toBe("2");
 });
 
 test("a sign-in dated in the future is not copied back", async () => {

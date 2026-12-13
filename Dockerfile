@@ -47,13 +47,21 @@ ARG COPILOT_VERSION=1.0.125
 RUN npm install -g --no-audit --no-fund \
     @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} @github/copilot@${COPILOT_VERSION}
 
-# Some arm64 kernels refuse to run the Copilot binary directly (github/copilot-cli#2060), so the system loader starts it.
-RUN if [ "$(uname -m)" = "aarch64" ]; then \
-      rm /usr/local/bin/copilot \
-   && printf '#!/bin/sh\nexport COPILOT_AUTO_UPDATE=false\nexec /lib/ld-linux-aarch64.so.1 %s "$@"\n' \
-        /usr/local/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-arm64/copilot > /usr/local/bin/copilot \
-   && chmod +x /usr/local/bin/copilot; \
-    fi
+# Copilot unpacks about 330 MB into the home of whoever runs it, so that is done once here and every run uses the
+# result. Some arm64 kernels also refuse to run its binary directly (github/copilot-cli#2060), so there the system
+# loader starts it.
+RUN run="$(readlink -f /usr/local/bin/copilot)" \
+ && if [ "$(uname -m)" = "aarch64" ]; then \
+      run="/lib/ld-linux-aarch64.so.1 /usr/local/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-arm64/copilot"; \
+    fi \
+ && rm /usr/local/bin/copilot \
+ && printf '#!/bin/sh\nexport COPILOT_AUTO_UPDATE=false\nif [ -d /opt/copilot/dist ]; then export COPILOT_CLI_DIST_DIR=/opt/copilot/dist; fi\nexec %s "$@"\n' \
+      "$run" > /usr/local/bin/copilot \
+ && chmod +x /usr/local/bin/copilot \
+ && COPILOT_CACHE_HOME=/opt/copilot HOME=/tmp/copilot-unpack copilot --version > /dev/null \
+ && for dist in /opt/copilot/pkg/*/*; do if [ -d "$dist" ]; then ln -s "$dist" /opt/copilot/dist; fi; done \
+ && mkdir -p /opt/copilot && chmod -R a+rX,go-w /opt/copilot \
+ && rm -rf /tmp/copilot-unpack
 
 # Flutter, for jobs on Flutter projects. Pinned like the agents; set the version empty to leave it out (about 1.5 GB).
 # Its cache is writable by the agents' sandbox, which otherwise cannot download tools while running a test.
@@ -69,7 +77,8 @@ RUN if [ -n "$FLUTTER_VERSION" ]; then \
    && chown -R agent:agent /opt/flutter \
    && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter config --no-analytics \
    && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter precache --universal \
-   && chmod -R a+rX /opt/flutter; \
+   && chmod -R a+rX /opt/flutter \
+   && chown -R root:root /opt/flutter; \
     fi
 
 # A browser, so agents can screenshot what they change: `factory-screenshot <url or folder> <file.png>`.
