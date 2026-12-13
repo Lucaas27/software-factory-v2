@@ -64,6 +64,8 @@ services:
     <<: *app
     build: .
     command: ["sh", "-c", "exec node scripts/local.mjs --gateway"]
+    # It reads what outside servers send. Past this it restarts alone, and the machine's other work goes on.
+    mem_limit: 1g
     volumes:
       - factory-data:/data
     depends_on:

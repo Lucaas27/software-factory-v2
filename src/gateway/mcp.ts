@@ -2,12 +2,38 @@
 
 export class UpstreamError extends Error {}
 export class TooLargeError extends Error {}
+export class SessionEndedError extends Error {}
 
 export type Answer = { jsonrpc: "2.0"; id: string | number; result?: any; error?: unknown };
 
-export async function readText(source: Request | Response, limit: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
+/** Bytes gathered into one growing buffer: a server may send them a few at a time. */
+function gathering(limit: number) {
+  let buffer = Buffer.allocUnsafe(65_536);
   let size = 0;
+
+  return {
+    add(chunk: Uint8Array): Buffer {
+      if (size + chunk.byteLength > limit) {
+        throw new TooLargeError();
+      }
+
+      if (size + chunk.byteLength > buffer.length) {
+        const grown = Buffer.allocUnsafe(Math.max(buffer.length * 2, size + chunk.byteLength));
+        buffer.copy(grown, 0, 0, size);
+        buffer = grown;
+      }
+
+      buffer.set(chunk, size);
+      size += chunk.byteLength;
+
+      return buffer.subarray(0, size);
+    },
+    all: () => buffer.subarray(0, size),
+  };
+}
+
+export async function readText(source: Request | Response, limit: number): Promise<string> {
+  const gathered = gathering(limit);
   const reader = source.body?.getReader();
 
   while (reader) {
@@ -17,17 +43,64 @@ export async function readText(source: Request | Response, limit: number): Promi
       break;
     }
 
-    size += value.byteLength;
-
-    if (size > limit) {
+    try {
+      gathered.add(value);
+    } catch (error) {
       await reader.cancel();
-      throw new TooLargeError();
+      throw error;
     }
-
-    chunks.push(value);
   }
 
-  return Buffer.concat(chunks).toString("utf8");
+  return gathered.all().toString("utf8");
+}
+
+/**
+ * The answer to `id` in a reply. A server may keep an event stream open after answering, so a stream is read only up
+ * to the event that holds the answer.
+ */
+export async function readAnswer(response: Response, id: string | number, limit: number): Promise<Answer | undefined> {
+  const type = response.headers.get("content-type") ?? "";
+
+  if (!type.includes("text/event-stream")) {
+    return answerTo(id, type, await readText(response, limit));
+  }
+
+  const gathered = gathering(limit);
+  const reader = response.body?.getReader();
+  let start = 0;
+  let scanned = 0;
+
+  try {
+    while (reader) {
+      const { done, value } = await reader.read();
+
+      if (done) {
+        break;
+      }
+
+      const bytes = gathered.add(value);
+
+      // An event ends at an empty line. A line feed is never part of another character.
+      for (; scanned < bytes.length; scanned++) {
+        const empty = bytes[scanned - 1] === 10 || (bytes[scanned - 1] === 13 && bytes[scanned - 2] === 10);
+
+        if (bytes[scanned] === 10 && empty) {
+          const found = answerTo(id, type, bytes.toString("utf8", start, scanned + 1));
+
+          if (found) {
+            return found;
+          }
+
+          start = scanned + 1;
+        }
+      }
+    }
+
+    return answerTo(id, type, gathered.all().toString("utf8", start));
+  } finally {
+    // Ends a stream the server left open; after the end of one it does nothing.
+    await reader?.cancel().catch(() => {});
+  }
 }
 
 /** The message answering `id`, from a plain or a streamed reply, or undefined. Anything else sent is dropped. */

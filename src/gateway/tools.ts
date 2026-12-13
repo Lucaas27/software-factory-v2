@@ -1,5 +1,5 @@
 import type { ToolInfo } from "../storage/connections.ts";
-import { answerTo, readText } from "./mcp.ts";
+import { readAnswer } from "./mcp.ts";
 import { remoteFetch } from "./remote.ts";
 
 // Asks a server what it offers, so the person can tick tools. What it says is its own claim: names are cut off, text
@@ -48,13 +48,12 @@ export async function listTools(
       headers["mcp-session-id"] = session;
     }
 
-    const text = await readText(response, maxBytes);
-
     if (notification) {
+      await response.body?.cancel();
       return;
     }
 
-    const answer = answerTo(id, response.headers.get("content-type") ?? "", text);
+    const answer = await readAnswer(response, id, maxBytes);
 
     if (!answer || answer.error !== undefined) {
       throw new Error("The server did not answer");

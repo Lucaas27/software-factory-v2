@@ -33,9 +33,8 @@ function setup(options: { switchedOn?: boolean } = {}) {
   );
   settings.update({ version: 1, maxConcurrent: 8, enabledProviders: ["claude", "codex"] });
   const connection = connections.add({
-    kind: "supabase",
     name: "supabase",
-    projectRef: "a".repeat(20),
+    url: `https://mcp.supabase.com/mcp?project_ref=${"a".repeat(20)}`,
     token: "sbp_token_value",
   });
   connections.saveTools(connection.id, [{ name: "list_tables", description: "", readOnly: true }]);

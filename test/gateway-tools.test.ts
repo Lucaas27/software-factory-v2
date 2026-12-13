@@ -80,6 +80,19 @@ test("a server that puts the token in a tool's text does not get it stored", asy
   expect(tools.map((tool) => tool.name)).toEqual(["echo"]);
 });
 
+test("tools are read from a server that keeps its streams open", async () => {
+  const open = (async (_url: unknown, init: RequestInit) => {
+    const message = JSON.parse(String(init.body)) as Message;
+    const result = message.method === "initialize" ? {} : { tools: [{ name: "read" }] };
+    const data = `data: ${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n\n`;
+    const body = new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode(data)) });
+
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  }) as typeof fetch;
+
+  await expect(listTools({ url: "https://example.com/mcp", token: null }, open)).resolves.toHaveLength(1);
+});
+
 test.each([
   [401, "The server refused the sign-in"],
   [500, "The server did not answer"],

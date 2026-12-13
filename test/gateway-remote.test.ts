@@ -61,6 +61,11 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (request.url === "/switch") {
+    response.writeHead(101, { upgrade: "other", connection: "upgrade" }).end();
+    return;
+  }
+
   let body = "";
   request.on("data", (chunk) => (body += chunk));
   request.on("end", () => {
@@ -108,4 +113,8 @@ test("plain http, a user in the address, a private address and a redirect are re
   }
   expect(seen).toHaveLength(count);
   await expect(remoteFetch("https://example.com/moved", {}, { transport })).rejects.toThrow(/redirect/);
+});
+
+test("a server that tries to switch protocols fails the call instead of hanging it", async () => {
+  await expect(remoteFetch("https://example.com/switch", {}, { transport })).rejects.toThrow(/did not answer/);
 });

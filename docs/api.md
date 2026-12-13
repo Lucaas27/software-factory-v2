@@ -111,14 +111,14 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   and the sign-in ones). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
-- `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST` either `{ kind:
-  "supabase", name, projectRef, token, allowChanges? }` or `{ kind: "custom", name, url, token? }`; `url` must be a
-  public `https` address with no user name in it. The token is sealed and never returned, only its last four characters.
-  Adding reads the server's tool list; `warning` says why when it could not. 409 `connections_unavailable` without
-  sign-in or without a user of its own for agents; 409 `connection_exists`.
-- `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` lets a Supabase
-  connection do more than read (404 for any other kind), and reads the list again. Allowing changes unticks the
-  connection in every repository; a tool the server stops offering is unticked too.
+- `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST
+  { name, url, token?, allowChanges? }`; `url` must be a public `https` address with no user name in it, and a Supabase
+  one (`https://mcp.supabase.com/mcp`) must end in `?project_ref=…` (400 `invalid_address`). The token is sealed and
+  never returned, only its last four characters. Adding reads the server's tool list; `warning` says why when it could
+  not. 409 `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
+- `POST /connections/{id}/tools` reads the tool list again. `PUT /connections/{id}` `{ allowChanges }` stops the factory
+  asking a Supabase server to stay read-only (404 for any other server), and reads the list again. Allowing changes
+  unticks the connection in every repository; a tool the server stops offering is unticked too.
 - `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never
   the arguments or answers. Opening a session or listing tools is logged only when it fails. An attempt is refused after
   500 calls; the factory keeps 5,000 rows in all.

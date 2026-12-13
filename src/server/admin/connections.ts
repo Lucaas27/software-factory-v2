@@ -10,7 +10,7 @@ const choiceInput = z
   .object({
     choices: z
       .array(z.object({ connectionId: z.string().uuid(), tools: z.array(z.string().max(128)).max(500) }).strict())
-      .max(20),
+      .max(200),
   })
   .strict();
 const changeInput = z.object({ allowChanges: z.boolean() }).strict();
@@ -64,7 +64,21 @@ export function connectionHandlers(context: Context): Handler {
     }
 
     if (action === "addConnection") {
-      const added = available().add(connectionInput.parse(await readJson(request, 16_384)));
+      const store = available();
+      const input = connectionInput.safeParse(await readJson(request, 16_384));
+
+      if (!input.success) {
+        // What is wrong with an address is worth saying; the messages are the factory's own and name no value.
+        const address = input.error.issues.find((issue) => issue.path[0] === "url" && issue.code === "custom");
+
+        if (address) {
+          throw new RequestError(400, "invalid_address", address.message);
+        }
+
+        throw input.error;
+      }
+
+      const added = store.add(input.data);
       log({ action: "connection.added", summary: `Added the connection ${added.name}` });
 
       return withTools(added.id, 201);
@@ -110,7 +124,7 @@ export function connectionHandlers(context: Context): Handler {
     }
 
     if (action === "setRepositoryConnections") {
-      connections.setForRepository(repository.id, choiceInput.parse(await readJson(request, 262_144)).choices);
+      connections.setForRepository(repository.id, choiceInput.parse(await readJson(request, 1_000_000)).choices);
       const names = connections.forRepository(repository.id).map((item) => item.name);
       const label = `${repository.owner}/${repository.name}`;
       log({
@@ -130,7 +144,7 @@ export function connectionHandlers(context: Context): Handler {
           const chosen = ticked.get(item.id);
           const allowed = chosen ? [...usableTools(chosen)] : [];
 
-          const readingOnly = item.kind === "supabase" && !item.allowChanges;
+          const readingOnly = item.supabase && !item.allowChanges;
           const tools = item.tools
             .filter((tool) => offered.has(tool.name))
             .map((tool) => (readingOnly ? { ...tool, readOnly: true } : tool));

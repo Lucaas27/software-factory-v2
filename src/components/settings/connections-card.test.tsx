@@ -6,9 +6,8 @@ import { ConnectionRow, ConnectionsCard } from "./connections-card";
 const connection: Connection = {
   id: "1",
   name: "supabase",
-  kind: "supabase",
-  url: "https://mcp.supabase.com/mcp?project_ref=abc&read_only=true",
-  projectRef: "abc",
+  url: "https://mcp.supabase.com/mcp?project_ref=abc",
+  supabase: true,
   auth: "token",
   allowChanges: false,
   tools: [{ name: "list_tables", description: "", readOnly: true }],
@@ -20,7 +19,7 @@ const row = (item: Connection) => renderToStaticMarkup(<ConnectionRow item={item
 it("warns about what a job can do with it and takes the token in a password box", () => {
   const html = renderToStaticMarkup(<ConnectionsCard />);
 
-  expect(html).toContain("Use a development project, not production: a job can read any row in it.");
+  expect(html).toContain("use a development project, not production");
   expect(html).toContain('type="password"');
   expect(html.match(/<input[^>]*disabled/g)).toHaveLength(3);
 });
@@ -29,7 +28,7 @@ it("gives the browser patterns it can use: it reads them with the v flag and ign
   const html = renderToStaticMarkup(<ConnectionsCard />);
   const patterns = [...html.matchAll(/pattern="([^"]*)"/g)].map((match) => match[1]!);
 
-  expect(patterns).toHaveLength(2);
+  expect(patterns).toHaveLength(1);
   for (const pattern of patterns) {
     expect(() => new RegExp(pattern, "v"), pattern).not.toThrow();
   }
@@ -38,15 +37,24 @@ it("gives the browser patterns it can use: it reads them with the v flag and ign
 it("shows a project with its tool count and whether changes are allowed", () => {
   const html = row(connection);
 
-  expect(html).toContain("project abc, token ends in alue, 1 tool");
+  expect(html).toContain("https://mcp.supabase.com/mcp?project_ref=abc, token ends in alue, 1 tool");
   expect(html).toContain("Refresh tools");
   expect(html).toContain('aria-label="Allow changes through supabase"');
   expect(html).toContain('aria-checked="false"');
 });
 
 it("shows any other server by its address, with no switch for changes", () => {
-  const html = row({ ...connection, kind: "custom", url: "https://a.example/mcp", auth: "none", tools: [] });
+  const html = row({ ...connection, supabase: false, url: "https://a.example/mcp", auth: "none", tools: [] });
 
   expect(html).toContain("https://a.example/mcp, no token, 0 tools");
   expect(html).not.toContain('role="switch"');
+});
+
+it("sets up every server the same way, with shortcuts that fill the address in", () => {
+  const html = renderToStaticMarkup(<ConnectionsCard />);
+
+  expect(html.match(/<input/g)).toHaveLength(3);
+  expect(html).not.toContain("<select");
+  expect(html).toContain(">Supabase</button>");
+  expect(html).toContain(">Cloudflare</button>");
 });

@@ -8,6 +8,13 @@ import { Switch } from "../ui/switch";
 
 type Choice = { connectionId: string; tools: string[] };
 
+/** What is on once one connection's ticks change. Connections with nothing ticked are left out: that switches them off. */
+export function choicesAfter(connections: RepositoryConnection[], id: string, tools: string[]): Choice[] {
+  return connections
+    .map((item) => ({ connectionId: item.id, tools: item.id === id ? tools : item.allowed }))
+    .filter((choice) => choice.tools.length > 0);
+}
+
 export function ConnectionSwitches({
   connections,
   busy,
@@ -21,9 +28,7 @@ export function ConnectionSwitches({
     return <p className="m-0 text-xs text-muted-foreground">No connections yet. Add one in Settings.</p>;
   }
 
-  /** Everything is sent each time: what is on elsewhere stays as it is. */
-  const change = (id: string, tools: string[]) =>
-    onChange(connections.map((item) => ({ connectionId: item.id, tools: item.id === id ? tools : item.allowed })));
+  const change = (id: string, tools: string[]) => onChange(choicesAfter(connections, id, tools));
 
   return connections.map((item) => (
     <details key={item.id} className="rounded-md border border-border px-3 py-2" open={connections.length === 1}>
