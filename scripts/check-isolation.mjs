@@ -71,8 +71,9 @@ async function checkSlots() {
     writeFileSync(mirrored, "mirror", { mode: 0o640 });
     await as(one, `printf slot-only > ${secret}`);
     check(
-      "a slot can read all of Flutter, to take its copy",
-      !existsSync("/opt/flutter") || (await as(one, "! find /opt/flutter ! -type l ! -readable | grep -q .")).ok,
+      "a slot can read all of Flutter, and change none of it",
+      !existsSync("/opt/flutter") ||
+        (await as(one, "! find /opt/flutter ! -type l \\( ! -readable -o -writable \\) | grep -q .")).ok,
     );
     check("a slot reads its own files and copies", (await as(one, `cat ${secret} ${mirrored}`)).ok);
     check("a slot cannot read another's files", !(await as(other, `cat ${secret}`)).ok);

@@ -33,7 +33,9 @@ export type SlotSpec = {
 
 // Other folders in a home hold settings, hooks or a shell profile that the next job would obey.
 const caches = [".npm", ".pub-cache", ".cache"];
-const defaultCacheLimitKb = 3 * 1024 * 1024;
+const defaultCacheLimitKb = 1024 * 1024;
+// The large parts of Flutter that a job only reads. A job's copy links to the image's instead.
+const sharedFlutter = ["bin/cache/dart-sdk", "bin/cache/artifacts/engine", ".git", "engine", "dev", "examples", "docs"];
 const longMs = 10 * 60_000;
 const maxSignInBytes = 256 * 1024;
 // A date further ahead than a real refresh gives was made up, and would win over every real one.
@@ -104,7 +106,7 @@ const signIns: { home: keyof Homes; file: string; newer?: (slot: Json, master: J
   { home: "copilot", file: ".copilot/settings.json" },
 ];
 
-/** Gets the slot ready for one job: its folders, a copy of each sign-in, and its own copy of Flutter. */
+/** Gets the slot ready: its folders, a copy of each sign-in and, for a claimed job, its own copy of Flutter. */
 export async function prepareSlot(spec: SlotSpec, claim?: SlotClaim): Promise<void> {
   if (claim) {
     await mkdir(dirname(spec.claim), { recursive: true, mode: 0o700 });
@@ -128,44 +130,44 @@ export async function prepareSlot(spec: SlotSpec, claim?: SlotClaim): Promise<vo
     }
   }
 
-  await copyFlutter(spec);
+  if (claim) {
+    await copyFlutter(spec);
+  }
 }
 
-/** Copies Flutter into the slot when it has none, or the image has another one since it was copied. */
+// Copies all but the shared parts, then links those. A pipe hides a failure of its first command, so that one leaves a
+// file behind.
+const copyFlutterScript = `set -eu
+from=$1
+to=$2
+shift 2
+rm -rf -- "$to" "$to.failed"
+mkdir -- "$to"
+excludes=
+for part; do excludes="$excludes --exclude=./$part"; done
+{ tar -C "$from" -cf - --anchored $excludes . || : > "$to.failed"; } | tar -C "$to" -xpf -
+[ ! -e "$to.failed" ]
+for part; do
+  if [ -e "$from/$part" ]; then ln -s -- "$from/$part" "$to/$part"; fi
+done
+`;
+
+/** A copy of Flutter for one job, made in a moment and small, as the parts it only reads stay the image's. */
 async function copyFlutter(spec: SlotSpec): Promise<void> {
-  const image = await stat(spec.flutter).then(
-    (info) => String(info.mtimeMs),
-    () => undefined,
+  const installed = await stat(spec.flutter).then(
+    () => true,
+    () => false,
   );
 
-  if (image === undefined) {
-    return;
+  if (installed) {
+    await runAgentCommand(
+      spec.root,
+      "/bin/sh",
+      ["-c", copyFlutterScript, "sh", spec.flutter, join(spec.root, "flutter"), ...sharedFlutter],
+      undefined,
+      longMs,
+    );
   }
-
-  const flutter = join(spec.root, "flutter");
-  const marker = `${spec.claim}.flutter`;
-  const copied = await readFile(marker, "utf8").catch(() => undefined);
-
-  if (copied === image && (await agentPathExists(flutter))) {
-    return;
-  }
-
-  // Under another name until it is complete, so a half-made copy is never used.
-  await runAgentCommand(
-    spec.root,
-    "/bin/sh",
-    [
-      "-c",
-      'rm -rf -- "$2.part" && cp -R -P -p -- "$1" "$2.part" && rm -rf -- "$2" && mv -- "$2.part" "$2"',
-      "sh",
-      spec.flutter,
-      flutter,
-    ],
-    undefined,
-    longMs,
-  );
-  await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
-  await writeFile(marker, image, { mode: 0o600 });
 }
 
 /**
@@ -365,9 +367,8 @@ limit=$2
 # What stays is for this slot's user alone to change, and none of it runs as another.
 chmod -R u+rwX,go-w -- "$root"
 find "$root" ! -type l -perm /6000 -exec chmod ug-s -- {} +
-find "$root" -mindepth 1 -maxdepth 1 ! -name home ! -name flutter -exec rm -rf -- {} +
+find "$root" -mindepth 1 -maxdepth 1 ! -name home -exec rm -rf -- {} +
 [ ! -L "$root/home" ] || rm -f -- "$root/home"
-[ ! -L "$root/flutter" ] || rm -f -- "$root/flutter"
 [ -d "$root/home" ] || exit 0
 find "$root/home" -mindepth 1 -maxdepth 1 ! -type d -delete
 for home in "$root"/home/*; do

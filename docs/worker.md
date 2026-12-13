@@ -22,8 +22,11 @@ another's files, variables or processes. After each job, and when the worker sta
 4. Its temporary files and everything else in the folder are removed. A slot that cannot be cleaned takes no more jobs,
    and the worker log says why.
 
-Kept between jobs: the slot's copy of Flutter and the package caches (`.npm`, `.pub-cache`, `.cache`), which are cleared
-once they pass 3 GB. **Known limits:** a job can change what is in them, and a later job in the same slot uses it. A
+A job gets its own copy of Flutter, made when it is claimed: the parts it only reads (the Dart SDK, engine files and
+Flutter's history) are links to the image's, so it is about 200 MB and takes about a second.
+
+Kept between jobs: the package caches (`.npm`, `.pub-cache`, `.cache`), which are cleared
+once they pass 1 GB. **Known limits:** a job can change what is in them, and a later job in the same slot uses it. A
 job can also write a sign-in file that looks newer than yours for the same account; if an agent stops being signed in,
 sign in again in Settings. Codex allows each refresh token one use, so a refresh during one job can sign out another
 that is running at the same time.

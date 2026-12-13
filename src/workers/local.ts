@@ -474,6 +474,8 @@ export async function runLocalWorker(options: {
     };
 
     const slot = slotPaths(lane);
+    // Checked against the image's folders: a slot's copy of Flutter is only there while it has a job.
+    const writable = writableDirectories(environment.FACTORY_AGENT_WRITABLE_DIRS, options.log).map(folders.own);
     const spec = slot && {
       root: slot.root,
       homes: folders.homes,
@@ -498,7 +500,7 @@ export async function runLocalWorker(options: {
       log: options.log,
       commitIdentity: () => settings.gitIdentity() ?? undefined,
       readyProviders: () => [...readyNow],
-      writableDirectories: writableDirectories(folders.writable, options.log),
+      writableDirectories: writable,
       agentCredentials: () => {
         const claude = tokenStore.read("claude_oauth");
         const codex = tokenStore.read("codex_api_key");

@@ -23,6 +23,7 @@ export function workFolders(options: { dataDir: string; slot: number; path: stri
     repositories: join(root, "repositories"),
     workspaces: join(root, "workspaces"),
     path: ownFlutter(options.path),
+    own: ownFlutter,
     writable: options.writable === undefined ? undefined : ownFlutter(options.writable),
     // Copies of repositories that only this slot's user may read; the commit hook is the same for every slot.
     ...(agentDirectory() && shared ? { mirrorsDir: join(slot?.shared ?? shared, "mirrors"), hooksDir: shared } : {}),

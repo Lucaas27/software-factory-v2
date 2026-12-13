@@ -15,6 +15,14 @@ if [ -d /data/worker/home ] && [ ! -e /data/.homes-moved ]; then
   touch /data/.homes-moved
 fi
 
+# Caches from before jobs had slots: nothing runs a job as the agent user any more, only the sign-ins are used. Done as
+# that user, so a link it left cannot send root elsewhere.
+runuser -u agent -- sh -c 'for home in /agent/work/home/*; do
+  if [ -d "$home" ] && [ ! -L "$home" ]; then
+    rm -rf "$home/.cache" "$home/.npm" "$home/.pub-cache" "$home/.dartServer"
+  fi
+done'
+
 # Each job slot: a folder only its user and the factory can enter, the folder it works in below that, and the copies of
 # repositories only it can read.
 # The folders above them are root's, so no agent can put something else in their place.
