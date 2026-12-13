@@ -689,7 +689,7 @@ test("a job with connections is given the gateway and its pass in a file only it
   const [config, prompt] = f.start.mock.calls[0];
 
   expect(config.mcp?.servers).toEqual(["supabase"]);
-  expect(JSON.parse(readFileSync(config.mcp!.configFile, "utf8"))).toEqual({
+  expect(JSON.parse(readFileSync(config.mcp!.configFile!, "utf8"))).toEqual({
     mcpServers: {
       supabase: {
         type: "http",
@@ -698,7 +698,7 @@ test("a job with connections is given the gateway and its pass in a file only it
       },
     },
   });
-  expect(statSync(config.mcp!.configFile).mode & 0o777).toBe(0o600);
+  expect(statSync(config.mcp!.configFile!).mode & 0o777).toBe(0o600);
   expect(prompt).toContain("Change something there only when the task asks for it.");
   expect(prompt).not.toContain(mcp.pass);
   expect(JSON.stringify(config.env)).not.toContain(mcp.pass);
@@ -709,6 +709,38 @@ test("a job with connections is given the gateway and its pass in a file only it
   const sent = JSON.stringify(f.calls.map((call) => call.body));
   expect(sent).toContain("The pass is ••••");
   expect(sent).not.toContain(mcp.pass);
+  f.done();
+});
+
+test.each([
+  ["codex", undefined],
+  ["copilot", ["*"]],
+] as const)("a %s job with connections is given them in the form it reads", async (provider, tools) => {
+  const f = connected({ mcp, job: { ...job, provider } });
+  f.options.runners = { [provider]: f.options.runner! };
+  f.options.supportedProviders = [provider];
+  f.options.gitDirectories = async () => [];
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+  const [config, prompt] = f.start.mock.calls[0]!;
+
+  expect(config.mcp).toMatchObject({ servers: ["supabase"], gatewayUrl: "http://gateway:3100" });
+  expect(prompt).toContain("through the factory: supabase.");
+  expect(prompt).not.toContain(mcp.pass);
+
+  if (tools) {
+    expect(JSON.parse(readFileSync(config.mcp!.configFile!, "utf8")).mcpServers.supabase).toEqual({
+      type: "http",
+      url: "http://gateway:3100/mcp/supabase",
+      headers: { Authorization: `Bearer ${mcp.pass}` },
+      tools,
+    });
+    expect(JSON.stringify(config.env)).not.toContain(mcp.pass);
+  } else {
+    // Codex reads the pass from its environment, so no file holds it.
+    expect(config.mcp!.configFile).toBeUndefined();
+    expect(config.env.FACTORY_GATEWAY_PASS).toBe(mcp.pass);
+  }
   f.done();
 });
 

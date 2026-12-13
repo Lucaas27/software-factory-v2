@@ -363,9 +363,9 @@ export class ClaimStore {
     return { ...earlier, ...(earlier.conflict ? {} : this.connectionsFor(job, attemptId)) };
   }
 
-  /** The pass for the connections switched on for the job's repository. Claude only, and never for planning. */
+  /** The pass for the connections switched on for the job's repository. Never for planning. */
   private connectionsFor(job: Job, attemptId: string): Pick<Lease, "mcp"> {
-    if (!this.secretKey || job.provider !== "claude" || this.planFor(job.id)) {
+    if (!this.secretKey || this.planFor(job.id)) {
       return {};
     }
 
