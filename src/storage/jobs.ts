@@ -285,6 +285,7 @@ export type PendingMerge = {
   number: number;
   headSha: string;
   until: number;
+  repositoryId: string;
   title: string;
   changeType: Job["changeType"];
 };
@@ -859,7 +860,7 @@ export class JobStore {
         .parse(row);
       const job = this.get(found.jobId);
 
-      return job ? [{ ...found, title: job.title, changeType: job.changeType }] : [];
+      return job ? [{ ...found, repositoryId: job.repositoryId, title: job.title, changeType: job.changeType }] : [];
     });
   }
 

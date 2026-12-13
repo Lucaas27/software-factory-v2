@@ -107,7 +107,26 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
 
     try {
       if (jobs.pendingMerges().length > 0) {
-        await mergePendingPullRequests(jobs, checker(), { unstable });
+        await mergePendingPullRequests(jobs, checker(), {
+          unstable,
+          onOutcome: (item, outcome) => {
+            const where = `pull request #${item.number} of ${item.owner}/${item.name}`;
+
+            if (outcome.merged) {
+              console.log(`[delivery] merged ${where}`);
+              return;
+            }
+
+            console.log(`[delivery] did not merge ${where}: ${outcome.reason}`);
+            audit.record({
+              actor: "factory",
+              action: "delivery.merge_gave_up",
+              summary: `Did not merge pull request #${item.number} by itself: ${outcome.reason}`,
+              jobId: item.jobId,
+              repositoryId: item.repositoryId,
+            });
+          },
+        });
       }
     } catch {
       console.error("Merging pull requests failed");

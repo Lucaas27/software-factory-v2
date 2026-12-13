@@ -188,6 +188,27 @@ test("an ambiguous report is not retried or followed by another report", async (
   expect(f.start).not.toHaveBeenCalled();
 });
 
+const unreachable = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: { code } });
+
+test.each([
+  ["refuses the connection", () => Promise.reject(unreachable("ECONNREFUSED"))],
+  ["has no address yet", () => Promise.reject(unreachable("ENOTFOUND"))],
+  ["answers 502", () => Promise.resolve(new Response("", { status: 502 }))],
+])("a report is sent again while the dashboard %s, so a restart does not lose it", async (_name, down) => {
+  const f = fixture();
+  const original = f.options.fetch!;
+  let failures = 1;
+  f.options.fetch = vi.fn((input, init) =>
+    String(input).endsWith("/report") && JSON.parse(String(init?.body)).state === "ready" && failures-- > 0
+      ? down()
+      : original(input, init),
+  ) as typeof fetch;
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+
+  await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+  expect(failures).toBe(-1);
+});
+
 test("a negative verifier reports failed, never ready", async () => {
   const f = fixture();
   f.options.verify = async () => false;

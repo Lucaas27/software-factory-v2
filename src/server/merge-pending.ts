@@ -16,11 +16,17 @@ type PendingStore = {
   giveUpMerge(jobId: string, generation: number, reason: string): void;
 };
 
+export type MergeOutcome = { merged: boolean; reason?: string };
+
 /** One look at each waiting pull request. Without a merger (no token) they wait until their deadline. */
 export async function mergePendingPullRequests(
   store: PendingStore,
   merger: Pick<MergeChecker, "tryMerge" | "deleteMergedBranch"> | null,
-  options: { now?: () => number; unstable?: Map<string, number> } = {},
+  options: {
+    now?: () => number;
+    unstable?: Map<string, number>;
+    onOutcome?: (item: PendingMerge, outcome: MergeOutcome) => void;
+  } = {},
 ): Promise<void> {
   const now = options.now ?? Date.now;
   const unstable = options.unstable ?? new Map<string, number>();
@@ -31,6 +37,7 @@ export async function mergePendingPullRequests(
     const giveUp = (reason: string) => {
       unstable.delete(key);
       store.giveUpMerge(item.jobId, item.generation, reason);
+      options.onOutcome?.(item, { merged: false, reason });
     };
 
     try {
@@ -65,6 +72,7 @@ export async function mergePendingPullRequests(
       } else if (step.merged) {
         unstable.delete(key);
         store.markMerged(item.jobId, item.generation, "Checks passed and the pull request was merged.");
+        options.onOutcome?.(item, { merged: true });
         // Tidying up: a branch left behind does not change what happened to the job.
         await merger.deleteMergedBranch?.(item.owner, item.name, item.number).catch(() => {
           console.error(`Could not delete the branch of merged pull request #${item.number}`);

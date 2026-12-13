@@ -12,7 +12,7 @@ auto-merge. Free the place as soon as the pull request is open.
 - A new job state: database, board and transition changes for little more than a label gives.
 
 ## Design
-- The delivery report says `mergeWhenGreen`; the server stores a 15-minute deadline (`job_deliveries.merge_until`)
+- The delivery report says `mergeWhenGreen`; the server stores a deadline (one hour; 15 minutes at first) (`job_deliveries.merge_until`)
   when the attempt's delivery mode is `auto_merge`. Status stays `pull_request_open`, so dependents keep waiting.
 - Every 15 seconds the server looks at each waiting pull request once, with the same rules as before (exact head
   commit, all checks passed, cleanly mergeable). Merged: branch deleted, job Done. Refused or out of time: delivery

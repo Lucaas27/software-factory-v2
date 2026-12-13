@@ -238,6 +238,14 @@ export class PullRequestClient {
       return { merged: false, reason: "The branch changed after the work was delivered, so it was not merged." };
     }
 
+    // GitHub runs no pull request checks on a branch that conflicts, so waiting for them would never end.
+    if (state.mergeable_state === "dirty") {
+      return {
+        merged: false,
+        reason: "The pull request conflicts with the main branch, so it was not merged. Use Fix conflicts.",
+      };
+    }
+
     const runs = githubCheckRuns.parse(
       (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/check-runs?per_page=100`)).json,
     );
