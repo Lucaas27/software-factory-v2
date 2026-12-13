@@ -22,6 +22,8 @@ export type RunnerConfiguration = {
   // Left out, the CLI uses its own default.
   model?: string;
   effort?: string;
+  // Claude only: the connections the factory gives the job, and the file that says how to reach them.
+  mcp?: { configFile: string; servers: readonly string[] };
   // Codex and Copilot only: the folders outside the working directory that the agent may write to.
   writableDirectories?: readonly string[];
 };
@@ -522,10 +524,27 @@ export async function startAgent(
       ...(config.effort ? ["--effort", effortName.parse(config.effort)] : []),
     ];
     const options = choice.filter((_, index) => index % 2 === 0);
+    // Only these servers, whatever the repository or the account has set up, and their tools without being asked.
+    const connections = config.mcp
+      ? [
+          "--mcp-config",
+          config.mcp.configFile,
+          "--strict-mcp-config",
+          "--allowedTools",
+          config.mcp.servers.map((name) => `mcp__${name}`).join(","),
+        ]
+      : [];
     await verifyHelp(
       config,
       ["--help"],
-      ["--print", "--output-format", "--permission-mode", ...(sessionId ? ["--resume"] : []), ...options],
+      [
+        "--print",
+        "--output-format",
+        "--permission-mode",
+        ...(sessionId ? ["--resume"] : []),
+        ...options,
+        ...connections.filter((value) => value.startsWith("--")),
+      ],
       signal,
     );
     // Nobody is there to approve anything, and without a mode every edit is refused. In auto mode Claude Code
@@ -537,6 +556,7 @@ export async function startAgent(
       "--verbose",
       "--permission-mode",
       "auto",
+      ...connections,
       ...choice,
       ...(sessionId ? ["--resume", sessionId] : []),
     ];

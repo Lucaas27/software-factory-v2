@@ -501,6 +501,7 @@ export async function runLocalWorker(options: {
       commitIdentity: () => settings.gitIdentity() ?? undefined,
       readyProviders: () => [...readyNow],
       writableDirectories: writable,
+      ...(environment.FACTORY_GATEWAY_URL ? { gatewayUrl: environment.FACTORY_GATEWAY_URL.replace(/\/+$/, "") } : {}),
       agentCredentials: () => {
         const claude = tokenStore.read("claude_oauth");
         const codex = tokenStore.read("codex_api_key");

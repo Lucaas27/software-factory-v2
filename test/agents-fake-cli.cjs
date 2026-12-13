@@ -28,7 +28,7 @@ if (args.includes("--help")) {
   if (process.env.FAKE_HELP_WAIT) {
     startTree("tree-wait");
   } else {
-    let help = "--print --output-format --permission-mode --resume --json --cd --prompt --session-id --approve-for-me --allow-all-tools --assisted-approval --no-ask-user --secret-env-vars --usage-output-file --add-dir --reasoning-effort --model resume SESSION_ID PROMPT";
+    let help = "--print --output-format --permission-mode --resume --json --cd --prompt --session-id --approve-for-me --allow-all-tools --assisted-approval --no-ask-user --secret-env-vars --usage-output-file --add-dir --reasoning-effort --model --mcp-config --strict-mcp-config --allowedTools resume SESSION_ID PROMPT";
     if (!process.env.FAKE_NO_STDIN) {
       help += "\nRun the prompt in fleet mode; combine with -i, -p, or piped stdin";
     }
