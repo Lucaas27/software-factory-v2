@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { Connection } from "../../storage/connections";
-import { ConnectionRow, ConnectionsCard, signInOutcome } from "./connections-card";
+import { ConnectionRow, ConnectionsCard, differentSites, signInOutcome } from "./connections-card";
 
 const connection: Connection = {
   id: "1",
@@ -75,4 +75,11 @@ it("says how a sign-in ended when the service sends the person back, and nothing
   expect(signInOutcome("?signin=unlisted")?.text).toContain("Refresh tools");
   expect(signInOutcome("?signin=<script>")).toBeNull();
   expect(signInOutcome("")).toBeNull();
+});
+
+it("warns when the sign-in page belongs to another site than the server", () => {
+  expect(differentSites("api.supabase.com", "mcp.supabase.com")).toBe(false);
+  expect(differentSites("mcp.linear.app", "mcp.linear.app")).toBe(false);
+  expect(differentSites("api.supabase.com", "mcp.evil.com")).toBe(true);
+  expect(differentSites("login.one.co.uk", "mcp.two.co.uk")).toBe(true);
 });

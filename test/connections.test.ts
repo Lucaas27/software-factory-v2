@@ -8,11 +8,24 @@ import { supabaseTools } from "../src/gateway/supabase.ts";
 import { seal } from "../src/secrets/crypto.ts";
 import { ConnectionExistsError, ConnectionStore, connectionInput, usableTools } from "../src/storage/connections.ts";
 import { migrations } from "../src/storage/migrations/index.ts";
+import { SignInStore } from "../src/storage/sign-ins.ts";
 
 const key = randomBytes(32);
 const ref = "a".repeat(20);
 const address = `https://mcp.supabase.com/mcp?project_ref=${ref}`;
 const reading = `${address}&read_only=true`;
+const client = {
+  issuer: "https://api.supabase.com",
+  authorizationEndpoint: "https://api.supabase.com/a",
+  tokenEndpoint: "https://api.supabase.com/t",
+  resource: address,
+  scope: null,
+  clientId: "factory",
+  clientSecret: null,
+  authMethod: "none" as const,
+  redirectUri: "https://factory.example/callback",
+  issParameter: true,
+};
 const token = "sbp_secret_token_value";
 
 const tool = (name: string) => ({ name, description: "", readOnly: false });
@@ -95,6 +108,36 @@ test("a Supabase address is asked to be read-only whatever was typed into it", (
     // A dot after the host is the same server.
     store.add({ name: "dotted", url: address.replace(".com/", ".com./"), token });
     expect(store.secret("dotted")?.url).toContain("read_only=true");
+  }));
+
+test("the address kept and shown is the one the factory decides read-only for", () =>
+  withStore((store) => {
+    const added = store.add({ name: "db", url: `${address}&read_only=false`, token });
+
+    expect(added.url).toBe(address);
+  }));
+
+test("a Supabase address without one project, from before that was asked, is not called", () =>
+  withStore((store, path) => {
+    store.add({ name: "db", url: address, token });
+    const db = new DatabaseSync(path);
+    db.exec("UPDATE mcp_connections SET url = 'https://mcp.supabase.com/mcp'");
+    db.close();
+
+    expect(() => store.secret("db")).toThrow(/project_ref/);
+  }));
+
+test("going back to reading only ends a browser sign-in, which could write", () =>
+  withStore((store, path) => {
+    const signIns = new SignInStore(path, { secretKey: key });
+    const { id } = store.add({ name: "db", url: address });
+    store.setAllowChanges(id, true);
+    signIns.saveSignIn(id, client, { access: "a", refresh: "r", expiresAt: 0 });
+    store.setAllowChanges(id, false);
+
+    expect(store.get(id)).toMatchObject({ auth: "none", allowChanges: false });
+    expect(signIns.tokens(id)).toBeNull();
+    signIns.close();
   }));
 
 test("a Supabase address names one project", () => {

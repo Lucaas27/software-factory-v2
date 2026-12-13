@@ -66,6 +66,11 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (request.url === "/odd") {
+    response.writeHead(600).end("odd");
+    return;
+  }
+
   let body = "";
   request.on("data", (chunk) => (body += chunk));
   request.on("end", () => {
@@ -117,4 +122,8 @@ test("plain http, a user in the address, a private address and a redirect are re
 
 test("a server that tries to switch protocols fails the call instead of hanging it", async () => {
   await expect(remoteFetch("https://example.com/switch", {}, { transport })).rejects.toThrow(/did not answer/);
+});
+
+test("a status outside the known range fails the call", async () => {
+  await expect(remoteFetch("https://example.com/odd", {}, { transport })).rejects.toThrow(/did not answer/);
 });

@@ -14,6 +14,31 @@ export class RefusedError extends UpstreamError {
 
 export type Answer = { jsonrpc: "2.0"; id: string | number; result?: any; error?: unknown };
 
+// Far fewer bytes than the size limit can still make millions of objects once read, so those are counted first.
+const maxValues = 200_000;
+
+/** Refuses JSON with more lists, objects and items than the limit. Text inside strings does not count. */
+function countValues(text: string): void {
+  let inString = false;
+  let values = 0;
+
+  for (let at = 0; at < text.length; at++) {
+    const character = text[at];
+
+    if (inString) {
+      if (character === "\\") {
+        at++;
+      } else if (character === '"') {
+        inString = false;
+      }
+    } else if (character === '"') {
+      inString = true;
+    } else if ((character === "[" || character === "{" || character === ",") && ++values > maxValues) {
+      throw new TooLargeError();
+    }
+  }
+}
+
 /** Bytes gathered into one growing buffer: a server may send them a few at a time. */
 function gathering(limit: number) {
   let buffer = Buffer.allocUnsafe(65_536);
@@ -88,11 +113,13 @@ export async function readAnswer(response: Response, id: string | number, limit:
 
       const bytes = gathered.add(value);
 
-      // An event ends at an empty line. A line feed is never part of another character.
+      // An event ends at an empty line. A line ends in LF, CR or both, none of which is part of another character.
       for (; scanned < bytes.length; scanned++) {
-        const empty = bytes[scanned - 1] === 10 || (bytes[scanned - 1] === 13 && bytes[scanned - 2] === 10);
+        const byte = bytes[scanned];
+        const before = bytes[scanned - 1];
+        const ends = (value: number | undefined) => value === 10 || value === 13;
 
-        if (bytes[scanned] === 10 && empty) {
+        if (ends(byte) && ends(before) && !(before === 13 && byte === 10)) {
           const found = answerTo(id, type, bytes.toString("utf8", start, scanned + 1));
 
           if (found) {
@@ -114,9 +141,9 @@ export async function readAnswer(response: Response, id: string | number, limit:
 /** The message answering `id`, from a plain or a streamed reply, or undefined. Anything else sent is dropped. */
 export function answerTo(id: string | number, type: string, text: string): Answer | undefined {
   const candidates = type.includes("text/event-stream")
-    ? text.split(/\r?\n\r?\n/).map((event) =>
+    ? text.split(/(?:\r\n|\r(?!\n)|\n){2}/).map((event) =>
         event
-          .split(/\r?\n/)
+          .split(/\r\n|\r|\n/)
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5))
           .join("\n"),
@@ -128,6 +155,7 @@ export function answerTo(id: string | number, type: string, text: string): Answe
       continue;
     }
 
+    countValues(candidate);
     const value = JSON.parse(candidate) as Answer;
 
     if (value?.id === id && (value.result !== undefined || value.error !== undefined)) {
