@@ -1,6 +1,16 @@
 import { z } from "zod";
 import { type ConnectionStore, usableTools } from "../storage/connections.ts";
-import { type Answer, readAnswer, readText, SessionEndedError, TooLargeError, UpstreamError } from "./mcp.ts";
+import type { SignInStore } from "../storage/sign-ins.ts";
+import {
+  type Answer,
+  RefusedError,
+  readAnswer,
+  readText,
+  SessionEndedError,
+  TooLargeError,
+  UpstreamError,
+} from "./mcp.ts";
+import { credential, SignInNeededError } from "./oauth.ts";
 import { attemptIdFrom } from "./pass.ts";
 import { remoteFetch } from "./remote.ts";
 
@@ -57,13 +67,21 @@ function narrowed(method: string, answer: Answer, allowed: ReadonlySet<string>):
 
 export function createGateway(options: {
   connections: ConnectionStore;
+  signIns: SignInStore;
   secretKey: Buffer;
   fetcher?: typeof fetch;
   now?: () => number;
   // False when sign-in is off: connections made while it was on are then not served.
   enabled?: boolean;
 }): (request: Request) => Promise<Response> {
-  const { connections, secretKey, fetcher = remoteFetch as typeof fetch, now = Date.now, enabled = true } = options;
+  const {
+    connections,
+    signIns,
+    secretKey,
+    fetcher = remoteFetch as typeof fetch,
+    now = Date.now,
+    enabled = true,
+  } = options;
 
   function json(body: unknown, token: string, headers: Record<string, string> = {}, status = 200): Response {
     // A service that echoes what it was sent must not hand the token to the job.
@@ -109,7 +127,7 @@ export function createGateway(options: {
 
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
-      throw new UpstreamError(`${name} refused the factory's sign-in. Replace it in Settings.`);
+      throw new RefusedError(`${name} refused the factory's sign-in. Replace it in Settings.`, response.status);
     }
 
     // The job must open a new session, and only a 404 tells it to.
@@ -181,7 +199,7 @@ export function createGateway(options: {
     // leave the job with no sign of why it had no connection.
     const entry =
       tool ?? (message?.method === "initialize" || message?.method === "tools/list" ? message.method : null);
-    const log = (status: "ok" | "refused" | "failed") => {
+    const log = (status: "ok" | "refused" | "failed", note = "") => {
       const total = entry === null || (tool === null && status === "ok") ? undefined : made();
 
       if (total === undefined || total > maxCallsPerAttempt) {
@@ -194,7 +212,7 @@ export function createGateway(options: {
         jobId: access.jobId,
         generation: access.generation,
         connection: name,
-        tool: full ? "(call limit reached)" : entry!,
+        tool: full ? "(call limit reached)" : `${entry!}${note}`,
         status: full ? "refused" : status,
       });
     };
@@ -212,8 +230,10 @@ export function createGateway(options: {
     let admitted = false;
     let flying = false;
 
+    const deps = { connections, signIns, fetcher, now };
+
     try {
-      const secret = connections.secret(name);
+      let secret = await credential(deps, name);
 
       if (!secret) {
         return empty(404);
@@ -221,15 +241,41 @@ export function createGateway(options: {
 
       token = secret.token ?? "";
 
+      // A browser sign-in can be ended before its time: renew it once, and failing that ask for a new one.
+      const upstream = async (method: "POST" | "DELETE", body?: Message): Promise<Response> => {
+        try {
+          return await send(request, secret!, name, method, body);
+        } catch (error) {
+          if (!(error instanceof RefusedError && error.status === 401 && connection.auth === "oauth")) {
+            throw error;
+          }
+        }
+
+        secret = await credential(deps, name, { rejected: token });
+        token = secret!.token ?? "";
+
+        try {
+          return await send(request, secret!, name, method, body);
+        } catch (error) {
+          if (error instanceof RefusedError && error.status === 401) {
+            // Only the sign-in that was refused: another may have been made while this call was out.
+            signIns.needSignIn(connection.id, secret!.version!);
+            throw new SignInNeededError(name);
+          }
+
+          throw error;
+        }
+      };
+
       if (!message) {
-        await (await send(request, secret, name, "DELETE")).body?.cancel();
+        await (await upstream("DELETE")).body?.cancel();
         return empty(204);
       }
 
       const { id, method } = message;
 
       if (notifications.has(method) && id === undefined) {
-        await (await send(request, secret, name, "POST", message)).body?.cancel();
+        await (await upstream("POST", message)).body?.cancel();
         return empty(202);
       }
 
@@ -274,7 +320,7 @@ export function createGateway(options: {
       }
 
       const sent = method === "initialize" ? { ...message, params: { ...message.params, capabilities: {} } } : message;
-      const response = await send(request, secret, name, "POST", sent);
+      const response = await upstream("POST", sent);
       const found = await readAnswer(response, id, maxAnswerBytes);
 
       if (!found) {
@@ -289,7 +335,7 @@ export function createGateway(options: {
       // The server chose this header's text, so it is checked like the body.
       return json(answer, token, session && !(token && session.includes(token)) ? { "mcp-session-id": session } : {});
     } catch (error) {
-      log("failed");
+      log("failed", error instanceof SignInNeededError ? " (sign in again)" : "");
 
       if (error instanceof SessionEndedError) {
         return empty(404);

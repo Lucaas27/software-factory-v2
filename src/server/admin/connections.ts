@@ -1,4 +1,14 @@
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import {
+  authorizeUrl,
+  credential,
+  discover,
+  exchange,
+  register,
+  SignInError,
+  SignInNeededError,
+} from "../../gateway/oauth.ts";
 import { listTools } from "../../gateway/tools.ts";
 import { repositoryInput } from "../../repositories/model.ts";
 import { connectionInput, usableTools } from "../../storage/connections.ts";
@@ -15,24 +25,123 @@ const choiceInput = z
   .strict();
 const changeInput = z.object({ allowChanges: z.boolean() }).strict();
 const refusedSignIn = "The server refused the sign-in";
+const cookieName = "factory_sign_in";
+// Lax, so it comes along when the service sends the browser back.
+const flowCookie = (value: string, seconds: number) =>
+  `${cookieName}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/connections/oauth/callback; Max-Age=${seconds}`;
 
 /** Connections to outside services: adding and removing them, switching them on per repository, and what jobs did. */
 export function connectionHandlers(context: Context): Handler {
   const { jobs, repositories, connections, connectionsAllowed, log } = context;
 
-  // Reads what the server offers. The connection stays saved when that fails, and the person is told why.
-  async function withTools(id: string, status = 200): Promise<Response> {
+  const { signIns, publicOrigin, oauthFetcher: fetcher } = context;
+
+  /** Reads what the server offers and saves it. Returns why that failed, if it did. */
+  async function readTools(id: string): Promise<string | undefined> {
     const { name } = connections!.get(id);
-    let warning: string | undefined;
 
     try {
-      connections!.saveTools(id, await (context.listTools ?? listTools)(connections!.secret(name)!));
+      const server = signIns
+        ? await credential({ connections: connections!, signIns, ...(fetcher ? { fetcher } : {}) }, name)
+        : connections!.secret(name);
+      connections!.saveTools(id, await (context.listTools ?? listTools)(server!));
     } catch (error) {
-      // Only these two sentences leave: an error from below may name an address or worse.
-      warning = error instanceof Error && error.message === refusedSignIn ? refusedSignIn : "The server did not answer";
+      // Only these sentences leave: an error from below may name an address or worse.
+      return error instanceof SignInNeededError || (error instanceof Error && error.message === refusedSignIn)
+        ? error.message
+        : "The server did not answer";
     }
+  }
+
+  /** The connection stays saved when its tools cannot be read, and the person is told why. */
+  async function withTools(id: string, status = 200): Promise<Response> {
+    const warning = await readTools(id);
 
     return Response.json({ connection: connections!.get(id), ...(warning ? { warning } : {}) }, { status, headers });
+  }
+
+  function browserSignIn() {
+    if (!signIns || !publicOrigin) {
+      throw new RequestError(409, "connections_unavailable", "Browser sign-in needs the factory's public address");
+    }
+
+    const origin = new URL(publicOrigin).origin;
+
+    return { signIns, origin, redirectUri: `${origin}/api/v1/connections/oauth/callback` };
+  }
+
+  /** Sends the person to the service, keeping here what the answer must match. */
+  async function startSignIn(id: string): Promise<Response> {
+    const store = available();
+    const { signIns, redirectUri } = browserSignIn();
+    const found = store.get(id);
+    const state = randomBytes(32).toString("base64url");
+    const verifier = randomBytes(32).toString("base64url");
+    const binding = randomBytes(32).toString("base64url");
+
+    try {
+      const metadata = await discover(store.secret(found.name)!.url, fetcher);
+      // Registered anew each time: a registration the service has forgotten would leave no way to sign in.
+      const client = await register(metadata, redirectUri, fetcher);
+      signIns.startFlow({ state, binding, connectionId: id, verifier, client });
+
+      return Response.json(
+        {
+          url: authorizeUrl(client, { state, verifier }),
+          at: new URL(client.authorizationEndpoint).host,
+          server: new URL(found.url).host,
+        },
+        { headers: { ...headers, "set-cookie": flowCookie(binding, 600) } },
+      );
+    } catch (error) {
+      const why = error instanceof SignInError ? error.message : "The server did not answer";
+      throw new RequestError(400, "sign_in_refused", why);
+    }
+  }
+
+  async function finishSignIn(request: Request): Promise<Response> {
+    available();
+    const { signIns, origin } = browserSignIn();
+    const done = (outcome: "done" | "failed" | "unlisted") =>
+      new Response(null, {
+        status: 303,
+        headers: { ...headers, location: `${origin}/settings?signin=${outcome}`, "set-cookie": flowCookie("", 0) },
+      });
+    const query = new URL(request.url).searchParams;
+    const state = query.get("state");
+    const code = query.get("code");
+    const binding = new RegExp(`(?:^|;\\s*)${cookieName}=([A-Za-z0-9_-]+)`).exec(
+      request.headers.get("cookie") ?? "",
+    )?.[1];
+    const flow = state && binding ? signIns.takeFlow(state, binding) : null;
+
+    if (!flow) {
+      return done("failed");
+    }
+
+    const { client } = flow;
+
+    const issuer = query.get("iss");
+
+    // Guards against an answer from a different service being taken for this one's.
+    if (issuer === null ? client.issParameter : issuer !== client.issuer) {
+      return done("failed");
+    }
+
+    if (query.has("error") || !code || code.length > 4_096) {
+      return done("failed");
+    }
+
+    try {
+      const tokens = await exchange(client, { code, verifier: flow.verifier }, fetcher);
+      signIns.saveSignIn(flow.connectionId, client, tokens);
+    } catch {
+      return done("failed");
+    }
+
+    log({ action: "connection.signed_in", summary: `Signed in to ${connections!.get(flow.connectionId).name}` });
+
+    return done((await readTools(flow.connectionId)) ? "unlisted" : "done");
   }
 
   // Without sign-in anyone on the network could use one, and without its own user a job could read the token.
@@ -82,6 +191,14 @@ export function connectionHandlers(context: Context): Handler {
       log({ action: "connection.added", summary: `Added the connection ${added.name}` });
 
       return withTools(added.id, 201);
+    }
+
+    if (action === "startConnectionSignIn") {
+      return startSignIn(z.string().uuid().parse(params.id));
+    }
+
+    if (action === "finishConnectionSignIn") {
+      return finishSignIn(request);
     }
 
     if (action === "refreshConnectionTools") {

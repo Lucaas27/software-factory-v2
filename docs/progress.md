@@ -105,6 +105,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   in Settings, switched on per repository, every call listed on the job (schema 48).
 - Connections can be any MCP server at a public https address, all added the same way (name, address, token); each repository ticks the tools
   its jobs may use.
+- A connection can be signed in through the browser, where the server offers it.
 - A running or waiting job can be stopped from its page.
 - A sent-back job carries on from its earlier attempt on the same pull request.
 - A job no longer holds a job place while its pull request checks run; the server merges it (schema 47).

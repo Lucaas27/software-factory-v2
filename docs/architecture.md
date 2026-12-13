@@ -54,5 +54,8 @@ flowchart LR
   Claude job can still do whatever a ticked tool does: a Supabase connection is read-only until changes are allowed, but
   it can read any row, so connect development projects. Addresses a person typed are reached only over HTTPS and only
   when they resolve to a public address, without following redirects (`src/gateway/remote.ts`).
+- **Browser sign-in** follows the MCP authorization specification: PKCE, a single-use state tied to the browser that
+  started it, and a resource that must be the server's own address. Tokens are sealed; the gateway and the dashboard
+  renew them, one at a time (`src/gateway/oauth.ts`, `src/storage/sign-ins.ts`).
 - **Trust boundary.** In the image agents run as their own user, apart from the factory's database and keys (`docs/worker.md`); without that they are not separated at all. Either way, use trusted repositories.
 - **Live updates with SSE** for up to four active jobs and the open goal; a 60-second poll covers the rest.

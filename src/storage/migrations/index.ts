@@ -48,6 +48,7 @@ import { migration as m047 } from "./047-pending-merges.ts";
 import { migration as m048 } from "./048-connections.ts";
 import { migration as m049 } from "./049-remote-connections.ts";
 import { migration as m050 } from "./050-one-kind-of-connection.ts";
+import { migration as m051 } from "./051-browser-sign-in.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -102,6 +103,7 @@ export const migrations: readonly Migration[] = [
   m048,
   m049,
   m050,
+  m051,
 ];
 
 export const currentVersion = migrations.length;

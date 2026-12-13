@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { Connection } from "../../storage/connections";
-import { ConnectionRow, ConnectionsCard } from "./connections-card";
+import { ConnectionRow, ConnectionsCard, signInOutcome } from "./connections-card";
 
 const connection: Connection = {
   id: "1",
@@ -10,6 +10,7 @@ const connection: Connection = {
   supabase: true,
   auth: "token",
   allowChanges: false,
+  signInNeeded: false,
   tools: [{ name: "list_tables", description: "", readOnly: true }],
   hint: "alue",
   createdAt: 1,
@@ -57,4 +58,21 @@ it("sets up every server the same way, with shortcuts that fill the address in",
   expect(html).not.toContain("<select");
   expect(html).toContain(">Supabase</button>");
   expect(html).toContain(">Cloudflare</button>");
+});
+
+it("offers browser sign-in on every server, and says when it has to be made again", () => {
+  expect(row(connection)).toContain(">Sign in</button>");
+  const signedIn = row({ ...connection, auth: "oauth", hint: "" });
+
+  expect(signedIn).toContain("signed in by browser");
+  expect(signedIn).toContain(">Sign in again</button>");
+  expect(row({ ...connection, auth: "oauth", signInNeeded: true })).toContain("The service ended the sign-in");
+});
+
+it("says how a sign-in ended when the service sends the person back, and nothing otherwise", () => {
+  expect(signInOutcome("?signin=done")).toEqual({ text: "Signed in.", error: false });
+  expect(signInOutcome("?signin=failed")?.error).toBe(true);
+  expect(signInOutcome("?signin=unlisted")?.text).toContain("Refresh tools");
+  expect(signInOutcome("?signin=<script>")).toBeNull();
+  expect(signInOutcome("")).toBeNull();
 });

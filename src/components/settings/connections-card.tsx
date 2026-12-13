@@ -8,7 +8,9 @@ import {
   listConnections,
   refreshConnectionTools,
   removeConnection,
+  type SignInStart,
   setConnectionChanges,
+  startConnectionSignIn,
 } from "../dashboard/api";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
@@ -20,12 +22,27 @@ const presets = [
   { label: "Cloudflare", name: "cloudflare", url: "https://mcp.cloudflare.com/mcp" },
 ];
 
+const outcomes = {
+  done: { text: "Signed in.", error: false },
+  failed: { text: "The sign-in did not finish. Press Sign in to try again.", error: true },
+  unlisted: { text: "Signed in, but the tools could not be read. Press Refresh tools.", error: true },
+};
+
+/** What to say when a service has sent the person back here. */
+export function signInOutcome(search: string): { text: string; error: boolean } | null {
+  const outcome = new URLSearchParams(search).get("signin");
+
+  return outcome === "done" || outcome === "failed" || outcome === "unlisted" ? outcomes[outcome] : null;
+}
+
 /** An action answers with what went wrong short of failing, or nothing. */
 type Run = (action: () => Promise<unknown>, done: string) => void;
 
 export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boolean; run: Run }) {
   const [removing, setRemoving] = useState(false);
-  const signIn = item.auth === "token" ? `token ends in ${item.hint}` : "no token";
+  const [leaving, setLeaving] = useState<SignInStart | null>(null);
+  const signIn =
+    item.auth === "oauth" ? "signed in by browser" : item.auth === "token" ? `token ends in ${item.hint}` : "no token";
   const count = `${item.tools.length} ${item.tools.length === 1 ? "tool" : "tools"}`;
 
   return (
@@ -36,6 +53,28 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
           {item.url}, {signIn}, {count}
         </span>
       </span>
+      {item.signInNeeded && (
+        <p role="alert" className="m-0 text-xs text-danger">
+          The service ended the sign-in. Sign in again.
+        </p>
+      )}
+      {leaving && (
+        // The server names where to sign in, so the person sees both before going.
+        <div className="flex flex-col gap-2 text-xs">
+          <p className="m-0 break-words [overflow-wrap:anywhere]">
+            You will sign in at <span className="font-medium">{leaving.at}</span>, and the access goes to{" "}
+            <span className="font-medium">{leaving.server}</span>. Continue only if you expect both.
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => window.location.assign(leaving.url)}>
+              Continue
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setLeaving(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       {item.supabase && (
         <div className="flex items-center gap-2 text-xs">
           <Switch
@@ -46,7 +85,9 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
               run(
                 () => setConnectionChanges(item.id, allow),
                 allow
-                  ? "Changes are allowed. Its tools are now off: tick them again for each repository."
+                  ? `Changes are allowed. Its tools are now off: tick them again for each repository.${
+                      item.auth === "oauth" ? " Press Sign in again so your sign-in covers changes." : ""
+                    }`
                   : "Reading only again.",
               )
             }
@@ -62,6 +103,18 @@ export function ConnectionRow({ item, busy, run }: { item: Connection; busy: boo
           onClick={() => run(() => refreshConnectionTools(item.id), `Read the tools of ${item.name}.`)}
         >
           Refresh tools
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              setLeaving(await startConnectionSignIn(item.id));
+            }, "")
+          }
+        >
+          {item.auth === "oauth" ? "Sign in again" : "Sign in"}
         </Button>
         {removing ? (
           <>
@@ -105,6 +158,13 @@ export function ConnectionsCard() {
   }, []);
 
   useEffect(() => {
+    const outcome = signInOutcome(window.location.search);
+
+    if (outcome) {
+      setMessage(outcome);
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+
     listConnections().then(setConnections, failed);
   }, [failed]);
 
@@ -118,7 +178,9 @@ export function ConnectionsCard() {
       setMessage(
         typeof warning === "string"
           ? { text: `Saved, but its tools could not be read: ${warning}.`, error: true }
-          : { text: done, error: false },
+          : done
+            ? { text: done, error: false }
+            : null,
       );
     } catch (reason) {
       failed(reason);
@@ -201,8 +263,8 @@ export function ConnectionsCard() {
             />
           </Field>
           <Field
-            label="Access token (if it needs one)"
-            hint="Sent as a Bearer token. Supabase and Cloudflare need one."
+            label="Access token (if you use one)"
+            hint="Sent as a Bearer token. Leave it empty to press Sign in after adding, if the server offers that."
           >
             <Input
               type="password"

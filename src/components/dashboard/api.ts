@@ -92,6 +92,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "connections_unavailable",
           "connection_exists",
           "invalid_address",
+          "sign_in_refused",
           "goal_state",
           "goals_unavailable",
           "repository_not_created",
@@ -1114,6 +1115,20 @@ export async function setConnectionChanges(id: string, allowChanges: boolean): P
       body: JSON.stringify({ allowChanges }),
     }),
   );
+}
+
+export type SignInStart = { url: string; at: string; server: string };
+
+/** Where to send the person to sign a connection in. Nothing has happened yet when this answers. */
+export async function startConnectionSignIn(id: string): Promise<SignInStart> {
+  const response = await request(`/api/v1/connections/${encodeURIComponent(id)}/sign-in`, { method: "POST" });
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  if (!isRecord(body) || typeof body.url !== "string" || !body.url.startsWith("https://")) {
+    throw new DashboardApiError(response.status);
+  }
+
+  return body as SignInStart;
 }
 
 export async function removeConnection(id: string): Promise<void> {
