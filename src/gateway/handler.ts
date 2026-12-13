@@ -9,6 +9,9 @@ import { supabaseTools, supabaseUrl } from "./supabase.ts";
 const maxRequestBytes = 1_000_000;
 const maxAnswerBytes = 8_000_000;
 const upstreamTimeoutMs = 120_000;
+// Per attempt. Past it, one job could push everyone's earlier calls out of the log, or bury its own.
+const maxCallsPerAttempt = 500;
+const overLimit = "This job has made too many calls to its connections.";
 const requests = new Set(["initialize", "ping", "tools/list", "tools/call"]);
 const notifications = new Set(["notifications/initialized", "notifications/cancelled"]);
 const forwarded = ["mcp-session-id", "mcp-protocol-version"];
@@ -166,6 +169,9 @@ export function createGateway(options: {
     return response;
   }
 
+  // Calls let through and not yet on the log, by attempt: those made all at once must count against the limit too.
+  const pending = new Map<string, number>();
+
   return async (request) => {
     const name = /^\/mcp\/([a-z][a-z0-9-]{0,30})$/.exec(new URL(request.url).pathname)?.[1];
 
@@ -197,16 +203,27 @@ export function createGateway(options: {
     }
 
     const tool = message?.method === "tools/call" ? String(message.params?.name ?? "") : null;
+    const made = () => connections.callsMade(access.jobId, access.generation);
+    // Tool calls are all logged. Opening a session and listing tools only when they fail, or a refused token would
+    // leave the job with no sign of why it had no connection.
+    const entry =
+      tool ?? (message?.method === "initialize" || message?.method === "tools/list" ? message.method : null);
     const log = (status: "ok" | "refused" | "failed") => {
-      if (tool !== null) {
-        connections.logCall({
-          jobId: access.jobId,
-          generation: access.generation,
-          connection: name,
-          tool,
-          status,
-        });
+      const count = entry === null || (tool === null && status === "ok") ? undefined : made();
+
+      if (count === undefined || count > maxCallsPerAttempt) {
+        return;
       }
+
+      // The one row past the limit says that the rest are not listed.
+      const full = count === maxCallsPerAttempt;
+      connections.logCall({
+        jobId: access.jobId,
+        generation: access.generation,
+        connection: name,
+        tool: full ? "(call limit reached)" : entry!,
+        status: full ? "refused" : status,
+      });
     };
 
     // Read on every call, so switching a connection off takes effect on the next one.
@@ -216,6 +233,7 @@ export function createGateway(options: {
     }
 
     let token = "";
+    let admitted = false;
 
     try {
       const secret = connections.secret(name);
@@ -247,6 +265,22 @@ export function createGateway(options: {
         return json(failure(id, -32601, "The factory does not pass this on"), token);
       }
 
+      if (tool !== null) {
+        const waiting = pending.get(attemptId!) ?? 0;
+
+        if (made() + waiting >= maxCallsPerAttempt) {
+          // Nothing in flight: put the marker on the log, once.
+          if (waiting === 0) {
+            log("refused");
+          }
+
+          return json(failure(id, -32000, overLimit), token);
+        }
+
+        pending.set(attemptId!, waiting + 1);
+        admitted = true;
+      }
+
       if (tool !== null && !supabaseTools.has(tool)) {
         log("refused");
         return json(failure(id, -32602, "The factory only passes on tools that read"), token);
@@ -268,6 +302,16 @@ export function createGateway(options: {
       const reason = error instanceof UpstreamError ? error.message : noAnswer;
 
       return message?.id === undefined ? empty(502) : json(failure(message.id, -32000, reason), token);
+    } finally {
+      if (admitted) {
+        const left = pending.get(attemptId!)! - 1;
+
+        if (left) {
+          pending.set(attemptId!, left);
+        } else {
+          pending.delete(attemptId!);
+        }
+      }
     }
   };
 }

@@ -183,9 +183,18 @@ export class ConnectionStore {
     this.db.prepare(`DELETE FROM mcp_calls WHERE id <= (SELECT MAX(id) FROM mcp_calls) - ${maxCalls}`).run();
   }
 
+  /** How many calls this attempt has on the log. */
+  callsMade(jobId: string, generation: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM mcp_calls WHERE job_id = ? AND generation = ?")
+      .get(jobId, generation);
+
+    return z.object({ n: z.number() }).parse(row).n;
+  }
+
   calls(jobId: string): ConnectionCall[] {
     return this.db
-      .prepare("SELECT at, connection, tool, status FROM mcp_calls WHERE job_id = ? ORDER BY id DESC LIMIT 100")
+      .prepare("SELECT at, connection, tool, status FROM mcp_calls WHERE job_id = ? ORDER BY id DESC LIMIT 1000")
       .all(jobId)
       .map((row) => callRow.parse(row));
   }

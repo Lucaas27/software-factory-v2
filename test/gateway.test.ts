@@ -278,6 +278,43 @@ test.each([401, 403])("a token Supabase answers %i to is reported as refused, an
   ),
 );
 
+test.each(["initialize", "tools/list"])("a token refused already at %s is on the job's log", (method) =>
+  using(
+    setup(() => new Response(null, { status: 401 })),
+    async ({ post, log }) => {
+      const reply = await post({ jsonrpc: "2.0", id: 1, method });
+
+      expect(reply.body.error.message).toBe("Supabase refused the factory's token. Replace it in Settings.");
+      expect(log()).toEqual([`${method} failed`]);
+    },
+  ),
+);
+
+test("one attempt cannot flood the log: past its limit it is refused, and its earlier calls stay", () =>
+  using(setup(answer({ content: [] })), async ({ post, sent, connections, job }) => {
+    await post(call("execute_sql"));
+    for (let index = 0; index < 600; index++) {
+      await post(call("made_up"));
+    }
+    const calls = connections.calls(job.id);
+
+    expect(calls).toHaveLength(501);
+    expect(calls[0]).toMatchObject({ tool: "(call limit reached)", status: "refused" });
+    expect(calls.at(-1)).toMatchObject({ tool: "execute_sql", status: "ok" });
+    const reply = await post(call("list_tables"));
+    expect(reply.body.error.message).toBe("This job has made too many calls to its connections.");
+    expect(sent).toHaveLength(1);
+    expect(connections.calls(job.id)).toHaveLength(501);
+  }));
+
+test("calls made all at once cannot pass the limit unlogged", () =>
+  using(setup(answer({ content: [] })), async ({ post, sent, connections, job }) => {
+    await Promise.all(Array.from({ length: 520 }, () => post(call("list_tables"))));
+
+    expect(sent).toHaveLength(500);
+    expect(connections.calls(job.id).filter((item) => item.status === "ok")).toHaveLength(500);
+  }));
+
 test("any other failure says only that Supabase did not answer", async () => {
   const failures = [
     () => new Response("internal detail", { status: 500 }),

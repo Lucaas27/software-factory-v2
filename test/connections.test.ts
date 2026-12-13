@@ -58,7 +58,8 @@ test("calls are kept newest first, and only the last 5,000", () =>
     call("last");
 
     expect(store.calls("job")[0]).toMatchObject({ tool: "last", connection: "supabase", status: "ok" });
-    expect(store.calls("job")).toHaveLength(100);
+    // All of one attempt's calls are shown, so a burst cannot push an earlier one out of sight.
+    expect(store.calls("job")).toHaveLength(1_000);
     expect(store.callCount()).toBe(5_000);
   }));
 

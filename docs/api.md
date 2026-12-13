@@ -115,7 +115,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
   { name, projectRef, token }`; the token is sealed and never returned, only its last four characters. 409
   `connections_unavailable` without sign-in or without a user of its own for agents; 409 `connection_exists`.
 - `GET /jobs/{id}/calls`: what the job asked of its connections (time, connection, tool, `ok`/`refused`/`failed`), never
-  the arguments or answers. The newest 100; the factory keeps 5,000 in all.
+  the arguments or answers. Opening a session or listing tools is logged only when it fails. An attempt is refused after
+  500 calls; the factory keeps 5,000 rows in all.
 
 **Storage upkeep.** At start and every six hours the server deletes notes, review notes and questions of archived
 jobs finished over 90 days ago and compacts the file when a quarter (and 8 MB) is free. The database is in WAL mode:
