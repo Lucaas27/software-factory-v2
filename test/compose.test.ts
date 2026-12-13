@@ -42,3 +42,7 @@ test("the image has a user and a closed folder for each job slot", () => {
   // What the agent user keeps, the sign-ins included, is closed to the slots.
   expect(prepare).toContain("chmod 750 /agent/work");
 });
+
+test("every slot can read the whole Flutter install it takes its copy from", () => {
+  expect(readFileSync("Dockerfile", "utf8")).toContain("chmod -R a+rX /opt/flutter");
+});

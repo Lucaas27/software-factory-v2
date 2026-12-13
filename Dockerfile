@@ -68,7 +68,8 @@ RUN if [ -n "$FLUTTER_VERSION" ]; then \
    && git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git /opt/flutter \
    && chown -R agent:agent /opt/flutter \
    && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter config --no-analytics \
-   && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter precache --universal; \
+   && runuser -u agent -- env HOME=/home/agent PATH="$PATH" flutter precache --universal \
+   && chmod -R a+rX /opt/flutter; \
     fi
 
 # A browser, so agents can screenshot what they change: `factory-screenshot <url or folder> <file.png>`.

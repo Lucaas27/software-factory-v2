@@ -4,7 +4,7 @@
 //   docker compose exec -T worker node scripts/check-isolation.mjs
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const {
@@ -15,8 +15,11 @@ const {
   makeAgentDirectories,
   readAgentBytes,
   removeAgentPath,
+  runAgentCommand,
   writeAgentFile,
 } = await import("../src/agents/agent-user.ts");
+const { slotPaths } = await import("../src/agents/slots.ts");
+const { cleanSlot, prepareSlot } = await import("../src/workers/slot.ts");
 const { startSupervisedCommand } = await import("../src/agents/runner.ts");
 const { createLocalWorkspace, runGit } = await import("../src/workspaces/local.ts");
 
@@ -27,6 +30,87 @@ let failed = 0;
 function check(name, ok) {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   failed += ok ? 0 : 1;
+}
+
+// The last two slots, which only jobs running 31 at once would reach, so a check never stops someone's job.
+async function checkSlots() {
+  const one = slotPaths(31);
+  const other = slotPaths(32);
+
+  if (!one || !other) {
+    check("job slots are configured", false);
+    return;
+  }
+
+  const as = (slot, script) =>
+    runAgentCommand(slot.root, "/bin/sh", ["-c", script]).then(
+      (output) => ({ ok: true, out: output.toString() }),
+      () => ({ ok: false, out: "" }),
+    );
+  const temporary = join("/agent/shared", `check-${randomUUID()}`);
+  const homes = (root) => ({
+    claude: join(root, "home", "claude"),
+    codex: join(root, "home", "codex"),
+    copilot: join(root, "home", "copilot"),
+  });
+  const spec = {
+    root: one.root,
+    homes: homes(one.root),
+    masterHomes: homes(join(temporary, "sign-ins")),
+    kept: join(temporary, "kept"),
+    mirrors: join(one.shared, "mirrors"),
+    flutter: join(temporary, "no-flutter"),
+  };
+  const secret = join(one.root, "tmp", "secret");
+  const mirrored = join(one.shared, "check");
+
+  try {
+    await cleanSlot(spec);
+    await prepareSlot(spec);
+    writeFileSync(mirrored, "mirror", { mode: 0o640 });
+    await as(one, `printf slot-only > ${secret}`);
+    check(
+      "a slot can read all of Flutter, to take its copy",
+      !existsSync("/opt/flutter") || (await as(one, "! find /opt/flutter ! -type l ! -readable | grep -q .")).ok,
+    );
+    check("a slot reads its own files and copies", (await as(one, `cat ${secret} ${mirrored}`)).ok);
+    check("a slot cannot read another's files", !(await as(other, `cat ${secret}`)).ok);
+    check("a slot cannot read another's copies of repositories", !(await as(other, `cat ${mirrored}`)).ok);
+    check("a slot cannot read the agent user's folder", !(await as(one, `ls ${root} >/dev/null`)).ok);
+    check("the factory can read a slot's files", readFileSync(secret, "utf8") === "slot-only");
+
+    const started = await as(one, "setsid sleep 900 >/dev/null 2>&1 & echo $!");
+    const pid = Number(started.out.trim());
+    check("a process was left running in the slot", existsSync(`/proc/${pid}`));
+    check("a slot cannot read another's environment", !(await as(other, `cat /proc/${pid}/environ`)).ok);
+
+    const repository = join(one.root, "repositories", "github", "check", "app");
+    const workspaces = join(one.root, "workspaces", "github", "check", "app");
+    await makeAgentDirectories(repository, workspaces);
+    await runGit(repository, ["init", "-q", "-b", "main"]);
+    await runGit(repository, ["commit", "-q", "--allow-empty", "-m", "chore: start"], {
+      env: { GIT_AUTHOR_NAME: "c", GIT_AUTHOR_EMAIL: "c@x", GIT_COMMITTER_NAME: "c", GIT_COMMITTER_EMAIL: "c@x" },
+    });
+    const commit = await runGit(repository, ["rev-parse", "HEAD"]);
+    const workspace = await createLocalWorkspace(
+      { repositoryPath: repository, workspaceRoot: workspaces },
+      { jobId: "check", branch: "chore/check", commit },
+    );
+    await writeAgentFile(join(workspace.path, "left"), "not committed");
+
+    await cleanSlot(spec);
+    check("cleaning stops what the slot left running", !existsSync(`/proc/${pid}`));
+    check("cleaning removes the slot's files", !existsSync(secret) && !existsSync(workspaces));
+    const kept = join(spec.kept, "github", "check", "app.git");
+    check(
+      "the job's branch and loose work are kept by the factory",
+      (await runGit(kept, ["show", "chore/check:left"])) === "not committed",
+    );
+  } finally {
+    await cleanSlot(spec);
+    rmSync(mirrored, { force: true });
+    rmSync(temporary, { recursive: true, force: true });
+  }
 }
 
 if (!root) {
@@ -144,6 +228,8 @@ try {
   } finally {
     rmSync(mirror, { recursive: true, force: true });
   }
+
+  await checkSlots();
 } catch (error) {
   check(`no unexpected error (${String(error?.message ?? error)} ${String(error?.cause?.stderr ?? "")})`, false);
 } finally {

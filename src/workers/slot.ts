@@ -142,7 +142,7 @@ async function stopProcesses(root: string): Promise<void> {
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     // The shell that sends the signal is stopped by it too, so it always looks like a failure.
-    await runAgentCommand(root, "/bin/sh", ["-c", "kill -s KILL -1"]).catch(() => {});
+    await runAgentCommand(root, "/bin/sh", ["-c", "kill -s KILL -- -1"]).catch(() => {});
     const left = await runAgentCommand(undefined, "/bin/sh", [
       "-c",
       'find /proc -mindepth 1 -maxdepth 1 -name "[0-9]*" -user "$1" 2>/dev/null || true',

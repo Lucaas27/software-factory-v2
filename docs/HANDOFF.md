@@ -34,7 +34,7 @@ title check. Never run `npm audit`.
 | Background upkeep | `src/server/claim-maintenance.ts` |
 | Storage | `src/storage/*.ts` one store per area; `database.ts` opens the file and runs `migrations/` |
 | Claims and leases | `src/storage/claims.ts` |
-| Worker and agents | `src/workers/execution.ts`, `local.ts`, `isolation.ts`; `src/agents/runner.ts`, `sign-in.ts` |
+| Worker and agents | `src/workers/execution.ts`, `local.ts`, `isolation.ts`, `lanes.ts`, `slot.ts`, `slot-folders.ts`; `src/agents/runner.ts`, `sign-in.ts`, `slots.ts` |
 | Delivery and SCM | `src/delivery`, `src/scm`, `src/releases` |
 | Goals and planner | `src/goals/plan.ts`, `src/storage/goals.ts`, `src/server/events/goal-runtime.ts` |
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md` |
@@ -68,8 +68,10 @@ quality gates running a real project's tests, OIDC sign-in, starting from a rest
 
 ## Next steps
 
-1. **Keep agents away from the factory's secrets.** In local mode the agent runs as the app's user and can read the
-   data folder including `secret.key`. Run it as a different user, or keep to trusted repositories until this is fixed.
+1. **Local mode still has no separation.** There the agent runs as the app's user and can read the data folder
+   including `secret.key`: keep to trusted repositories. In the image each running job has its own user (`worker.md`);
+   known limit: package caches and Flutter stay in the slot, so one job can change what a later one uses. Each used slot
+   takes about 1.5 GB for Flutter plus up to 3 GB of caches.
 2. Try quality gates and auto-merge on a throwaway repository.
 3. Work through the unproven list, starting with a restore from backup.
 4. Turn on the lint rules switched off in `biome.jsonc`, one at a time.
