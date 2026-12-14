@@ -216,7 +216,7 @@ export class PullRequestClient {
    */
   async tryMerge(
     target: PublishTarget,
-    pull: { number: number; headSha: string; title: string },
+    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean },
     stillWanted: () => boolean = () => true,
   ): Promise<MergeStep> {
     if (target.provider !== "github") {
@@ -269,7 +269,7 @@ export class PullRequestClient {
       runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
       runs.check_runs.length === runs.total_count;
 
-    if (runs.total_count + combined.total_count === 0) {
+    if (runs.total_count + combined.total_count === 0 && !pull.allowNoChecks) {
       return { waiting: "No checks have reported yet" };
     }
 

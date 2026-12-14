@@ -29,3 +29,6 @@ export function effectiveDeliveryMode(
 
   return mode;
 }
+
+/** How long the factory keeps trying to merge a pull request while its checks run. */
+export const mergeWaitMs = 60 * 60_000;

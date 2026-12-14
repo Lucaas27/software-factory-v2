@@ -660,6 +660,10 @@ export type JobReview = {
   generation: number;
   reasons: ReviewReason[];
   feedback: { generation: number; text: string; createdAt: number }[];
+  // Approving the job would have its pull request merged.
+  mergeable?: boolean;
+  // The factory is already waiting to merge it.
+  merging?: boolean;
 };
 
 function isReviewReason(value: unknown): value is ReviewReason {
@@ -699,6 +703,15 @@ export async function sendBackJob(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ version: job.version, feedback, ...(options.startOver ? { startOver: true } : {}) }),
+  });
+}
+
+/** Approves the work: its pull request is merged once the checks pass. */
+export async function approveJob(job: Pick<Job, "id" | "version">): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/approve`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: job.version }),
   });
 }
 

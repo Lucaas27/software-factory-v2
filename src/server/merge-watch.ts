@@ -20,7 +20,7 @@ export type MergeChecker = {
   tryMerge?(
     owner: string,
     name: string,
-    pull: { number: number; headSha: string; title: string },
+    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean },
     stillWanted: () => boolean,
   ): Promise<MergeStep>;
 };

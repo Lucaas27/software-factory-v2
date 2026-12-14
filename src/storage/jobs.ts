@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { mergeWaitMs } from "../delivery/policy.ts";
 import { deliveryReport, type StoredDelivery } from "../delivery/report.ts";
 import {
   agentChoice,
@@ -287,6 +288,9 @@ export type PendingMerge = {
   number: number;
   headSha: string;
   until: number;
+  // A person asked for this merge, and when the work was delivered.
+  approved: boolean;
+  deliveredAt: number;
   repositoryId: string;
   title: string;
   changeType: Job["changeType"];
@@ -846,12 +850,72 @@ export class JobStore {
     });
   }
 
+  /** Whether approving this job would have the factory merge its pull request. */
+  mergeable(id: string): boolean {
+    return Boolean(this.approvable(id));
+  }
+
+  /**
+   * A person approves the work in Review: its pull request is merged once the checks pass, and the job is then done.
+   * This is their own decision, so it applies whatever the delivery mode.
+   */
+  approveMerge(id: string, expectedVersion: number): Job {
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      const generation = this.approvable(id);
+
+      if (!generation) {
+        throw new InvalidJobTransitionError(current.state, "done");
+      }
+
+      this.db
+        .prepare(`
+        UPDATE job_deliveries SET status = 'pull_request_open', approved = 1, merge_until = ?, detail = ?
+        WHERE job_id = ? AND generation = ?
+      `)
+        .run(Date.now() + mergeWaitMs, "Approved. It merges once its checks pass.", id, generation);
+      this.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(id);
+
+      return this.get(id)!;
+    });
+  }
+
+  /** The attempt whose pull request holds the job's latest work and is not already being merged. */
+  private approvable(id: string): number | undefined {
+    const row = this.db
+      .prepare(`
+      SELECT delivery.generation FROM jobs j
+      JOIN repositories repository ON repository.id = j.repository_id AND repository.provider = 'github'
+      JOIN job_deliveries delivery ON delivery.job_id = j.id
+        AND delivery.generation = (SELECT MAX(generation) FROM job_attempts WHERE job_id = j.id)
+      WHERE j.id = ? AND j.state = 'ready' AND j.archived = 0
+        AND delivery.status IN ('pull_request_open', 'not_merged') AND delivery.merge_until IS NULL
+        AND delivery.pull_request_number IS NOT NULL AND delivery.head_sha IS NOT NULL
+        AND COALESCE(delivery.closed, 0) = 0
+    `)
+      .get(id);
+
+    return row ? Number(row.generation) : undefined;
+  }
+
   /** Pull requests the server is to merge once their checks pass. */
   pendingMerges(): PendingMerge[] {
     const rows = this.db
       .prepare(`
       SELECT j.id AS jobId, delivery.generation, repository.owner, repository.name,
-        delivery.pull_request_number AS number, delivery.head_sha AS headSha, delivery.merge_until AS until
+        delivery.pull_request_number AS number, delivery.head_sha AS headSha, delivery.merge_until AS until,
+        delivery.approved, delivery.created_at AS deliveredAt
       FROM job_deliveries delivery
       JOIN jobs j ON j.id = delivery.job_id
       JOIN repositories repository ON repository.id = j.repository_id AND repository.provider = 'github'
@@ -872,6 +936,8 @@ export class JobStore {
           number: z.number().int(),
           headSha: z.string(),
           until: z.number().int(),
+          approved: z.number().int().transform(Boolean),
+          deliveredAt: z.number().int(),
         })
         .parse(row);
       const job = this.get(found.jobId);
@@ -904,14 +970,27 @@ export class JobStore {
     );
   }
 
-  /** The server stops trying: the pull request stays open and the job stays where it is. */
+  /**
+   * The server stops trying: the pull request stays open and the job is in Review, coming back there when it was
+   * already marked done, so it can be approved again or sent back.
+   */
   giveUpMerge(jobId: string, generation: number, reason: string): void {
-    this.db
-      .prepare(`
-      UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
-      WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL
-    `)
-      .run(`Pull request opened, not merged: ${reason}`.slice(0, 4_000), jobId, generation);
+    this.transaction(() => {
+      const update = this.db
+        .prepare(`
+        UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
+        WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL
+      `)
+        .run(`Pull request opened, not merged: ${reason}`.slice(0, 4_000), jobId, generation);
+      const job = Number(update.changes) ? this.get(jobId) : null;
+
+      if (job?.state === "done") {
+        this.updateStateInside(job, "ready", true);
+      } else if (job) {
+        // Open screens read the job again only when its version moves.
+        this.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(jobId);
+      }
+    });
   }
 
   /** The latest pull requests of jobs in Review or Done that are neither merged nor archived, plus any waited for. */

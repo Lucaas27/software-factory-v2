@@ -401,3 +401,111 @@ test("the server records a given-up merge in the log", async () => {
     vi.useRealTimers();
   }
 });
+
+function approval(factory: ReturnType<typeof open>) {
+  const repositories = new RepositoryStore(factory.path);
+  const settings = new SettingsStore(factory.path);
+  const workers = new WorkerCredentialStore(factory.path);
+  const admin = createAdminApi({
+    auth: { authenticate: () => ({}), hasTrustedOrigin: () => true },
+    jobs: factory.jobs,
+    repositories,
+    workers,
+    settings,
+    isIdempotencyConflict: () => false,
+  });
+
+  return {
+    approve: (id: string, version = factory.jobs.get(id)!.version) =>
+      admin(
+        "approveJob",
+        new Request("https://f.example/x", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version }),
+        }),
+        { id },
+      ),
+    async mergeable(id: string): Promise<boolean> {
+      const response = await admin("getJobReview", new Request("https://f.example/x"), { id });
+
+      return ((await response.json()) as { review: { mergeable: boolean } }).review.mergeable;
+    },
+    close() {
+      repositories.close();
+      settings.close();
+      workers.close();
+    },
+  };
+}
+
+test("approving a job asks for its pull request to be merged, whatever the delivery mode", () =>
+  withFactory(async (factory) => {
+    const { deliver, latest, state, jobs } = factory;
+    const id = deliver();
+    const owner = approval(factory);
+    const before = jobs.get(id)!.version;
+    expect(await owner.mergeable(id)).toBe(true);
+
+    expect((await owner.approve(id, before + 3)).status).toBe(409);
+    expect((await owner.approve(id)).status).toBe(200);
+
+    expect(state(id)).toBe("ready");
+    expect(jobs.get(id)!.version).toBe(before + 1);
+    expect(latest(id)).toMatchObject({ mergeWhenGreen: true, status: "pull_request_open" });
+    // Already waiting: there is nothing left to approve.
+    expect(await owner.mergeable(id)).toBe(false);
+    expect(jobs.pendingMerges()).toEqual([expect.objectContaining({ jobId: id, approved: true })]);
+
+    await mergePendingPullRequests(jobs, merger({ merged: true }));
+    expect(state(id)).toBe("done");
+    owner.close();
+  }, "open_pr"));
+
+test("a pull request the factory gave up on can be approved again, and a merged or missing one cannot", () =>
+  withFactory(async (factory) => {
+    const { deliver, latest, jobs } = factory;
+    const id = deliver();
+    const owner = approval(factory);
+    await mergePendingPullRequests(jobs, merger({ merged: false, reason: "A check failed." }));
+    expect(latest(id)).toMatchObject({ status: "not_merged" });
+    expect(await owner.mergeable(id)).toBe(true);
+
+    expect((await owner.approve(id)).status).toBe(200);
+    await mergePendingPullRequests(jobs, merger({ merged: true }));
+
+    expect((await owner.approve(id)).status).toBe(409);
+    expect(await owner.mergeable(id)).toBe(false);
+    owner.close();
+  }));
+
+test("an approved pull request with no checks at all is merged once they have had time to appear", () =>
+  withFactory(async (factory) => {
+    const { deliver, jobs } = factory;
+    const id = deliver();
+    const owner = approval(factory);
+    expect((await owner.approve(id)).status).toBe(200);
+    const github = merger({ waiting: "No checks have reported yet" });
+
+    await mergePendingPullRequests(jobs, github);
+    expect(github.tryMerge.mock.calls[0]![2]).not.toHaveProperty("allowNoChecks");
+    await mergePendingPullRequests(jobs, github, { now: () => Date.now() + minutes(6) });
+    expect(github.tryMerge.mock.calls[1]![2]).toMatchObject({ allowNoChecks: true });
+    owner.close();
+  }, "open_pr"));
+
+test("a merge that is given up on shows without a reload, and brings back a job already marked done", () =>
+  withFactory(async ({ deliver, latest, state, jobs }) => {
+    const waiting = deliver("One");
+    const done = deliver("Two");
+    jobs.transition(done, jobs.get(done)!.version, "done");
+    const before = jobs.get(waiting)!.version;
+
+    await mergePendingPullRequests(jobs, merger({ merged: false, reason: "A check failed." }));
+
+    expect(jobs.get(waiting)!.version).toBe(before + 1);
+    // Done with its pull request open would have no way forward.
+    expect(state(done)).toBe("ready");
+    expect(latest(done)).toMatchObject({ status: "not_merged" });
+    expect(jobs.mergeable(done)).toBe(true);
+  }));

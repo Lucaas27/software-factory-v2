@@ -4,10 +4,11 @@ import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, Refres
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { getJobReview, type JobReview, redeliverJob, sendBackJob } from "../dashboard/api";
+import { approveJob, getJobReview, type JobReview, redeliverJob, sendBackJob } from "../dashboard/api";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { getJobHandoff, type JobHandoff, transitionJob } from "../job-actions/api";
 import { JobQuestionPanel } from "../job-actions/job-question";
+import { mergeQuestion } from "../job-actions/merge-approval";
 import { StartOver } from "../job-actions/start-over";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
@@ -64,15 +65,30 @@ function PullRequestLink({ jobId }: { jobId: string }) {
 }
 
 /** Why the job is here: delivery outcome, what the agent was unsure about, questions, missing proof. */
+/** What the approve button says, from what is known about the job's pull request. */
+export function approveLabel(review: { mergeable?: boolean; merging?: boolean } | undefined) {
+  if (!review) {
+    return { text: "Approve", disabled: true };
+  }
+
+  if (review.merging) {
+    return { text: "Merging once checks pass", disabled: true };
+  }
+
+  return { text: review.mergeable ? "Approve and merge" : "Approve and mark done", disabled: false };
+}
+
 function ReviewReasons({
   jobId,
   version,
   pending,
   onRedeliver,
+  onLoaded,
 }: {
   jobId: string;
   version: number;
   pending: boolean;
+  onLoaded: (review: { mergeable?: boolean; merging?: boolean }) => void;
   onRedeliver: () => void;
 }) {
   const [review, setReview] = useState<JobReview | null>(null);
@@ -85,12 +101,15 @@ function ReviewReasons({
       (value) => {
         if (!cancelled) {
           setReview(value);
+          onLoaded(value);
           setFailed(false);
         }
       },
       () => {
         if (!cancelled) {
           setFailed(true);
+          // Nothing is known about a pull request, so the button only offers what it can be sure of.
+          onLoaded({});
         }
       },
     );
@@ -98,7 +117,7 @@ function ReviewReasons({
     return () => {
       cancelled = true;
     };
-  }, [jobId, version]);
+  }, [jobId, version, onLoaded]);
 
   if (failed) {
     return <p className="m-0 text-xs text-muted-foreground">Could not load why this job is here.</p>;
@@ -156,12 +175,31 @@ function ReviewCard({
   onOpen: () => void;
   onRefresh: () => Promise<void>;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  // What was offered when the person pressed the button, so it cannot change under them.
+  const [confirming, setConfirming] = useState<"merge" | "done" | null>(null);
   const [sendingBack, setSendingBack] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [startOver, setStartOver] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<{ mergeable?: boolean; merging?: boolean }>();
+  const approval = approveLabel(review);
+
+  async function approve() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await approveJob(job);
+      setReview({ merging: true });
+      await onRefresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not approve the job.");
+    } finally {
+      setPending(false);
+      setConfirming(null);
+    }
+  }
 
   async function markDone() {
     setPending(true);
@@ -174,7 +212,7 @@ function ReviewCard({
       setError(reason instanceof Error ? reason.message : "Could not mark the job done.");
     } finally {
       setPending(false);
-      setConfirming(false);
+      setConfirming(null);
     }
   }
 
@@ -229,7 +267,13 @@ function ReviewCard({
       {job.description && (
         <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>
       )}
-      <ReviewReasons jobId={job.id} version={job.version} pending={pending} onRedeliver={() => void redeliver()} />
+      <ReviewReasons
+        jobId={job.id}
+        version={job.version}
+        pending={pending}
+        onRedeliver={() => void redeliver()}
+        onLoaded={setReview}
+      />
       <PullRequestLink jobId={job.id} />
       {sendingBack ? (
         <form
@@ -262,19 +306,23 @@ function ReviewCard({
         </form>
       ) : confirming ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-success/10 p-2 text-sm">
-          Mark it done? It leaves the queue.
-          <Button size="sm" disabled={pending} onClick={() => void markDone()}>
-            {pending ? "Updating…" : "Yes, mark done"}
+          {confirming === "merge" ? mergeQuestion : "Mark it done? It leaves the queue."}
+          <Button size="sm" disabled={pending} onClick={() => void (confirming === "merge" ? approve() : markDone())}>
+            {pending ? "Updating…" : confirming === "merge" ? "Yes, merge it" : "Yes, mark done"}
           </Button>
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(null)}>
             Cancel
           </Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setConfirming(true)}>
+          <Button
+            size="sm"
+            disabled={approval.disabled}
+            onClick={() => setConfirming(review?.mergeable ? "merge" : "done")}
+          >
             <Check />
-            Approve and mark done
+            {approval.text}
           </Button>
           <Button size="sm" variant="outline" onClick={() => setSendingBack(true)}>
             <Undo2 />
