@@ -3,7 +3,7 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { newProjectProblem } from "../../goals/new-project";
 import { goalPlan } from "../../goals/plan";
 import { jobRef } from "../../jobs/model";
