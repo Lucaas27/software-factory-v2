@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { environmentEntries } from "../src/components/dashboard/environment-fields";
-import { ProtectionFields, protectionToSend } from "../src/components/dashboard/protection-fields";
+import {
+  answerProtection,
+  holderOf,
+  ProtectionFields,
+  protectionToSend,
+} from "../src/components/dashboard/protection-fields";
 import { suggestedProtection } from "../src/secrets/protect";
 
 test("a kept secret shows where it may be sent and what that means", () => {
@@ -52,4 +57,24 @@ test("job variables carry their destination", () => {
     { name: "PLAIN", value: "p" },
   ]);
   expect(environmentEntries(rows, false)[0]).toEqual({ name: "SUPABASE_ACCESS_TOKEN", value: "v".repeat(10) });
+});
+
+test("answering a question leaves a saved secret as it is unless the person changes it", () => {
+  const saved = { CLOUDFLARE_API_TOKEN: null, KEPT: { hosts: ["a.example.com"], inBody: true } };
+  const suggestion = { hosts: ["api.supabase.com"], inBody: false };
+
+  expect(answerProtection("CLOUDFLARE_API_TOKEN", undefined, saved, true)).toBeUndefined();
+  expect(answerProtection("KEPT", undefined, saved, true)).toBeUndefined();
+  expect(answerProtection("KEPT", null, saved, true)).toBeNull();
+  expect(answerProtection("SUPABASE_ACCESS_TOKEN", undefined, saved, true)).toEqual(suggestion);
+  expect(holderOf("KEPT", undefined, saved)).toEqual(saved.KEPT);
+  expect(holderOf("CLOUDFLARE_API_TOKEN", undefined, saved)).toBeNull();
+  expect(holderOf("SUPABASE_ACCESS_TOKEN", undefined, saved)).toEqual(suggestion);
+});
+
+test("a choice made for one name does not follow the person to another", () => {
+  const choice = { name: "FIRST", value: { hosts: ["a.example.com"], inBody: false } };
+
+  expect(holderOf("FIRST", choice, {})).toEqual(choice.value);
+  expect(holderOf("SECOND", choice, {})).toBeNull();
 });

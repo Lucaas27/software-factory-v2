@@ -12,7 +12,8 @@ const bytes = (value: string) => Buffer.from(value, "utf8").toString("latin1");
 export function replaced(text: string, pairs: readonly Pair[]): string {
   let result = text;
 
-  for (const [from, to] of pairs) {
+  // Longest first: a secret that contains another must be found whole.
+  for (const [from, to] of [...pairs].sort((a, b) => b[0].length - a[0].length)) {
     result = result.replaceAll(from, () => to);
   }
 

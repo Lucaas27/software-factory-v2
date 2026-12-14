@@ -38,6 +38,34 @@ export function protectionToSend(name: string, choice: ProtectionChoice, allowed
   return chosen && { ...chosen, hosts: chosen.hosts.map((host) => host.trim()).filter(Boolean) };
 }
 
+type Saved = Record<string, Protection | null>;
+
+/**
+ * Who holds a secret on screen: what the person chose for this name, else what is saved, else the suggestion for a new
+ * one.
+ */
+export function holderOf(
+  name: string,
+  choice: { name: string; value: Protection | null } | undefined,
+  saved: Saved,
+): Protection | null {
+  if (choice?.name === name) {
+    return choice.value;
+  }
+
+  return Object.hasOwn(saved, name) ? saved[name]! : suggestedProtection(name);
+}
+
+/** As `protectionToSend`, for an answer to a question: a saved secret is left as it is unless the person chose. */
+export function answerProtection(
+  name: string,
+  choice: ProtectionChoice,
+  saved: Saved,
+  allowed: boolean,
+): ProtectionChoice {
+  return choice === undefined && Object.hasOwn(saved, name) ? undefined : protectionToSend(name, choice, allowed);
+}
+
 /** Who holds one secret, and for a kept one where it may be sent. */
 export function ProtectionFields({
   name,

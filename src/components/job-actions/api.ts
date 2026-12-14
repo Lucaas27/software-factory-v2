@@ -229,6 +229,8 @@ export type JobQuestion = {
   generation: number;
   question: string;
   secrets: string[];
+  // Who holds each asked name that is already saved: its sites, or null for the agent.
+  saved?: Record<string, { hosts: string[]; inBody: boolean } | null>;
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
@@ -239,6 +241,7 @@ const questionSchema = z
     generation: z.number().int(),
     question: z.string(),
     secrets: z.array(z.string()).default([]),
+    saved: z.record(z.string(), z.object({ hosts: z.array(z.string()), inBody: z.boolean() }).nullable()).optional(),
     askedAt: z.number().int(),
     answer: z.string().nullable(),
     answeredAt: z.number().int().nullable(),

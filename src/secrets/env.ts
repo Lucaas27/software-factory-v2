@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { minProtectedLength, protectedHosts } from "./protect.ts";
+import { canBeKept, cannotBeKept, protectedHosts } from "./protect.ts";
 
 const reservedPrefixes = [
   "FACTORY_",
@@ -73,10 +73,7 @@ export const jobEnvironmentInput = z
         inBody: z.boolean().optional(),
       })
       .strict()
-      .refine(
-        (entry) => !entry.hosts || entry.value.length >= minProtectedLength,
-        `A value kept by the factory needs at least ${minProtectedLength} characters`,
-      ),
+      .refine((entry) => !entry.hosts || canBeKept(entry.value), cannotBeKept),
   )
   .max(maxJobEnvironmentVariables)
   .refine(

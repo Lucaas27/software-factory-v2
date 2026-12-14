@@ -4,19 +4,14 @@ import { Trash2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import type { Repository } from "../../repositories/model";
 import { environmentName } from "../../secrets/env";
-import { type Protection, suggestedProtection } from "../../secrets/protect";
+import type { Protection } from "../../secrets/protect";
 import {
   listRepositorySecrets,
   type RepositorySecretList,
   removeRepositorySecret,
   setRepositorySecret,
 } from "../dashboard/api";
-import {
-  type ProtectionChoice,
-  ProtectionFields,
-  protectionToSend,
-  useProtectionAllowed,
-} from "../dashboard/protection-fields";
+import { holderOf, ProtectionFields, protectionToSend, useProtectionAllowed } from "../dashboard/protection-fields";
 import { Button } from "../ui/button";
 import { Input } from "../ui/field";
 
@@ -25,7 +20,8 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
   const id = useId();
   const [saved, setSaved] = useState<RepositorySecretList | null>(null);
   const names = saved?.names ?? null;
-  const [choice, setChoice] = useState<ProtectionChoice>(undefined);
+  // Kept with the name it was made for, so it does not follow the person to another secret.
+  const [choice, setChoice] = useState<{ name: string; value: Protection | null }>();
   const allowed = useProtectionAllowed();
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
@@ -49,12 +45,11 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
   }
 
   // A saved secret keeps who holds it until that is changed; only a new one gets a suggestion.
-  const holder: Protection | null =
-    choice !== undefined
-      ? choice
-      : names?.includes(name)
-        ? (saved?.protections[name] ?? null)
-        : suggestedProtection(name);
+  const holder = holderOf(
+    name,
+    choice,
+    Object.fromEntries((names ?? []).map((item) => [item, saved?.protections[item] ?? null])),
+  );
 
   async function add(event: FormEvent) {
     event.preventDefault();
@@ -139,7 +134,7 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
             maxLength={4096}
             onChange={(event) => setValue(event.target.value)}
           />
-          {allowed && <ProtectionFields name={name} value={holder} onChange={setChoice} />}
+          {allowed && <ProtectionFields name={name} value={holder} onChange={(value) => setChoice({ name, value })} />}
           <Button
             type="submit"
             size="sm"

@@ -183,10 +183,14 @@ job, for example), and says so.
 
 Tested: `wrangler`, the Supabase CLI and curl, and a command run by Claude Code. Not yet tested: Codex and Copilot jobs.
 
+In a job that holds a stand-in, HTTPS goes through the proxy, which carries port 443 to public addresses only, and no
+WebSocket to a named site. A tool that needs another port or a private address over HTTPS will not work in that job.
+
 It cannot protect:
 
 - values that are not sent as they are over HTTP: database passwords, signing keys, request signing (such as AWS);
 - against misuse during a job: an agent can use what it was given access to, but cannot take the value away;
+- against a service that repeats only part of what it was sent: only the whole value is replaced in answers;
 - a value that request bodies may carry, from an agent that sets out to store it at the service and read it back changed.
 
 It needs sign-in switched on and agents running as their own user, as in the Compose production setup.

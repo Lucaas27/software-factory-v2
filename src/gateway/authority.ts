@@ -8,7 +8,9 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const newKey = ["-newkey", "rsa:2048", "-nodes"];
-const contexts = new Map<string, Promise<SecureContext>>();
+const contexts = new Map<string, { signed: number; context: Promise<SecureContext> }>();
+// Well inside the 90 days a certificate lasts: the gateway can run for longer than that.
+const resignAfterMs = 60 * 24 * 60 * 60 * 1000;
 
 /** Makes the authority once. Both files appear together, or not at all. */
 export function ensureAuthority(directory: string): void {
@@ -94,16 +96,16 @@ async function sign(directory: string, host: string): Promise<SecureContext> {
   }
 }
 
-/** A certificate for `host`, signed by the authority and kept in memory for as long as the process runs. */
-export function contextFor(directory: string, host: string): Promise<SecureContext> {
+/** A certificate for `host`, signed by the authority and kept in memory while it is fresh. */
+export function contextFor(directory: string, host: string, now = Date.now()): Promise<SecureContext> {
   const id = `${directory}\n${host}`;
-  let context = contexts.get(id);
+  let entry = contexts.get(id);
 
-  if (!context) {
-    context = sign(directory, host);
-    contexts.set(id, context);
-    context.catch(() => contexts.delete(id));
+  if (!entry || now - entry.signed >= resignAfterMs) {
+    entry = { signed: now, context: sign(directory, host) };
+    contexts.set(id, entry);
+    entry.context.catch(() => contexts.delete(id));
   }
 
-  return context;
+  return entry.context;
 }

@@ -244,7 +244,21 @@ export function jobHandlers(context: Context): Handler {
         throw new RequestError(404, "not_found", "Job not found");
       }
 
-      return Response.json({ question: jobs.question(id) }, { headers: { "cache-control": "no-store" } });
+      const question = jobs.question(id);
+      // Who holds each asked name that is already saved, so the screen does not change it unasked.
+      const repositoryId = jobs.get(id)!.repositoryId;
+      const names = question?.secrets.length ? (repositorySecrets?.names(repositoryId) ?? []) : [];
+      const protections = names.length ? repositorySecrets!.protections(repositoryId) : {};
+      const saved = Object.fromEntries(
+        (question?.secrets ?? [])
+          .filter((name) => names.includes(name))
+          .map((name) => [name, protections[name] ?? null]),
+      );
+
+      return Response.json(
+        { question: question && { ...question, saved } },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     if (action === "answerJobQuestion") {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
+import { jobEnvironmentInput } from "../src/secrets/env.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
@@ -270,9 +271,9 @@ test("a value too short to protect is refused, also when the secret is already p
   const f = fixture();
 
   try {
-    expect(() => f.secrets.set(f.repository.id, "PIN", "1234", kept)).toThrow(/8 characters/);
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234", kept)).toThrow(/at least 8/);
     f.secrets.set(f.repository.id, "PIN", "12345678", kept);
-    expect(() => f.secrets.set(f.repository.id, "PIN", "1234")).toThrow(/8 characters/);
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234")).toThrow(/at least 8/);
   } finally {
     f.close();
   }
@@ -282,16 +283,29 @@ test("a job's own variable replaces a protected repository secret, protection an
   const f = fixture();
 
   try {
-    f.secrets.set(f.repository.id, "TOKEN", "repository-value", kept);
-    f.secrets.set(f.repository.id, "OTHER", "other-value-1", kept);
+    f.secrets.set(f.repository.id, "TOKEN", "repository-value-0123", kept);
+    f.secrets.set(f.repository.id, "OTHER", "other-value-0123456", kept);
     const job = f.job([{ name: "TOKEN", value: "job-value-123" }]);
     const db = openDatabase(f.path);
 
     expect(openEnvironment(db, key, job.id)).toEqual([
-      { name: "OTHER", value: "other-value-1", protection: kept, fromRepository: true },
+      { name: "OTHER", value: "other-value-0123456", protection: kept, fromRepository: true },
       { name: "TOKEN", value: "job-value-123", protection: null, fromRepository: false },
     ]);
     db.close();
+  } finally {
+    f.close();
+  }
+});
+
+test("a value that would be its own stand-in cannot be kept", () => {
+  const f = fixture();
+
+  try {
+    expect(() => f.secrets.set(f.repository.id, "PASSWORD", "secret_!@#$%^&*", kept)).toThrow(/at least 8/);
+    expect(jobEnvironmentInput.safeParse([{ name: "P", value: "Pa-$$$$$$$$$$", hosts: kept.hosts }]).success).toBe(
+      false,
+    );
   } finally {
     f.close();
   }

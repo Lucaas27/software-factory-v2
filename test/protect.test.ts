@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { expect, test } from "vitest";
-import { protectedHosts, suggestedProtection, usesModelHost } from "../src/secrets/protect.ts";
+import { canBeKept, protectedHosts, suggestedProtection, usesModelHost } from "../src/secrets/protect.ts";
 import { standInFor } from "../src/secrets/stand-in.ts";
 
 const key = randomBytes(32);
@@ -43,4 +43,15 @@ test("an agent's own model hosts are known", () => {
 test("known names suggest their host", () => {
   expect(suggestedProtection("CLOUDFLARE_API_TOKEN")).toEqual({ hosts: ["api.cloudflare.com"], inBody: false });
   expect(suggestedProtection("DATABASE_URL")).toBeNull();
+});
+
+test("only a value whose stand-in would differ enough can be kept", () => {
+  for (const value of ["sbp_0123abcd", "correct-horse-battery", "a".repeat(8)]) {
+    expect(canBeKept(value), value).toBe(true);
+  }
+
+  // Punctuation, other alphabets and the prefix stay as they are in a stand-in.
+  for (const value of ["secret_!@#$%^&*", "Pa-$$$$$$$$$$", "пароль-секретный12345678", "sbp_1234567"]) {
+    expect(canBeKept(value), value).toBe(false);
+  }
 });

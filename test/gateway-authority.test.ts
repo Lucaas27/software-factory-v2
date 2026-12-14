@@ -41,3 +41,19 @@ test("signs a certificate that the authority's certificate verifies", async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a certificate is signed again well before it runs out", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-authority-"));
+  const day = 24 * 60 * 60 * 1000;
+
+  try {
+    ensureAuthority(dir);
+    const start = Date.now();
+    const first = await contextFor(dir, "api.supabase.com", start);
+
+    expect(await contextFor(dir, "api.supabase.com", start + 59 * day)).toBe(first);
+    expect(await contextFor(dir, "api.supabase.com", start + 61 * day)).not.toBe(first);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

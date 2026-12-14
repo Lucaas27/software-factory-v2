@@ -1049,6 +1049,8 @@ export async function executeOneJob(
   };
   // Kept apart from the job's variables, so that the file paths in it are not masked like secrets.
   let proxyVariables: Record<string, string> = {};
+  // Every address and pass the job was given for the proxy, kept for masking even once it is no longer used.
+  const proxySecrets = new Set<string>();
   let answerWaiter: { resolve: (answered: Answered) => void } | undefined;
 
   /** Reads and clears the question the agent left, if any. Never follows a link the agent may have created. */
@@ -1177,7 +1179,7 @@ export async function executeOneJob(
     return [
       options.credential,
       ...(lease.mcp ? [lease.mcp.pass] : []),
-      ...(proxyVariables.HTTPS_PROXY ? [proxyVariables.HTTPS_PROXY, lease.proxy!.pass] : []),
+      ...proxySecrets,
       ...Object.values(lease.environment),
       ...Object.values(options.providerCredentials ?? {}).flatMap((variables) => Object.values(variables ?? {})),
     ];
@@ -1532,6 +1534,7 @@ export async function executeOneJob(
           bundlePath,
           ...(options.gatewayUrl ? { gatewayUrl: options.gatewayUrl } : {}),
         });
+        proxySecrets.add(proxyVariables.HTTPS_PROXY!).add(lease.proxy.pass);
       }
 
       await setUpProxy(lease.withheld);
@@ -1777,6 +1780,11 @@ export async function executeOneJob(
           lease.environment = answered.environment;
           lease.secretNames = answered.secretNames ?? lease.secretNames;
           lease.proxy = answered.proxy ?? null;
+          // Set up again from the answer: it may no longer hold any stand-in.
+          for (const name of Object.keys(proxyVariables)) {
+            delete config.env[name];
+          }
+          proxyVariables = {};
           // Only what was not said before.
           await setUpProxy((answered.withheld ?? []).filter((name) => !lease.withheld.includes(name)));
           lease.withheld = answered.withheld ?? [];

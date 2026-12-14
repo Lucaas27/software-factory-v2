@@ -8,6 +8,21 @@ export type Protection = { hosts: string[]; inBody: boolean };
 // A shorter value could turn up by chance in an answer, and replacing it there would spoil the answer.
 export const minProtectedLength = 8;
 
+/** A short prefix such as `sbp_`, which a stand-in keeps because some tools check it. */
+export const standInPrefix = (value: string) => /^[A-Za-z]{1,10}[_-]/.exec(value)?.[0] ?? "";
+
+/**
+ * Whether a stand-in would differ enough to protect the value: only letters A to Z and digits are replaced, so there
+ * must be enough of them after the prefix, and nothing from another alphabet.
+ */
+export function canBeKept(value: string): boolean {
+  const rest = value.slice(standInPrefix(value).length);
+
+  return /^[\t\n\r -~]+$/.test(value) && (rest.match(/[A-Za-z0-9]/g)?.length ?? 0) >= minProtectedLength;
+}
+
+export const cannotBeKept = `A secret kept by the factory needs at least ${minProtectedLength} letters or digits, in plain ASCII`;
+
 /** Exact public names: no wildcard, address, port or path. */
 export const protectedHosts = z
   .array(

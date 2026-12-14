@@ -14,7 +14,7 @@ import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
 import { environmentName, maxSecretRequest } from "../secrets/env.ts";
-import { usesModelHost } from "../secrets/protect.ts";
+import { canBeKept, usesModelHost } from "../secrets/protect.ts";
 import { standInFor } from "../secrets/stand-in.ts";
 import { type AgentLimits, agentLimits } from "../usage/limits.ts";
 import { type RunUsage, usageInput } from "../usage/model.ts";
@@ -604,7 +604,7 @@ export class ClaimStore {
     let standIns = false;
 
     for (const { name, value, protection, fromRepository } of openEnvironment(this.db, this.secretKey, jobId)) {
-      if (protection && (!certificate || usesModelHost(provider, protection.hosts))) {
+      if (protection && (!certificate || !canBeKept(value) || usesModelHost(provider, protection.hosts))) {
         withheld.push(name);
         continue;
       }

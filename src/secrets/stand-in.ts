@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { standInPrefix } from "./protect.ts";
 
 /**
  * The same value, job and name always give the same stand-in, so it needs no storage and both the claim and the proxy
@@ -18,7 +19,7 @@ export function standInFor(key: Buffer, scope: string, name: string, value: stri
     return bytes[at++]! % below;
   };
   const from = (characters: string) => characters[next(characters.length)]!;
-  const prefix = /^[A-Za-z]{1,10}[_-]/.exec(value)?.[0] ?? "";
+  const prefix = standInPrefix(value);
   const rest = value.slice(prefix.length);
   const hex = /^[0-9a-f]+$/.test(rest);
   const lower = "abcdefghijklmnopqrstuvwxyz";

@@ -34,7 +34,8 @@ type Reply = (seen: Seen, write: (status: number, headers: Record<string, string
 const listen = (server: import("node:net").Server) =>
   new Promise<number>((done) => server.listen(0, "127.0.0.1", () => done((server.address() as AddressInfo).port)));
 
-async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: boolean } = {}) {
+// `raw` has the service answer with exactly these bytes.
+async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: boolean; raw?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "factory-proxy-"));
   const path = join(dir, "factory.sqlite");
   const authority = join(dir, "proxy");
@@ -76,7 +77,8 @@ async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: b
       });
     });
   });
-  const servicePort = await listen(service);
+  const raw = createTcpServer((socket) => socket.once("data", () => socket.end(options.raw!)));
+  const servicePort = await listen(options.raw ? raw : service);
   // A service of another name: what a tunnel reaches.
   const echo = createTcpServer((socket) => socket.pipe(socket));
   const echoPort = await listen(echo);
@@ -102,6 +104,7 @@ async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: b
     proxy.close();
     service.closeAllConnections();
     service.close();
+    raw.close();
     echo.close();
     for (const item of [jobs, claims, secrets, connections, store]) item.close();
     rmSync(dir, { recursive: true, force: true });
@@ -111,6 +114,7 @@ async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: b
     port,
     seen,
     standIn,
+    store,
     pass: jobPass(key, lease.attemptId),
     certificate: authorityCertificate(authority)!,
     connections,
@@ -329,4 +333,19 @@ test("the gateway serves the proxy beside the connections, and closes both", asy
   });
   await expect(status()).rejects.toThrow();
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("an answer that cannot be passed on fails that call only", async () => {
+  const f = await setup({ raw: "HTTP/1.1 099 Odd\r\ncontent-length: 0\r\n\r\n" });
+
+  expect((await send(await secureSocket(f), { headers: { authorization: `Bearer ${f.standIn}` } })).status).toBe(502);
+});
+
+test("a use that cannot be logged does not stop the call or the gateway", async () => {
+  const f = await setup();
+  f.store.log = () => {
+    throw new Error("database is locked");
+  };
+
+  expect((await send(await secureSocket(f), { headers: { authorization: `Bearer ${f.standIn}` } })).status).toBe(200);
 });

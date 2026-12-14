@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { type Protection, suggestedProtection } from "../../secrets/protect";
-import { ProtectionFields, protectionToSend, useProtectionAllowed } from "../dashboard/protection-fields";
+import type { Protection } from "../../secrets/protect";
+import { answerProtection, holderOf, ProtectionFields, useProtectionAllowed } from "../dashboard/protection-fields";
 import { Markdown } from "../ui/markdown";
 import { answerJobQuestion, getJobQuestion, type JobQuestion } from "./api";
 
@@ -60,7 +60,7 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
   const given = wanted
     .filter((name) => values[name])
     .map((name) => {
-      const kept = protectionToSend(name, choices[name], allowed === true);
+      const kept = answerProtection(name, choices[name], question.saved ?? {}, allowed === true);
 
       return {
         name,
@@ -111,7 +111,11 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
               {allowed && (
                 <ProtectionFields
                   name={name}
-                  value={choices[name] === undefined ? suggestedProtection(name) : choices[name]}
+                  value={holderOf(
+                    name,
+                    choices[name] === undefined ? undefined : { name, value: choices[name] },
+                    question.saved ?? {},
+                  )}
                   onChange={(protection) => setChoices({ ...choices, [name]: protection })}
                 />
               )}

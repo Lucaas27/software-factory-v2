@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { seal } from "../secrets/crypto.ts";
 import { environmentName, environmentValue, maxRepositorySecrets } from "../secrets/env.ts";
-import { minProtectedLength, type Protection } from "../secrets/protect.ts";
+import { canBeKept, cannotBeKept, type Protection } from "../secrets/protect.ts";
 import { openDatabase } from "./database.ts";
 import { SecretsNotConfiguredError } from "./jobs.ts";
 import { protectionColumns, protectionFrom } from "./protection.ts";
@@ -16,7 +16,7 @@ export class SecretLimitError extends Error {
 
 export class ProtectionTooShortError extends Error {
   constructor() {
-    super(`A secret kept by the factory needs at least ${minProtectedLength} characters`);
+    super(cannotBeKept);
     this.name = "ProtectionTooShortError";
   }
 }
@@ -65,7 +65,7 @@ export class RepositorySecretStore {
 
     const kept = protection === undefined ? (this.protections(repositoryId)[entry.name] ?? null) : protection;
 
-    if (kept && entry.value.length < minProtectedLength) {
+    if (kept && !canBeKept(entry.value)) {
       throw new ProtectionTooShortError();
     }
 

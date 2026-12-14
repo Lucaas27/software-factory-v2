@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import type { AdminAction } from "../src/server/admin/types.ts";
+import { ClaimStore } from "../src/storage/claims.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { openEnvironment } from "../src/storage/environment.ts";
 import { JobStore } from "../src/storage/jobs.ts";
@@ -22,6 +23,7 @@ const methods: Partial<Record<AdminAction, string>> = {
   createJob: "POST",
   setJobEnvironment: "PUT",
   listConnections: "GET",
+  getJobQuestion: "GET",
 };
 const hosts = ["api.cloudflare.com"];
 
@@ -150,6 +152,51 @@ test("a job's variables keep where they may be sent", async () => {
 
     expect(openEnvironment(db, key, created.body.job.id)[0]!.protection).toEqual({ hosts, inBody: true });
     db.close();
+  } finally {
+    f.close();
+  }
+});
+
+test("a question says who holds the secrets it asks for that are already saved", async () => {
+  const f = fixture();
+
+  try {
+    await f.call("setRepositorySecret", { name: "KEPT_KEY", value, hosts });
+    await f.call("setRepositorySecret", { name: "GIVEN_KEY", value });
+    const workers = new WorkerCredentialStore(f.path);
+    const claims = new ClaimStore(f.path, { secretKey: key });
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
+    const job = f.jobs.create({
+      repositoryId: f.repository.id,
+      title: "T",
+      description: "",
+      provider: "claude",
+      workerId: null,
+    }).job;
+    const lease = claims.claimForCredential(credential, randomUUID())!;
+    const reference = { attemptId: lease.attemptId, generation: lease.generation };
+    claims.reportForCredential(credential, reference, "working");
+    claims.reportForCredential(
+      credential,
+      reference,
+      "waiting",
+      undefined,
+      {},
+      "Which keys?",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ["KEPT_KEY", "GIVEN_KEY", "NEW_KEY"],
+    );
+
+    const answer = await f.call("getJobQuestion", undefined, { params: { id: job.id } });
+
+    expect(answer.body.question.saved).toEqual({ KEPT_KEY: { hosts, inBody: false }, GIVEN_KEY: null });
+    claims.close();
+    workers.close();
   } finally {
     f.close();
   }

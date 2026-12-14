@@ -125,14 +125,19 @@ export function createProxy(options: {
     }
 
     const record = (result: "ok" | "failed") => {
-      for (const name of used) {
-        store.log({
-          jobId: access.jobId,
-          generation: access.generation,
-          name,
-          request: `${incoming.method} ${host}`,
-          status: result,
-        });
+      // A use that cannot be written down must not take the gateway, and every job's calls, with it.
+      try {
+        for (const name of used) {
+          store.log({
+            jobId: access.jobId,
+            generation: access.generation,
+            name,
+            request: `${incoming.method} ${host}`,
+            status: result,
+          });
+        }
+      } catch (error) {
+        console.error("A protected secret's use was not logged:", error instanceof Error ? error.name : "unknown");
       }
     };
     const back = [...inward(access.swaps), ...swapped.back];
@@ -168,14 +173,22 @@ export function createProxy(options: {
             return;
           }
 
-          const received = swapHeaders(answer.headers, back).headers;
+          // What the service sent may not be fit to send on, and this runs outside the request's own promise.
+          try {
+            const received = swapHeaders(answer.headers, back).headers;
 
-          for (const name of [...hopByHop, "transfer-encoding"]) {
-            delete received[name];
+            for (const name of [...hopByHop, "transfer-encoding"]) {
+              delete received[name];
+            }
+
+            outgoing.writeHead(answer.statusCode ?? 502, received);
+          } catch {
+            answer.destroy();
+            fail();
+            return;
           }
 
           record((answer.statusCode ?? 502) < 400 ? "ok" : "failed");
-          outgoing.writeHead(answer.statusCode ?? 502, received);
           pipeline(answer, scrubber(back), outgoing)
             .catch(() => outgoing.destroy())
             .finally(done);
