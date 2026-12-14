@@ -21,4 +21,6 @@ A job in Review with an open GitHub pull request shows **Approve and merge** ins
 - It uses the same merge loop and safety checks as auto-merge: the exact delivered commit, squash, one hour of waiting.
 - A repository with no checks at all is merged once the delivery is five minutes old.
 - Sending the job back or stopping it cancels the merge, as before.
+- While a merge is waiting the card says so instead of offering approval. If it is given up, the job shows the reason
+  in Review, coming back there if it had been marked done.
 - Jobs without a pull request keep "Approve and mark done".

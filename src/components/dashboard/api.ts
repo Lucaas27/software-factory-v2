@@ -662,6 +662,8 @@ export type JobReview = {
   feedback: { generation: number; text: string; createdAt: number }[];
   // Approving the job would have its pull request merged.
   mergeable?: boolean;
+  // The factory is already waiting to merge it.
+  merging?: boolean;
 };
 
 function isReviewReason(value: unknown): value is ReviewReason {

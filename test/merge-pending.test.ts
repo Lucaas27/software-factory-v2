@@ -493,3 +493,19 @@ test("an approved pull request with no checks at all is merged once they have ha
     expect(github.tryMerge.mock.calls[1]![2]).toMatchObject({ allowNoChecks: true });
     owner.close();
   }, "open_pr"));
+
+test("a merge that is given up on shows without a reload, and brings back a job already marked done", () =>
+  withFactory(async ({ deliver, latest, state, jobs }) => {
+    const waiting = deliver("One");
+    const done = deliver("Two");
+    jobs.transition(done, jobs.get(done)!.version, "done");
+    const before = jobs.get(waiting)!.version;
+
+    await mergePendingPullRequests(jobs, merger({ merged: false, reason: "A check failed." }));
+
+    expect(jobs.get(waiting)!.version).toBe(before + 1);
+    // Done with its pull request open would have no way forward.
+    expect(state(done)).toBe("ready");
+    expect(latest(done)).toMatchObject({ status: "not_merged" });
+    expect(jobs.mergeable(done)).toBe(true);
+  }));

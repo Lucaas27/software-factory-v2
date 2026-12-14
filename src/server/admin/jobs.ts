@@ -168,7 +168,15 @@ export function jobHandlers(context: Context): Handler {
         .map((note) => ({ generation: note.generation, text: note.text, createdAt: note.createdAt }));
 
       return Response.json(
-        { review: { generation, reasons, feedback, mergeable: jobs.mergeable(id) } },
+        {
+          review: {
+            generation,
+            reasons,
+            feedback,
+            mergeable: jobs.mergeable(id),
+            merging: Boolean(delivery?.mergeWhenGreen),
+          },
+        },
         {
           headers: { "cache-control": "no-store" },
         },

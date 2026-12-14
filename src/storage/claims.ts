@@ -29,7 +29,6 @@ import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 import { undeliveredWork } from "./undelivered.ts";
 
-// How long the server keeps trying to merge a delivered pull request while its checks run.
 const provider = z.enum(["claude", "codex", "copilot"]);
 export const requestedProvidersSchema = z
   .array(provider)

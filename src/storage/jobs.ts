@@ -970,14 +970,27 @@ export class JobStore {
     );
   }
 
-  /** The server stops trying: the pull request stays open and the job stays where it is. */
+  /**
+   * The server stops trying: the pull request stays open and the job is in Review, coming back there when it was
+   * already marked done, so it can be approved again or sent back.
+   */
   giveUpMerge(jobId: string, generation: number, reason: string): void {
-    this.db
-      .prepare(`
-      UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
-      WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL
-    `)
-      .run(`Pull request opened, not merged: ${reason}`.slice(0, 4_000), jobId, generation);
+    this.transaction(() => {
+      const update = this.db
+        .prepare(`
+        UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
+        WHERE job_id = ? AND generation = ? AND merge_until IS NOT NULL
+      `)
+        .run(`Pull request opened, not merged: ${reason}`.slice(0, 4_000), jobId, generation);
+      const job = Number(update.changes) ? this.get(jobId) : null;
+
+      if (job?.state === "done") {
+        this.updateStateInside(job, "ready", true);
+      } else if (job) {
+        // Open screens read the job again only when its version moves.
+        this.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(jobId);
+      }
+    });
   }
 
   /** The latest pull requests of jobs in Review or Done that are neither merged nor archived, plus any waited for. */
