@@ -1,3 +1,5 @@
+import { secretRefusal } from "../storage/undelivered.ts";
+
 // Why a job sits in Review, in plain words. Built from what the factory already records about the latest attempt.
 
 type ReviewReasonKind =
@@ -19,6 +21,8 @@ export type ReviewReason = {
   tone: "attention" | "info";
   title: string;
   detail: string | null;
+  // Delivery can be tried again with the saved commits.
+  redeliver?: boolean;
 };
 
 export type ReviewFacts = {
@@ -70,7 +74,13 @@ export function reviewReasons(facts: ReviewFacts): ReviewReason[] {
   } else if (delivery.status === "no_changes") {
     reasons.push({ kind: "no_changes", tone: "attention", title: "No changes made", detail: delivery.detail });
   } else {
-    reasons.push({ kind: "delivery_failed", tone: "attention", title: "Delivery failed", detail: delivery.detail });
+    reasons.push({
+      kind: "delivery_failed",
+      tone: "attention",
+      title: "Delivery failed",
+      detail: delivery.detail,
+      redeliver: !delivery.detail.startsWith(secretRefusal),
+    });
   }
 
   if (facts.unsure) {

@@ -14,14 +14,25 @@ export type SavedWork = {
   commit: string;
   // Everything after this commit is the job's own work.
   since: string;
+  // Which attempt left it.
+  generation: number;
+  // The pull request has commits this work lacks, and this work has commits that never reached the host.
+  diverged?: boolean;
 };
 
 const fetchMs = 10 * 60 * 1000;
 
+type Branch = { ref: string; generation: number };
+
 /** The newest of the job's branches. Conflict fixes are left out: they belong to their pull request. */
-function newest(refs: string, jobId: string): string | undefined {
+async function newestIn(repository: string, jobId: string): Promise<Branch | undefined> {
+  if (!(await exists(repository))) {
+    return undefined;
+  }
+
+  const refs = await runGit(repository, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
   const pattern = new RegExp(`-${jobId.replace(/-/g, "").slice(0, 8)}(?:-(\\d+))?(?:-r(\\d+))?$`);
-  let found: { ref: string; generation: number } | undefined;
+  let found: Branch | undefined;
 
   for (const ref of refs.split("\n")) {
     const match = pattern.exec(ref);
@@ -32,52 +43,66 @@ function newest(refs: string, jobId: string): string | undefined {
     }
   }
 
-  return found?.ref;
+  return found;
 }
 
-async function newestIn(repository: string, jobId: string): Promise<string | undefined> {
-  const refs = await runGit(repository, ["for-each-ref", "--format=%(refname)", "refs/heads"]).catch(() => "");
+function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") {
+        return false;
+      }
 
-  return newest(refs, jobId);
+      throw error;
+    },
+  );
 }
 
-async function savedCommit(places: SavedWorkPlaces, jobId: string): Promise<string | undefined> {
+async function savedCommit(
+  places: SavedWorkPlaces,
+  jobId: string,
+): Promise<{ commit: string; generation: number } | undefined> {
   const { repositoryPath, keptPath, mirrorPath } = places;
-  const exists =
-    keptPath &&
-    (await stat(keptPath).then(
-      () => true,
-      () => false,
-    ));
-  const kept = exists ? await newestIn(keptPath, jobId) : undefined;
+  const kept = keptPath ? await newestIn(keptPath, jobId) : undefined;
 
-  if (!kept) {
+  if (!keptPath || !kept) {
     const own = await newestIn(repositoryPath, jobId);
 
-    return own ? runGit(repositoryPath, ["rev-parse", "--verify", `${own}^{commit}`]) : undefined;
+    return (
+      own && {
+        commit: await runGit(repositoryPath, ["rev-parse", "--verify", `${own.ref}^{commit}`]),
+        generation: own.generation,
+      }
+    );
   }
 
   const holding = `refs/factory/saved/${jobId}`;
-  let source = keptPath!;
-  let ref = kept;
+  const fetch = (into: string, from: string, ref: string) =>
+    runGit(into, ["fetch", "--quiet", "--no-tags", from, `+${ref}:${holding}`], { timeoutMs: fetchMs });
 
   if (mirrorPath) {
-    await runGit(mirrorPath, ["fetch", "--quiet", "--no-tags", keptPath!, `+${kept}:${holding}`], {
-      timeoutMs: fetchMs,
-    });
-    source = mirrorPath;
-    ref = holding;
+    await fetch(mirrorPath, keptPath, kept.ref);
+    try {
+      await fetch(repositoryPath, mirrorPath, holding);
+    } finally {
+      // The slot's later jobs are cloned from this copy, so nothing of this job stays in it.
+      await runGit(mirrorPath, ["update-ref", "-d", holding]);
+    }
+  } else {
+    await fetch(repositoryPath, keptPath, kept.ref);
   }
 
-  await runGit(repositoryPath, ["fetch", "--quiet", "--no-tags", source, `+${ref}:${holding}`], { timeoutMs: fetchMs });
-
-  return runGit(repositoryPath, ["rev-parse", "--verify", `${holding}^{commit}`]);
+  return {
+    commit: await runGit(repositoryPath, ["rev-parse", "--verify", `${holding}^{commit}`]),
+    generation: kept.generation,
+  };
 }
 
 /**
- * The work an earlier attempt at this job left, to start the next one from, or undefined when there is none that fits.
- * `onto` is the default branch, or with `mustContain` the head of the job's pull request: saved work that lacks those
- * commits is not used, so nothing pushed to the pull request since is lost.
+ * The work an earlier attempt at this job left, to start the next one from, or undefined when there is none. Work that
+ * is there but cannot be read is an error, so it is never taken for missing and done again. `onto` is the default
+ * branch, or with `mustContain` the head of the job's pull request.
  */
 export async function resumeSavedWork(
   places: SavedWorkPlaces,
@@ -85,17 +110,29 @@ export async function resumeSavedWork(
   onto: string,
   mustContain: boolean,
 ): Promise<SavedWork | undefined> {
-  try {
-    const commit = await savedCommit(places, jobId);
+  const found = await savedCommit(places, jobId);
 
-    if (!commit) {
-      return undefined;
-    }
-
-    const since = await runGit(places.repositoryPath, ["merge-base", commit, onto]);
-
-    return mustContain && since !== onto ? undefined : { commit, since };
-  } catch {
+  if (!found) {
     return undefined;
   }
+
+  const { commit, generation } = found;
+  const since = await runGit(places.repositoryPath, ["merge-base", commit, onto]);
+
+  if (!mustContain || since === onto) {
+    return { commit, since, generation };
+  }
+
+  const published = await runGit(places.repositoryPath, [
+    "for-each-ref",
+    "--contains",
+    commit,
+    "--format=%(refname)",
+    "refs/remotes/origin",
+  ]);
+
+  // All of it is on the host already, so the pull request's branch is what to carry on from.
+  return since === commit || published
+    ? { commit: onto, since: onto, generation }
+    : { commit, since, generation, diverged: true };
 }

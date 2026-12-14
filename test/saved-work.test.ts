@@ -55,12 +55,14 @@ test("finds the newest saved branch of this job and where it left the default br
   await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, f.base, false)).resolves.toEqual({
     commit: second,
     since: f.base,
+    generation: expect.any(Number),
   });
 
   const sentBack = await f.branch("feat/do-it-abcdef12-r4", second);
   await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, f.base, false)).resolves.toEqual({
     commit: sentBack,
     since: f.base,
+    generation: expect.any(Number),
   });
 });
 
@@ -72,6 +74,7 @@ test("the default branch having moved on does not matter; the earlier commits st
   await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, newer, false)).resolves.toEqual({
     commit: saved,
     since: f.base,
+    generation: expect.any(Number),
   });
 });
 
@@ -83,10 +86,21 @@ test("saved work is used on top of a pull request only when it contains the pull
   await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, pull, true)).resolves.toEqual({
     commit: onTop,
     since: pull,
+    generation: expect.any(Number),
   });
 
-  const elsewhere = await commit(f.path, "moved.txt");
-  await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, elsewhere, true)).resolves.toBeUndefined();
+  // Someone else added to the pull request while this work never reached it: it must not be dropped in silence.
+  const elsewhere = await f.branch("feat/pushed-by-someone", pull);
+  await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, elsewhere, true)).resolves.toMatchObject({
+    commit: onTop,
+    diverged: true,
+  });
+  // Once it is on the host, the pull request holds it and there is nothing to carry.
+  await git(f.path, "update-ref", "refs/remotes/origin/feat/elsewhere", onTop);
+  await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, elsewhere, true)).resolves.toMatchObject({
+    commit: elsewhere,
+    since: elsewhere,
+  });
 });
 
 test("fetches the branch the factory kept, by way of its own copy", async () => {
@@ -104,8 +118,10 @@ test("fetches the branch the factory kept, by way of its own copy", async () => 
 
   await expect(
     resumeSavedWork({ repositoryPath: slot, mirrorPath: mirror, keptPath: kept }, jobId, f.base, false),
-  ).resolves.toEqual({ commit: saved, since: f.base });
+  ).resolves.toEqual({ commit: saved, since: f.base, generation: expect.any(Number) });
   await expect(git(slot, "cat-file", "-t", saved)).resolves.toBe("commit");
+  // Later jobs in this slot are cloned from the factory's copy, so nothing of this one stays in it.
+  await expect(git(mirror, "for-each-ref", "refs/factory")).resolves.toBe("");
 });
 
 test("nothing saved, or nowhere to look, gives nothing", async () => {
@@ -115,4 +131,11 @@ test("nothing saved, or nowhere to look, gives nothing", async () => {
   await expect(
     resumeSavedWork({ repositoryPath: join(f.root, "none"), keptPath: join(f.root, "no.git") }, jobId, f.base, false),
   ).resolves.toBeUndefined();
+});
+
+test("saved work that cannot be read is an error, not a reason to start again", async () => {
+  const f = await repository();
+  await f.branch("feat/do-it-abcdef12");
+
+  await expect(resumeSavedWork({ repositoryPath: f.path }, jobId, "c".repeat(40), false)).rejects.toThrow();
 });

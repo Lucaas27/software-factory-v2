@@ -30,6 +30,7 @@ import { protectionColumns } from "./protection.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 import { placeholders } from "./sql.ts";
+import { undeliveredWork } from "./undelivered.ts";
 
 const jobRow = z.object({
   id: z.string(),
@@ -1416,7 +1417,7 @@ export class JobStore {
           "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
         )
         .run(id, generation, text, Date.now());
-      this.setNextAttempt(id, options.startOver ? "start_over" : null);
+      this.setNextAttempt(id, this.nextAttempt(id, options.startOver) === "start_over" ? "start_over" : null);
 
       return this.updateStateInside(current, "queued");
     });
@@ -1440,11 +1441,9 @@ export class JobStore {
         throw new JobVersionConflictError();
       }
 
-      const latest = this.db
-        .prepare("SELECT status FROM job_deliveries WHERE job_id = ? ORDER BY generation DESC LIMIT 1")
-        .get(id);
+      const work = undeliveredWork(this.db, id);
 
-      if (current.state !== "ready" || latest?.status !== "failed") {
+      if (current.state !== "ready" || !work || work.holdsSecret) {
         throw new InvalidJobTransitionError(current.state, "queued");
       }
 
@@ -1452,6 +1451,21 @@ export class JobStore {
 
       return this.updateStateInside(current, "queued");
     });
+  }
+
+  /** How an attempt the person asks for should go, when they did not press "Try delivery again". */
+  private nextAttempt(jobId: string, startOver: boolean | undefined): "redeliver" | "start_over" | null {
+    // A request to start over that no attempt has acted on yet still stands.
+    const pending = this.db.prepare("SELECT mode FROM job_next_attempt WHERE job_id = ?").get(jobId)?.mode;
+    const work = undeliveredWork(this.db, jobId);
+
+    // Commits that hold a secret are never built on: the value would go with them.
+    if (startOver || pending === "start_over" || work?.holdsSecret) {
+      return "start_over";
+    }
+
+    // Finished work that never arrived only needs sending.
+    return work ? "redeliver" : null;
   }
 
   /** How the person asked for the next attempt to go. Each new request replaces the one before. */
@@ -1521,7 +1535,7 @@ export class JobStore {
       }
 
       if (state === "queued") {
-        this.setNextAttempt(id, options.startOver ? "start_over" : null);
+        this.setNextAttempt(id, this.nextAttempt(id, options.startOver));
       }
 
       return this.updateStateInside(current, state);

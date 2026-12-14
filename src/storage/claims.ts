@@ -27,6 +27,7 @@ import { toJob } from "./jobs.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
+import { undeliveredWork } from "./undelivered.ts";
 
 // How long the server keeps trying to merge a delivered pull request while its checks run.
 const mergeWaitMs = 60 * 60_000;
@@ -106,8 +107,8 @@ export type Lease = {
   conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   // The open pull request of an earlier attempt, which this one carries on from.
   continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
-  // Send the saved commits again, without running an agent.
-  redeliver?: boolean;
+  // Send the saved commits again, without running an agent: those of the delivery that failed.
+  redeliver?: { generation: number; headSha: string | null };
   // The person asked for the work to be done again, leaving what was saved.
   startOver?: boolean;
   // An earlier attempt finished work, so it must still be there.
@@ -359,6 +360,12 @@ export class ClaimStore {
       VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?)
     `)
       .run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now, mode);
+    this.db
+      .prepare(`
+      UPDATE job_attempts SET redelivery = 1
+      WHERE id = ? AND EXISTS (SELECT 1 FROM job_next_attempt n WHERE n.job_id = ? AND n.mode = 'redeliver')
+    `)
+      .run(attemptId, job.id);
 
     return {
       kind: "claimed",
@@ -410,7 +417,12 @@ export class ClaimStore {
     `)
       .get(jobId);
 
-    return { ...(next === "redeliver" ? { redeliver: true } : {}), ...(finished ? { expectsWork: true } : {}) };
+    const work = next === "redeliver" ? undeliveredWork(this.db, jobId) : undefined;
+
+    return {
+      ...(work ? { redeliver: { generation: work.generation, headSha: work.headSha } } : {}),
+      ...(finished ? { expectsWork: true } : {}),
+    };
   }
 
   /** The pass for the connections switched on for the job's repository. Never for planning. */
@@ -609,9 +621,12 @@ export class ClaimStore {
   private feedbackFor(jobId: string, generation: number): string | null {
     const row = this.db
       .prepare(`
-      SELECT text FROM job_review_notes WHERE job_id = ? AND generation = ? AND kind = 'rework' ORDER BY id DESC LIMIT 1
+      SELECT text FROM job_review_notes WHERE job_id = ? AND kind = 'rework' AND generation < ? AND generation >= (
+        SELECT COALESCE(MAX(generation), 0) FROM job_attempts WHERE job_id = ? AND state = 'ready' AND generation < ?
+      )
+      ORDER BY id DESC LIMIT 1
     `)
-      .get(jobId, generation - 1);
+      .get(jobId, generation, jobId, generation);
 
     return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
@@ -1128,8 +1143,11 @@ export class ClaimStore {
       this.db.prepare("DELETE FROM conflict_fixes WHERE job_id = ?").run(attempt.job_id);
     }
 
-    if (state === "ready" || state === "failed") {
+    if (state === "ready") {
       this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ?").run(attempt.job_id);
+    } else if (state === "failed") {
+      // A request to start over waits for an attempt that really begins.
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ? AND mode = 'redeliver'").run(attempt.job_id);
     } else if (state === "working") {
       // From here the new attempt has its own branch, so anything after it carries on from that one.
       this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ? AND mode = 'start_over'").run(attempt.job_id);

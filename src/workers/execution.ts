@@ -240,8 +240,11 @@ const claimSchema = z.object({
         })
         .nullable()
         .default(null),
-      // Send the saved commits again, without running an agent.
-      redeliver: z.boolean().default(false),
+      // Send the saved commits again, without running an agent: those of the delivery that failed.
+      redeliver: z
+        .object({ generation: z.number().int().positive(), headSha: z.string().nullable() })
+        .nullable()
+        .default(null),
       // Do the work again, leaving what was saved.
       startOver: z.boolean().default(false),
       // An earlier attempt finished work, so it must still be there.
@@ -517,8 +520,8 @@ function taskPrompt(
       "Your previous attempt at this task is already on this branch and in an open pull request. Change it on top " +
         "with new commits. Do not amend, rebase or reset the existing ones, or the push is refused.",
     continued === "saved work" &&
-      "Your earlier work on this task is already committed on this branch. Build on it with new commits; do not do " +
-        "it again.",
+      "Your earlier work on this task is already committed on this branch and has not been pushed. Build on it; do " +
+        "not do it again. You may amend or reorder those commits when that is what fixes them.",
     feedback &&
       `A person reviewed an earlier attempt at this task and sent it back with this feedback. ` +
         `Address it in this attempt:\n\n${feedback}`,
@@ -1457,7 +1460,7 @@ export async function executeOneJob(
         : undefined;
       const continuing = previous && previousCommit ? previous : undefined;
       // Work that is already done is never done again: the next attempt starts from it.
-      const saved =
+      const found =
         conflict || lease.startOver || lease.plan || lease.generation === 1
           ? undefined
           : await guard(
@@ -1468,10 +1471,25 @@ export async function executeOneJob(
                 Boolean(previousCommit),
               ),
             );
+      if (found?.diverged) {
+        throw new WorkerExecutionError(
+          "The pull request's branch has changed since work was saved here that never reached it. Retry with Start " +
+            "over ticked to work from the pull request as it is now.",
+        );
+      }
+      const again = lease.redeliver;
+      // An older attempt's branch is not what failed to be delivered, when the latest one could not be kept.
+      const stale =
+        again &&
+        found &&
+        found.commit !== found.since &&
+        (again.headSha ? found.commit !== again.headSha : found.generation < again.generation);
+      // A branch with nothing on it is not work, and would hold a retry to an old start.
+      const saved = found && !stale && found.commit !== found.since ? found : undefined;
       // An open pull request holds the work too, but trying delivery again is about what never reached it. A planner
       // keeps no branch, so it has nothing to miss.
-      const needed = lease.redeliver || (lease.expectsWork && !continuing);
-      if (needed && !saved && !conflict && !lease.startOver && !lease.plan) {
+      const needed = again || (lease.expectsWork && !continuing);
+      if (needed && (!found || stale) && !conflict && !lease.startOver && !lease.plan) {
         throw new WorkerExecutionError(
           "The work saved from the earlier attempt is no longer on this worker. Retry with Start over ticked to do " +
             "it again.",

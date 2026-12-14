@@ -10,14 +10,14 @@ afterEach(() => {
 });
 
 it("offers to try delivery again only where delivery failed", () => {
-  const reasons = (kind: "delivery_failed" | "no_proof") => [
-    { kind, tone: "attention" as const, title: "Reason", detail: null },
+  const reasons = (redeliver: boolean) => [
+    { kind: "delivery_failed" as const, tone: "attention" as const, title: "Reason", detail: null, redeliver },
   ];
 
-  expect(renderToStaticMarkup(<ReasonList reasons={reasons("delivery_failed")} onRedeliver={() => {}} />)).toContain(
+  expect(renderToStaticMarkup(<ReasonList reasons={reasons(true)} onRedeliver={() => {}} />)).toContain(
     "Try delivery again",
   );
-  expect(renderToStaticMarkup(<ReasonList reasons={reasons("no_proof")} onRedeliver={() => {}} />)).not.toContain(
+  expect(renderToStaticMarkup(<ReasonList reasons={reasons(false)} onRedeliver={() => {}} />)).not.toContain(
     "Try delivery again",
   );
 });

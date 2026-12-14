@@ -653,6 +653,7 @@ type ReviewReason = {
   tone: "attention" | "info";
   title: string;
   detail: string | null;
+  redeliver?: boolean;
 };
 
 export type JobReview = {

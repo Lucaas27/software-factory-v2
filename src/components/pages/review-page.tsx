@@ -132,7 +132,7 @@ export function ReasonList({
           <span className="min-w-0">
             <span className="font-medium">{reason.title}</span>
             {reason.detail && <Markdown className="text-xs text-muted-foreground">{reason.detail}</Markdown>}
-            {reason.kind === "delivery_failed" && (
+            {reason.redeliver && (
               <Button size="sm" variant="outline" className="mt-1" disabled={pending} onClick={onRedeliver}>
                 <RefreshCw />
                 Try delivery again

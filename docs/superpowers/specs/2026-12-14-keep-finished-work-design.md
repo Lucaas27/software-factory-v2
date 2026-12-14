@@ -15,6 +15,11 @@ factory was to run the agent again and pay for the same work twice.
 | You want changes | Send back | The agent starts from its earlier commits and applies your feedback. |
 | Job failed or was stopped | Retry | The agent carries on from whatever was saved. |
 
+- A job whose finished work never arrived is only ever sent again: Retry after a redelivery that could not run
+  redelivers, without an agent.
+- Work refused for holding a secret is not sent again or built on. Sending it back starts over.
+- Saved work that the pull request's branch has moved away from, or that cannot be read, stops the job with the
+  reason.
 - **Start over** is a tick box on Send back and Retry, off by default. A pull request already open stays.
 - If saved work should be there and is not, the job fails and says so. Nothing is done again unasked.
 - A refused sign-in says to sign in again instead of showing Git's message.

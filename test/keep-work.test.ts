@@ -69,7 +69,7 @@ function factory() {
     expect(response.status).toBe(200);
   }
 
-  async function finish(state: "ready" | "failed", delivery?: "failed" | "open") {
+  async function finish(state: "ready" | "failed", delivery?: "failed" | "open" | "leaked") {
     const lease = claim();
     await report(lease, { state: "working" });
     await report(lease, { state: "verifying" });
@@ -78,12 +78,12 @@ function factory() {
       ...(delivery
         ? {
             delivery: {
-              status: delivery === "failed" ? "failed" : "pull_request_open",
+              status: delivery === "open" ? "pull_request_open" : "failed",
               branch: "feat/test-job-abcdef12",
-              headSha: delivery === "failed" ? null : "a".repeat(40),
-              pullRequestUrl: delivery === "failed" ? null : "https://github.com/acme/app/pull/1",
-              pullRequestNumber: delivery === "failed" ? null : 1,
-              detail: "d",
+              headSha: delivery !== "open" ? null : "a".repeat(40),
+              pullRequestUrl: delivery !== "open" ? null : "https://github.com/acme/app/pull/1",
+              pullRequestNumber: delivery !== "open" ? null : 1,
+              detail: delivery === "leaked" ? "Not pushed: a commit holds the value of KEY." : "d",
             },
           }
         : {}),
@@ -117,7 +117,7 @@ test("a failed delivery can be tried again: the next attempt only sends the save
   expect(f.current().state).toBe("queued");
 
   const next = f.claim();
-  expect(next).toMatchObject({ redeliver: true, expectsWork: true });
+  expect(next).toMatchObject({ redeliver: { generation: 1, headSha: null }, expectsWork: true });
   expect(next.startOver).toBeUndefined();
 });
 
@@ -163,4 +163,44 @@ test("a retry can start over, and by default does not", async () => {
 
   expect((await f.call("setJobState", { state: "queued", startOver: true })).status).toBe(200);
   expect(f.claim().startOver).toBe(true);
+});
+
+test("a redelivery that could not run is retried as a redelivery, never as an agent run", async () => {
+  const f = factory();
+  await f.finish("ready", "failed");
+  await f.call("redeliverJob", {});
+  await f.report(f.claim(), { state: "failed" });
+  expect(f.current().state).toBe("failed");
+
+  expect((await f.call("setJobState", { state: "queued" })).status).toBe(200);
+  expect(f.claim()).toMatchObject({ redeliver: { generation: 1 } });
+});
+
+test("work refused for holding a secret is never sent again; sending it back starts over", async () => {
+  const f = factory();
+  await f.finish("ready", "leaked");
+
+  expect((await f.call("redeliverJob", {})).status).toBe(409);
+  expect((await f.call("sendBackJob", { feedback: "Read it from the environment." })).status).toBe(200);
+  expect(f.claim().startOver).toBe(true);
+});
+
+test("asking to start over holds until an attempt has really begun", async () => {
+  const f = factory();
+  await f.finish("failed");
+  await f.call("setJobState", { state: "queued", startOver: true });
+  await f.report(f.claim(), { state: "failed" });
+
+  await f.call("setJobState", { state: "queued" });
+  expect(f.claim().startOver).toBe(true);
+});
+
+test("feedback stays with the job until an attempt that had it is finished", async () => {
+  const f = factory();
+  await f.finish("ready");
+  await f.call("sendBackJob", { feedback: "Use blue." });
+  await f.finish("failed");
+  await f.call("setJobState", { state: "queued" });
+
+  expect(f.claim().feedback).toBe("Use blue.");
 });

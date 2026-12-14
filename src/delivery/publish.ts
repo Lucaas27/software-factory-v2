@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { secretRefusal } from "../storage/undelivered.ts";
 import { type LocalWorkspace, listWorkspaceCommits, runGit, type WorkspaceCommit } from "../workspaces/local.ts";
 import { type ChangeType, pullRequestTitle } from "./conventional.ts";
 import type { DeliveryMode } from "./policy.ts";
@@ -228,8 +229,8 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         ...base,
         status: "failed",
         detail:
-          `Not pushed: a commit holds the value of ${leaked.join(", ")}. Send the job back to have it removed ` +
-          "from the history, and change that secret if it may have been seen.",
+          `${secretRefusal} ${leaked.join(", ")}. Send the job back: the agent starts over, so the value does not ` +
+          "go with it. Change that secret if it may have been seen.",
       };
     }
 
