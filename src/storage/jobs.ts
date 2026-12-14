@@ -1391,7 +1391,7 @@ export class JobStore {
    * A person sends a job in Review back to the queue with feedback for the next attempt. It is the person's own
    * choice to pay for another run, so the attempt limit does not apply.
    */
-  sendBack(id: string, expectedVersion: number, feedback: string): Job {
+  sendBack(id: string, expectedVersion: number, feedback: string, options: { startOver?: boolean } = {}): Job {
     const text = z.string().trim().min(1).max(4_000).parse(feedback);
     z.number().int().min(1).parse(expectedVersion);
 
@@ -1416,9 +1416,51 @@ export class JobStore {
           "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
         )
         .run(id, generation, text, Date.now());
+      this.setNextAttempt(id, options.startOver ? "start_over" : null);
 
       return this.updateStateInside(current, "queued");
     });
+  }
+
+  /**
+   * A person asks for a failed delivery to be tried again. The next attempt sends the commits already saved: no
+   * agent runs, so nothing is spent and the attempt limit does not apply.
+   */
+  redeliver(id: string, expectedVersion: number): Job {
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      const latest = this.db
+        .prepare("SELECT status FROM job_deliveries WHERE job_id = ? ORDER BY generation DESC LIMIT 1")
+        .get(id);
+
+      if (current.state !== "ready" || latest?.status !== "failed") {
+        throw new InvalidJobTransitionError(current.state, "queued");
+      }
+
+      this.setNextAttempt(id, "redeliver");
+
+      return this.updateStateInside(current, "queued");
+    });
+  }
+
+  /** How the person asked for the next attempt to go. Each new request replaces the one before. */
+  private setNextAttempt(jobId: string, mode: "redeliver" | "start_over" | null): void {
+    this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ?").run(jobId);
+
+    if (mode) {
+      this.db.prepare("INSERT INTO job_next_attempt (job_id, mode) VALUES (?, ?)").run(jobId, mode);
+    }
   }
 
   /**
@@ -1429,7 +1471,7 @@ export class JobStore {
     id: string,
     expectedVersion: number,
     next: JobState,
-    options: { retryAnyway?: boolean } = {},
+    options: { retryAnyway?: boolean; startOver?: boolean } = {},
   ): Job {
     const state = jobState.parse(next);
     z.number().int().min(1).parse(expectedVersion);
@@ -1476,6 +1518,10 @@ export class JobStore {
         if (count >= maxAttempts) {
           throw new RetryLimitError(count, maxAttempts);
         }
+      }
+
+      if (state === "queued") {
+        this.setNextAttempt(id, options.startOver ? "start_over" : null);
       }
 
       return this.updateStateInside(current, state);

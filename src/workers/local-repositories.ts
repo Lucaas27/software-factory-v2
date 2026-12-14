@@ -17,6 +17,8 @@ export type PreparedRepository = {
   baseCommit: string;
   hooksPath: string;
   mirrorPath?: string;
+  // The branches kept from this repository's earlier jobs.
+  keptPath?: string;
 };
 export type Git = (args: string[], cwd: string | undefined, env: Record<string, string>) => Promise<string>;
 
@@ -66,6 +68,8 @@ export function localRepositories(options: {
   mirrorsDir?: string;
   // Where the commit hook and the token prompt go. It must not be writable by agents. Default: the workspace folder.
   hooksDir?: string;
+  // Where each job's branch is kept after its folder is wiped.
+  keptDir?: string;
 }) {
   const git = options.git ?? defaultGit;
   const queues = new Map<string, Promise<unknown>>();
@@ -176,8 +180,11 @@ export function localRepositories(options: {
       if (options.mirrorsDir) {
         const mirrorPath = join(options.mirrorsDir, target.provider, target.owner, `${target.name}.git`);
         const baseCommit = await throughMirror(target, url, mirrorPath, repositoryPath, env);
+        const keptPath = options.keptDir
+          ? join(options.keptDir, target.provider, target.owner, `${target.name}.git`)
+          : undefined;
 
-        return { repositoryPath, workspaceRoot, baseCommit, hooksPath, mirrorPath };
+        return { repositoryPath, workspaceRoot, baseCommit, hooksPath, mirrorPath, ...(keptPath ? { keptPath } : {}) };
       }
 
       let cloned = true;

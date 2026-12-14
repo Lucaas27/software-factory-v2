@@ -2,6 +2,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from "rea
 import { afterEach, expect, test, vi } from "vitest";
 import type { Job } from "../../jobs/model";
 import { JobActions } from "./job-actions";
+import { StartOver } from "./start-over";
 
 const hooks = vi.hoisted(() => ({
   active: false,
@@ -264,4 +265,21 @@ test("a retry refused for the attempt limit offers Retry anyway, which resends w
   button(render(failed), "Retry anyway").props.onClick!();
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ version: 3, state: "queued", retryAnyway: true });
+});
+
+test("a retry can be ticked to start over, and is not by default", async () => {
+  const failed = { ...job, state: "failed" as const };
+  const fetch = vi.fn().mockResolvedValue(Response.json({ job: { ...failed, state: "queued", version: 4 } }));
+  vi.stubGlobal("fetch", fetch);
+
+  button(render(failed), "Retry job").props.onClick!();
+  const box = elements(render(failed)).find((item) => item.type === StartOver)!;
+  expect((box.props as { checked?: boolean }).checked).toBe(false);
+  (box.props as unknown as { onChange: (event: { target: { checked: boolean } }) => void }).onChange({
+    target: { checked: true },
+  });
+  button(render(failed), "Confirm retry job").props.onClick!();
+
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ version: 3, state: "queued", startOver: true });
 });

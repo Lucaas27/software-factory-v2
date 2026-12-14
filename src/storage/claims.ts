@@ -106,6 +106,12 @@ export type Lease = {
   conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   // The open pull request of an earlier attempt, which this one carries on from.
   continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
+  // Send the saved commits again, without running an agent.
+  redeliver?: boolean;
+  // The person asked for the work to be done again, leaving what was saved.
+  startOver?: boolean;
+  // An earlier attempt finished work, so it must still be there.
+  expectsWork?: boolean;
   // The connections this attempt may use, and what it shows the gateway to use them.
   mcp?: { pass: string; servers: string[] };
   // Set when some of the environment holds stand-ins: what the proxy asks for, and the certificate to trust.
@@ -373,10 +379,38 @@ export class ClaimStore {
     };
   }
 
-  private extrasFor(job: Job, attemptId: string, mode: DeliveryMode): Pick<Lease, "conflict" | "continues" | "mcp"> {
+  private extrasFor(
+    job: Job,
+    attemptId: string,
+    mode: DeliveryMode,
+  ): Pick<Lease, "conflict" | "continues" | "mcp" | "redeliver" | "startOver" | "expectsWork"> {
     const earlier = this.earlierWorkFor(job.id, mode);
 
-    return { ...earlier, ...(earlier.conflict ? {} : this.connectionsFor(job, attemptId)) };
+    return {
+      ...earlier,
+      ...(earlier.conflict ? {} : { ...this.savedWorkFor(job.id), ...this.connectionsFor(job, attemptId) }),
+    };
+  }
+
+  /** What the person asked of this attempt, and whether an earlier one left finished work behind. */
+  private savedWorkFor(jobId: string): Pick<Lease, "redeliver" | "startOver" | "expectsWork"> {
+    const next = this.db.prepare("SELECT mode FROM job_next_attempt WHERE job_id = ?").get(jobId)?.mode;
+
+    if (next === "start_over") {
+      return { startOver: true };
+    }
+
+    // An attempt that was ready had verified work, unless all of it was done outside the repository.
+    const finished = this.db
+      .prepare(`
+      SELECT 1 FROM job_attempts a
+      LEFT JOIN job_deliveries d ON d.job_id = a.job_id AND d.generation = a.generation
+      WHERE a.job_id = ? AND a.state = 'ready' AND COALESCE(d.status, '') <> 'no_changes'
+      LIMIT 1
+    `)
+      .get(jobId);
+
+    return { ...(next === "redeliver" ? { redeliver: true } : {}), ...(finished ? { expectsWork: true } : {}) };
   }
 
   /** The pass for the connections switched on for the job's repository. Never for planning. */
@@ -1092,6 +1126,13 @@ export class ClaimStore {
     if (state === "ready") {
       // The request to fix conflicts has been answered, whether or not it worked.
       this.db.prepare("DELETE FROM conflict_fixes WHERE job_id = ?").run(attempt.job_id);
+    }
+
+    if (state === "ready" || state === "failed") {
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ?").run(attempt.job_id);
+    } else if (state === "working") {
+      // From here the new attempt has its own branch, so anything after it carries on from that one.
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ? AND mode = 'start_over'").run(attempt.job_id);
     }
 
     if (delivery) {

@@ -255,12 +255,17 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         }
 
         const reason = gitReason(error, request.token);
+        const host = request.target.provider === "github" ? "GitHub" : "Bitbucket";
 
         return {
           ...base,
           headSha,
           status: "failed",
-          detail: `Pushing the branch failed${reason ? ` (${reason})` : ""}. The work is kept on the worker; push it yourself.`,
+          detail: /Invalid username or token|Authentication failed/.test(reason)
+            ? `${host} refused the saved sign-in. ${
+                host === "GitHub" ? "Sign out, sign in again" : "Replace the publish token in Settings"
+              }, then try delivery again. The work is kept.`
+            : `Pushing the branch failed${reason ? ` (${reason})` : ""}. The work is kept; try delivery again.`,
         };
       }
     }

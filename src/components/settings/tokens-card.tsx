@@ -10,8 +10,8 @@ import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { useEnabledProviders } from "../worker-settings/enabled-providers";
 
-// GitHub has no token to paste: signing in connects the account.
-type ShownToken = Exclude<TokenName, "github_read" | "github_publish">;
+// Signing in connects GitHub, so there is nothing to set up for it here.
+type ShownToken = Exclude<TokenName, "github_account" | "github_read" | "github_publish">;
 
 const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {
@@ -27,12 +27,6 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   copilot_token: {
     title: "Copilot token",
     use: "Only if you do not sign Copilot in above: a fine-grained GitHub token with the Copilot Requests permission.",
-  },
-  github_account: {
-    title: "GitHub account",
-    use:
-      "Connects when you sign in with GitHub, and is used to import issues, push branches and open pull requests. " +
-      "It can read and write every repository you can. If you were already signed in, sign out and in again.",
   },
   bitbucket_publish: {
     title: "Bitbucket publish token",
@@ -68,15 +62,10 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
     <li className="flex flex-col gap-2 border-t border-border py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{label.title}</span>
-        {token.source === "settings" && (
-          <Badge tone="success">{token.name === "github_account" ? "Connected" : `Saved, ends in ${token.hint}`}</Badge>
-        )}
-        {token.source === null && (
-          <Badge tone="warning">{token.name === "github_account" ? "Not connected" : "Not set"}</Badge>
-        )}
+        {token.source === "settings" && <Badge tone="success">{`Saved, ends in ${token.hint}`}</Badge>}
+        {token.source === null && <Badge tone="warning">Not set</Badge>}
         <span className="ml-auto flex gap-2">
-          {/* The account is connected by signing in, never by pasting. */}
-          {!editing && token.name !== "github_account" && (
+          {!editing && (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               {token.source === "settings" ? "Replace" : "Add token"}
             </Button>

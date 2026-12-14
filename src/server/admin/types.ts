@@ -44,7 +44,8 @@ type AdminJobs = {
   question(id: string): StoredQuestion | null;
   questionCount(id: string, generation: number): number;
   reviewNotes(id: string): ReviewNote[];
-  sendBack(id: string, expectedVersion: number, feedback: string): Job;
+  sendBack(id: string, expectedVersion: number, feedback: string, options?: { startOver?: boolean }): Job;
+  redeliver(id: string, expectedVersion: number): Job;
   answer(id: string, text: string): StoredQuestion;
   createIdempotent(
     input: JobInput,
@@ -65,7 +66,12 @@ type AdminJobs = {
   delete(id: string): void;
   jobsForIssues(repositoryId: string, provider: "github", issueIds: readonly string[]): Map<string, string>;
   create(input: JobInput): { job: Job; imported: boolean };
-  transitionManually(id: string, expectedVersion: number, next: Job["state"], options?: { retryAnyway?: boolean }): Job;
+  transitionManually(
+    id: string,
+    expectedVersion: number,
+    next: Job["state"],
+    options?: { retryAnyway?: boolean; startOver?: boolean },
+  ): Job;
 };
 
 type AdminRepositories = {
@@ -217,6 +223,7 @@ export type AdminAction =
   | "getJobHandoff"
   | "getJobReview"
   | "sendBackJob"
+  | "redeliverJob"
   | "setJobState"
   | "createJob"
   | "getJobEnvironment"

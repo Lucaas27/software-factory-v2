@@ -34,7 +34,8 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | `GET /jobs/{id}/handoff` | Latest worker, expected branch and delivery result. |
 | `GET /jobs/{id}/events` | Server-sent events for one job. `Last-Event-ID` or `?after=` replays. |
 | `GET /jobs/{id}/review` | Why the job is in Review (`reasons`) and earlier send-back notes. |
-| `POST /jobs/{id}/rework` | `{ version, feedback }` for a `ready` job: back to `queued`, with the feedback in the next prompt. |
+| `POST /jobs/{id}/rework` | `{ version, feedback, startOver? }` for a `ready` job: back to `queued`, with the feedback in the next prompt. The next attempt starts from the work already saved, unless `startOver` is true. |
+| `POST /jobs/{id}/redeliver` | `{ version }` for a `ready` job whose delivery failed: the next attempt sends the saved commits again. No agent runs. |
 | `POST /jobs/{id}/release` | Let a held job be claimed. `DELETE /jobs/{id}` removes a held job that never ran. |
 | `PUT /jobs/{id}/agent` | `{ provider, model?, effort? }` (204). Not while running or done. |
 | `GET/PUT /jobs/{id}/environment` | Names only are ever returned. PUT replaces; 409 while a worker holds the job; 409 `secrets_not_configured` when the server has no secret key. |

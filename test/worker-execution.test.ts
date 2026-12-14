@@ -874,3 +874,69 @@ test("the proxy pass is masked and a withheld secret is named", async () => {
   expect(sent).toContain("APP_AI_KEY is kept by the factory and could not be given to this job");
   f.done();
 });
+
+const earlier = { commit: "b".repeat(40), since: "a".repeat(40) };
+const done = { sessionId: randomUUID(), stdout: "", stderr: "" };
+
+test("a later attempt starts from the work an earlier one saved", async () => {
+  const f = fixture({ expectsWork: true });
+  f.options.savedWork = vi.fn(async () => earlier);
+  f.completion.resolve(done);
+  await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+
+  expect(f.options.savedWork).toHaveBeenCalledWith(expect.anything(), jobId, "a".repeat(40), false);
+  expect(f.createWorkspace).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ commit: earlier.commit }),
+  );
+  expect(f.start.mock.calls[0][1]).toContain("already committed on this branch");
+  // Everything since the default branch is the job's, so the earlier commits are checked and delivered.
+  expect(f.verify).toHaveBeenCalledWith(
+    expect.objectContaining({ workspace: expect.objectContaining({ commit: earlier.since }) }),
+  );
+});
+
+test("starting over ignores the saved work", async () => {
+  const f = fixture({ startOver: true });
+  f.options.savedWork = vi.fn(async () => earlier);
+  f.completion.resolve(done);
+  await executeOneJob(f.options);
+
+  expect(f.options.savedWork).not.toHaveBeenCalled();
+  expect(f.createWorkspace).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ commit: "a".repeat(40) }),
+  );
+});
+
+test("when the saved work is gone, the job stops and says so instead of doing it again", async () => {
+  const f = fixture({ expectsWork: true });
+  f.options.savedWork = vi.fn(async () => undefined);
+
+  await expect(executeOneJob(f.options)).rejects.toThrow("Start over");
+  expect(f.start).not.toHaveBeenCalled();
+  expect(JSON.stringify(f.calls)).toContain("Start over");
+});
+
+test("trying delivery again runs no agent and no checks, and never merges by itself", async () => {
+  const f = fixture({ redeliver: true, expectsWork: true, deliveryMode: "auto_merge", repository: registered });
+  const deliver = vi.fn(async () => delivered);
+  f.options.deliver = deliver;
+  f.options.savedWork = vi.fn(async () => earlier);
+  f.options.publish = { tokens: { github: "gh-token" } };
+  f.options.repositories = new Map([
+    [
+      job.repositoryId,
+      { repositoryPath: "/repo", workspaceRoot: "/workspace", baseCommit: "a".repeat(40), hooksPath: "/hooks" },
+    ],
+  ]);
+
+  await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.verify).not.toHaveBeenCalled();
+  expect(deliver).toHaveBeenCalledWith(expect.objectContaining({ mode: "open_pr", generation: 3 }));
+  const reports = f.calls.filter((call) => call.action === "report");
+  expect(reports.map((call) => call.body.state)).toEqual(["working", "verifying", "ready"]);
+  expect(reports[2].body.delivery).toEqual(delivered);
+});

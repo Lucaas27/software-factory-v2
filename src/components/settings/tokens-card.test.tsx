@@ -10,7 +10,7 @@ const token = (name: "claude_oauth" | "github_account" | "github_read" | "github
   updatedAt: null,
 });
 
-it("offers no GitHub token to paste, and keeps the Bitbucket one", () => {
+it("shows nothing for GitHub, which signing in connects, and keeps the Bitbucket token", () => {
   const html = renderToStaticMarkup(
     <TokenList
       tokens={[
@@ -26,7 +26,7 @@ it("offers no GitHub token to paste, and keeps the Bitbucket one", () => {
 
   expect(html).not.toContain("GitHub read token");
   expect(html).not.toContain("GitHub publish token");
-  expect(html).toContain("GitHub account");
+  expect(html).not.toContain("GitHub account");
   expect(html).toContain("Bitbucket publish token");
   expect(html.match(/Add token/g)).toHaveLength(2);
 });

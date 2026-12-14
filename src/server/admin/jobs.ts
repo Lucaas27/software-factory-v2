@@ -181,10 +181,21 @@ export function jobHandlers(context: Context): Handler {
         .object({
           version: z.number().int().min(1),
           feedback: z.string().trim().min(1).max(4_000),
+          startOver: z.boolean().optional(),
         })
         .strict()
         .parse(await readJson(request, 16_384));
-      const job = jobs.sendBack(id, input.version, input.feedback);
+      const job = jobs.sendBack(id, input.version, input.feedback, { startOver: input.startOver });
+      return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "redeliverJob") {
+      const id = z.string().uuid().parse(params.id);
+      const input = z
+        .object({ version: z.number().int().min(1) })
+        .strict()
+        .parse(await readJson(request, 8_192));
+      const job = jobs.redeliver(id, input.version);
       return Response.json({ job }, { headers: { "cache-control": "no-store" } });
     }
 
@@ -195,10 +206,14 @@ export function jobHandlers(context: Context): Handler {
           version: z.number().int().min(1),
           state: jobState,
           retryAnyway: z.boolean().optional(),
+          startOver: z.boolean().optional(),
         })
         .strict()
         .parse(await readJson(request, 8_192));
-      const job = jobs.transitionManually(id, input.version, input.state, { retryAnyway: input.retryAnyway });
+      const job = jobs.transitionManually(id, input.version, input.state, {
+        retryAnyway: input.retryAnyway,
+        startOver: input.startOver,
+      });
       return Response.json({ job }, { headers: { "cache-control": "no-store" } });
     }
 

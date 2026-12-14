@@ -4,10 +4,11 @@ import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, Refres
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { getJobReview, type JobReview, sendBackJob } from "../dashboard/api";
+import { getJobReview, type JobReview, redeliverJob, sendBackJob } from "../dashboard/api";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { getJobHandoff, type JobHandoff, transitionJob } from "../job-actions/api";
 import { JobQuestionPanel } from "../job-actions/job-question";
+import { StartOver } from "../job-actions/start-over";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
@@ -63,7 +64,17 @@ function PullRequestLink({ jobId }: { jobId: string }) {
 }
 
 /** Why the job is here: delivery outcome, what the agent was unsure about, questions, missing proof. */
-function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
+function ReviewReasons({
+  jobId,
+  version,
+  pending,
+  onRedeliver,
+}: {
+  jobId: string;
+  version: number;
+  pending: boolean;
+  onRedeliver: () => void;
+}) {
   const [review, setReview] = useState<JobReview | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -93,13 +104,25 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
     return <p className="m-0 text-xs text-muted-foreground">Could not load why this job is here.</p>;
   }
 
-  if (!review || review.reasons.length === 0) {
+  return review ? <ReasonList reasons={review.reasons} pending={pending} onRedeliver={onRedeliver} /> : null;
+}
+
+export function ReasonList({
+  reasons,
+  onRedeliver,
+  pending = false,
+}: {
+  reasons: JobReview["reasons"];
+  onRedeliver: () => void;
+  pending?: boolean;
+}) {
+  if (reasons.length === 0) {
     return null;
   }
 
   return (
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0" aria-label="Why this is in review">
-      {review.reasons.map((reason) => (
+      {reasons.map((reason) => (
         <li key={reason.kind} className="flex items-start gap-2 text-sm">
           {reason.tone === "attention" ? (
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />
@@ -109,6 +132,12 @@ function ReviewReasons({ jobId, version }: { jobId: string; version: number }) {
           <span className="min-w-0">
             <span className="font-medium">{reason.title}</span>
             {reason.detail && <Markdown className="text-xs text-muted-foreground">{reason.detail}</Markdown>}
+            {reason.kind === "delivery_failed" && (
+              <Button size="sm" variant="outline" className="mt-1" disabled={pending} onClick={onRedeliver}>
+                <RefreshCw />
+                Try delivery again
+              </Button>
+            )}
           </span>
         </li>
       ))}
@@ -130,6 +159,7 @@ function ReviewCard({
   const [confirming, setConfirming] = useState(false);
   const [sendingBack, setSendingBack] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [startOver, setStartOver] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -148,12 +178,26 @@ function ReviewCard({
     }
   }
 
+  async function redeliver() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await redeliverJob(job);
+      await onRefresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not try delivery again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function sendBack() {
     setPending(true);
     setError(null);
 
     try {
-      await sendBackJob(job, feedback.trim());
+      await sendBackJob(job, feedback.trim(), { startOver });
       setSendingBack(false);
       setFeedback("");
       await onRefresh();
@@ -185,7 +229,7 @@ function ReviewCard({
       {job.description && (
         <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>
       )}
-      <ReviewReasons jobId={job.id} version={job.version} />
+      <ReviewReasons jobId={job.id} version={job.version} pending={pending} onRedeliver={() => void redeliver()} />
       <PullRequestLink jobId={job.id} />
       {sendingBack ? (
         <form
@@ -206,6 +250,7 @@ function ReviewCard({
             onChange={(event) => setFeedback(event.target.value)}
             placeholder="For example: the button is still blue on the settings page; make it match the others."
           />
+          <StartOver checked={startOver} onChange={setStartOver} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" type="submit" disabled={pending || !feedback.trim()}>
               {pending ? "Sending…" : "Send back to the queue"}

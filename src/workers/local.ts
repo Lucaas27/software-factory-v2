@@ -460,6 +460,8 @@ export async function runLocalWorker(options: {
       gitEnvironment: { PATH: folders.path, HOME: folders.homes.git },
       tokens,
       ...(folders.mirrorsDir ? { mirrorsDir: folders.mirrorsDir, hooksDir: folders.hooksDir } : {}),
+      // Only a slot is wiped between jobs; its branches are copied here first.
+      ...(slotPaths(lane) ? { keptDir: join(dirname(slotPaths(lane)!.shared), "kept") } : {}),
     });
     const laneConfig: WorkerBootstrapConfig = {
       ...config,
