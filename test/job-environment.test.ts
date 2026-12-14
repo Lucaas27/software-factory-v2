@@ -1,11 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { open, parseSecretKey, SecretKeyError, seal } from "../src/secrets/crypto.ts";
 import { jobEnvironmentInput, maskSecrets } from "../src/secrets/env.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { IdempotencyConflictError, JobStore, SecretsNotConfiguredError } from "../src/storage/jobs.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const key = randomBytes(32);
@@ -112,5 +114,33 @@ test("claims return decrypted variables and skip such jobs when no key is config
     } finally {
       jobs.close();
     }
+  });
+});
+
+test("a job variable can be kept by the factory, and a replay with another destination conflicts", () => {
+  withDatabase((path) => {
+    const store = new JobStore(path, { secretKey: key });
+    const app = new RepositoryStore(path).ensure({
+      provider: "github",
+      owner: "acme",
+      name: "app",
+      defaultBranch: "main",
+    });
+    const input = { repositoryId: app.id, title: "T", description: "", provider: "claude" as const, workerId: null };
+    const requestId = randomUUID();
+    const entry = { name: "API_TOKEN", value: "long-enough-value", hosts: ["api.example.com"] };
+    const job = store.createIdempotent(input, requestId, jobEnvironmentInput.parse([entry])).job;
+    const db = new DatabaseSync(path);
+
+    expect(db.prepare("SELECT hosts, in_body FROM job_environment WHERE job_id = ?").get(job.id)).toEqual({
+      hosts: '["api.example.com"]',
+      in_body: 0,
+    });
+    db.close();
+    expect(() =>
+      store.createIdempotent(input, requestId, jobEnvironmentInput.parse([{ ...entry, hosts: ["x.example.com"] }])),
+    ).toThrow(IdempotencyConflictError);
+    expect(jobEnvironmentInput.safeParse([{ ...entry, value: "short" }]).success).toBe(false);
+    store.close();
   });
 });

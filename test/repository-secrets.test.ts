@@ -7,6 +7,8 @@ import { expect, test } from "vitest";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { openDatabase } from "../src/storage/database.ts";
+import { openEnvironment } from "../src/storage/environment.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { RepositorySecretStore, SecretLimitError } from "../src/storage/repository-secrets.ts";
@@ -241,6 +243,53 @@ test("a person answers a request for variables; they are saved for the repositor
   } finally {
     workers.close();
     claims.close();
+    f.close();
+  }
+});
+
+const kept = { hosts: ["api.cloudflare.com"], inBody: false };
+
+test("saving a new value keeps a secret protected unless told otherwise", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "a".repeat(40), kept);
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "b".repeat(40));
+    expect(f.secrets.protections(f.repository.id)).toEqual({ CLOUDFLARE_API_TOKEN: kept });
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "c".repeat(40), null);
+    expect(f.secrets.protections(f.repository.id)).toEqual({});
+  } finally {
+    f.close();
+  }
+});
+
+test("a value too short to protect is refused, also when the secret is already protected", () => {
+  const f = fixture();
+
+  try {
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234", kept)).toThrow(/8 characters/);
+    f.secrets.set(f.repository.id, "PIN", "12345678", kept);
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234")).toThrow(/8 characters/);
+  } finally {
+    f.close();
+  }
+});
+
+test("a job's own variable replaces a protected repository secret, protection and all", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "TOKEN", "repository-value", kept);
+    f.secrets.set(f.repository.id, "OTHER", "other-value-1", kept);
+    const job = f.job([{ name: "TOKEN", value: "job-value-123" }]);
+    const db = openDatabase(f.path);
+
+    expect(openEnvironment(db, key, job.id)).toEqual([
+      { name: "OTHER", value: "other-value-1", protection: kept, fromRepository: true },
+      { name: "TOKEN", value: "job-value-123", protection: null, fromRepository: false },
+    ]);
+    db.close();
+  } finally {
     f.close();
   }
 });
