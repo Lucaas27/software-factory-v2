@@ -100,10 +100,12 @@ if (gatewayOnly) {
     secretKey: Buffer.from(env.FACTORY_SECRET_KEY, "base64url"),
     host,
     port: 3100,
+    proxyPort: 3101,
+    authorityDirectory: join(dataDir, "proxy"),
     // The same two conditions the dashboard adds connections under: with sign-in off, none are served.
     enabled: Boolean(env.FACTORY_PUBLIC_ORIGIN && env.FACTORY_AGENT_USER),
   });
-  gateway.on("listening", () => console.log(`Gateway is listening on ${host}:3100.`));
+  gateway.on("listening", () => console.log(`Gateway is listening on ${host}:3100, its proxy on ${host}:3101.`));
   await new Promise((done) => {
     const close = () => {
       gateway.close(done);
@@ -113,6 +115,12 @@ if (gatewayOnly) {
     process.on("SIGTERM", close);
   });
   process.exit(0);
+}
+
+// The certificate jobs trust for the hosts of protected secrets. Made once, by the service the others wait for.
+if (!workerOnly) {
+  const { ensureAuthority } = await import(pathToFileURL(join(root, "src", "gateway", "authority.ts")).href);
+  ensureAuthority(join(dataDir, "proxy"));
 }
 
 function next(args) {

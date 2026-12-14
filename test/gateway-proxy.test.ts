@@ -9,6 +9,7 @@ import { afterEach, expect, test } from "vitest";
 import { authorityCertificate, ensureAuthority } from "../src/gateway/authority.ts";
 import { jobPass } from "../src/gateway/pass.ts";
 import { createProxy } from "../src/gateway/proxy.ts";
+import { startGateway } from "../src/gateway/server.ts";
 import { standInFor } from "../src/secrets/stand-in.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { ConnectionStore } from "../src/storage/connections.ts";
@@ -291,4 +292,41 @@ test("each use is logged without values or paths, apart from the job's connectio
     { connection: "CLOUDFLARE_API_TOKEN", tool: `GET ${host}`, status: "ok" },
   ]);
   expect(f.connections.callsMade(f.job.id, 1)).toBe(0);
+});
+
+test("the gateway serves the proxy beside the connections, and closes both", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-both-"));
+  const free = async () => {
+    const probe = createTcpServer();
+    const port = await listen(probe);
+    await new Promise((done) => probe.close(done));
+    return port;
+  };
+  const [port, proxyPort] = [await free(), await free()];
+  const gateway = startGateway({
+    databasePath: join(dir, "factory.sqlite"),
+    secretKey: key,
+    host: "127.0.0.1",
+    port,
+    proxyPort,
+    authorityDirectory: join(dir, "proxy"),
+  });
+  await new Promise((done) => gateway.once("listening", done));
+  const status = () =>
+    new Promise<number>((done, fail) => {
+      httpRequest({ host: "127.0.0.1", port: proxyPort, path: "http://example.com/", agent: false }, (response) => {
+        response.resume();
+        done(response.statusCode!);
+      })
+        .on("error", fail)
+        .end();
+    });
+  await expect.poll(() => status().catch(() => 0)).toBe(403);
+
+  await new Promise((done) => {
+    gateway.close(done);
+    gateway.closeAllConnections();
+  });
+  await expect(status()).rejects.toThrow();
+  rmSync(dir, { recursive: true, force: true });
 });

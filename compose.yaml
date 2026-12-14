@@ -50,6 +50,7 @@ services:
     environment:
       FACTORY_API_URL: http://factory:3000
       FACTORY_GATEWAY_URL: http://gateway:3100
+      FACTORY_PROXY_URL: http://gateway:3101
     # A stop signal makes it stop taking jobs and finish the running one, so give it time.
     stop_grace_period: 2h
     depends_on:
