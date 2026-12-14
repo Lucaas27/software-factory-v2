@@ -370,7 +370,8 @@ export class ConnectionStore {
   /** How many calls this attempt has on the log. */
   callsMade(jobId: string, generation: number): number {
     const row = this.db
-      .prepare("SELECT COUNT(*) AS n FROM mcp_calls WHERE job_id = ? AND generation = ?")
+      // Uses of protected secrets are listed here too, under names in capitals; they have a limit of their own.
+      .prepare("SELECT COUNT(*) AS n FROM mcp_calls WHERE job_id = ? AND generation = ? AND connection GLOB '[a-z]*'")
       .get(jobId, generation);
 
     return z.object({ n: z.number() }).parse(row).n;
