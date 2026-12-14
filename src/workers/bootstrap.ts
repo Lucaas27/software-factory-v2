@@ -497,6 +497,7 @@ export async function runWorker(
     writableDirectories?: readonly string[];
     // Where jobs reach the connections switched on for their repository.
     gatewayUrl?: string;
+    proxyUrl?: string;
     /**
      * The slot this loop works in: made ready once a job is claimed, and cleaned after it. When cleaning fails the
      * loop stops with that error rather than take another job.
@@ -615,6 +616,7 @@ export async function runWorker(
         ...(options.writableDirectories?.length ? { extraWritableDirectories: options.writableDirectories } : {}),
         providerCredentials: providerAuth(),
         ...(options.gatewayUrl ? { gatewayUrl: options.gatewayUrl } : {}),
+        ...(options.proxyUrl ? { proxyUrl: options.proxyUrl } : {}),
         commitIdentity: options.commitIdentity?.() ?? config.commitIdentity,
         publish: {
           // Read when the work is delivered, not when the job starts: signing in again in between replaces the token.

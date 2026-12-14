@@ -502,6 +502,7 @@ export async function runLocalWorker(options: {
       readyProviders: () => [...readyNow],
       writableDirectories: writable,
       ...(environment.FACTORY_GATEWAY_URL ? { gatewayUrl: environment.FACTORY_GATEWAY_URL.replace(/\/+$/, "") } : {}),
+      ...(environment.FACTORY_PROXY_URL ? { proxyUrl: environment.FACTORY_PROXY_URL } : {}),
       agentCredentials: () => {
         const claude = tokenStore.read("claude_oauth");
         const codex = tokenStore.read("codex_api_key");

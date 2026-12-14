@@ -61,6 +61,7 @@ import {
   type WorkspaceCommit,
 } from "../workspaces/local.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
+import { proxyEnvironment } from "./proxy-environment.ts";
 import { type SlotClaim, slotClaim } from "./slot.ts";
 
 type Clock = {
@@ -114,6 +115,10 @@ export type WorkerExecutionOptions = {
   }) => Promise<{ passed: boolean; output: string }>;
   // Where jobs reach their connections. Without it they are given none.
   gatewayUrl?: string;
+  // Where jobs that hold stand-ins for protected secrets are sent.
+  proxyUrl?: string;
+  // The certificates tools trust already; the factory's is added to them.
+  systemCertificates?: string;
   signal?: AbortSignal;
   httpTimeoutMs?: number;
   safetyMarginMs?: number;
@@ -157,6 +162,11 @@ const jobSchema = z.object({
   version: z.number().int(),
   createdAt: z.string(),
 });
+const proxySchema = z.object({
+  pass: z.string().regex(/^[A-Za-z0-9._-]{1,200}$/),
+  certificate: z.string().min(1).max(20_000),
+});
+const withheldSchema = z.array(z.string().max(64)).max(40);
 const claimSchema = z.object({
   lease: z
     .object({
@@ -207,6 +217,10 @@ const claimSchema = z.object({
         })
         .nullable()
         .default(null),
+      // What the proxy asks for, when some of the environment holds stand-ins.
+      proxy: proxySchema.nullable().default(null),
+      // Secrets the factory keeps that this job could not be given.
+      withheld: withheldSchema.default([]),
       // The open pull request of an earlier attempt, which this one carries on from.
       continues: z
         .object({
@@ -247,6 +261,8 @@ const heartbeatSchema = z.object({
   // Sent with the answer to a request for variables: everything the job now gets.
   environment: jobEnvironmentMap.optional(),
   secretNames: z.array(z.string().max(64)).max(40).optional(),
+  proxy: proxySchema.optional(),
+  withheld: withheldSchema.optional(),
   expiresAt: z.number().int().safe(),
   serverNow: z.number().int().safe(),
 });
@@ -1028,7 +1044,11 @@ export async function executeOneJob(
   let outcomeFile: string | undefined;
   let decisionsFile: string | undefined;
   let secretsFile: string | undefined;
-  type Answered = Pick<z.infer<typeof heartbeatSchema>, "environment" | "secretNames"> & { answer: string };
+  type Answered = Pick<z.infer<typeof heartbeatSchema>, "environment" | "secretNames" | "proxy" | "withheld"> & {
+    answer: string;
+  };
+  // Kept apart from the job's variables, so that the file paths in it are not masked like secrets.
+  let proxyVariables: Record<string, string> = {};
   let answerWaiter: { resolve: (answered: Answered) => void } | undefined;
 
   /** Reads and clears the question the agent left, if any. Never follows a link the agent may have created. */
@@ -1157,6 +1177,7 @@ export async function executeOneJob(
     return [
       options.credential,
       ...(lease.mcp ? [lease.mcp.pass] : []),
+      ...(proxyVariables.HTTPS_PROXY ? [proxyVariables.HTTPS_PROXY, lease.proxy!.pass] : []),
       ...Object.values(lease.environment),
       ...Object.values(options.providerCredentials ?? {}).flatMap((variables) => Object.values(variables ?? {})),
     ];
@@ -1202,7 +1223,7 @@ export async function executeOneJob(
       const running = options.runCheck!({
         command,
         workspace,
-        environment: lease.environment,
+        environment: { ...lease.environment, ...proxyVariables },
         signal: controller.signal,
       });
       checking = running.catch(() => undefined);
@@ -1478,6 +1499,42 @@ export async function executeOneJob(
               ...(await guard((options.gitDirectories ?? commitDirectories)(workspace))),
               ...(options.extraWritableDirectories ?? []),
             ];
+      /** Writes what the job needs to use the proxy, and says what it could not be given. */
+      async function setUpProxy(withheld: readonly string[]) {
+        for (const name of withheld) {
+          say(
+            `${name} is kept by the factory and could not be given to this job: the agent itself connects to its ` +
+              "site, or the factory has no certificate yet.",
+          );
+        }
+
+        if (!lease.proxy) {
+          return;
+        }
+
+        if (!options.proxyUrl) {
+          say("The factory's proxy is not set up, so secrets the factory keeps will not work in this job.");
+          return;
+        }
+
+        const system = await readFile(options.systemCertificates ?? "/etc/ssl/certs/ca-certificates.crt", "utf8").catch(
+          () => "",
+        );
+        const certificatePath = join(factoryDirectory, "factory-ca.pem");
+        const bundlePath = join(factoryDirectory, "certificates.pem");
+        await guard(writeAgentFile(certificatePath, lease.proxy.certificate));
+        await guard(writeAgentFile(bundlePath, `${system}${lease.proxy.certificate}`));
+        proxyVariables = proxyEnvironment({
+          provider: lease.job.provider,
+          proxyUrl: options.proxyUrl,
+          pass: lease.proxy.pass,
+          certificatePath,
+          bundlePath,
+          ...(options.gatewayUrl ? { gatewayUrl: options.gatewayUrl } : {}),
+        });
+      }
+
+      await setUpProxy(lease.withheld);
       const connections = options.gatewayUrl ? lease.mcp : null;
       // Codex reads the pass from its environment; the others from a file that says where each connection is.
       const mcpFile = lease.job.provider === "codex" ? undefined : join(factoryDirectory, "mcp.json");
@@ -1515,6 +1572,7 @@ export async function executeOneJob(
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
+          ...proxyVariables,
           ...agentGitEnvironment(repository.hooksPath, options.commitIdentity),
           ...options.providerCredentials?.[lease.job.provider],
           ...(connections && lease.job.provider === "codex" ? { [codexPassVariable]: connections.pass } : {}),
@@ -1718,9 +1776,14 @@ export async function executeOneJob(
           // Changed in place so the checks and the push guard see the new values too. What the factory sets wins.
           lease.environment = answered.environment;
           lease.secretNames = answered.secretNames ?? lease.secretNames;
+          lease.proxy = answered.proxy ?? null;
+          // Only what was not said before.
+          await setUpProxy((answered.withheld ?? []).filter((name) => !lease.withheld.includes(name)));
+          lease.withheld = answered.withheld ?? [];
           Object.assign(
             config.env,
             lease.environment,
+            proxyVariables,
             agentGitEnvironment(repository.hooksPath, options.commitIdentity),
             options.providerCredentials?.[lease.job.provider],
           );
