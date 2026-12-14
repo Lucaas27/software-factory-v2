@@ -95,7 +95,14 @@ export type GoalJob = {
 
 export type GoalIssueSummary = { number: number; title: string; url: string; replaces?: number };
 
-export type GoalMessage = { id: number; author: "you" | "planner"; text: string; createdAt: number };
+export type GoalMessage = {
+  id: number;
+  author: "you" | "planner";
+  text: string;
+  createdAt: number;
+  // Who wrote a planner's reply. Replies from before this was kept have none.
+  agent?: { provider: string; model?: string; effort?: string };
+};
 
 /** The plan's jobs in an order that respects what each waits for, otherwise as listed. */
 function buildOrder(plan: GoalPlan): number[] {
@@ -148,6 +155,14 @@ const goalRow = z.object({
   parent_goal_id: z.string().nullable().default(null),
   phase: z.number().int().nullable().default(null),
 });
+
+const messageAgent = z
+  .object({ provider: z.string(), model: z.string().nullable(), effort: z.string().nullable() })
+  .transform(({ provider, model, effort }) => ({
+    provider,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  }));
 
 function toGoal(value: unknown): Goal {
   const row = goalRow.parse(value);
@@ -571,7 +586,7 @@ export class GoalStore {
   messages(goalId: string, after = 0): GoalMessage[] {
     return this.db
       .prepare(`
-      SELECT id, author, text, created_at FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
+      SELECT id, author, text, created_at, agent FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
     `)
       .all(goalId, after)
       .map((value) => {
@@ -581,9 +596,16 @@ export class GoalStore {
             author: z.enum(["you", "planner"]),
             text: z.string(),
             created_at: z.number().int(),
+            agent: z.string().nullable(),
           })
           .parse(value);
-        return { id: row.id, author: row.author, text: row.text, createdAt: row.created_at };
+        return {
+          id: row.id,
+          author: row.author,
+          text: row.text,
+          createdAt: row.created_at,
+          ...(row.agent ? { agent: messageAgent.parse(JSON.parse(row.agent)) } : {}),
+        };
       });
   }
 

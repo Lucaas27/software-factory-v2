@@ -242,6 +242,7 @@ const claimSchema = z.object({
           title: z.string().min(1),
           description: z.string(),
           conversation: z.string().default(""),
+          currentPlan: z.string().default(""),
           issues: z.array(goalIssue).max(maxGoalIssues).default([]),
           newProject: z.boolean().default(false),
           discussing: z.boolean().default(false),
@@ -1722,6 +1723,7 @@ export async function executeOneJob(
                     lease.plan.issues,
                     lease.plan.newProject,
                     lease.plan.phase,
+                    lease.plan.currentPlan,
                   ),
                   `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
                 ]
@@ -1827,6 +1829,13 @@ export async function executeOneJob(
         let plan: GoalPlan | undefined;
         for (let round = 0; ; round++) {
           const text = await guard(readAgentFile(planFile, maxPlanBytes));
+          // Asked something that changes nothing, the planner answers and leaves the plan alone.
+          const answer = !text && lease.plan.currentPlan ? await guard(readAgentFile(replyFile, maxReply)) : "";
+          if (answer) {
+            await report("verifying");
+            await finishPlan(undefined, await guard(readDecisions()), answer);
+            return { status: "ready", jobId: lease.job.id, workspace };
+          }
           let problem = "The plan file is missing or empty.";
           if (text) {
             try {

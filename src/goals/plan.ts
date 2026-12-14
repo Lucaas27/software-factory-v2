@@ -158,6 +158,7 @@ export function plannerPrompt(
   issues: readonly GoalIssue[] = [],
   newProject = false,
   phase = false,
+  currentPlan = "",
 ): string {
   return [
     "You are planning, not building. " +
@@ -200,10 +201,15 @@ export function plannerPrompt(
     `# Goal: ${goal.title}`,
     goal.description,
     issues.length && issueSection(issues),
+    currentPlan && `# The plan as it stands\n\n${currentPlan}`,
     conversation &&
-      `# Conversation with the person so far\n\n${conversation}\n\nWrite a new full plan that takes ` +
-        "the person's latest message into account. Your summary is shown to them as your reply, so answer them " +
-        "there in plain words.",
+      `# Conversation with the person so far\n\n${conversation}\n\n` +
+        (currentPlan
+          ? "If the person's latest message only asks something and the plan needs no change, write your answer, in " +
+            "Markdown, to the file named in the FACTORY_REPLY_FILE environment variable and do not write a plan file. " +
+            "Otherwise write the new full plan, keeping what they did not ask you to change. "
+          : "Write a new full plan that takes the person's latest message into account. ") +
+        "Your summary is shown to them as your reply, so answer them there in plain words.",
   ]
     .filter(Boolean)
     .join("\n\n");

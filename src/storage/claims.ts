@@ -132,6 +132,8 @@ export type Lease = {
     title: string;
     description: string;
     conversation: string;
+    // The latest plan as JSON, or "" before the first one.
+    currentPlan: string;
     issues: GoalIssue[];
     newProject: boolean;
     discussing: boolean;
@@ -530,6 +532,9 @@ export class ClaimStore {
       })
       .join("\n\n")
       .slice(-24_000);
+    const planned = this.db
+      .prepare("SELECT plan FROM goal_plans WHERE goal_id = ? ORDER BY id DESC LIMIT 1")
+      .get(goal.id);
     const issues = this.db
       .prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
       .all(goal.id)
@@ -540,6 +545,7 @@ export class ClaimStore {
       title: goal.title,
       description: goal.description,
       conversation,
+      currentPlan: planned ? z.object({ plan: z.string() }).parse(planned).plan : "",
       issues,
       newProject: goal.new_project === 1,
       discussing: goal.discussing === 1,
@@ -852,9 +858,16 @@ export class ClaimStore {
 
         this.db
           .prepare(`
-          INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)
+          INSERT INTO goal_messages (goal_id, author, text, created_at, agent)
+          SELECT ?, 'planner', ?, ?, json_object('provider', provider, 'model', model, 'effort', effort)
+          FROM jobs WHERE id = ?
         `)
-          .run(goal.id, parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply), this.clock());
+          .run(
+            goal.id,
+            parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply),
+            this.clock(),
+            job.id,
+          );
         // Neither needs a code review, so the planner job is done; or queued again for a message it has not read.
         this.movePlannerOn(job, unanswered ? ["done", "queued"] : ["done"]);
       }

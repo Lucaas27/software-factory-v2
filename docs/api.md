@@ -66,7 +66,7 @@ A goal is a request a planner agent turns into jobs.
 | `POST /goals` | `{ repositoryId, title, description, provider, model?, effort?, issues?, planner? }` creates a draft and queues its planner job. `issues` (≤30 open issue numbers) are refined into jobs; `planner` plans with another agent. `newProject: true` instead of `repositoryId` starts a goal with no repository. |
 | `GET /goals`, `GET /goals/{id}` | List with `progress` (`planning`, `plan_ready`, `plan_failed`, `running`, `waiting`, `needs_review`, `done`, `cancelled`), or read with `plan`, `messages`, `jobs`, `children` and `parent`. |
 | `GET /goals/{id}/stream` | Server-sent `goal` events (same body as the read), up to 8 at once. |
-| `GET/POST /goals/{id}/messages` | Goal chat; a person's message queues the planner again. |
+| `GET/POST /goals/{id}/messages` | Goal chat; a person's message queues the planner again. It answers with a new plan, or only with words when nothing in the plan changes. A planner's message names its `agent` (provider, model, effort). |
 | `POST /goals/{id}/approve` | `{ plan, held? }` creates the jobs (or, for a plan with phases, one draft goal per phase). The plan may be edited by the person; it is validated (`invalid_plan`). |
 | `POST /goals/{id}/cancel` | Cancel; jobs already created stay. |
 | `PUT /goals/{id}/agent`, `PUT/DELETE /goals/{id}/planner` | Change the builder or planner agent while a draft is not being planned (204/409). |
