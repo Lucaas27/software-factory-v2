@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { open, seal } from "../secrets/crypto.ts";
+import { seal } from "../secrets/crypto.ts";
 import { environmentName, environmentValue, maxRepositorySecrets } from "../secrets/env.ts";
 import { minProtectedLength, type Protection } from "../secrets/protect.ts";
 import { openDatabase } from "./database.ts";
@@ -23,21 +23,6 @@ export class ProtectionTooShortError extends Error {
 
 // Bound to the repository and name, so a copied ciphertext opens nowhere else.
 const context = (repositoryId: string, name: string) => `repository:${repositoryId}:${name}`;
-const sealedRow = z.object({ name: z.string(), sealed: z.string() });
-
-/** The repository's secrets, opened. For the worker's claim and for masking; never for the dashboard. */
-export function openRepositorySecrets(db: DatabaseSync, key: Buffer | undefined, repositoryId: string) {
-  const rows = db
-    .prepare("SELECT name, sealed FROM repository_secrets WHERE repository_id = ? ORDER BY name")
-    .all(repositoryId)
-    .map((row) => sealedRow.parse(row));
-
-  if (rows.length && !key) {
-    throw new SecretsNotConfiguredError();
-  }
-
-  return Object.fromEntries(rows.map((row) => [row.name, open(key!, row.sealed, context(repositoryId, row.name))]));
-}
 
 export class RepositorySecretStore {
   private readonly db: DatabaseSync;

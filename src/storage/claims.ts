@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import type { AgentProvider } from "../agents/runner.ts";
 import { type DeliveryMode, deliveryMode, effectiveDeliveryMode } from "../delivery/policy.ts";
 import { type DeliveryReport, deliveryReport } from "../delivery/report.ts";
+import { authorityCertificate } from "../gateway/authority.ts";
 import { jobPass } from "../gateway/pass.ts";
 import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalIssue, goalIssue, goalPlan } from "../goals/plan.ts";
@@ -11,17 +13,18 @@ import { agentDecisions } from "../knowledge/decisions.ts";
 import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
-import { open } from "../secrets/crypto.ts";
 import { environmentName, maxSecretRequest } from "../secrets/env.ts";
+import { usesModelHost } from "../secrets/protect.ts";
+import { standInFor } from "../secrets/stand-in.ts";
 import { type AgentLimits, agentLimits } from "../usage/limits.ts";
 import { type RunUsage, usageInput } from "../usage/model.ts";
 import { authenticateWorker, WorkerAuthenticationError } from "../workers/credentials.ts";
 import { openDatabase } from "./database.ts";
 import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { dependencyUnmet } from "./dependencies.ts";
+import { openEnvironment } from "./environment.ts";
 import { toJob } from "./jobs.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
-import { openRepositorySecrets } from "./repository-secrets.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
 
@@ -105,6 +108,10 @@ export type Lease = {
   continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   // The connections this attempt may use, and what it shows the gateway to use them.
   mcp?: { pass: string; servers: string[] };
+  // Set when some of the environment holds stand-ins: what the proxy asks for, and the certificate to trust.
+  proxy?: { pass: string; certificate: string };
+  // Secrets the factory keeps that this job could not be given.
+  withheld?: string[];
   attemptId: string;
   generation: number;
   workerId: string;
@@ -175,12 +182,21 @@ export class ClaimStore {
   private readonly leaseMs: number;
   private readonly maxConcurrent: number | undefined;
   private readonly secretKey: Buffer | undefined;
+  private readonly authorityDirectory: string | undefined;
 
   constructor(
     path: string,
-    options: { now?: () => number; leaseMs?: number; maxConcurrent?: number; secretKey?: Buffer } = {},
+    options: {
+      now?: () => number;
+      leaseMs?: number;
+      maxConcurrent?: number;
+      secretKey?: Buffer;
+      // Where the proxy's certificate is. Without it, secrets the factory keeps are given to no job.
+      authorityDirectory?: string;
+    } = {},
   ) {
     this.secretKey = options.secretKey;
+    this.authorityDirectory = options.authorityDirectory;
     this.leaseMs = z
       .number()
       .int()
@@ -260,8 +276,7 @@ export class ClaimStore {
           workerId: attempt.worker_id,
           expiresAt: attempt.lease_expires_at,
           job: this.withDefaults(job),
-          environment: this.environmentFor(job.id),
-          secretNames: this.secretNamesFor(job.id),
+          ...this.handover(job.id, attempt.id, job.provider),
           deliveryMode: attempt.delivery_mode,
           repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
           feedback: this.feedbackFor(job.id, attempt.generation),
@@ -345,8 +360,7 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.withDefaults(this.moveJob(job, "claimed")),
-        environment: this.environmentFor(job.id),
-        secretNames: this.secretNamesFor(job.id),
+        ...this.handover(job.id, attemptId, job.provider),
         deliveryMode: mode,
         repository: registered?.repository ?? null,
         feedback: this.feedbackFor(job.id, generation),
@@ -562,43 +576,54 @@ export class ClaimStore {
     return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
 
-  private jobVariables(jobId: string): Record<string, string> {
-    const rows = this.db
-      .prepare("SELECT name, sealed FROM job_environment WHERE job_id = ? ORDER BY name")
-      .all(jobId)
-      .map((row) => z.object({ name: z.string(), sealed: z.string() }).parse(row));
-
-    if (rows.length === 0) {
-      return {};
-    }
-
-    if (!this.secretKey) {
-      throw new Error("This job has environment variables but FACTORY_SECRET_KEY is not set");
-    }
-
-    return Object.fromEntries(rows.map((row) => [row.name, open(this.secretKey!, row.sealed, `${jobId}:${row.name}`)]));
-  }
-
   private repositoryIdOf(jobId: string): string {
     const row = this.db.prepare("SELECT repository_id FROM jobs WHERE id = ?").get(jobId);
 
     return z.object({ repository_id: z.string() }).parse(row).repository_id;
   }
 
-  /** What the job's agent and checks get: the repository's secrets, then the job's own variables over them. */
-  private environmentFor(jobId: string): Record<string, string> {
-    return {
-      ...openRepositorySecrets(this.db, this.secretKey, this.repositoryIdOf(jobId)),
-      ...this.jobVariables(jobId),
-    };
+  /** Every real value the job has to do with, for masking what is reported. Never sent to a worker. */
+  private valuesFor(jobId: string): string[] {
+    return openEnvironment(this.db, this.secretKey, jobId).map((entry) => entry.value);
   }
 
-  private secretNamesFor(jobId: string): string[] {
-    const own = this.jobVariables(jobId);
+  /**
+   * What the job's agent and checks get: the repository's secrets, then the job's own variables over them. A value the
+   * factory keeps is replaced by its stand-in, or left out when the job could not use one; it is never handed out.
+   */
+  private handover(
+    jobId: string,
+    attemptId: string,
+    provider: AgentProvider,
+  ): Pick<Lease, "environment" | "secretNames" | "proxy" | "withheld"> {
+    const certificate = this.authorityDirectory ? authorityCertificate(this.authorityDirectory) : null;
+    const environment: Record<string, string> = {};
+    // Which of those are repository secrets: their values must not end up in a commit.
+    const secretNames: string[] = [];
+    const withheld: string[] = [];
+    let standIns = false;
 
-    return Object.keys(openRepositorySecrets(this.db, this.secretKey, this.repositoryIdOf(jobId))).filter(
-      (name) => !(name in own),
-    );
+    for (const { name, value, protection, fromRepository } of openEnvironment(this.db, this.secretKey, jobId)) {
+      if (protection && (!certificate || usesModelHost(provider, protection.hosts))) {
+        withheld.push(name);
+        continue;
+      }
+
+      standIns ||= protection !== null;
+      // A protected entry was opened, so the key is set.
+      environment[name] = protection ? standInFor(this.secretKey!, attemptId, name, value) : value;
+
+      if (fromRepository) {
+        secretNames.push(name);
+      }
+    }
+
+    return {
+      environment,
+      secretNames,
+      ...(standIns ? { proxy: { pass: jobPass(this.secretKey!, attemptId), certificate: certificate! } } : {}),
+      ...(withheld.length ? { withheld } : {}),
+    };
   }
 
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
@@ -688,7 +713,7 @@ export class ClaimStore {
     }
 
     const attempt = this.activeAttempt(lease, this.clock());
-    const secrets = Object.values(this.environmentFor(attempt.job_id));
+    const secrets = this.valuesFor(attempt.job_id);
     const now = this.clock();
 
     for (const line of lines) {
@@ -776,7 +801,7 @@ export class ClaimStore {
 
       if (question !== undefined) {
         const attempt = this.activeAttempt(full, this.clock());
-        const secrets = Object.values(this.environmentFor(attempt.job_id));
+        const secrets = this.valuesFor(attempt.job_id);
 
         if (wanted && !this.repositoryFor(this.repositoryIdOf(attempt.job_id))) {
           throw new z.ZodError([
@@ -805,7 +830,7 @@ export class ClaimStore {
         }
 
         const goal = z.object({ id: z.string(), new_project: z.number() }).parse(row);
-        const secrets = Object.values(this.environmentFor(job.id));
+        const secrets = this.valuesFor(job.id);
         const unanswered = this.hasUnreadMessage(goal.id, lease.attemptId);
 
         if (parsedPlan) {
@@ -835,7 +860,7 @@ export class ClaimStore {
       }
 
       if (parsedDecisions?.length && !decisionsKept) {
-        const secrets = Object.values(this.environmentFor(job.id));
+        const secrets = this.valuesFor(job.id);
         recordAgentDecisions(
           this.db,
           job,
@@ -850,7 +875,7 @@ export class ClaimStore {
       }
 
       if (review?.trim()) {
-        const secrets = Object.values(this.environmentFor(job.id));
+        const secrets = this.valuesFor(job.id);
         this.db
           .prepare(
             "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'unsure', ?, ?)",
@@ -878,7 +903,7 @@ export class ClaimStore {
       const worker = this.authenticatedWorker(credential);
       const now = this.clock();
       const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, now);
-      const secrets = Object.values(this.environmentFor(attempt.job_id));
+      const secrets = this.valuesFor(attempt.job_id);
       const content =
         proof.kind === "text"
           ? Buffer.from(maskNote(new TextDecoder().decode(proof.bytes), secrets))
@@ -1002,7 +1027,7 @@ export class ClaimStore {
   answerForCredential(
     credential: string,
     input: z.input<typeof workerLeaseInput>,
-  ): { answer: string; environment?: Record<string, string>; secretNames?: string[] } | null {
+  ): ({ answer: string } & Partial<Pick<Lease, "environment" | "secretNames" | "proxy" | "withheld">>) | null {
     const lease = workerLeaseInput.parse(input);
 
     return this.transaction(() => {
@@ -1026,11 +1051,13 @@ export class ClaimStore {
 
       return {
         answer: found.answer,
-        ...(found.secrets
-          ? { environment: this.environmentFor(attempt.job_id), secretNames: this.secretNamesFor(attempt.job_id) }
-          : {}),
+        ...(found.secrets ? this.handover(attempt.job_id, attempt.id, this.providerOf(attempt.job_id)) : {}),
       };
     });
+  }
+
+  private providerOf(jobId: string): AgentProvider {
+    return z.object({ provider }).parse(this.db.prepare("SELECT provider FROM jobs WHERE id = ?").get(jobId)).provider;
   }
 
   private reportStateInside(
