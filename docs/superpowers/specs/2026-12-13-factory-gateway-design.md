@@ -122,6 +122,18 @@ interrupts calls for a few seconds.
 
 Each stage ships on its own.
 
+## Throwaway test results (2026-12-14)
+
+Through a proxy that asked for a pass and swapped a made-up stand-in for a made-up value, against the real APIs:
+
+- `wrangler` 4.171.1 (`whoami`, and `deploy` as far as sign-in allows) and the Supabase CLI, in the factory image:
+  pass sent, stand-in swapped. A full deploy with a real token is still to be done.
+- Claude Code 2.1.345: its command went through the proxy and was swapped; its model traffic stayed off the proxy.
+  Its telemetry (datadoghq.com) went through the proxy untouched.
+- Codex: not tested, not signed in. Copilot: not tested, the account is refused by policy with or without a proxy.
+- Tools needed the certificate through `NODE_EXTRA_CA_CERTS` (wrangler), `SSL_CERT_FILE` (Supabase CLI, a bundle
+  with the system's certificates) and `CURL_CA_BUNDLE` (curl).
+
 ## How we know it works
 
 - Two jobs running at once cannot read each other's environment or files.
