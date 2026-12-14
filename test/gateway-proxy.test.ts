@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from "node:http";
+import { createServer, request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { type AddressInfo, createServer as createTcpServer, connect as tcpConnect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ afterEach(() => {
 type Seen = { url: string; headers: IncomingHttpHeaders; body: string };
 type Reply = (seen: Seen, write: (status: number, headers: Record<string, string>, chunks: string[]) => void) => void;
 
-const listen = (server: { listen: Server["listen"]; address(): unknown }) =>
+const listen = (server: import("node:net").Server) =>
   new Promise<number>((done) => server.listen(0, "127.0.0.1", () => done((server.address() as AddressInfo).port)));
 
 async function setup(options: { inBody?: boolean; reply?: Reply; realNetwork?: boolean } = {}) {
