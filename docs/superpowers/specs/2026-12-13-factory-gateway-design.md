@@ -1,6 +1,6 @@
 # Factory gateway: MCP servers and protected secrets
 
-Status: draft, waiting for approval. Nothing here is built.
+Status: stages 1 to 3 are built. Stage 4 approved on 2026-12-14, starting with the throwaway test (stage 0).
 
 ## Intent
 
@@ -45,6 +45,11 @@ How protected secrets work (the designer's call, please check):
    the usual proxy settings, without knowing each service.
 2. Point each tool at a gateway address. No certificate needed, but every tool needs its own setting and many have none.
 3. Factory-run commands ("deploy the Worker") instead of keys. Safest, but each service needs code.
+
+Whether to build protected secrets at all (decided 2026-12-14):
+
+1. Keep giving the value to the agent, with a narrower token. Minutes of work; the agent still sees it.
+2. The forwarding proxy in the gateway. **Chosen by the owner**, although only one saved secret needs it today.
 
 ## Parts
 
