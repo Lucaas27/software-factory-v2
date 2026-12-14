@@ -4,10 +4,11 @@ import { AlertTriangle, Check, ExternalLink, Info, MessageCircleQuestion, Refres
 import { useEffect, useState } from "react";
 import type { Job } from "../../jobs/model";
 import { cn } from "../../lib/cn";
-import { getJobReview, type JobReview, redeliverJob, sendBackJob } from "../dashboard/api";
+import { approveJob, getJobReview, type JobReview, redeliverJob, sendBackJob } from "../dashboard/api";
 import { useLiveJobs } from "../dashboard/use-live-jobs";
 import { getJobHandoff, type JobHandoff, transitionJob } from "../job-actions/api";
 import { JobQuestionPanel } from "../job-actions/job-question";
+import { mergeQuestion } from "../job-actions/merge-approval";
 import { StartOver } from "../job-actions/start-over";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
@@ -69,10 +70,12 @@ function ReviewReasons({
   version,
   pending,
   onRedeliver,
+  onMergeable,
 }: {
   jobId: string;
   version: number;
   pending: boolean;
+  onMergeable: (mergeable: boolean) => void;
   onRedeliver: () => void;
 }) {
   const [review, setReview] = useState<JobReview | null>(null);
@@ -85,6 +88,7 @@ function ReviewReasons({
       (value) => {
         if (!cancelled) {
           setReview(value);
+          onMergeable(Boolean(value.mergeable));
           setFailed(false);
         }
       },
@@ -98,7 +102,7 @@ function ReviewReasons({
     return () => {
       cancelled = true;
     };
-  }, [jobId, version]);
+  }, [jobId, version, onMergeable]);
 
   if (failed) {
     return <p className="m-0 text-xs text-muted-foreground">Could not load why this job is here.</p>;
@@ -162,6 +166,23 @@ function ReviewCard({
   const [startOver, setStartOver] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mergeable, setMergeable] = useState(false);
+
+  async function approve() {
+    setPending(true);
+    setError(null);
+
+    try {
+      await approveJob(job);
+      setMergeable(false);
+      await onRefresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not approve the job.");
+    } finally {
+      setPending(false);
+      setConfirming(false);
+    }
+  }
 
   async function markDone() {
     setPending(true);
@@ -229,7 +250,13 @@ function ReviewCard({
       {job.description && (
         <p className="m-0 line-clamp-3 text-sm text-muted-foreground">{plainText(job.description)}</p>
       )}
-      <ReviewReasons jobId={job.id} version={job.version} pending={pending} onRedeliver={() => void redeliver()} />
+      <ReviewReasons
+        jobId={job.id}
+        version={job.version}
+        pending={pending}
+        onRedeliver={() => void redeliver()}
+        onMergeable={setMergeable}
+      />
       <PullRequestLink jobId={job.id} />
       {sendingBack ? (
         <form
@@ -262,9 +289,9 @@ function ReviewCard({
         </form>
       ) : confirming ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-success/10 p-2 text-sm">
-          Mark it done? It leaves the queue.
-          <Button size="sm" disabled={pending} onClick={() => void markDone()}>
-            {pending ? "Updating…" : "Yes, mark done"}
+          {mergeable ? mergeQuestion : "Mark it done? It leaves the queue."}
+          <Button size="sm" disabled={pending} onClick={() => void (mergeable ? approve() : markDone())}>
+            {pending ? "Updating…" : mergeable ? "Yes, merge it" : "Yes, mark done"}
           </Button>
           <Button size="sm" variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
             Cancel
@@ -274,7 +301,7 @@ function ReviewCard({
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => setConfirming(true)}>
             <Check />
-            Approve and mark done
+            {mergeable ? "Approve and merge" : "Approve and mark done"}
           </Button>
           <Button size="sm" variant="outline" onClick={() => setSendingBack(true)}>
             <Undo2 />

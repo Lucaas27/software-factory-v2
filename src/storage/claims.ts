@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { AgentProvider } from "../agents/runner.ts";
-import { type DeliveryMode, deliveryMode, effectiveDeliveryMode } from "../delivery/policy.ts";
+import { type DeliveryMode, deliveryMode, effectiveDeliveryMode, mergeWaitMs } from "../delivery/policy.ts";
 import { type DeliveryReport, deliveryReport } from "../delivery/report.ts";
 import { authorityCertificate } from "../gateway/authority.ts";
 import { jobPass } from "../gateway/pass.ts";
@@ -30,7 +30,6 @@ import { literals, placeholders } from "./sql.ts";
 import { undeliveredWork } from "./undelivered.ts";
 
 // How long the server keeps trying to merge a delivered pull request while its checks run.
-const mergeWaitMs = 60 * 60_000;
 const provider = z.enum(["claude", "codex", "copilot"]);
 export const requestedProvidersSchema = z
   .array(provider)

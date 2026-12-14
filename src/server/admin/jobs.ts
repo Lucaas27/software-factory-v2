@@ -168,7 +168,7 @@ export function jobHandlers(context: Context): Handler {
         .map((note) => ({ generation: note.generation, text: note.text, createdAt: note.createdAt }));
 
       return Response.json(
-        { review: { generation, reasons, feedback } },
+        { review: { generation, reasons, feedback, mergeable: jobs.mergeable(id) } },
         {
           headers: { "cache-control": "no-store" },
         },
@@ -186,6 +186,22 @@ export function jobHandlers(context: Context): Handler {
         .strict()
         .parse(await readJson(request, 16_384));
       const job = jobs.sendBack(id, input.version, input.feedback, { startOver: input.startOver });
+      return Response.json({ job }, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "approveJob") {
+      const id = z.string().uuid().parse(params.id);
+      const input = z
+        .object({ version: z.number().int().min(1) })
+        .strict()
+        .parse(await readJson(request, 8_192));
+      const job = jobs.approveMerge(id, input.version);
+      log({
+        action: "job.approved",
+        summary: `Approved for merging: ${job.title}`,
+        jobId: id,
+        repositoryId: job.repositoryId,
+      });
       return Response.json({ job }, { headers: { "cache-control": "no-store" } });
     }
 

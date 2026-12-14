@@ -46,6 +46,8 @@ type AdminJobs = {
   reviewNotes(id: string): ReviewNote[];
   sendBack(id: string, expectedVersion: number, feedback: string, options?: { startOver?: boolean }): Job;
   redeliver(id: string, expectedVersion: number): Job;
+  mergeable(id: string): boolean;
+  approveMerge(id: string, expectedVersion: number): Job;
   answer(id: string, text: string): StoredQuestion;
   createIdempotent(
     input: JobInput,
@@ -224,6 +226,7 @@ export type AdminAction =
   | "getJobReview"
   | "sendBackJob"
   | "redeliverJob"
+  | "approveJob"
   | "setJobState"
   | "createJob"
   | "getJobEnvironment"

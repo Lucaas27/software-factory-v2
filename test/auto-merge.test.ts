@@ -231,3 +231,13 @@ test("a branch the host already deleted is not an error", async () => {
   const host = branchHost(mergedPull, null);
   await expect(host.client.deleteMergedBranch(appRepo, 7)).resolves.toBeUndefined();
 });
+
+test("an approved pull request with no checks merges; one with a failed check still does not", async () => {
+  const none = github({ runs: [] });
+  await expect(none.client.tryMerge(target, { ...pull, allowNoChecks: true })).resolves.toEqual({ merged: true });
+
+  const failed = github({ runs: [{ status: "completed", conclusion: "failure" }] } as unknown as State);
+  await expect(failed.client.tryMerge(target, { ...pull, allowNoChecks: true })).resolves.toMatchObject({
+    merged: false,
+  });
+});

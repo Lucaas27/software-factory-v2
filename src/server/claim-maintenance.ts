@@ -69,7 +69,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       tryMerge: (
         owner: string,
         name: string,
-        pull: { number: number; headSha: string; title: string },
+        pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean },
         stillWanted: () => boolean,
       ) => pulls.tryMerge({ provider: "github", owner, name }, pull, stillWanted),
     };

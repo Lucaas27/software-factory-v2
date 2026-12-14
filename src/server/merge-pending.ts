@@ -6,6 +6,9 @@ import { ProviderError } from "../delivery/providers.ts";
 import type { PendingMerge } from "../storage/jobs.ts";
 import type { MergeChecker } from "./merge-watch.ts";
 
+// How long an approved pull request waits for checks to appear before it is taken to have none.
+const checksAppearMs = 5 * 60_000;
+
 // How many times a branch that reads unstable after every check passed is looked at again before giving up.
 const maxUnstableReads = 6;
 
@@ -51,7 +54,13 @@ export async function mergePendingPullRequests(
       const step = await merger.tryMerge(
         item.owner,
         item.name,
-        { number: item.number, headSha: item.headSha, title: pullRequestTitle(item) },
+        {
+          number: item.number,
+          headSha: item.headSha,
+          title: pullRequestTitle(item),
+          // The person approved it, so a repository without checks is not held for ones that will never come.
+          ...(item.approved && now() - item.deliveredAt >= checksAppearMs ? { allowNoChecks: true } : {}),
+        },
         () => store.mergeIsPending(item.jobId, item.generation),
       );
 

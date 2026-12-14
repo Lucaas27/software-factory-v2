@@ -9,6 +9,7 @@ import { JobProgress } from "./job-progress";
 import { JobProofs } from "./job-proofs";
 import { JobQuestionPanel } from "./job-question";
 import "./job-actions.css";
+import { MergeApproval } from "./merge-approval";
 import { StartOver } from "./start-over";
 
 type Props = {
@@ -255,6 +256,8 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
           </button>
         </div>
       )}
+
+      {job.state === "ready" && <MergeApproval job={job} onRefresh={onRefresh} />}
 
       <JobQuestionPanel jobId={job.id} waiting={job.state === "waiting"} />
 
