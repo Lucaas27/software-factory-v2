@@ -1,6 +1,6 @@
 # Factory gateway: MCP servers and protected secrets
 
-Status: draft, waiting for approval. Nothing here is built.
+Status: stages 1 to 3 are released. Stage 4 is built on feat/protected-secrets (2026-12-14), not yet released.
 
 ## Intent
 
@@ -45,6 +45,11 @@ How protected secrets work (the designer's call, please check):
    the usual proxy settings, without knowing each service.
 2. Point each tool at a gateway address. No certificate needed, but every tool needs its own setting and many have none.
 3. Factory-run commands ("deploy the Worker") instead of keys. Safest, but each service needs code.
+
+Whether to build protected secrets at all (decided 2026-12-14):
+
+1. Keep giving the value to the agent, with a narrower token. Minutes of work; the agent still sees it.
+2. The forwarding proxy in the gateway. **Chosen by the owner**, although only one saved secret needs it today.
 
 ## Parts
 
@@ -116,6 +121,24 @@ interrupts calls for a few seconds.
 4. Protected secrets.
 
 Each stage ships on its own.
+
+## Throwaway test results (2026-12-14)
+
+Through a proxy that asked for a pass and swapped a made-up stand-in for a made-up value, against the real APIs:
+
+- `wrangler` 4.171.1 (`whoami`, and `deploy` as far as sign-in allows) and the Supabase CLI, in the factory image:
+  pass sent, stand-in swapped. A full deploy with a real token is still to be done.
+- Claude Code 2.1.345: its command went through the proxy and was swapped; its model traffic stayed off the proxy.
+  Its telemetry (datadoghq.com) went through the proxy untouched.
+- Codex: not tested, not signed in. Copilot: not tested, the account is refused by policy with or without a proxy.
+- Tools needed the certificate through `NODE_EXTRA_CA_CERTS` (wrangler), `SSL_CERT_FILE` (Supabase CLI, a bundle
+  with the system's certificates) and `CURL_CA_BUNDLE` (curl).
+
+Decided by the owner on 2026-12-14: Codex and Copilot jobs get protected secrets too, though neither is tested yet.
+
+Codex, tested later on 2026-12-14 with the built proxy, launched by the factory's runner outside its container: its
+command was swapped, its model traffic stayed off the proxy, and its downloads from `oaiusercontent.com` passed
+through untouched.
 
 ## How we know it works
 

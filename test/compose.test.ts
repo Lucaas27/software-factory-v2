@@ -45,6 +45,7 @@ test("the gateway publishes nothing and sees only the factory's data", () => {
   expect(gateway.command?.join(" ")).toContain("scripts/local.mjs --gateway");
   expect(shares("worker", "gateway")).toBe(true);
   expect(services.worker!.environment?.FACTORY_GATEWAY_URL).toBe("http://gateway:3100");
+  expect(services.worker!.environment?.FACTORY_PROXY_URL).toBe("http://gateway:3101");
 });
 
 test("the image has a user and a closed folder for each job slot", () => {

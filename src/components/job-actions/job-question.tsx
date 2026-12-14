@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { Protection } from "../../secrets/protect";
+import { answerProtection, holderOf, ProtectionFields, useProtectionAllowed } from "../dashboard/protection-fields";
 import { Markdown } from "../ui/markdown";
 import { answerJobQuestion, getJobQuestion, type JobQuestion } from "./api";
 
@@ -13,6 +15,8 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
   const [values, setValues] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [choices, setChoices] = useState<Record<string, Protection | null>>({});
+  const allowed = useProtectionAllowed();
 
   useEffect(() => {
     if (!waiting) {
@@ -53,7 +57,17 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
   }
 
   const wanted = question.secrets;
-  const given = wanted.filter((name) => values[name]).map((name) => ({ name, value: values[name]! }));
+  const given = wanted
+    .filter((name) => values[name])
+    .map((name) => {
+      const kept = answerProtection(name, choices[name], question.saved ?? {}, allowed === true);
+
+      return {
+        name,
+        value: values[name]!,
+        ...(kept === undefined ? {} : { hosts: kept === null ? null : kept.hosts, inBody: kept?.inBody ?? false }),
+      };
+    });
 
   async function send() {
     setBusy(true);
@@ -82,22 +96,35 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
       ) : (
         <>
           {wanted.map((name) => (
-            <label key={name} className="flex flex-col gap-1 font-mono text-xs">
-              {name}
-              <input
-                type="password"
-                autoComplete="off"
-                maxLength={4096}
-                value={values[name] ?? ""}
-                disabled={busy}
-                onChange={(event) => setValues({ ...values, [name]: event.target.value })}
-              />
-            </label>
+            <div key={name} className="flex flex-col gap-1">
+              <label className="flex flex-col gap-1 font-mono text-xs">
+                {name}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  maxLength={4096}
+                  value={values[name] ?? ""}
+                  disabled={busy}
+                  onChange={(event) => setValues({ ...values, [name]: event.target.value })}
+                />
+              </label>
+              {allowed && (
+                <ProtectionFields
+                  name={name}
+                  value={holderOf(
+                    name,
+                    choices[name] === undefined ? undefined : { name, value: choices[name] },
+                    question.saved ?? {},
+                  )}
+                  onChange={(protection) => setChoices({ ...choices, [name]: protection })}
+                />
+              )}
+            </div>
           ))}
           {wanted.length ? (
             <p>
               Saved as secrets of this repository, so later jobs have them too. Leave one empty to carry on without it.
-              The agent can read what you add, so prefer test keys.
+              The agent can read what is given to it, so prefer test keys.
             </p>
           ) : null}
           <label className="flex flex-col gap-1">

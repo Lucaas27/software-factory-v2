@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canBeKept, cannotBeKept, protectedHosts } from "./protect.ts";
 
 const reservedPrefixes = [
   "FACTORY_",
@@ -67,8 +68,12 @@ export const jobEnvironmentInput = z
       .object({
         name: environmentName,
         value: environmentValue,
+        // Set to have the factory keep the value and give the job a stand-in.
+        hosts: protectedHosts.optional(),
+        inBody: z.boolean().optional(),
       })
-      .strict(),
+      .strict()
+      .refine((entry) => !entry.hosts || canBeKept(entry.value), cannotBeKept),
   )
   .max(maxJobEnvironmentVariables)
   .refine(

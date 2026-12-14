@@ -804,3 +804,71 @@ test("a job without connections is not told to report answers", async () => {
   expect(f.start.mock.calls[0]![1]).not.toContain("only asks for information");
   f.done();
 });
+
+const proxy = { pass: `${attemptId}.proxy-pass-signature`, certificate: "FACTORY CERTIFICATE\n" };
+
+function protectedRun(provider: "claude" | "codex" | "copilot" = "claude", extras: Record<string, unknown> = {}) {
+  const f = connected({
+    proxy,
+    environment: { CLOUDFLARE_API_TOKEN: "stand-in-value-000" },
+    job: { ...job, provider },
+    repository: { provider: "github", owner: "owner", name: "repo", defaultBranch: "main", checks: ["npm test"] },
+    ...extras,
+  });
+  const systemCertificates = join(f.root, "system.pem");
+  writeFileSync(systemCertificates, "SYSTEM CERTIFICATES\n");
+  f.options.runners = { [provider]: f.options.runner! };
+  f.options.supportedProviders = [provider];
+  f.options.gitDirectories = async () => [];
+  f.options.proxyUrl = "http://gateway:3101";
+  f.options.systemCertificates = systemCertificates;
+  const runCheck = vi.fn(async () => ({ passed: true, output: "" }));
+  f.options.runCheck = runCheck;
+  return { ...f, runCheck };
+}
+
+test.each([
+  ["claude", ".anthropic.com"],
+  ["codex", ".openai.com"],
+  ["copilot", ".githubcopilot.com"],
+] as const)("a %s agent and its checks are sent through the proxy", async (provider, modelHost) => {
+  const f = protectedRun(provider);
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+  const env = f.start.mock.calls[0]![0].env;
+  const url = `http://job:${proxy.pass}@gateway:3101`;
+
+  expect(env.HTTPS_PROXY).toBe(url);
+  expect(env.https_proxy).toBe(url);
+  expect(env.NO_PROXY).toContain(modelHost);
+  expect(env.NO_PROXY!.split(",")).toContain("gateway");
+  expect(env.CLOUDFLARE_API_TOKEN).toBe("stand-in-value-000");
+  expect(readFileSync(env.NODE_EXTRA_CA_CERTS!, "utf8")).toBe(proxy.certificate);
+  expect(readFileSync(env.SSL_CERT_FILE!, "utf8")).toBe(`SYSTEM CERTIFICATES\n${proxy.certificate}`);
+  expect(f.runCheck.mock.calls[0]).toMatchObject([{ environment: { HTTPS_PROXY: url } }]);
+  f.done();
+});
+
+test("a job without protected secrets gets no proxy", async () => {
+  const f = protectedRun("claude", { proxy: null });
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await executeOneJob(f.options);
+
+  expect(f.start.mock.calls[0]![0].env.HTTPS_PROXY).toBeUndefined();
+  f.done();
+});
+
+test("the proxy pass is masked and a withheld secret is named", async () => {
+  const f = protectedRun("claude", { withheld: ["APP_AI_KEY"] });
+  const result = executeOneJob(f.options);
+  await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
+  const env = f.start.mock.calls[0]![0].env;
+  writeFileSync(env.FACTORY_PROGRESS_FILE!, `The proxy is ${env.HTTPS_PROXY}\n`);
+  f.completion.resolve({ sessionId: randomUUID(), stdout: "", stderr: "" });
+  await result;
+  const sent = JSON.stringify(f.calls.map((call) => call.body));
+
+  expect(sent).not.toContain(proxy.pass);
+  expect(sent).toContain("APP_AI_KEY is kept by the factory and could not be given to this job");
+  f.done();
+});

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { jobEnvironmentInput } from "../../secrets/env";
-import { EnvironmentFields, type EnvironmentRow } from "../dashboard/environment-fields";
+import { EnvironmentFields, type EnvironmentRow, environmentEntries } from "../dashboard/environment-fields";
+import { useProtectionAllowed } from "../dashboard/protection-fields";
 import { getJobEnvironment, setJobEnvironment } from "./api";
 
 /** Names of a job's environment variables, and a way to replace them. Values are never shown. */
@@ -11,6 +12,7 @@ export function JobEnvironment({ jobId, locked }: { jobId: string; locked: boole
   const [rows, setRows] = useState<EnvironmentRow[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const allowed = useProtectionAllowed();
 
   async function load() {
     try {
@@ -21,7 +23,7 @@ export function JobEnvironment({ jobId, locked }: { jobId: string; locked: boole
   }
 
   async function save() {
-    const parsed = jobEnvironmentInput.safeParse(rows.map((row) => ({ name: row.name.trim(), value: row.value })));
+    const parsed = jobEnvironmentInput.safeParse(environmentEntries(rows, allowed === true));
 
     if (!parsed.success) {
       setMessage(parsed.error.issues[0]?.message ?? "Check the environment variables.");
@@ -55,7 +57,7 @@ export function JobEnvironment({ jobId, locked }: { jobId: string; locked: boole
       ) : (
         <>
           <p>Saving replaces everything above. Leave empty and save to remove all.</p>
-          <EnvironmentFields rows={rows} onChange={setRows} disabled={busy} />
+          <EnvironmentFields rows={rows} onChange={setRows} disabled={busy} protectable={allowed === true} />
           <button type="button" disabled={busy} onClick={() => void save()}>
             Save variables
           </button>

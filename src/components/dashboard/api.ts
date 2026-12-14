@@ -4,6 +4,7 @@ import type { AuditType } from "../../audit-types";
 import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
+import type { Protection } from "../../secrets/protect";
 import type { Connection, connectionInput, ToolInfo } from "../../storage/connections";
 import { sessionFetch } from "../session-fetch";
 
@@ -80,6 +81,8 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
         [
           "secrets_not_configured",
           "secret_limit",
+          "protection_unavailable",
+          "protection_too_short",
           "github_not_configured",
           "github_unauthorized",
           "github_not_found",
@@ -237,33 +240,57 @@ function secretsPath(repository: Repository): string {
   );
 }
 
-// Every call answers with the names only; values never come back.
-async function secretNames(response: Response): Promise<string[]> {
+export type RepositorySecretList = { names: string[]; protections: Record<string, Protection> };
+
+// Every call answers with names and where kept values may go; values never come back.
+async function secretList(response: Response): Promise<RepositorySecretList> {
   const body = (await response.json().catch(() => null)) as unknown;
 
   if (!isRecord(body) || !Array.isArray(body.names) || !body.names.every((name) => typeof name === "string")) {
     throw new DashboardApiError(response.status);
   }
 
-  return body.names as string[];
+  return {
+    names: body.names as string[],
+    protections: (isRecord(body.protections) ? body.protections : {}) as Record<string, Protection>,
+  };
 }
 
-export async function listRepositorySecrets(repository: Repository): Promise<string[]> {
-  return secretNames(await request(secretsPath(repository)));
+export async function listRepositorySecrets(repository: Repository): Promise<RepositorySecretList> {
+  return secretList(await request(secretsPath(repository)));
 }
 
-export async function setRepositorySecret(repository: Repository, name: string, value: string): Promise<string[]> {
-  return secretNames(
+/** `protection` left out keeps who holds it; null gives it to the agent. */
+export async function setRepositorySecret(
+  repository: Repository,
+  name: string,
+  value: string,
+  protection?: Protection | null,
+): Promise<RepositorySecretList> {
+  return secretList(
     await request(secretsPath(repository), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, value }),
+      body: JSON.stringify({
+        name,
+        value,
+        ...(protection === undefined
+          ? {}
+          : { hosts: protection === null ? null : protection.hosts, inBody: protection?.inBody ?? false }),
+      }),
     }),
   );
 }
 
-export async function removeRepositorySecret(repository: Repository, name: string): Promise<string[]> {
-  return secretNames(await request(`${secretsPath(repository)}/${encodeURIComponent(name)}`, { method: "DELETE" }));
+export async function removeRepositorySecret(repository: Repository, name: string): Promise<RepositorySecretList> {
+  return secretList(await request(`${secretsPath(repository)}/${encodeURIComponent(name)}`, { method: "DELETE" }));
+}
+
+/** Whether the factory can keep a value itself: it needs sign-in and agents running as their own user. */
+export async function protectionAllowed(): Promise<boolean> {
+  const body = (await (await request("/api/v1/connections")).json()) as { allowed?: unknown };
+
+  return body.allowed === true;
 }
 
 export async function setRepositoryDelivery(

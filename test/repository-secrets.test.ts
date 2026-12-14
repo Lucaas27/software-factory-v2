@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
+import { jobEnvironmentInput } from "../src/secrets/env.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { openDatabase } from "../src/storage/database.ts";
+import { openEnvironment } from "../src/storage/environment.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { RepositorySecretStore, SecretLimitError } from "../src/storage/repository-secrets.ts";
@@ -159,10 +162,13 @@ test("the API sets and removes secrets, and only ever answers with names", async
   try {
     const added = await call("setRepositorySecret", { name: "API_KEY", value: "a-real-value" });
     expect(added.status).toBe(200);
-    expect(JSON.parse(added.text)).toEqual({ names: ["API_KEY"] });
+    expect(JSON.parse(added.text)).toEqual({ names: ["API_KEY"], protections: {} });
     expect((await call("setRepositorySecret", { name: "PATH", value: "x" })).status).toBe(400);
-    expect(JSON.parse((await call("listRepositorySecrets")).text)).toEqual({ names: ["API_KEY"] });
-    expect(JSON.parse((await call("removeRepositorySecret", undefined, "API_KEY")).text)).toEqual({ names: [] });
+    expect(JSON.parse((await call("listRepositorySecrets")).text)).toEqual({ names: ["API_KEY"], protections: {} });
+    expect(JSON.parse((await call("removeRepositorySecret", undefined, "API_KEY")).text)).toEqual({
+      names: [],
+      protections: {},
+    });
     expect(logged.join(" ")).toContain("API_KEY");
     expect(logged.join(" ")).not.toContain("a-real-value");
   } finally {
@@ -241,6 +247,66 @@ test("a person answers a request for variables; they are saved for the repositor
   } finally {
     workers.close();
     claims.close();
+    f.close();
+  }
+});
+
+const kept = { hosts: ["api.cloudflare.com"], inBody: false };
+
+test("saving a new value keeps a secret protected unless told otherwise", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "a".repeat(40), kept);
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "b".repeat(40));
+    expect(f.secrets.protections(f.repository.id)).toEqual({ CLOUDFLARE_API_TOKEN: kept });
+    f.secrets.set(f.repository.id, "CLOUDFLARE_API_TOKEN", "c".repeat(40), null);
+    expect(f.secrets.protections(f.repository.id)).toEqual({});
+  } finally {
+    f.close();
+  }
+});
+
+test("a value too short to protect is refused, also when the secret is already protected", () => {
+  const f = fixture();
+
+  try {
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234", kept)).toThrow(/at least 8/);
+    f.secrets.set(f.repository.id, "PIN", "12345678", kept);
+    expect(() => f.secrets.set(f.repository.id, "PIN", "1234")).toThrow(/at least 8/);
+  } finally {
+    f.close();
+  }
+});
+
+test("a job's own variable replaces a protected repository secret, protection and all", () => {
+  const f = fixture();
+
+  try {
+    f.secrets.set(f.repository.id, "TOKEN", "repository-value-0123", kept);
+    f.secrets.set(f.repository.id, "OTHER", "other-value-0123456", kept);
+    const job = f.job([{ name: "TOKEN", value: "job-value-123" }]);
+    const db = openDatabase(f.path);
+
+    expect(openEnvironment(db, key, job.id)).toEqual([
+      { name: "OTHER", value: "other-value-0123456", protection: kept, fromRepository: true },
+      { name: "TOKEN", value: "job-value-123", protection: null, fromRepository: false },
+    ]);
+    db.close();
+  } finally {
+    f.close();
+  }
+});
+
+test("a value that would be its own stand-in cannot be kept", () => {
+  const f = fixture();
+
+  try {
+    expect(() => f.secrets.set(f.repository.id, "PASSWORD", "secret_!@#$%^&*", kept)).toThrow(/at least 8/);
+    expect(jobEnvironmentInput.safeParse([{ name: "P", value: "Pa-$$$$$$$$$$", hosts: kept.hosts }]).success).toBe(
+      false,
+    );
+  } finally {
     f.close();
   }
 });

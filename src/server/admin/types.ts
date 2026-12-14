@@ -156,7 +156,7 @@ export type Dependencies = {
   repositories: AdminRepositories;
   workers: WorkerCredentialStore;
   // Variables every job of a repository gets. Absent in tests that do not need them.
-  repositorySecrets?: Pick<RepositorySecretStore, "names" | "set" | "remove">;
+  repositorySecrets?: Pick<RepositorySecretStore, "names" | "protections" | "set" | "remove">;
   settings: SettingsStore;
   // Outside services jobs may use. Absent in tests that do not need them.
   connections?: Pick<

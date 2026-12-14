@@ -165,3 +165,32 @@ shown.
 For manual delivery, find the workspace and branch in the job's handoff, review the changes, and commit and push
 yourself. Keep the workspace and shared Git metadata. Agent output is not logged by the worker; the dashboard shows job
 state, notes and proofs, not logs.
+
+## Secrets kept by the factory
+
+A repository secret or job variable can be given to the agent (the default) or kept by the factory. A kept value never
+reaches the job. The job gets a stand-in with the same prefix, length and kind of characters, and its tools are sent
+through a proxy in the gateway service (port 3101, inside the Compose network only), which puts the real value back on
+calls to the sites named for that secret: in headers, including basic authentication, and in request bodies only when
+ticked. A stand-in sent anywhere else stays a useless string. Answers that repeat the real value get the stand-in.
+
+The job trusts a certificate the factory made for itself; the proxy opens encrypted traffic only for the named sites
+and passes everything else through. Each use is listed with the job's connection calls: secret, method and site. If the
+gateway is down, the calls fail; the real value is never handed out instead.
+
+A job is not given a kept secret whose site is where its own agent sends its model traffic (an OpenAI key in a Codex
+job, for example), and says so.
+
+Tested: `wrangler`, the Supabase CLI and curl, and a command run by Claude Code and by Codex. Not tested: Copilot.
+
+In a job that holds a stand-in, HTTPS goes through the proxy, which carries port 443 to public addresses only, and no
+WebSocket to a named site. A tool that needs another port or a private address over HTTPS will not work in that job.
+
+It cannot protect:
+
+- values that are not sent as they are over HTTP: database passwords, signing keys, request signing (such as AWS);
+- against misuse during a job: an agent can use what it was given access to, but cannot take the value away;
+- against a service that repeats only part of what it was sent: only the whole value is replaced in answers;
+- a value that request bodies may carry, from an agent that sets out to store it at the service and read it back changed.
+
+It needs sign-in switched on and agents running as their own user, as in the Compose production setup.

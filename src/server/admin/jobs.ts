@@ -3,20 +3,28 @@ import { branchName } from "../../delivery/conventional.ts";
 import { jobState, manualJobInput, maxDependencies } from "../../jobs/model.ts";
 import { reviewReasons } from "../../jobs/review.ts";
 import { environmentName, environmentValue, jobEnvironmentInput, maxSecretRequest } from "../../secrets/env.ts";
+import { protectedHosts } from "../../secrets/protect.ts";
 import { NoOpenQuestionError, SecretsNotConfiguredError } from "../../storage/jobs.ts";
 import { RequestError, readJson } from "../http.ts";
-import { assertEnabled, decodeCursor, limitFrom, query } from "./request.ts";
+import { assertCanProtect, assertEnabled, decodeCursor, limitFrom, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Jobs: reading, changing, answering, archiving, dependencies, proofs, environment and manual creation. */
 export function jobHandlers(context: Context): Handler {
   const { jobs, repositories, repositorySecrets, settings, goals, log } = context;
+  const { connectionsAllowed } = context;
 
   /**
    * The answer the agent is given. Variables a person adds are saved as repository secrets first, so they are in place
    * when the worker sees the answer; the text names them and never holds a value.
    */
-  function answerText(jobId: string, body: { answer?: string; secrets?: { name: string; value: string }[] }): string {
+  function answerText(
+    jobId: string,
+    body: {
+      answer?: string;
+      secrets?: { name: string; value: string; hosts?: string[] | null; inBody?: boolean }[];
+    },
+  ): string {
     const open = jobs.question(jobId);
     const job = jobs.get(jobId);
     const note = body.answer?.trim() ?? "";
@@ -39,8 +47,14 @@ export function jobHandlers(context: Context): Handler {
       throw new SecretsNotConfiguredError();
     }
 
-    for (const entry of given) {
-      repositorySecrets!.set(job.repositoryId, entry.name, entry.value);
+    assertCanProtect(
+      connectionsAllowed,
+      given.some((entry) => entry.hosts),
+    );
+
+    for (const { name, value, hosts, inBody } of given) {
+      const protection = hosts === undefined ? undefined : hosts && { hosts, inBody: inBody ?? false };
+      repositorySecrets!.set(job.repositoryId, name, value, protection);
     }
 
     const added = given.map((entry) => entry.name);
@@ -230,7 +244,21 @@ export function jobHandlers(context: Context): Handler {
         throw new RequestError(404, "not_found", "Job not found");
       }
 
-      return Response.json({ question: jobs.question(id) }, { headers: { "cache-control": "no-store" } });
+      const question = jobs.question(id);
+      // Who holds each asked name that is already saved, so the screen does not change it unasked.
+      const repositoryId = jobs.get(id)!.repositoryId;
+      const names = question?.secrets.length ? (repositorySecrets?.names(repositoryId) ?? []) : [];
+      const protections = names.length ? repositorySecrets!.protections(repositoryId) : {};
+      const saved = Object.fromEntries(
+        (question?.secrets ?? [])
+          .filter((name) => names.includes(name))
+          .map((name) => [name, protections[name] ?? null]),
+      );
+
+      return Response.json(
+        { question: question && { ...question, saved } },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     if (action === "answerJobQuestion") {
@@ -239,7 +267,16 @@ export function jobHandlers(context: Context): Handler {
         .object({
           answer: z.string().max(3_000).optional(),
           secrets: z
-            .array(z.object({ name: environmentName, value: environmentValue }).strict())
+            .array(
+              z
+                .object({
+                  name: environmentName,
+                  value: environmentValue,
+                  hosts: protectedHosts.nullable().optional(),
+                  inBody: z.boolean().optional(),
+                })
+                .strict(),
+            )
             .max(maxSecretRequest)
             .optional(),
         })
@@ -335,6 +372,10 @@ export function jobHandlers(context: Context): Handler {
         .strict()
         .parse(await readJson(request, 256 * 1_024));
 
+      assertCanProtect(
+        connectionsAllowed,
+        body.environment.some((entry) => entry.hosts),
+      );
       const names = jobs.setEnvironment(id, body.environment);
       const job = jobs.get(id);
 
@@ -471,6 +512,10 @@ export function jobHandlers(context: Context): Handler {
       const input = manualJobInput.parse(jobFields);
       assertEnabled(settings, input.provider);
       const environment = jobEnvironmentInput.parse(environmentInput ?? []);
+      assertCanProtect(
+        connectionsAllowed,
+        environment.some((entry) => entry.hosts),
+      );
       const repositoryId = z.string().uuid().parse(input.repositoryId);
 
       if (!repositories.get(repositoryId)) {

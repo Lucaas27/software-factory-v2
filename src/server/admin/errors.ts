@@ -20,7 +20,7 @@ import {
   SecretsNotConfiguredError,
 } from "../../storage/jobs.ts";
 import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
-import { SecretLimitError } from "../../storage/repository-secrets.ts";
+import { ProtectionTooShortError, SecretLimitError } from "../../storage/repository-secrets.ts";
 import { SettingsVersionConflictError } from "../../storage/settings.ts";
 import { TokenKeyMissingError } from "../../storage/tokens.ts";
 import { errorResponse, RequestError } from "../http.ts";
@@ -118,6 +118,10 @@ export function errorFor(
 
   if (error instanceof ConnectionNotFoundError) {
     return errorResponse(404, "not_found", error.message, requestId);
+  }
+
+  if (error instanceof ProtectionTooShortError) {
+    return errorResponse(400, "protection_too_short", error.message, requestId);
   }
 
   if (error instanceof SecretLimitError) {

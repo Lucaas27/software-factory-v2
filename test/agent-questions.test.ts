@@ -226,3 +226,30 @@ test("a job with no registered repository is not told it can ask for variables",
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a job carries on when the answer leaves it with no kept secret", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-secret-unkept-"));
+  const proxy = { pass: "attempt.proxy-signature", certificate: "CERTIFICATE\n" };
+
+  try {
+    const seen: (string | undefined)[] = [];
+    const f = workerFixture(
+      root,
+      (config, _prompt, call) => {
+        seen.push(config.env.HTTPS_PROXY);
+        writeFileSync(config.env.FACTORY_PROGRESS_FILE!, `Run ${call}\n`);
+        if (call === 1) writeFileSync(config.env.FACTORY_SECRETS_FILE!, "SERVICE_KEY: to call the service\n");
+      },
+      {
+        lease: { ...registered, proxy },
+        answered: { environment: { SERVICE_KEY: "added-later" }, secretNames: ["SERVICE_KEY"] },
+      },
+    );
+    f.options.proxyUrl = "http://gateway:3101";
+
+    await expect(executeOneJob(f.options)).resolves.toMatchObject({ status: "ready" });
+    expect(seen).toEqual([expect.stringContaining(proxy.pass), undefined]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

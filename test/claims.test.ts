@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { expect, test } from "vitest";
+import { jobPass } from "../src/gateway/pass.ts";
 import {
   ClaimRequestConflictError,
   ClaimStore,
@@ -12,6 +13,8 @@ import {
   WorkerCapabilityMismatchError,
 } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
+import { RepositorySecretStore } from "../src/storage/repository-secrets.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerAuthenticationError, WorkerCredentialStore } from "../src/workers/credentials.ts";
 
@@ -381,5 +384,96 @@ test("a lease is checked after waiting for the database write lock", async () =>
     claims.close();
     jobs.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const secretKey = randomBytes(32);
+const realValue = "openai_or_cloudflare_real_value_0123456789";
+
+function protectedFixture(provider: "claude" | "codex" | "copilot", options: { certificate?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "factory-claim-protected-"));
+  const path = join(dir, "factory.sqlite");
+  const authority = join(dir, "proxy");
+  mkdirSync(authority);
+  if (options.certificate !== false) writeFileSync(join(authority, "ca.pem"), "CERTIFICATE");
+
+  const repositories = new RepositoryStore(path);
+  const jobs = new JobStore(path, { secretKey });
+  const claims = new ClaimStore(path, { secretKey, authorityDirectory: authority });
+  const secrets = new RepositorySecretStore(path, { secretKey });
+  const workers = new WorkerCredentialStore(path);
+  const settings = new SettingsStore(path);
+  const app = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+  const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: [provider] }).token);
+  settings.update({ version: 1, maxConcurrent: 1, enabledProviders: [provider] });
+  jobs.create({ repositoryId: app.id, title: "J", description: "", provider, workerId: null });
+
+  return {
+    claims,
+    secrets,
+    repositoryId: app.id,
+    credential,
+    close() {
+      for (const item of [settings, workers, secrets, claims, jobs]) item.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+const cloudflare = { hosts: ["api.cloudflare.com"], inBody: false };
+
+test.each(["claude", "codex", "copilot"] as const)(
+  "a %s job gets a stand-in and the certificate, never the value",
+  (provider) => {
+    const f = protectedFixture(provider);
+
+    try {
+      f.secrets.set(f.repositoryId, "CLOUDFLARE_API_TOKEN", realValue, cloudflare);
+      const requestId = randomUUID();
+      const lease = f.claims.claimForCredential(f.credential, requestId)!;
+
+      expect(lease.environment.CLOUDFLARE_API_TOKEN).not.toBe(realValue);
+      expect(lease.environment.CLOUDFLARE_API_TOKEN).toHaveLength(realValue.length);
+      expect(lease.secretNames).toEqual(["CLOUDFLARE_API_TOKEN"]);
+      expect(lease.proxy).toEqual({ pass: jobPass(secretKey, lease.attemptId), certificate: "CERTIFICATE" });
+      expect(lease.withheld).toBeUndefined();
+      expect(JSON.stringify(lease)).not.toContain(realValue);
+      // A replayed claim gives the same stand-in.
+      expect(f.claims.claimForCredential(f.credential, requestId)).toEqual(lease);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test("a secret for the job's own model host is withheld", () => {
+  const f = protectedFixture("codex");
+
+  try {
+    f.secrets.set(f.repositoryId, "APP_AI_KEY", realValue, { hosts: ["api.openai.com"], inBody: false });
+    const lease = f.claims.claimForCredential(f.credential, randomUUID())!;
+
+    expect(lease.environment).toEqual({});
+    expect(lease.secretNames).toEqual([]);
+    expect(lease.withheld).toEqual(["APP_AI_KEY"]);
+    expect(lease.proxy).toBeUndefined();
+  } finally {
+    f.close();
+  }
+});
+
+test("without a certificate a protected secret is withheld, and others are given as before", () => {
+  const f = protectedFixture("claude", { certificate: false });
+
+  try {
+    f.secrets.set(f.repositoryId, "CLOUDFLARE_API_TOKEN", realValue, cloudflare);
+    f.secrets.set(f.repositoryId, "PLAIN", "plain-value");
+    const lease = f.claims.claimForCredential(f.credential, randomUUID())!;
+
+    expect(lease.environment).toEqual({ PLAIN: "plain-value" });
+    expect(lease.withheld).toEqual(["CLOUDFLARE_API_TOKEN"]);
+    expect(lease.proxy).toBeUndefined();
+  } finally {
+    f.close();
   }
 });

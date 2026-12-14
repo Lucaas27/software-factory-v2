@@ -26,6 +26,7 @@ import { fingerprint, seal } from "../secrets/crypto.ts";
 import type { JobEnvironmentInput } from "../secrets/env.ts";
 import { openDatabase } from "./database.ts";
 import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
+import { protectionColumns } from "./protection.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 import { placeholders } from "./sql.ts";
@@ -339,7 +340,13 @@ export class JobStore {
             environment: fingerprint(
               this.secretKey,
               JSON.stringify(
-                [...environment].sort((a, b) => a.name.localeCompare(b.name)).map((entry) => [entry.name, entry.value]),
+                [...environment]
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((entry) =>
+                    entry.hosts
+                      ? [entry.name, entry.value, entry.hosts, entry.inBody === true]
+                      : [entry.name, entry.value],
+                  ),
               ),
             ),
           }
@@ -439,8 +446,16 @@ export class JobStore {
   private storeEnvironment(jobId: string, environment: JobEnvironmentInput, now: number): void {
     for (const entry of environment) {
       this.db
-        .prepare("INSERT INTO job_environment (job_id, name, sealed, created_at) VALUES (?, ?, ?, ?)")
-        .run(jobId, entry.name, seal(this.secretKey!, entry.value, `${jobId}:${entry.name}`), now);
+        .prepare(
+          "INSERT INTO job_environment (job_id, name, sealed, created_at, hosts, in_body) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          jobId,
+          entry.name,
+          seal(this.secretKey!, entry.value, `${jobId}:${entry.name}`),
+          now,
+          ...protectionColumns(entry.hosts ? { hosts: entry.hosts, inBody: entry.inBody === true } : null),
+        );
     }
   }
 

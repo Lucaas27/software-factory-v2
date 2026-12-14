@@ -1,8 +1,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { ConnectionStore } from "../storage/connections.ts";
+import { ProtectedStore } from "../storage/protected.ts";
 import { SignInStore } from "../storage/sign-ins.ts";
 import { createGateway } from "./handler.ts";
+import { createProxy } from "./proxy.ts";
 
 async function serve(
   handle: (request: Request) => Promise<Response>,
@@ -37,6 +39,9 @@ export function startGateway(options: {
   host: string;
   port: number;
   enabled?: boolean;
+  // The forwarding proxy for protected secrets, and where its certificate authority is.
+  proxyPort?: number;
+  authorityDirectory?: string;
 }): Server {
   const connections = new ConnectionStore(options.databasePath, { secretKey: options.secretKey });
   const signIns = new SignInStore(options.databasePath, { secretKey: options.secretKey });
@@ -64,6 +69,29 @@ export function startGateway(options: {
     signIns.close();
   });
   server.listen(options.port, options.host);
+
+  if (options.proxyPort !== undefined && options.authorityDirectory) {
+    const store = new ProtectedStore(options.databasePath, { secretKey: options.secretKey });
+    const proxy = createProxy({
+      store,
+      secretKey: options.secretKey,
+      authorityDirectory: options.authorityDirectory,
+      ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
+    });
+    proxy.on("close", () => store.close());
+    proxy.listen(options.proxyPort, options.host);
+    // Closing the gateway closes both.
+    const close = server.close.bind(server);
+    const closeAll = server.closeAllConnections.bind(server);
+    server.close = (done) => {
+      proxy.close(() => close(done));
+      return server;
+    };
+    server.closeAllConnections = () => {
+      proxy.closeAllConnections();
+      closeAll();
+    };
+  }
 
   return server;
 }

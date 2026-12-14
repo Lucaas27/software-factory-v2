@@ -6,7 +6,8 @@ import { type Job, maxDependencies } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import { jobEnvironmentInput } from "../../secrets/env";
 import { createJob, type NewJob } from "../dashboard/api";
-import { EnvironmentFields, type EnvironmentRow } from "../dashboard/environment-fields";
+import { EnvironmentFields, type EnvironmentRow, environmentEntries } from "../dashboard/environment-fields";
+import { useProtectionAllowed } from "../dashboard/protection-fields";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Field, Input, Select, Textarea } from "../ui/field";
@@ -53,6 +54,7 @@ export function NewJobDialog({
   const [attempt, setAttempt] = useState<JobAttempt | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [rows, setRows] = useState<EnvironmentRow[]>([]);
+  const allowed = useProtectionAllowed();
   const [dependsOn, setDependsOn] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
   const [advanced, setAdvanced] = useState(false);
@@ -82,10 +84,7 @@ export function NewJobDialog({
 
     const form = event.currentTarget;
     const data = new FormData(form);
-    const filled = rows.filter((row) => row.name.trim() || row.value);
-    const environment = jobEnvironmentInput.safeParse(
-      filled.map((row) => ({ name: row.name.trim(), value: row.value })),
-    );
+    const environment = jobEnvironmentInput.safeParse(environmentEntries(rows, allowed === true));
 
     if (!attempt && !environment.success) {
       setMessage(environment.error.issues[0]?.message ?? "Check the environment variables.");
@@ -236,7 +235,7 @@ export function NewJobDialog({
                     </>
                   )}
                 </div>
-                <EnvironmentFields rows={rows} onChange={setRows} />
+                <EnvironmentFields rows={rows} onChange={setRows} protectable={allowed === true} />
               </>
             )}
           </fieldset>

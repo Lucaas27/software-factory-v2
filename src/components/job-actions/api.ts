@@ -229,6 +229,8 @@ export type JobQuestion = {
   generation: number;
   question: string;
   secrets: string[];
+  // Who holds each asked name that is already saved: its sites, or null for the agent.
+  saved?: Record<string, { hosts: string[]; inBody: boolean } | null>;
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
@@ -239,6 +241,7 @@ const questionSchema = z
     generation: z.number().int(),
     question: z.string(),
     secrets: z.array(z.string()).default([]),
+    saved: z.record(z.string(), z.object({ hosts: z.array(z.string()), inBody: z.boolean() }).nullable()).optional(),
     askedAt: z.number().int(),
     answer: z.string().nullable(),
     answeredAt: z.number().int().nullable(),
@@ -258,7 +261,7 @@ export async function getJobQuestion(jobId: string): Promise<JobQuestion | null>
 export async function answerJobQuestion(
   jobId: string,
   answer: string,
-  secrets?: { name: string; value: string }[],
+  secrets?: { name: string; value: string; hosts?: string[] | null; inBody?: boolean }[],
 ): Promise<JobQuestion | null> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/question`, {
@@ -285,7 +288,7 @@ export async function getJobEnvironment(jobId: string): Promise<string[]> {
 
 export async function setJobEnvironment(
   jobId: string,
-  environment: { name: string; value: string }[],
+  environment: { name: string; value: string; hosts?: string[]; inBody?: boolean }[],
 ): Promise<string[]> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(jobId)}/environment`, {
