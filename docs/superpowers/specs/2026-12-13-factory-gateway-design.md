@@ -1,6 +1,6 @@
 # Factory gateway: MCP servers and protected secrets
 
-Status: stages 1 to 3 are built. Stage 4 approved on 2026-12-14, starting with the throwaway test (stage 0).
+Status: stages 1 to 3 are released. Stage 4 is built on feat/protected-secrets (2026-12-14), not yet released.
 
 ## Intent
 
