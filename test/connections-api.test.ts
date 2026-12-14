@@ -173,7 +173,7 @@ test("without sign-in or a user of its own for agents, no connection can be adde
 
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe("connections_unavailable");
-    expect((await world.call("listConnections")).body).toEqual({ connections: [] });
+    expect((await world.call("listConnections")).body).toEqual({ connections: [], allowed: false });
   } finally {
     world.remove();
   }

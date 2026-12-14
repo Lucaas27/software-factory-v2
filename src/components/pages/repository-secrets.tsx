@@ -4,25 +4,40 @@ import { Trash2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import type { Repository } from "../../repositories/model";
 import { environmentName } from "../../secrets/env";
-import { listRepositorySecrets, removeRepositorySecret, setRepositorySecret } from "../dashboard/api";
+import { type Protection, suggestedProtection } from "../../secrets/protect";
+import {
+  listRepositorySecrets,
+  type RepositorySecretList,
+  removeRepositorySecret,
+  setRepositorySecret,
+} from "../dashboard/api";
+import {
+  type ProtectionChoice,
+  ProtectionFields,
+  protectionToSend,
+  useProtectionAllowed,
+} from "../dashboard/protection-fields";
 import { Button } from "../ui/button";
 import { Input } from "../ui/field";
 
 /** Variables every job of this repository gets. Only the names are ever shown. */
 export function RepositorySecrets({ repository }: { repository: Repository }) {
   const id = useId();
-  const [names, setNames] = useState<string[] | null>(null);
+  const [saved, setSaved] = useState<RepositorySecretList | null>(null);
+  const names = saved?.names ?? null;
+  const [choice, setChoice] = useState<ProtectionChoice>(undefined);
+  const allowed = useProtectionAllowed();
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
 
-  async function run(action: () => Promise<string[]>, done: string | null) {
+  async function run(action: () => Promise<RepositorySecretList>, done: string | null) {
     setBusy(true);
     setMessage(null);
 
     try {
-      setNames(await action());
+      setSaved(await action());
       if (done) setMessage({ text: done, error: false });
       return true;
     } catch (reason) {
@@ -33,6 +48,14 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
     }
   }
 
+  // A saved secret keeps who holds it until that is changed; only a new one gets a suggestion.
+  const holder: Protection | null =
+    choice !== undefined
+      ? choice
+      : names?.includes(name)
+        ? (saved?.protections[name] ?? null)
+        : suggestedProtection(name);
+
   async function add(event: FormEvent) {
     event.preventDefault();
     const parsed = environmentName.safeParse(name.trim());
@@ -42,7 +65,10 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
       return;
     }
 
-    if (await run(() => setRepositorySecret(repository, parsed.data, value), `Saved ${parsed.data}.`)) {
+    const protection = protectionToSend(parsed.data, holder, allowed === true);
+
+    if (await run(() => setRepositorySecret(repository, parsed.data, value, protection), `Saved ${parsed.data}.`)) {
+      setChoice(undefined);
       setName("");
       setValue("");
     }
@@ -58,13 +84,21 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
       <summary className="cursor-pointer font-medium">Secrets</summary>
       <div className="mt-2 flex flex-col gap-2">
         <p className="m-0 text-xs text-muted-foreground">
-          Given to every job of this repository as environment variables. Stored encrypted and masked in the job
-          history. The agent can read them and use them, so prefer test keys with only the access it needs.
+          Set for every job of this repository as environment variables. Stored encrypted and masked in the job history.
+          The agent can read and use those given to it, so prefer test keys with only the access it needs. Those kept by
+          the factory it can use but not read.
         </p>
         {names?.length === 0 && <p className="m-0 text-xs text-muted-foreground">None yet.</p>}
         {names?.map((item) => (
           <div key={item} className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 break-all font-mono text-xs">{item}</span>
+            <span className="min-w-0 flex-1 break-all font-mono text-xs">
+              {item}
+              {saved?.protections[item] && (
+                <span className="block font-sans text-muted-foreground">
+                  Kept by the factory: {saved.protections[item].hosts.join(", ")}
+                </span>
+              )}
+            </span>
             <Button
               type="button"
               variant="ghost"
@@ -105,7 +139,14 @@ export function RepositorySecrets({ repository }: { repository: Repository }) {
             maxLength={4096}
             onChange={(event) => setValue(event.target.value)}
           />
-          <Button type="submit" size="sm" variant="outline" className="self-start" disabled={busy || !name || !value}>
+          {allowed && <ProtectionFields name={name} value={holder} onChange={setChoice} />}
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            className="self-start"
+            disabled={busy || !name || !value || allowed === null}
+          >
             Save secret
           </Button>
         </form>

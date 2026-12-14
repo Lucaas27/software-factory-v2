@@ -184,7 +184,11 @@ export function connectionHandlers(context: Context): Handler {
     }
 
     if (action === "listConnections") {
-      return Response.json({ connections: connections?.list() ?? [] }, { headers });
+      // `allowed` also says whether secrets can be kept by the factory: the two have the same conditions.
+      return Response.json(
+        { connections: connections?.list() ?? [], allowed: Boolean(connectionsAllowed) },
+        { headers },
+      );
     }
 
     if (action === "addConnection") {

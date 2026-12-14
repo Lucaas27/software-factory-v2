@@ -63,3 +63,14 @@ export const deliveryWords: Record<string, string> = {
   open_pr: "open a pull request",
   auto_merge: "open and merge a pull request",
 };
+
+/** Without sign-in or a user of their own, agents could read the factory's key, so it keeps nothing for them. */
+export function assertCanProtect(allowed: boolean | undefined, wanted: boolean): void {
+  if (wanted && !allowed) {
+    throw new RequestError(
+      409,
+      "protection_unavailable",
+      "Keeping a secret in the factory needs sign-in switched on and agents running as their own user",
+    );
+  }
+}

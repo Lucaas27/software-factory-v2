@@ -3,13 +3,15 @@ import { changeType } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode } from "../../delivery/policy.ts";
 import { repositoryChecks, repositoryInput, repositoryPlaybook } from "../../repositories/model.ts";
 import { environmentName, environmentValue } from "../../secrets/env.ts";
+import { protectedHosts } from "../../secrets/protect.ts";
 import { RequestError, readJson } from "../http.ts";
-import { assertEnabled, deliveryWords, jobProviders, limitFrom, query } from "./request.ts";
+import { assertCanProtect, assertEnabled, deliveryWords, jobProviders, limitFrom, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Repositories: adding, changing and removing them, and importing their open issues. */
 export function repositoryHandlers(context: Context): Handler {
   const { jobs, repositories, repositorySecrets, connections, settings, log, openIssues } = context;
+  const { connectionsAllowed } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listRepositories") {
@@ -54,11 +56,25 @@ export function repositoryHandlers(context: Context): Handler {
 
       if (action === "setRepositorySecret") {
         const body = z
-          .object({ name: environmentName, value: environmentValue })
+          .object({
+            name: environmentName,
+            value: environmentValue,
+            // Hosts to have the factory keep it, null to give it to the agent, left out to leave that as it was.
+            hosts: protectedHosts.nullable().optional(),
+            inBody: z.boolean().optional(),
+          })
           .strict()
           .parse(await readJson(request, 16_384));
-        names = repositorySecrets.set(repository.id, body.name, body.value);
-        log({ action: "repository.secret", summary: `Set ${body.name} for ${label}`, repositoryId: repository.id });
+        assertCanProtect(connectionsAllowed, Boolean(body.hosts));
+        const protection =
+          body.hosts === undefined ? undefined : body.hosts && { hosts: body.hosts, inBody: body.inBody ?? false };
+        names = repositorySecrets.set(repository.id, body.name, body.value, protection);
+        const kept = protection ? ` (kept by the factory: ${protection.hosts.join(", ")})` : "";
+        log({
+          action: "repository.secret",
+          summary: `Set ${body.name} for ${label}${kept}`,
+          repositoryId: repository.id,
+        });
       } else if (action === "removeRepositorySecret") {
         const name = environmentName.parse(secret);
         names = repositorySecrets.remove(repository.id, name);
@@ -67,7 +83,10 @@ export function repositoryHandlers(context: Context): Handler {
         names = repositorySecrets.names(repository.id);
       }
 
-      return Response.json({ names }, { headers: { "cache-control": "no-store" } });
+      return Response.json(
+        { names, protections: repositorySecrets.protections(repository.id) },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     if (action === "putRepository") {

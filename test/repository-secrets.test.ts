@@ -161,10 +161,13 @@ test("the API sets and removes secrets, and only ever answers with names", async
   try {
     const added = await call("setRepositorySecret", { name: "API_KEY", value: "a-real-value" });
     expect(added.status).toBe(200);
-    expect(JSON.parse(added.text)).toEqual({ names: ["API_KEY"] });
+    expect(JSON.parse(added.text)).toEqual({ names: ["API_KEY"], protections: {} });
     expect((await call("setRepositorySecret", { name: "PATH", value: "x" })).status).toBe(400);
-    expect(JSON.parse((await call("listRepositorySecrets")).text)).toEqual({ names: ["API_KEY"] });
-    expect(JSON.parse((await call("removeRepositorySecret", undefined, "API_KEY")).text)).toEqual({ names: [] });
+    expect(JSON.parse((await call("listRepositorySecrets")).text)).toEqual({ names: ["API_KEY"], protections: {} });
+    expect(JSON.parse((await call("removeRepositorySecret", undefined, "API_KEY")).text)).toEqual({
+      names: [],
+      protections: {},
+    });
     expect(logged.join(" ")).toContain("API_KEY");
     expect(logged.join(" ")).not.toContain("a-real-value");
   } finally {

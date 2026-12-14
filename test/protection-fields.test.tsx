@@ -1,0 +1,55 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test } from "vitest";
+import { environmentEntries } from "../src/components/dashboard/environment-fields";
+import { ProtectionFields, protectionToSend } from "../src/components/dashboard/protection-fields";
+import { suggestedProtection } from "../src/secrets/protect";
+
+test("a kept secret shows where it may be sent and what that means", () => {
+  const output = renderToStaticMarkup(
+    <ProtectionFields
+      name="CLOUDFLARE_API_TOKEN"
+      value={suggestedProtection("CLOUDFLARE_API_TOKEN")}
+      onChange={() => {}}
+    />,
+  );
+
+  expect(output).toContain('value="kept" selected=""');
+  expect(output).toContain("Sites it may be sent to");
+  expect(output).toContain('value="api.cloudflare.com"');
+  expect(output).toContain("The job sees a stand-in.");
+});
+
+test("a given secret shows the choice only", () => {
+  const output = renderToStaticMarkup(<ProtectionFields name="X" value={null} onChange={() => {}} />);
+
+  expect(output).toContain('value="given" selected=""');
+  expect(output).not.toContain("Sites it may be sent to");
+});
+
+test("a known name is kept by the factory unless chosen otherwise, where the factory can", () => {
+  expect(protectionToSend("CLOUDFLARE_API_TOKEN", undefined, true)).toEqual({
+    hosts: ["api.cloudflare.com"],
+    inBody: false,
+  });
+  expect(protectionToSend("CLOUDFLARE_API_TOKEN", undefined, false)).toBeUndefined();
+  expect(protectionToSend("CLOUDFLARE_API_TOKEN", null, true)).toBeNull();
+  expect(protectionToSend("OTHER", undefined, true)).toBeUndefined();
+  expect(protectionToSend("OTHER", { hosts: ["a.example.com", " b.example.com", ""], inBody: true }, true)).toEqual({
+    hosts: ["a.example.com", "b.example.com"],
+    inBody: true,
+  });
+});
+
+test("job variables carry their destination", () => {
+  const rows = [
+    { name: " SUPABASE_ACCESS_TOKEN ", value: "v".repeat(10) },
+    { name: "PLAIN", value: "p" },
+    { name: "", value: "" },
+  ];
+
+  expect(environmentEntries(rows, true)).toEqual([
+    { name: "SUPABASE_ACCESS_TOKEN", value: "v".repeat(10), hosts: ["api.supabase.com"], inBody: false },
+    { name: "PLAIN", value: "p" },
+  ]);
+  expect(environmentEntries(rows, false)[0]).toEqual({ name: "SUPABASE_ACCESS_TOKEN", value: "v".repeat(10) });
+});
