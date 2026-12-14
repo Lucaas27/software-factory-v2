@@ -37,6 +37,7 @@ test("a ticket is read first: what you get, the checks, what it starts after, de
 
   expect(output).toContain("The server knows which requests are yours.");
   expect(output).toContain("Done when");
+  expect(output).toContain("New feature");
   expect(output).toContain("Profile requests include your sign-in");
   expect(output).toContain("Starts after: 1 · Guest sign-in");
   expect(output).toMatch(/<details(?![^>]* open)[^>]*><summary[^>]*>Technical details/);
@@ -53,4 +54,5 @@ test("the form appears only when editing, and never for a plan that cannot chang
   expect(card(2, true)).toContain("<textarea");
   expect(card(2, true, true)).not.toContain("<textarea");
   expect(card(2, false, true)).not.toContain(">Edit<");
+  expect(card(2, false, true)).toContain("New feature");
 });

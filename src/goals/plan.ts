@@ -148,6 +148,8 @@ const splitRules =
 const briefRules =
   "Be brief. The summary is at most 3 sentences and 500 characters, with no lists of every issue or file. " +
   "An outcome is at most 500 characters. " +
+  "A job description is a numbered Markdown list of steps, one change each, in the order to do them, with enough " +
+  "for another agent to start. " +
   "Job and phase descriptions say what to change and where, not why or how the repository looks today.";
 
 export function plannerPrompt(
@@ -174,7 +176,7 @@ export function plannerPrompt(
             title: "Short plain title, without file or code names",
             outcome:
               "One or two everyday sentences: what the person gets or can do once this is done. No file or code names.",
-            description: "What to change and where, enough for another agent to start.",
+            description: "1. First thing to change and where.\n2. Next step.",
             changeType: "feat",
             acceptanceCriteria: ["A check a person can verify, in everyday words"],
             dependsOn: [],

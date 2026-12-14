@@ -26,6 +26,8 @@ test("a ticket says in plain words what the person gets", () => {
   expect(plan.jobs.map((job) => job.outcome)).toEqual(["", "You can sign in."]);
   expect(plannerPrompt(goal)).toContain('"outcome"');
   expect(plannerPrompt(goal)).toContain("An outcome is at most 500 characters.");
+  expect(plannerPrompt(goal)).toContain('"1. First thing to change and where.\\n2. Next step."');
+  expect(plannerPrompt(goal)).toContain("A job description is a numbered Markdown list of steps");
   expect(plannerPrompt(goal)).toContain(plainWriting);
   expect(discussionPrompt(goal)).toContain(plainWriting);
 });
