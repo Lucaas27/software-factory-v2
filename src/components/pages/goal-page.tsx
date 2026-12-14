@@ -1,9 +1,9 @@
 "use client";
 
-import { ArrowLeft, Send } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { newProjectProblem } from "../../goals/new-project";
 import { goalPlan } from "../../goals/plan";
 import { jobRef } from "../../jobs/model";
@@ -13,7 +13,6 @@ import {
   type GoalDetail,
   type GoalJob,
   type GoalPlan,
-  sendGoalMessage,
   startGoalPhase,
   writeGoalPlan,
 } from "../dashboard/api";
@@ -26,6 +25,7 @@ import {
   progressTone,
   progressWords,
 } from "../goals/goal-cards";
+import { GoalChat } from "../goals/goal-chat";
 import { PhaseEditor, PlanEditor } from "../goals/plan-editor";
 import { ProjectRepositoryCard } from "../goals/project-repository";
 import { useGoal } from "../goals/use-goal";
@@ -33,7 +33,6 @@ import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/field";
 import { Markdown } from "../ui/markdown";
 import { AgentChange } from "../work/agent-change";
 
@@ -357,7 +356,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
           )}
           {goal.state === "draft" && goal.progress === "planning" && (
             <p role="status" className="m-0 text-sm text-muted-foreground">
-              The planner is rewriting this plan.
+              The planner is working on your message.
             </p>
           )}
           <Markdown className="text-sm">{draft.summary}</Markdown>
@@ -564,100 +563,5 @@ function GoalJobs({ jobs }: { jobs: GoalJob[] }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-function GoalChat({ detail }: { detail: GoalDetail }) {
-  const [text, setText] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
-  const open = detail.goal.state === "draft";
-  const count = detail.messages.length;
-
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "nearest" });
-  }, [count]);
-
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = text.trim();
-
-    if (!value) {
-      return;
-    }
-
-    setPending(true);
-    setError(null);
-
-    try {
-      await sendGoalMessage(detail.goal.id, value);
-      setText("");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The message could not be sent.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <aside aria-labelledby="chat-heading" className="flex min-h-80 flex-col rounded-lg border border-border bg-card">
-      <h2 id="chat-heading" className="m-0 border-b border-border px-4 py-3 font-mono text-sm font-semibold">
-        Talk to the planner
-      </h2>
-      <div className="flex max-h-[28rem] flex-1 flex-col gap-3 overflow-y-auto p-4" aria-live="polite">
-        {detail.messages.length === 0 && (
-          <p className="m-0 text-sm text-muted-foreground">
-            {detail.goal.discussing
-              ? "The planner replies here with a few questions about your idea."
-              : "Ask for changes in plain words. The planner writes a new plan after each message."}
-          </p>
-        )}
-        {detail.messages.map((message) => (
-          <div
-            key={message.id}
-            className={
-              message.author === "you"
-                ? "ml-6 rounded-lg bg-primary/15 p-3 text-sm"
-                : "mr-6 rounded-lg bg-muted p-3 text-sm"
-            }
-          >
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              {message.author === "you" ? "You" : "Planner"}
-            </span>
-            <Markdown>{message.text}</Markdown>
-          </div>
-        ))}
-        <div ref={end} />
-      </div>
-      {open ? (
-        <form className="flex flex-col gap-2 border-t border-border p-3" onSubmit={(event) => void send(event)}>
-          <Textarea
-            aria-label="Message to the planner"
-            value={text}
-            rows={3}
-            maxLength={4_000}
-            disabled={pending}
-            placeholder={
-              detail.goal.discussing ? "Just me for now, as a web app" : "Split the export into CSV first, JSON later"
-            }
-            onChange={(event) => setText(event.target.value)}
-          />
-          {error && (
-            <p role="alert" className="m-0 text-sm text-danger">
-              {error}
-            </p>
-          )}
-          <Button type="submit" size="sm" className="self-end" disabled={pending || !text.trim()}>
-            <Send />
-            {pending ? "Sending…" : "Send"}
-          </Button>
-        </form>
-      ) : (
-        <p className="m-0 border-t border-border p-3 text-xs text-muted-foreground">
-          The chat closes once the plan is approved or the goal is cancelled.
-        </p>
-      )}
-    </aside>
   );
 }

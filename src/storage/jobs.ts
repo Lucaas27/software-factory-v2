@@ -30,6 +30,7 @@ import { protectionColumns } from "./protection.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 import { placeholders } from "./sql.ts";
+import { undeliveredWork } from "./undelivered.ts";
 
 const jobRow = z.object({
   id: z.string(),
@@ -1391,7 +1392,7 @@ export class JobStore {
    * A person sends a job in Review back to the queue with feedback for the next attempt. It is the person's own
    * choice to pay for another run, so the attempt limit does not apply.
    */
-  sendBack(id: string, expectedVersion: number, feedback: string): Job {
+  sendBack(id: string, expectedVersion: number, feedback: string, options: { startOver?: boolean } = {}): Job {
     const text = z.string().trim().min(1).max(4_000).parse(feedback);
     z.number().int().min(1).parse(expectedVersion);
 
@@ -1416,9 +1417,64 @@ export class JobStore {
           "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
         )
         .run(id, generation, text, Date.now());
+      this.setNextAttempt(id, this.nextAttempt(id, options.startOver) === "start_over" ? "start_over" : null);
 
       return this.updateStateInside(current, "queued");
     });
+  }
+
+  /**
+   * A person asks for a failed delivery to be tried again. The next attempt sends the commits already saved: no
+   * agent runs, so nothing is spent and the attempt limit does not apply.
+   */
+  redeliver(id: string, expectedVersion: number): Job {
+    z.number().int().min(1).parse(expectedVersion);
+
+    return this.transaction(() => {
+      const current = this.get(id);
+
+      if (!current) {
+        throw new JobNotFoundError();
+      }
+
+      if (current.version !== expectedVersion) {
+        throw new JobVersionConflictError();
+      }
+
+      const work = undeliveredWork(this.db, id);
+
+      if (current.state !== "ready" || !work || work.holdsSecret) {
+        throw new InvalidJobTransitionError(current.state, "queued");
+      }
+
+      this.setNextAttempt(id, "redeliver");
+
+      return this.updateStateInside(current, "queued");
+    });
+  }
+
+  /** How an attempt the person asks for should go, when they did not press "Try delivery again". */
+  private nextAttempt(jobId: string, startOver: boolean | undefined): "redeliver" | "start_over" | null {
+    // A request to start over that no attempt has acted on yet still stands.
+    const pending = this.db.prepare("SELECT mode FROM job_next_attempt WHERE job_id = ?").get(jobId)?.mode;
+    const work = undeliveredWork(this.db, jobId);
+
+    // Commits that hold a secret are never built on: the value would go with them.
+    if (startOver || pending === "start_over" || work?.holdsSecret) {
+      return "start_over";
+    }
+
+    // Finished work that never arrived only needs sending.
+    return work ? "redeliver" : null;
+  }
+
+  /** How the person asked for the next attempt to go. Each new request replaces the one before. */
+  private setNextAttempt(jobId: string, mode: "redeliver" | "start_over" | null): void {
+    this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ?").run(jobId);
+
+    if (mode) {
+      this.db.prepare("INSERT INTO job_next_attempt (job_id, mode) VALUES (?, ?)").run(jobId, mode);
+    }
   }
 
   /**
@@ -1429,7 +1485,7 @@ export class JobStore {
     id: string,
     expectedVersion: number,
     next: JobState,
-    options: { retryAnyway?: boolean } = {},
+    options: { retryAnyway?: boolean; startOver?: boolean } = {},
   ): Job {
     const state = jobState.parse(next);
     z.number().int().min(1).parse(expectedVersion);
@@ -1476,6 +1532,10 @@ export class JobStore {
         if (count >= maxAttempts) {
           throw new RetryLimitError(count, maxAttempts);
         }
+      }
+
+      if (state === "queued") {
+        this.setNextAttempt(id, this.nextAttempt(id, options.startOver));
       }
 
       return this.updateStateInside(current, state);

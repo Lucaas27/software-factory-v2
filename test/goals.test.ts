@@ -107,7 +107,7 @@ async function setup() {
     return (await fetched.json()) as {
       goal: { progress: string; state: string; jobs: { total: number } };
       plan: { plan: typeof plan_ } | null;
-      messages: { author: string; text: string }[];
+      messages: { author: string; text: string; createdAt: number; agent?: { provider: string } }[];
     };
   }
 
@@ -263,5 +263,44 @@ test("cancelling a goal stops a planner that has not started", async () => {
     expect((await context.post("sendGoalMessage", { text: "Wait" })).status).toBe(409);
   } finally {
     context.close();
+  }
+});
+
+test("a question is answered without touching the plan, which the planner is shown", async () => {
+  const context = await run([(file) => writeFileSync(file, JSON.stringify(plan_))]);
+  const { post, plan, read, prompts, close } = context;
+
+  try {
+    await post("sendGoalMessage", { text: "Do we need accounts at all?" });
+    const result = await plan([(file) => writeFileSync(join(file, "..", "reply.md"), "No, not yet.")]);
+
+    expect(result.status).toBe("ready");
+    expect(prompts[1]).toContain("# The plan as it stands");
+    expect(prompts[1]).toContain('"title":"Add a profile page"');
+    expect(prompts[1]).toContain("FACTORY_REPLY_FILE");
+
+    const body = await read();
+    expect(body.goal.progress).toBe("plan_ready");
+    expect(body.plan?.plan.jobs.map((job) => job.title)).toEqual(["Add sign-in", "Add a profile page"]);
+    expect(body.messages.at(-1)).toMatchObject({
+      author: "planner",
+      text: "No, not yet.",
+      agent: { provider: "claude" },
+    });
+  } finally {
+    close();
+  }
+});
+
+test("a first plan cannot be answered with words alone", async () => {
+  const reply = (file: string) => writeFileSync(join(file, "..", "reply.md"), "Sure.");
+  const { result, body, prompts, close } = await run([reply, reply]);
+
+  try {
+    expect(prompts[0]).not.toContain("# The plan as it stands");
+    expect(result.status).toBe("failed");
+    expect(body.messages).toEqual([]);
+  } finally {
+    close();
   }
 });

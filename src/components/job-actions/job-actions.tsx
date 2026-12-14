@@ -9,6 +9,7 @@ import { JobProgress } from "./job-progress";
 import { JobProofs } from "./job-proofs";
 import { JobQuestionPanel } from "./job-question";
 import "./job-actions.css";
+import { StartOver } from "./start-over";
 
 type Props = {
   job: Job;
@@ -64,6 +65,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
   const [reconciledJob, setReconciledJob] = useState<Job | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [retryLimit, setRetryLimit] = useState<string | null>(null);
+  const [startOver, setStartOver] = useState(false);
   const [handoff, setHandoff] = useState<JobHandoff | null>(null);
   const [handoffLoaded, setHandoffLoaded] = useState(false);
   const [handoffError, setHandoffError] = useState<string | null>(null);
@@ -146,7 +148,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     setMessage(null);
 
     try {
-      await transitionJob(expectedJob, target, { retryAnyway });
+      await transitionJob(expectedJob, target, { retryAnyway, startOver: target === "queued" && startOver });
       setRetryLimit(null);
     } catch (error) {
       const requestError = error instanceof JobActionsApiError ? error : null;
@@ -221,6 +223,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
                     ? "Stop the agent? It stops within about half a minute. Its work so far is kept on the worker."
                     : `Confirm moving this job from ${job.state} to ${confirmation.state}?`}
               </p>
+              {confirmation.state === "queued" && <StartOver checked={startOver} onChange={setStartOver} />}
               <button
                 type="button"
                 disabled={busy || !canSelect(confirmation.state)}

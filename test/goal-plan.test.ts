@@ -25,9 +25,22 @@ test("a ticket says in plain words what the person gets", () => {
 
   expect(plan.jobs.map((job) => job.outcome)).toEqual(["", "You can sign in."]);
   expect(plannerPrompt(goal)).toContain('"outcome"');
-  expect(plannerPrompt(goal)).toContain("An outcome is at most 500 characters.");
+  expect(plannerPrompt(goal)).toContain("An outcome is at most 500 characters and notes at most 6,000.");
   expect(plannerPrompt(goal)).toContain('"1. First thing to change and where.\\n2. Next step."');
   expect(plannerPrompt(goal)).toContain("A job description is a numbered Markdown list of steps");
   expect(plannerPrompt(goal)).toContain(plainWriting);
   expect(discussionPrompt(goal)).toContain(plainWriting);
+});
+
+test("the planner keeps notes on the code, and reads them before opening files again", () => {
+  const goal = { title: "Accounts", description: "d" };
+  const first = plannerPrompt(goal);
+  const later = plannerPrompt(goal, "Person: why?", [], false, false, '{"notes":"Sign-in is in auth.ts"}');
+
+  expect(goalPlan.parse({ summary: "s", jobs: [{ title: "a" }] }).notes).toBe("");
+  expect(first).toContain('"notes"');
+  expect(first).toContain("Read this repository and the goal below");
+  expect(later).not.toContain("Read this repository and the goal below");
+  expect(later).toContain("Sign-in is in auth.ts");
+  expect(later).toContain("Open files only when the message needs something");
 });

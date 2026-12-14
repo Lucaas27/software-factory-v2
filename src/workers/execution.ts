@@ -61,6 +61,7 @@ import {
   runGit,
   type WorkspaceCommit,
 } from "../workspaces/local.ts";
+import { resumeSavedWork } from "../workspaces/saved-work.ts";
 import { readRepositoryConfigProblems } from "./isolation.ts";
 import { proxyEnvironment } from "./proxy-environment.ts";
 import { type SlotClaim, slotClaim } from "./slot.ts";
@@ -79,6 +80,8 @@ type Repository = {
   hooksPath?: string;
   // The factory's own copy of the repository, which agents cannot change. Work is pushed from it.
   mirrorPath?: string;
+  // The branches kept from this repository's earlier jobs.
+  keptPath?: string;
 };
 type RunnerOptions = Omit<RunnerConfiguration, "cwd" | "provider" | "env"> & {
   env: Record<string, string>;
@@ -135,6 +138,8 @@ export type WorkerExecutionOptions = {
   platform?: NodeJS.Platform;
   // Author and committer for commits the agent makes.
   commitIdentity?: { name: string; email: string };
+  // Finds the work an earlier attempt left, for this one to start from.
+  savedWork?: typeof resumeSavedWork;
   listCommits?: (workspace: LocalWorkspace, exclude?: string) => Promise<WorkspaceCommit[]>;
   isUnchanged?: (workspace: LocalWorkspace) => Promise<boolean>;
   // Publishing credentials stay in the worker. Agents never receive them.
@@ -235,6 +240,15 @@ const claimSchema = z.object({
         })
         .nullable()
         .default(null),
+      // Send the saved commits again, without running an agent: those of the delivery that failed.
+      redeliver: z
+        .object({ generation: z.number().int().positive(), headSha: z.string().nullable() })
+        .nullable()
+        .default(null),
+      // Do the work again, leaving what was saved.
+      startOver: z.boolean().default(false),
+      // An earlier attempt finished work, so it must still be there.
+      expectsWork: z.boolean().default(false),
       // Present when this job plans a goal instead of changing code.
       plan: z
         .object({
@@ -242,6 +256,7 @@ const claimSchema = z.object({
           title: z.string().min(1),
           description: z.string(),
           conversation: z.string().default(""),
+          currentPlan: z.string().default(""),
           issues: z.array(goalIssue).max(maxGoalIssues).default([]),
           newProject: z.boolean().default(false),
           discussing: z.boolean().default(false),
@@ -445,7 +460,7 @@ function taskPrompt(
   decisionsFile = "",
   variables: string[] | null = null,
   outcomeFile = "",
-  continued = false,
+  continued: "pull request" | "saved work" | null = null,
   connections: readonly string[] = [],
 ): string {
   return [
@@ -501,9 +516,12 @@ function taskPrompt(
         "to the FACTORY_OUTCOME_FILE file too. Leave the file alone if you could not get it.",
     title,
     description,
-    continued &&
+    continued === "pull request" &&
       "Your previous attempt at this task is already on this branch and in an open pull request. Change it on top " +
         "with new commits. Do not amend, rebase or reset the existing ones, or the push is refused.",
+    continued === "saved work" &&
+      "Your earlier work on this task is already committed on this branch and has not been pushed. Build on it; do " +
+        "not do it again. You may amend or reorder those commits when that is what fixes them.",
     feedback &&
       `A person reviewed an earlier attempt at this task and sent it back with this feedback. ` +
         `Address it in this attempt:\n\n${feedback}`,
@@ -1441,6 +1459,42 @@ export async function executeOneJob(
           )
         : undefined;
       const continuing = previous && previousCommit ? previous : undefined;
+      // Work that is already done is never done again: the next attempt starts from it.
+      const found =
+        conflict || lease.startOver || lease.plan || lease.generation === 1
+          ? undefined
+          : await guard(
+              (options.savedWork ?? resumeSavedWork)(
+                repository,
+                lease.job.id,
+                previousCommit ?? repository.baseCommit,
+                Boolean(previousCommit),
+              ),
+            );
+      if (found?.diverged) {
+        throw new WorkerExecutionError(
+          "The pull request's branch has changed since work was saved here that never reached it. Retry with Start " +
+            "over ticked to work from the pull request as it is now.",
+        );
+      }
+      const again = lease.redeliver;
+      // An older attempt's branch is not what failed to be delivered, when the latest one could not be kept.
+      const stale =
+        again &&
+        found &&
+        found.commit !== found.since &&
+        (again.headSha ? found.commit !== again.headSha : found.generation < again.generation);
+      // A branch with nothing on it is not work, and would hold a retry to an old start.
+      const saved = found && !stale && found.commit !== found.since ? found : undefined;
+      // An open pull request holds the work too, but trying delivery again is about what never reached it. A planner
+      // keeps no branch, so it has nothing to miss.
+      const needed = again || (lease.expectsWork && !continuing);
+      if (needed && (!found || stale) && !conflict && !lease.startOver && !lease.plan) {
+        throw new WorkerExecutionError(
+          "The work saved from the earlier attempt is no longer on this worker. Retry with Start over ticked to do " +
+            "it again.",
+        );
+      }
       // A conflict fix starts from the pull request's own branch, under a local name of its own.
       const startCommit = conflict
         ? await guard(
@@ -1452,7 +1506,7 @@ export async function executeOneJob(
               throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
             }),
           )
-        : (previousCommit ?? repository.baseCommit);
+        : (saved?.commit ?? previousCommit ?? repository.baseCommit);
       workspace = await guard(
         (options.createWorkspace ?? createLocalWorkspace)(
           { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
@@ -1467,6 +1521,11 @@ export async function executeOneJob(
           },
         ),
       );
+      // The earlier commits count as this attempt's own, so they are checked and delivered with the rest.
+      if (saved) {
+        workspace = { ...workspace, commit: saved.since };
+        say("Carrying on from the work saved by an earlier attempt.");
+      }
       // The files the agent and the factory share have a folder of their own, so a sandbox can be opened to it alone.
       const factoryDirectory = `${workspace.path}.factory`;
       await guard(makeAgentDirectories(factoryDirectory).catch(() => {}));
@@ -1492,6 +1551,20 @@ export async function executeOneJob(
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}\n${lease.feedback ?? ""}`.includes(options.credential)) {
         throw new WorkerExecutionError("Job prompt contains the worker credential");
+      }
+      if (lease.redeliver) {
+        say("Sending the saved commits again. No agent runs.");
+        await report("verifying");
+        // Merging by itself is left out: what the agent was unsure about belongs to the earlier attempt.
+        const delivery =
+          lease.deliveryMode === "manual"
+            ? undefined
+            : await guard(deliverResult({ ...lease, deliveryMode: "open_pr" }, workspace, continuing));
+        if (delivery) {
+          say(delivery.detail);
+        }
+        await finish("ready", delivery);
+        return { status: "ready", jobId: lease.job.id, workspace };
       }
       // Claude screens each action itself. Codex and Copilot are also told which folders they may write to.
       const writableDirectories =
@@ -1722,6 +1795,7 @@ export async function executeOneJob(
                     lease.plan.issues,
                     lease.plan.newProject,
                     lease.plan.phase,
+                    lease.plan.currentPlan,
                   ),
                   `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
                 ]
@@ -1740,7 +1814,7 @@ export async function executeOneJob(
                   decisionsFile,
                   secretsFile ? Object.keys(lease.environment) : null,
                   outcomeFile,
-                  continuing !== undefined,
+                  continuing ? "pull request" : saved ? "saved work" : null,
                   connections?.servers,
                 ),
       );
@@ -1827,6 +1901,13 @@ export async function executeOneJob(
         let plan: GoalPlan | undefined;
         for (let round = 0; ; round++) {
           const text = await guard(readAgentFile(planFile, maxPlanBytes));
+          // Asked something that changes nothing, the planner answers and leaves the plan alone.
+          const answer = !text && lease.plan.currentPlan ? await guard(readAgentFile(replyFile, maxReply)) : "";
+          if (answer) {
+            await report("verifying");
+            await finishPlan(undefined, await guard(readDecisions()), answer);
+            return { status: "ready", jobId: lease.job.id, workspace };
+          }
           let problem = "The plan file is missing or empty.";
           if (text) {
             try {

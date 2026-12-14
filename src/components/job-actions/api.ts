@@ -86,13 +86,18 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 export async function transitionJob(
   job: Job,
   state: Job["state"],
-  options: { retryAnyway?: boolean } = {},
+  options: { retryAnyway?: boolean; startOver?: boolean } = {},
 ): Promise<Job> {
   try {
     const response = await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/state`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version: job.version, state, ...(options.retryAnyway ? { retryAnyway: true } : {}) }),
+      body: JSON.stringify({
+        version: job.version,
+        state,
+        ...(options.retryAnyway ? { retryAnyway: true } : {}),
+        ...(options.startOver ? { startOver: true } : {}),
+      }),
     });
     const result = z.object({ job: jobSchema }).parse(await response.json());
     if (result.job.id !== job.id || result.job.state !== state || result.job.version !== job.version + 1) {

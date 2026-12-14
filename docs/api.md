@@ -30,11 +30,12 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | --- | --- |
 | `POST /jobs` | Create. Body: `repositoryId, title, description, provider`, optional `workerId`, `model`, `effort`, `changeType` (a Conventional Commits type, default `chore`; names the branch and PR title), `held`, `dependsOn` (≤10 job ids), `environment` (≤20 `{name,value}`). Send a UUID `Idempotency-Key`: the same key and payload returns the first job for 24 hours; a different payload is a 409. |
 | `GET /jobs`, `GET /jobs/{id}` | List (`?repositoryId=`, `?archived=true`) or read. Jobs include `held`, `waitsFor` and `conflictingPullRequest` when they apply. |
-| `PATCH /jobs/{id}/state` | `{ version, state, retryAnyway? }`. Stale version or a disallowed move is a 409, as is any change to a job a worker holds except `stopped`: that ends the attempt, frees its place, and the worker's next heartbeat stops the agent. Moving a failed, stopped or interrupted job to `queued` is a retry; past `maxAttempts` (default 3) it is 409 `retry_limit` unless `retryAnyway`. Nothing retries by itself. |
+| `PATCH /jobs/{id}/state` | `{ version, state, retryAnyway?, startOver? }`. A retry carries on from the saved work unless `startOver`. Stale version or a disallowed move is a 409, as is any change to a job a worker holds except `stopped`: that ends the attempt, frees its place, and the worker's next heartbeat stops the agent. Moving a failed, stopped or interrupted job to `queued` is a retry; past `maxAttempts` (default 3) it is 409 `retry_limit` unless `retryAnyway`. Nothing retries by itself. |
 | `GET /jobs/{id}/handoff` | Latest worker, expected branch and delivery result. |
 | `GET /jobs/{id}/events` | Server-sent events for one job. `Last-Event-ID` or `?after=` replays. |
 | `GET /jobs/{id}/review` | Why the job is in Review (`reasons`) and earlier send-back notes. |
-| `POST /jobs/{id}/rework` | `{ version, feedback }` for a `ready` job: back to `queued`, with the feedback in the next prompt. |
+| `POST /jobs/{id}/rework` | `{ version, feedback, startOver? }` for a `ready` job: back to `queued`, with the feedback in the next prompt. The next attempt starts from the work already saved, unless `startOver` is true. |
+| `POST /jobs/{id}/redeliver` | `{ version }` for a `ready` job whose delivery failed: the next attempt sends the saved commits again. No agent runs. |
 | `POST /jobs/{id}/release` | Let a held job be claimed. `DELETE /jobs/{id}` removes a held job that never ran. |
 | `PUT /jobs/{id}/agent` | `{ provider, model?, effort? }` (204). Not while running or done. |
 | `GET/PUT /jobs/{id}/environment` | Names only are ever returned. PUT replaces; 409 while a worker holds the job; 409 `secrets_not_configured` when the server has no secret key. |
@@ -66,7 +67,7 @@ A goal is a request a planner agent turns into jobs.
 | `POST /goals` | `{ repositoryId, title, description, provider, model?, effort?, issues?, planner? }` creates a draft and queues its planner job. `issues` (≤30 open issue numbers) are refined into jobs; `planner` plans with another agent. `newProject: true` instead of `repositoryId` starts a goal with no repository. |
 | `GET /goals`, `GET /goals/{id}` | List with `progress` (`planning`, `plan_ready`, `plan_failed`, `running`, `waiting`, `needs_review`, `done`, `cancelled`), or read with `plan`, `messages`, `jobs`, `children` and `parent`. |
 | `GET /goals/{id}/stream` | Server-sent `goal` events (same body as the read), up to 8 at once. |
-| `GET/POST /goals/{id}/messages` | Goal chat; a person's message queues the planner again. |
+| `GET/POST /goals/{id}/messages` | Goal chat; a person's message queues the planner again. It answers with a new plan, or only with words when nothing in the plan changes. A planner's message names its `agent` (provider, model, effort). |
 | `POST /goals/{id}/approve` | `{ plan, held? }` creates the jobs (or, for a plan with phases, one draft goal per phase). The plan may be edited by the person; it is validated (`invalid_plan`). |
 | `POST /goals/{id}/cancel` | Cancel; jobs already created stay. |
 | `PUT /goals/{id}/agent`, `PUT/DELETE /goals/{id}/planner` | Change the builder or planner agent while a draft is not being planned (204/409). |

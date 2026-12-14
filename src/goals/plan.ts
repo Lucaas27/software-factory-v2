@@ -60,6 +60,8 @@ export const goalPlan = z
     // Either the jobs to build, or (for a goal too large for one plan) the phases to plan one after another.
     jobs: z.array(plannedJob).max(maxPlanJobs).default([]),
     phases: z.array(plannedPhase).min(2).max(maxPlanPhases).optional(),
+    // What the planner learned from the code, for its next turn. Not shown to the person.
+    notes: z.string().trim().max(6_000).default(""),
     // Only for a new project: the repository approving will create.
     repository: projectRepository.optional(),
   })
@@ -147,7 +149,7 @@ const splitRules =
 
 const briefRules =
   "Be brief. The summary is at most 3 sentences and 500 characters, with no lists of every issue or file. " +
-  "An outcome is at most 500 characters. " +
+  "An outcome is at most 500 characters and notes at most 6,000. " +
   "A job description is a numbered Markdown list of steps, one change each, in the order to do them, with enough " +
   "for another agent to start. " +
   "Job and phase descriptions say what to change and where, not why or how the repository looks today.";
@@ -158,10 +160,15 @@ export function plannerPrompt(
   issues: readonly GoalIssue[] = [],
   newProject = false,
   phase = false,
+  currentPlan = "",
 ): string {
   return [
     "You are planning, not building. " +
-      (newProject ? "Read the goal below" : "Read this repository and the goal below") +
+      (newProject
+        ? "Read the goal below"
+        : currentPlan
+          ? "Read the goal, your plan and the conversation below"
+          : "Read this repository and the goal below") +
       ", then split the goal into a short list " +
       `of jobs (1 to ${maxPlanJobs}) that other agents will build one at a time, each as its own pull request.`,
     newProject
@@ -171,6 +178,7 @@ export function plannerPrompt(
     JSON.stringify(
       {
         summary: "Two or three short sentences in plain words: what will be built and in what order.",
+        notes: "For your next turn: which files hold what, and facts from the code the plan rests on.",
         jobs: [
           {
             title: "Short plain title, without file or code names",
@@ -200,10 +208,18 @@ export function plannerPrompt(
     `# Goal: ${goal.title}`,
     goal.description,
     issues.length && issueSection(issues),
+    currentPlan &&
+      `# The plan as it stands\n\n${currentPlan}\n\nIts "notes" are what you learned from the code. Do not read the ` +
+        "repository again to remind yourself. Open files only when the message needs something the plan and notes " +
+        "do not cover, and add what you learn to the notes if you rewrite the plan.",
     conversation &&
-      `# Conversation with the person so far\n\n${conversation}\n\nWrite a new full plan that takes ` +
-        "the person's latest message into account. Your summary is shown to them as your reply, so answer them " +
-        "there in plain words.",
+      `# Conversation with the person so far\n\n${conversation}\n\n` +
+        (currentPlan
+          ? "If the person's latest message only asks something and the plan needs no change, write your answer, in " +
+            "Markdown, to the file named in the FACTORY_REPLY_FILE environment variable and do not write a plan file. " +
+            "Otherwise write the new full plan, keeping what they did not ask you to change. "
+          : "Write a new full plan that takes the person's latest message into account. ") +
+        "Your summary is shown to them as your reply, so answer them there in plain words.",
   ]
     .filter(Boolean)
     .join("\n\n");

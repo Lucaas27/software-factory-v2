@@ -653,6 +653,7 @@ type ReviewReason = {
   tone: "attention" | "info";
   title: string;
   detail: string | null;
+  redeliver?: boolean;
 };
 
 export type JobReview = {
@@ -689,11 +690,24 @@ export async function getJobReview(id: string): Promise<JobReview> {
   return review as JobReview;
 }
 
-export async function sendBackJob(job: Pick<Job, "id" | "version">, feedback: string): Promise<void> {
+export async function sendBackJob(
+  job: Pick<Job, "id" | "version">,
+  feedback: string,
+  options: { startOver?: boolean } = {},
+): Promise<void> {
   await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/rework`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ version: job.version, feedback }),
+    body: JSON.stringify({ version: job.version, feedback, ...(options.startOver ? { startOver: true } : {}) }),
+  });
+}
+
+/** Sends the saved commits of a failed delivery again. No agent runs. */
+export async function redeliverJob(job: Pick<Job, "id" | "version">): Promise<void> {
+  await request(`/api/v1/jobs/${encodeURIComponent(job.id)}/redeliver`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: job.version }),
   });
 }
 

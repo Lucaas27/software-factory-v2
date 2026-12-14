@@ -27,6 +27,7 @@ import { toJob } from "./jobs.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
+import { undeliveredWork } from "./undelivered.ts";
 
 // How long the server keeps trying to merge a delivered pull request while its checks run.
 const mergeWaitMs = 60 * 60_000;
@@ -106,6 +107,12 @@ export type Lease = {
   conflict?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
   // The open pull request of an earlier attempt, which this one carries on from.
   continues?: { branch: string; pullRequestUrl: string; pullRequestNumber: number };
+  // Send the saved commits again, without running an agent: those of the delivery that failed.
+  redeliver?: { generation: number; headSha: string | null };
+  // The person asked for the work to be done again, leaving what was saved.
+  startOver?: boolean;
+  // An earlier attempt finished work, so it must still be there.
+  expectsWork?: boolean;
   // The connections this attempt may use, and what it shows the gateway to use them.
   mcp?: { pass: string; servers: string[] };
   // Set when some of the environment holds stand-ins: what the proxy asks for, and the certificate to trust.
@@ -132,6 +139,8 @@ export type Lease = {
     title: string;
     description: string;
     conversation: string;
+    // The latest plan as JSON, or "" before the first one.
+    currentPlan: string;
     issues: GoalIssue[];
     newProject: boolean;
     discussing: boolean;
@@ -351,6 +360,12 @@ export class ClaimStore {
       VALUES (?, ?, ?, ?, ?, 'claimed', ?, ?, ?, ?)
     `)
       .run(attemptId, job.id, generation, request.workerId, request.requestId, expiresAt, now, now, mode);
+    this.db
+      .prepare(`
+      UPDATE job_attempts SET redelivery = 1
+      WHERE id = ? AND EXISTS (SELECT 1 FROM job_next_attempt n WHERE n.job_id = ? AND n.mode = 'redeliver')
+    `)
+      .run(attemptId, job.id);
 
     return {
       kind: "claimed",
@@ -371,10 +386,43 @@ export class ClaimStore {
     };
   }
 
-  private extrasFor(job: Job, attemptId: string, mode: DeliveryMode): Pick<Lease, "conflict" | "continues" | "mcp"> {
+  private extrasFor(
+    job: Job,
+    attemptId: string,
+    mode: DeliveryMode,
+  ): Pick<Lease, "conflict" | "continues" | "mcp" | "redeliver" | "startOver" | "expectsWork"> {
     const earlier = this.earlierWorkFor(job.id, mode);
 
-    return { ...earlier, ...(earlier.conflict ? {} : this.connectionsFor(job, attemptId)) };
+    return {
+      ...earlier,
+      ...(earlier.conflict ? {} : { ...this.savedWorkFor(job.id), ...this.connectionsFor(job, attemptId) }),
+    };
+  }
+
+  /** What the person asked of this attempt, and whether an earlier one left finished work behind. */
+  private savedWorkFor(jobId: string): Pick<Lease, "redeliver" | "startOver" | "expectsWork"> {
+    const next = this.db.prepare("SELECT mode FROM job_next_attempt WHERE job_id = ?").get(jobId)?.mode;
+
+    if (next === "start_over") {
+      return { startOver: true };
+    }
+
+    // An attempt that was ready had verified work, unless all of it was done outside the repository.
+    const finished = this.db
+      .prepare(`
+      SELECT 1 FROM job_attempts a
+      LEFT JOIN job_deliveries d ON d.job_id = a.job_id AND d.generation = a.generation
+      WHERE a.job_id = ? AND a.state = 'ready' AND COALESCE(d.status, '') <> 'no_changes'
+      LIMIT 1
+    `)
+      .get(jobId);
+
+    const work = next === "redeliver" ? undeliveredWork(this.db, jobId) : undefined;
+
+    return {
+      ...(work ? { redeliver: { generation: work.generation, headSha: work.headSha } } : {}),
+      ...(finished ? { expectsWork: true } : {}),
+    };
   }
 
   /** The pass for the connections switched on for the job's repository. Never for planning. */
@@ -530,6 +578,9 @@ export class ClaimStore {
       })
       .join("\n\n")
       .slice(-24_000);
+    const planned = this.db
+      .prepare("SELECT plan FROM goal_plans WHERE goal_id = ? ORDER BY id DESC LIMIT 1")
+      .get(goal.id);
     const issues = this.db
       .prepare("SELECT number, title, url, body FROM goal_issues WHERE goal_id = ? ORDER BY number")
       .all(goal.id)
@@ -540,6 +591,7 @@ export class ClaimStore {
       title: goal.title,
       description: goal.description,
       conversation,
+      currentPlan: planned ? z.object({ plan: z.string() }).parse(planned).plan : "",
       issues,
       newProject: goal.new_project === 1,
       discussing: goal.discussing === 1,
@@ -569,9 +621,12 @@ export class ClaimStore {
   private feedbackFor(jobId: string, generation: number): string | null {
     const row = this.db
       .prepare(`
-      SELECT text FROM job_review_notes WHERE job_id = ? AND generation = ? AND kind = 'rework' ORDER BY id DESC LIMIT 1
+      SELECT text FROM job_review_notes WHERE job_id = ? AND kind = 'rework' AND generation < ? AND generation >= (
+        SELECT COALESCE(MAX(generation), 0) FROM job_attempts WHERE job_id = ? AND state = 'ready' AND generation < ?
+      )
+      ORDER BY id DESC LIMIT 1
     `)
-      .get(jobId, generation - 1);
+      .get(jobId, generation, jobId, generation);
 
     return row ? z.object({ text: z.string() }).parse(row).text : null;
   }
@@ -852,9 +907,16 @@ export class ClaimStore {
 
         this.db
           .prepare(`
-          INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)
+          INSERT INTO goal_messages (goal_id, author, text, created_at, agent)
+          SELECT ?, 'planner', ?, ?, json_object('provider', provider, 'model', model, 'effort', effort)
+          FROM jobs WHERE id = ?
         `)
-          .run(goal.id, parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply), this.clock());
+          .run(
+            goal.id,
+            parsedPlan ? parsedPlan.summary : maskNote(reply!, secrets).slice(0, maxReply),
+            this.clock(),
+            job.id,
+          );
         // Neither needs a code review, so the planner job is done; or queued again for a message it has not read.
         this.movePlannerOn(job, unanswered ? ["done", "queued"] : ["done"]);
       }
@@ -1079,6 +1141,16 @@ export class ClaimStore {
     if (state === "ready") {
       // The request to fix conflicts has been answered, whether or not it worked.
       this.db.prepare("DELETE FROM conflict_fixes WHERE job_id = ?").run(attempt.job_id);
+    }
+
+    if (state === "ready") {
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ?").run(attempt.job_id);
+    } else if (state === "failed") {
+      // A request to start over waits for an attempt that really begins.
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ? AND mode = 'redeliver'").run(attempt.job_id);
+    } else if (state === "working") {
+      // From here the new attempt has its own branch, so anything after it carries on from that one.
+      this.db.prepare("DELETE FROM job_next_attempt WHERE job_id = ? AND mode = 'start_over'").run(attempt.job_id);
     }
 
     if (delivery) {

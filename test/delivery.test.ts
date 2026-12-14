@@ -384,14 +384,16 @@ test("a push that fails once is tried again", async () => {
 
 test("a push that keeps failing says what git said, without the token", async () => {
   const push = vi.fn(async (): Promise<string> => {
-    throw refused;
+    throw new Error("Git push failed", {
+      cause: { stderr: `remote: Repository rule violations found\nfatal: unable to access '${address}'\n` },
+    });
   });
   const report = await deliverWithPush(push);
 
   expect(push).toHaveBeenCalledTimes(3);
   expect(report.status).toBe("failed");
   expect(report.detail).toContain("Pushing the branch failed");
-  expect(report.detail).toContain("Authentication failed");
+  expect(report.detail).toContain("rule violations");
   expect(report.detail).not.toContain(token);
 });
 
@@ -608,4 +610,20 @@ test("the pull request description shows the job's screenshots, and it opens eve
 
   await expect(body(false)).resolves.toMatch(/## Screenshots[\s\S]*after-home\.png/);
   await expect(body(true)).resolves.toContain("Screenshots could not be added: The provider refused");
+});
+
+test("a refused sign-in says to sign in again, not what Git printed", async () => {
+  const push = vi.fn(async (): Promise<string> => {
+    throw new Error("Git push failed", {
+      cause: {
+        stderr: "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/a/b.git/'",
+      },
+    });
+  });
+  const report = await deliverWithPush(push);
+
+  expect(report.status).toBe("failed");
+  expect(report.detail).toBe(
+    "GitHub refused the saved sign-in. Sign out, sign in again, then try delivery again. The work is kept.",
+  );
 });
