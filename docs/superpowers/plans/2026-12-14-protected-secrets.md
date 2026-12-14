@@ -23,13 +23,14 @@
 - Existing secrets keep working unchanged until switched.
 - Logs carry job, secret name, method, host and status; never values, paths, queries or bodies.
 - Suggested hosts: `CLOUDFLARE_API_TOKEN` → `api.cloudflare.com`; `SUPABASE_ACCESS_TOKEN` → `api.supabase.com`.
+- Claude, Codex and Copilot jobs all get protected secrets (owner, 2026-12-14). Codex and Copilot are not yet tested.
 - Commits and branch: conventional names (branch `feat/protected-secrets`). Before each commit: `npm run lint && npm run typecheck && npm test`.
 
 ## Decisions the spec leaves open (for the owner to check)
 
-- **Codex and Copilot jobs are not given protected secrets at all**, with a line in the job saying why, until each is tested.
+- A job whose own model traffic goes to one of a secret's hosts is not given that secret (the proxy is bypassed there), and says why.
 - A protected value must be at least 8 characters.
-- Hosts are exact names (no wildcards, no IP addresses, port 443 only), at most 5 per secret; model hosts are refused.
+- Hosts are exact names (no wildcards, no IP addresses, port 443 only), at most 5 per secret.
 - Without the certificate or `FACTORY_PROXY_URL`, a protected secret is withheld or simply does not work.
 - Uses are listed with the job's connection calls, counted apart, 500 per attempt.
 
@@ -56,7 +57,8 @@
   - `minProtectedLength = 8`
   - `suggestedProtection(name: string): Protection | null`
   - `standInFor(key: Buffer, scope: string, name: string, value: string): string`
-  - `modelHosts = [".anthropic.com", ".claude.ai", ".claude.com"]`
+  - `modelHosts: Record<AgentProvider, string[]>` — claude: `.anthropic.com`, `.claude.ai`, `.claude.com`; codex: `.openai.com`, `.chatgpt.com`; copilot: `.githubcopilot.com`, `api.github.com`, `github.com` (a leading dot matches subdomains, as in `NO_PROXY`)
+  - `usesModelHost(provider: AgentProvider, hosts: string[]): boolean`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -73,8 +75,10 @@ test("a stand-in has the value's prefix, length and character set", () => {
 
 test("hosts are exact public names", () => {
   expect(protectedHosts.parse(["API.Cloudflare.com"])).toEqual(["api.cloudflare.com"]);
+  expect(usesModelHost("codex", ["api.openai.com"])).toBe(true);
+  expect(usesModelHost("claude", ["api.openai.com"])).toBe(false);
   for (const bad of ["127.0.0.1", "localhost", "*.supabase.co", "https://api.supabase.com", "api.supabase.com:443",
-    "gateway", "api.anthropic.com"]) {
+    "gateway"]) {
     expect(protectedHosts.safeParse([bad]).success, bad).toBe(false);
   }
 });
@@ -224,7 +228,7 @@ test("proxy rows do not use up the job's connection calls", ...); // 500 proxy r
 - Test: `test/claims.test.ts`
 
 **Interfaces:**
-- Consumes: `openEnvironment`, `standInFor`, `authorityCertificate`, `jobPass`.
+- Consumes: `openEnvironment`, `standInFor`, `authorityCertificate`, `jobPass`, `usesModelHost`.
 - Produces on `Lease` and on the answer:
   - `environment` / `secretNames` — stand-ins in place of protected values
   - `proxy?: { pass: string; certificate: string }` — present when at least one stand-in is in `environment`
@@ -233,15 +237,16 @@ test("proxy rows do not use up the job's connection calls", ...); // 500 proxy r
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-test("a Claude job gets a stand-in and the certificate, never the value", () => {
+test.each(["claude", "codex", "copilot"])("a %s job gets a stand-in and the certificate, never the value", (provider) => {
   expect(lease.environment.CLOUDFLARE_API_TOKEN).not.toBe(real);
   expect(lease.environment.CLOUDFLARE_API_TOKEN).toHaveLength(real.length);
   expect(lease.proxy).toEqual({ pass: jobPass(key, lease.attemptId), certificate });
   expect(JSON.stringify(lease)).not.toContain(real);
 });
-test.each(["codex", "copilot"])("a %s job is not given a protected secret", (provider) => {
+test("a secret for the job's own model host is withheld", () => {
+  // codex job, secret OPENAI_APP_KEY protected for api.openai.com
   expect(lease.environment).toEqual({});
-  expect(lease.withheld).toEqual(["CLOUDFLARE_API_TOKEN"]);
+  expect(lease.withheld).toEqual(["OPENAI_APP_KEY"]);
 });
 test("without a certificate a protected secret is withheld", ...);
 test("a replayed claim and an answered request give the same stand-in", ...); // answer also carries proxy
@@ -260,10 +265,10 @@ test("a replayed claim and an answered request give the same stand-in", ...); //
 - Test: `test/worker-execution.test.ts`
 
 **Interfaces:**
-- Consumes: `Lease.proxy`, `Lease.withheld`, `modelHosts`, `writeAgentFile`.
-- Produces: `WorkerExecutionOptions.proxyUrl?: string`; `proxyEnvironment(options: { proxyUrl: string; pass: string; certificatePath: string; bundlePath: string; gatewayUrl?: string }): Record<string, string>` returning:
+- Consumes: `Lease.proxy`, `Lease.withheld`, `modelHosts`, `writeAgentFile`, `codexSandbox`'s `shell_environment_policy` (`src/agents/runner.ts`), which must leave these variables in.
+- Produces: `WorkerExecutionOptions.proxyUrl?: string`; `proxyEnvironment(options: { provider: AgentProvider; proxyUrl: string; pass: string; certificatePath: string; bundlePath: string; gatewayUrl?: string }): Record<string, string>` returning:
   - `HTTPS_PROXY`, `https_proxy`: `proxyUrl` with `job:<pass>@`
-  - `NO_PROXY`, `no_proxy`: `localhost,127.0.0.1,<gateway host>,` + `modelHosts`
+  - `NO_PROXY`, `no_proxy`: `localhost,127.0.0.1,<gateway host>,` + `modelHosts[provider]`
   - `NODE_EXTRA_CA_CERTS`: certificatePath; `NODE_USE_ENV_PROXY`: `1`
   - `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`: bundlePath (system certificates plus the factory's)
 
@@ -272,16 +277,16 @@ The worker writes both files in the job's factory folder. The proxy variables ar
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
-test("an agent and its checks are sent through the proxy", () => {
+test.each(["claude", "codex", "copilot"])("a %s agent and its checks are sent through the proxy", (provider) => {
   expect(started.env.HTTPS_PROXY).toBe(`http://job:${pass}@gateway:3101`);
-  expect(started.env.NO_PROXY).toContain(".anthropic.com");
+  expect(started.env.NO_PROXY).toContain(modelHosts[provider][0]);
   expect(started.env.NO_PROXY).toContain("gateway");
   expect(readFileSync(started.env.SSL_CERT_FILE!, "utf8")).toContain(certificate);
   expect(checked.environment.HTTPS_PROXY).toBe(started.env.HTTPS_PROXY);
 });
 test("a job without protected secrets gets no proxy", () => expect(started.env.HTTPS_PROXY).toBeUndefined());
 test("the pass is masked and a withheld secret is named", ...);
-  // notes contain no pass; a note says "CLOUDFLARE_API_TOKEN is kept by the factory, which works with Claude only."
+  // notes contain no pass; a note says "OPENAI_APP_KEY is kept by the factory and cannot be used in a Codex job: Codex itself connects to that site."
 ```
 
 - [ ] **Step 2:** Run `npx vitest run test/worker-execution.test.ts` — Expected: FAIL.
@@ -318,7 +323,7 @@ test("the pass is masked and a withheld secret is named", ...);
   - PUT secret body `{ name, value, hosts?: string[] | null, inBody?: boolean }`; every secrets response is `{ names, protections }`. Asking for hosts when `!connectionsAllowed` → 409 `protection_unavailable`, "Keeping a secret in the factory needs sign-in switched on and agents running as their own user". Job environment input gets the same rule.
   - `ProtectionFields({ name, value, onChange }: { name: string; value: Protection | null; onChange: (value: Protection | null) => void })`, used on all three screens; a known name starts as "kept by the factory".
 
-Copy: choices "Given to the agent" and "Kept by the factory"; host field label "Sites it may be sent to"; box "Also swap it inside request bodies", with help text "Needed to upload a key to a service. An agent that sets out to can then get the value back."; note under "Kept by the factory": "The job sees a stand-in. Works with Claude jobs. Not for database passwords, signing keys or AWS keys, which are not sent as they are."
+Copy: choices "Given to the agent" and "Kept by the factory"; host field label "Sites it may be sent to"; box "Also swap it inside request bodies", with help text "Needed to upload a key to a service. An agent that sets out to can then get the value back."; note under "Kept by the factory": "The job sees a stand-in. Not for database passwords, signing keys or AWS keys, which are not sent as they are."
 
 - [ ] **Step 1: Write the failing tests** — API: PUT with hosts returns them in `protections`; 409 when not allowed; the activity log says `Set CLOUDFLARE_API_TOKEN for acme/app (kept by the factory: api.cloudflare.com)`. UI: typing `CLOUDFLARE_API_TOKEN` selects "Kept by the factory" with `api.cloudflare.com`; a saved protected secret's row shows its host.
 - [ ] **Step 2:** Run `npx vitest run test/repository-secrets.test.ts test/dashboard-workspace.test.tsx` — Expected: FAIL.
@@ -327,6 +332,8 @@ Copy: choices "Given to the agent" and "Kept by the factory"; host field label "
 - [ ] **Step 5:** Commit `feat: choose in the dashboard which secrets the factory keeps`.
 
 ## After the tasks (needs the owner)
+
+Before the merge: sign Codex in for the factory, then repeat the throwaway test with it (its command goes through the proxy with the pass, its model traffic stays off it). Copilot cannot be tested while the account is refused by policy; it ships untested and the README says so.
 
 1. Open the PR; merge when green; `scripts/deploy.sh`; confirm the worker and gateway stay up.
 2. Switch `CLOUDFLARE_API_TOKEN` on sidequest-app to "kept by the factory" (the value has to be typed in again).

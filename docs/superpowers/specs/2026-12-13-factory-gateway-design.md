@@ -134,6 +134,8 @@ Through a proxy that asked for a pass and swapped a made-up stand-in for a made-
 - Tools needed the certificate through `NODE_EXTRA_CA_CERTS` (wrangler), `SSL_CERT_FILE` (Supabase CLI, a bundle
   with the system's certificates) and `CURL_CA_BUNDLE` (curl).
 
+Decided by the owner on 2026-12-14: Codex and Copilot jobs get protected secrets too, though neither is tested yet.
+
 ## How we know it works
 
 - Two jobs running at once cannot read each other's environment or files.
