@@ -5,6 +5,7 @@ import { useState } from "react";
 import { moveJob, removeJob, toggleDependency, updateJob } from "../../goals/edit";
 import { cn } from "../../lib/cn";
 import type { GoalPlan, PlannedJob } from "../dashboard/api";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Field, Input, Select, Textarea } from "../ui/field";
 import { Markdown } from "../ui/markdown";
@@ -161,8 +162,10 @@ export function PlannedJobCard({
           </Button>
         )}
       </div>
-      {job.issues.length > 0 && (
+      {(!open || job.issues.length > 0) && (
         <p className="m-0 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+          {/* The form has its own field for the kind. */}
+          {!open && <Badge tone="info">{changeTypes.find(([value]) => value === job.changeType)?.[1]}</Badge>}
           {job.issues.map((number) => (
             <span key={number} className="rounded-full bg-muted px-2 py-0.5 font-mono">
               Issue #{number}
