@@ -93,6 +93,11 @@ export function ProtectionFields({
         <option value="given">Given to the agent</option>
         <option value="kept">Kept by the factory</option>
       </select>
+      <p className="m-0 text-muted-foreground">
+        {value
+          ? "The job gets a stand-in, never the real value. The factory puts the real one back only on calls to the sites below."
+          : "The job gets the real value. The agent and its commands can read it."}
+      </p>
       {value && (
         <>
           <label htmlFor={`${id}-hosts`}>Sites it may be sent to</label>
@@ -117,8 +122,7 @@ export function ProtectionFields({
             Needed to upload a key to a service. An agent that sets out to can then get the value back.
           </p>
           <p className="m-0 text-muted-foreground">
-            The job sees a stand-in. Not for database passwords, signing keys or AWS keys, which are not sent as they
-            are.
+            Not for database passwords, signing keys or AWS keys, which are not sent as they are.
           </p>
         </>
       )}

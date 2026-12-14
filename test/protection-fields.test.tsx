@@ -21,14 +21,16 @@ test("a kept secret shows where it may be sent and what that means", () => {
   expect(output).toContain('value="kept" selected=""');
   expect(output).toContain("Sites it may be sent to");
   expect(output).toContain('value="api.cloudflare.com"');
-  expect(output).toContain("The job sees a stand-in.");
+  expect(output).toContain("The job gets a stand-in, never the real value.");
+  expect(output).not.toContain("The job gets the real value");
 });
 
-test("a given secret shows the choice only", () => {
+test("a given secret says who can read it, and asks for no sites", () => {
   const output = renderToStaticMarkup(<ProtectionFields name="X" value={null} onChange={() => {}} />);
 
   expect(output).toContain('value="given" selected=""');
   expect(output).not.toContain("Sites it may be sent to");
+  expect(output).toContain("The job gets the real value. The agent and its commands can read it.");
 });
 
 test("a known name is kept by the factory unless chosen otherwise, where the factory can", () => {
