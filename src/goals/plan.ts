@@ -147,6 +147,7 @@ const splitRules =
 
 const briefRules =
   "Be brief. The summary is at most 3 sentences and 500 characters, with no lists of every issue or file. " +
+  "An outcome is at most 500 characters. " +
   "Job and phase descriptions say what to change and where, not why or how the repository looks today.";
 
 export function plannerPrompt(

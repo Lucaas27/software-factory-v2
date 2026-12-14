@@ -210,7 +210,8 @@ export function PlannedJobCard({
           </Field>
           <Field label="Done when" hint="One check per line." className="md:col-span-2">
             <Textarea
-              value={job.acceptanceCriteria.join("\n")}
+              // Uncontrolled: empty lines are left out of the plan, but must stay in the box while typing.
+              defaultValue={job.acceptanceCriteria.join("\n")}
               rows={Math.max(2, job.acceptanceCriteria.length)}
               className="field-sizing-content"
               onChange={(event) =>

@@ -373,7 +373,7 @@ function PlanSection({ detail }: { detail: GoalDetail }) {
             <PhaseEditor plan={draft} onChange={change} readOnly={!editable} />
           ) : (
             !(goal.state === "approved" && (detail.jobs?.length ?? 0) > 0) && (
-              <PlanEditor plan={draft} onChange={change} readOnly={!editable} />
+              <PlanEditor key={basedOn} plan={draft} onChange={change} readOnly={!editable} />
             )
           )}
         </>
