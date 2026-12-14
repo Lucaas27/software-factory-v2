@@ -19,6 +19,7 @@ import { Markdown, plainText } from "../ui/markdown";
 import { ago, JobSheet, repositoryLabel } from "../work/job-board";
 import { useJobs } from "./use-jobs";
 import "../job-actions/job-actions.css";
+import { QuestionNotice } from "../shell/attention";
 import { JobNumber } from "../work/job-number";
 
 type Tab = "review" | "questions";
@@ -391,10 +392,18 @@ export function ReviewPage() {
             )}
           >
             {item.label}
-            <span className="rounded-full bg-muted px-1.5 text-xs">{item.count}</span>
+            <span
+              className={cn(
+                "rounded-full px-1.5 text-xs",
+                item.id === "questions" && item.count > 0 ? "bg-warning font-medium text-background" : "bg-muted",
+              )}
+            >
+              {item.count}
+            </span>
           </button>
         ))}
       </div>
+      {tab === "review" && <QuestionNotice asking={waiting.length} onShow={() => setTab("questions")} />}
       {!jobs.loaded && jobs.loading && (
         <p className="text-sm text-muted-foreground" role="status">
           Loading…

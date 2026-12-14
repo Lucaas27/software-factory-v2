@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
 import { AssistantDrawer } from "../goals/assistant-drawer";
 import { useJobs } from "../pages/use-jobs";
@@ -35,6 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { attention, keepFresh } from "./attention";
 import { ProjectProvider, useProject } from "./project-context";
 
 const navigation = [
@@ -114,15 +115,15 @@ function ProjectPicker() {
   );
 }
 
-// Jobs that need you: ready for review, or waiting for an answer. Counted from the newest page of jobs.
-function needsReview(job: { state: string }): boolean {
-  return job.state === "ready" || job.state === "waiting";
-}
-
 function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
   const jobs = useJobs();
-  const reviewCount = jobs.items.filter(needsReview).length;
+  // Counted from the newest page of jobs.
+  const review = attention(jobs.items);
+  const refresh = useRef(jobs.refresh);
+  refresh.current = jobs.refresh;
+
+  useEffect(() => keepFresh(() => void refresh.current()), []);
   const { repositories } = useProject();
   const theme = useTheme();
   const connected = !repositories.accessDenied && !repositories.error;
@@ -143,7 +144,9 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
       <ProjectPicker />
       <nav aria-label="Main navigation" className="flex flex-col gap-0.5">
         {navigation.map(({ href, label, icon: Icon }) => {
-          const count = href === "/review" ? reviewCount : 0;
+          const count = href === "/review" ? review.count : 0;
+          // A waiting agent is paused until answered, so it is marked apart from finished work.
+          const asking = href === "/review" && review.asking > 0;
           const active =
             href === "/"
               ? pathname === "/"
@@ -164,8 +167,14 @@ function Sidebar({ local, onNavigate }: { local: boolean; onNavigate: () => void
               <Icon />
               {label}
               {count > 0 && (
-                <span className="ml-auto rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground">
-                  {count}
+                <span
+                  className={cn(
+                    "ml-auto rounded-full px-1.5 text-xs font-medium",
+                    asking ? "bg-warning text-background" : "bg-primary text-primary-foreground",
+                  )}
+                  title={asking ? "An agent is waiting for your answer" : undefined}
+                >
+                  {asking ? `${count} ?` : count}
                 </span>
               )}
             </Link>
