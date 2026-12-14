@@ -187,7 +187,10 @@ test("approving the plan creates its jobs with their dependencies, once", async 
     expect(invalid.status).toBe(400);
     expect(((await invalid.json()) as { error: { code: string } }).error.code).toBe("invalid_plan");
 
-    const edited = { ...plan_, jobs: [...plan_.jobs, { title: "Add sign-out", dependsOn: [0] }] };
+    const edited = {
+      ...plan_,
+      jobs: [...plan_.jobs, { title: "Add sign-out", outcome: "You can sign out.", dependsOn: [0] }],
+    };
     const approved = await post("approveGoal", { plan: edited, held: true });
     expect(approved.status).toBe(200);
     const { jobIds } = (await approved.json()) as { jobIds: string[] };
@@ -196,6 +199,7 @@ test("approving the plan creates its jobs with their dependencies, once", async 
     const jobs = jobIds.map((id) => stores.jobs.get(id)!);
     expect(jobs.map((job) => job.title)).toEqual(["Add sign-in", "Add a profile page", "Add sign-out"]);
     expect(jobs[0].description).toContain("- A user can sign in");
+    expect(jobs[2].description.startsWith("You can sign out.\n\n")).toBe(true);
     expect(jobs[0].description).toContain('Part of the goal "Accounts" (job 1 of 3).');
     expect(stores.jobs.heldIds(jobIds).size).toBe(3);
     expect(stores.jobs.dependencyIds(jobIds[1])).toEqual([jobIds[0]]);

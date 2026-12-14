@@ -747,6 +747,7 @@ export class GoalStore {
       const ids = plan.jobs.map(() => randomUUID());
       plan.jobs.forEach((job, index) => {
         const description = [
+          job.outcome,
           job.description,
           job.issues.map((number) => `GitHub issue #${number}: ${urls.get(number)}`).join("\n"),
           job.acceptanceCriteria.length

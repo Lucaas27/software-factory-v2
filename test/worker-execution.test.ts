@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { plainWriting } from "../src/agents/plain-writing.ts";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
 import { executeOneJob, type WorkerExecutionOptions } from "../src/workers/execution.ts";
 
@@ -396,6 +397,7 @@ test("work done outside the repository waits for review instead of failing", asy
   await vi.waitFor(() => expect(f.start).toHaveBeenCalled());
   const [config, prompt] = f.start.mock.calls[0];
   expect(prompt).toContain("FACTORY_OUTCOME_FILE");
+  expect(prompt).toContain(plainWriting);
   const rest = "Checked every column. ".repeat(60).trim();
   writeFileSync(
     config.env.FACTORY_OUTCOME_FILE!,

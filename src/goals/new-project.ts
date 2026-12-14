@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { plainWriting } from "../agents/plain-writing.ts";
 
 // A goal for a project that has no repository yet. The planner talks it through first, then writes a plan that names
 // the repository. The factory creates the repository when the person approves. Keep this type-strip and browser safe.
@@ -49,6 +50,7 @@ export function discussionPrompt(goal: { title: string; description: string }, c
       "questions that would change what gets built (who it is for, what the first version must do, which " +
       "technology). Suggest an answer for each so they can simply agree. Do not ask what they already told you. " +
       'When nothing important is left open, say so and tell them to tap "Write the plan".',
+    plainWriting,
     "Write your reply, in Markdown, to the file named in the FACTORY_REPLY_FILE environment variable, then finish.",
     `# New project: ${goal.title}`,
     goal.description,

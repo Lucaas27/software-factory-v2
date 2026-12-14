@@ -14,6 +14,7 @@ import {
   writeAgentFile,
 } from "../agents/agent-user.ts";
 import { effortName, modelName } from "../agents/model-names.ts";
+import { plainWriting } from "../agents/plain-writing.ts";
 import {
   type AgentProvider,
   type AgentRun,
@@ -449,6 +450,7 @@ function taskPrompt(
 ): string {
   return [
     playbook && `# Playbook\n\n${playbook}`,
+    plainWriting,
     progressFile &&
       "Report progress as you go: append one short plain sentence per line to the file named in " +
         "the FACTORY_PROGRESS_FILE environment variable after each meaningful step (what you are doing, what you " +
@@ -520,6 +522,7 @@ function conflictPrompt(
 ): string {
   return [
     knowledge.trim() && knowledgeSection(knowledge),
+    plainWriting,
     "Report progress as you go: append one short plain sentence per line to the file named in the " +
       "FACTORY_PROGRESS_FILE environment variable. Anyone can read these lines later, so never write secrets.",
     `The pull request for this task conflicts with ${defaultBranch}. A merge of ${defaultBranch} into the pull request's ` +

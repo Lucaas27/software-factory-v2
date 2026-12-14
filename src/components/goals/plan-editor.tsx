@@ -1,6 +1,7 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { moveJob, removeJob, toggleDependency, updateJob } from "../../goals/edit";
 import { cn } from "../../lib/cn";
 import type { GoalPlan, PlannedJob } from "../dashboard/api";
@@ -9,7 +10,7 @@ import { Field, Input, Select, Textarea } from "../ui/field";
 import { Markdown } from "../ui/markdown";
 import { changeTypes } from "../work/new-job-dialog";
 
-/** The planner's jobs in order, editable before approval. "Waits for" chips toggle dependencies. */
+/** The planner's jobs in order, read first and editable before approval. */
 export function PlanEditor({
   plan,
   onChange,
@@ -19,11 +20,32 @@ export function PlanEditor({
   onChange: (plan: GoalPlan) => void;
   readOnly: boolean;
 }) {
+  const [editing, setEditing] = useState<number | null>(null);
+
   return (
     <ol className="m-0 flex list-none flex-col gap-3 p-0">
       {plan.jobs.map((job, index) => (
         <li key={index} className="rounded-lg border border-border bg-card p-4">
-          <PlannedJobCard job={job} index={index} plan={plan} readOnly={readOnly} onChange={onChange} />
+          <PlannedJobCard
+            job={job}
+            index={index}
+            plan={plan}
+            readOnly={readOnly}
+            editing={editing === index}
+            onEdit={(open) => setEditing(open ? index : null)}
+            // The form follows its job to the new place.
+            onMove={(to) => {
+              setEditing(to);
+              onChange(moveJob(plan, index, to));
+            }}
+            onChange={(next) => {
+              if (next.jobs.length < plan.jobs.length) {
+                setEditing(null);
+              }
+
+              onChange(next);
+            }}
+          />
         </li>
       ))}
     </ol>
@@ -87,33 +109,41 @@ export function PhaseEditor({
   );
 }
 
-function PlannedJobCard({
+export function PlannedJobCard({
   job,
   index,
   plan,
   readOnly,
+  editing,
+  onEdit,
+  onMove,
   onChange,
 }: {
   job: PlannedJob;
   index: number;
   plan: GoalPlan;
   readOnly: boolean;
+  editing: boolean;
+  onEdit: (open: boolean) => void;
+  onMove: (to: number) => void;
   onChange: (plan: GoalPlan) => void;
 }) {
-  const others = plan.jobs.map((other, at) => ({ title: other.title, at })).filter(({ at }) => at !== index);
+  const open = editing && !readOnly;
+  const others = plan.jobs
+    .map((other, at) => ({ title: other.title || "Untitled", at }))
+    .filter(({ at }) => at !== index);
+  const waits = others.filter(({ at }) => job.dependsOn.includes(at));
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-start gap-2">
         <span
-          className="mt-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs"
+          className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs"
           aria-hidden
         >
           {index + 1}
         </span>
-        {readOnly ? (
-          <h3 className="m-0 mt-1 flex-1 text-base font-medium">{job.title}</h3>
-        ) : (
+        {open ? (
           <Input
             aria-label={`Job ${index + 1} title`}
             value={job.title}
@@ -121,40 +151,14 @@ function PlannedJobCard({
             onChange={(event) => onChange(updateJob(plan, index, { title: event.target.value }))}
             className="flex-1 font-medium"
           />
+        ) : (
+          <h3 className="m-0 flex-1 text-base font-medium">{job.title}</h3>
         )}
-        {!readOnly && (
-          <div className="flex shrink-0 gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-9"
-              aria-label={`Move job ${index + 1} up`}
-              disabled={index === 0}
-              onClick={() => onChange(moveJob(plan, index, index - 1))}
-            >
-              <ArrowUp />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-9"
-              aria-label={`Move job ${index + 1} down`}
-              disabled={index === plan.jobs.length - 1}
-              onClick={() => onChange(moveJob(plan, index, index + 1))}
-            >
-              <ArrowDown />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-9"
-              aria-label={`Remove job ${index + 1}`}
-              disabled={plan.jobs.length === 1}
-              onClick={() => onChange(removeJob(plan, index))}
-            >
-              <Trash2 />
-            </Button>
-          </div>
+        {!readOnly && !open && (
+          <Button variant="ghost" size="sm" aria-label={`Edit job ${index + 1}`} onClick={() => onEdit(true)}>
+            <Pencil />
+            Edit
+          </Button>
         )}
       </div>
       {job.issues.length > 0 && (
@@ -166,24 +170,23 @@ function PlannedJobCard({
           ))}
         </p>
       )}
-      {readOnly ? (
-        <>
-          {job.description && <Markdown className="text-sm text-muted-foreground">{job.description}</Markdown>}
-          {job.acceptanceCriteria.length > 0 && (
-            <ul className="m-0 pl-5 text-sm">
-              {job.acceptanceCriteria.map((item, at) => (
-                <li key={at}>{item}</li>
-              ))}
-            </ul>
-          )}
-        </>
-      ) : (
+      {open ? (
         <div className="grid gap-3 md:grid-cols-[1fr_12rem]">
-          <Field label="What to do">
+          <Field label="What you get" className="md:col-span-2">
+            <Textarea
+              value={job.outcome}
+              rows={2}
+              maxLength={500}
+              className="field-sizing-content"
+              onChange={(event) => onChange(updateJob(plan, index, { outcome: event.target.value }))}
+            />
+          </Field>
+          <Field label="Technical details" hint="What the agent reads.">
             <Textarea
               value={job.description}
               rows={3}
               maxLength={20_000}
+              className="field-sizing-content"
               onChange={(event) => onChange(updateJob(plan, index, { description: event.target.value }))}
             />
           </Field>
@@ -209,6 +212,7 @@ function PlannedJobCard({
             <Textarea
               value={job.acceptanceCriteria.join("\n")}
               rows={Math.max(2, job.acceptanceCriteria.length)}
+              className="field-sizing-content"
               onChange={(event) =>
                 onChange(
                   updateJob(plan, index, {
@@ -223,34 +227,93 @@ function PlannedJobCard({
             />
           </Field>
         </div>
+      ) : (
+        <>
+          {job.outcome && <p className="m-0 text-sm">{job.outcome}</p>}
+          {job.acceptanceCriteria.length > 0 && (
+            <div className="text-sm">
+              <p className="m-0 text-xs font-medium text-muted-foreground">Done when</p>
+              <ul className="m-0 pl-5">
+                {job.acceptanceCriteria.map((item, at) => (
+                  <li key={at}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {waits.length > 0 && (
+            <p className="m-0 text-xs text-muted-foreground">
+              Starts after: {waits.map(({ at, title }) => `${at + 1} · ${title}`).join(", ")}
+            </p>
+          )}
+          {job.description && (
+            // Without a plain line the detail is all there is to say what the job does, so it starts open.
+            <details open={!job.outcome} className="text-sm">
+              <summary className="cursor-pointer text-xs text-muted-foreground">Technical details</summary>
+              <Markdown className="mt-2 text-muted-foreground">{job.description}</Markdown>
+            </details>
+          )}
+        </>
       )}
-      {others.length > 0 && (!readOnly || job.dependsOn.length > 0) && (
+      {open && others.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-muted-foreground">Waits for</span>
-          {(readOnly ? others.filter(({ at }) => job.dependsOn.includes(at)) : others).map(({ title, at }) => {
+          <span className="text-muted-foreground">Starts after</span>
+          {others.map(({ title, at }) => {
             const on = job.dependsOn.includes(at);
 
             return (
               <button
                 key={at}
                 type="button"
-                disabled={readOnly}
                 aria-pressed={on}
-                aria-label={`Job ${at + 1}: ${title || "Untitled"}`}
-                title={title || "Untitled"}
                 onClick={() => onChange(toggleDependency(plan, index, at))}
                 className={cn(
-                  "min-w-8 cursor-pointer rounded-full border px-2 py-0.5 text-xs disabled:cursor-default",
+                  "max-w-full cursor-pointer truncate rounded-full border px-2 py-0.5 text-xs",
                   on
                     ? "border-primary bg-primary/15 text-foreground"
                     : "border-border bg-transparent text-muted-foreground",
                 )}
               >
-                {at + 1}
+                {at + 1} · {title}
               </button>
             );
           })}
-          {readOnly && job.dependsOn.length === 0 && <span className="text-muted-foreground">nothing</span>}
+        </div>
+      )}
+      {open && (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            aria-label={`Move job ${index + 1} up`}
+            disabled={index === 0}
+            onClick={() => onMove(index - 1)}
+          >
+            <ArrowUp />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            aria-label={`Move job ${index + 1} down`}
+            disabled={index === plan.jobs.length - 1}
+            onClick={() => onMove(index + 1)}
+          >
+            <ArrowDown />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-9"
+            aria-label={`Remove job ${index + 1}`}
+            disabled={plan.jobs.length === 1}
+            onClick={() => onChange(removeJob(plan, index))}
+          >
+            <Trash2 />
+          </Button>
+          <Button size="sm" variant="outline" className="ml-auto" onClick={() => onEdit(false)}>
+            Done
+          </Button>
         </div>
       )}
     </div>

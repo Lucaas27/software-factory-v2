@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { plainWriting } from "../agents/plain-writing.ts";
 import { changeType } from "../delivery/conventional.ts";
 import { newProjectPlanRules, projectRepository } from "./new-project.ts";
 
@@ -25,6 +26,8 @@ export type GoalIssue = z.output<typeof goalIssue>;
 const plannedJob = z
   .object({
     title: z.string().trim().min(1).max(300),
+    // What the person gets from this job, in everyday words. Plans written before it have none.
+    outcome: z.string().trim().max(500).default(""),
     description: z.string().trim().max(20_000).default(""),
     changeType: changeType.default("feat"),
     acceptanceCriteria: z.array(z.string().trim().min(1).max(500)).max(10).default([]),
@@ -167,10 +170,12 @@ export function plannerPrompt(
         summary: "Two or three short sentences in plain words: what will be built and in what order.",
         jobs: [
           {
-            title: "Short imperative title",
+            title: "Short plain title, without file or code names",
+            outcome:
+              "One or two everyday sentences: what the person gets or can do once this is done. No file or code names.",
             description: "What to change and where, enough for another agent to start.",
             changeType: "feat",
-            acceptanceCriteria: ["A check a person can verify"],
+            acceptanceCriteria: ["A check a person can verify, in everyday words"],
             dependsOn: [],
             ...(issues.length ? { issues: [issues[0].number] } : {}),
           },
@@ -180,6 +185,7 @@ export function plannerPrompt(
       2,
     ),
     briefRules,
+    plainWriting,
     "changeType is one of feat, fix, perf, refactor, docs, test, build, ci, chore, style. dependsOn lists the " +
       "positions (0 is the first job) of jobs that must be done first. Keep each job small enough for one review. " +
       "No loops between jobs.",
