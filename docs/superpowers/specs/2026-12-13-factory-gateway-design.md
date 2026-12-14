@@ -136,6 +136,10 @@ Through a proxy that asked for a pass and swapped a made-up stand-in for a made-
 
 Decided by the owner on 2026-12-14: Codex and Copilot jobs get protected secrets too, though neither is tested yet.
 
+Codex, tested later on 2026-12-14 with the built proxy, launched by the factory's runner outside its container: its
+command was swapped, its model traffic stayed off the proxy, and its downloads from `oaiusercontent.com` passed
+through untouched.
+
 ## How we know it works
 
 - Two jobs running at once cannot read each other's environment or files.

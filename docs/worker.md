@@ -181,7 +181,7 @@ gateway is down, the calls fail; the real value is never handed out instead.
 A job is not given a kept secret whose site is where its own agent sends its model traffic (an OpenAI key in a Codex
 job, for example), and says so.
 
-Tested: `wrangler`, the Supabase CLI and curl, and a command run by Claude Code. Not yet tested: Codex and Copilot jobs.
+Tested: `wrangler`, the Supabase CLI and curl, and a command run by Claude Code and by Codex. Not tested: Copilot.
 
 In a job that holds a stand-in, HTTPS goes through the proxy, which carries port 443 to public addresses only, and no
 WebSocket to a named site. A tool that needs another port or a private address over HTTPS will not work in that job.
