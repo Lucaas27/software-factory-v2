@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "./migration.ts";
 
 export const migration: Migration = {
-  version: 56,
+  version: 57,
   name: "notification-outbox",
   up(db: DatabaseSync): void {
     // One row for each job change a person may want to hear about. The event id is the job and the sequence of the

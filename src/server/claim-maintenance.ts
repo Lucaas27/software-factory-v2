@@ -13,6 +13,7 @@ import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { activityLog } from "./activity-log.ts";
+import { GithubRenewal } from "./github-renewal.ts";
 import { mergePendingPullRequests } from "./merge-pending.ts";
 import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
 
@@ -30,6 +31,8 @@ const activityEveryMs = 3_000;
 const releaseEveryMs = 10 * 60 * 1_000;
 // Job changes waiting to be told to the owner are looked at this often.
 const notifyEveryMs = 5_000;
+// A GitHub sign-in that runs out is renewed before it does; this is how often that is looked at.
+const renewEveryMs = 5 * 60 * 1_000;
 
 type Maintenance = {
   databasePath: string;
@@ -140,6 +143,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     }
   };
   const close = () => {
+    renewal?.close();
     tokens?.close();
     notifications.close();
     goals.close();
@@ -242,8 +246,32 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     console.error(`[notify] Slack notifications stay off: ${slack.problem}`);
   }
 
-  let timer: ReturnType<typeof setInterval>;
   let notifyTimer: ReturnType<typeof setInterval> | undefined;
+  let renewal: GithubRenewal | null | undefined;
+  const renewGithub = async () => {
+    try {
+      if (renewal === undefined) {
+        const secretKey = parseSecretKey(process.env.FACTORY_SECRET_KEY);
+        renewal = secretKey
+          ? new GithubRenewal(databasePath, {
+              secretKey,
+              clientId: process.env.FACTORY_GITHUB_CLIENT_ID,
+              clientSecret: process.env.FACTORY_GITHUB_CLIENT_SECRET,
+            })
+          : null;
+      }
+      const result = await renewal?.renewIfDue();
+
+      if (result === "renewed") {
+        console.log("[github] renewed the saved sign-in");
+      }
+    } catch {
+      console.error("Renewing the GitHub sign-in failed");
+    }
+  };
+
+  let timer: ReturnType<typeof setInterval>;
+  let renewTimer: ReturnType<typeof setInterval>;
   let mergeTimer: ReturnType<typeof setInterval>;
   let releaseTimer: ReturnType<typeof setInterval>;
   let tidyTimer: ReturnType<typeof setInterval>;
@@ -272,6 +300,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       notifyTimer = setInterval(() => void notifyRound(), notifyEveryMs);
       notifyTimer.unref();
     }
+    renewTimer = setInterval(() => void renewGithub(), renewEveryMs);
+    renewTimer.unref();
   } catch (error) {
     close();
     throw error;
@@ -288,6 +318,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         clearInterval(releaseTimer);
         clearInterval(activityTimer);
         clearInterval(notifyTimer);
+        clearInterval(renewTimer);
         close();
       }
     },
@@ -296,5 +327,6 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   sweep();
   tidy();
   void releaseRound();
+  void renewGithub();
   return maintenance;
 }

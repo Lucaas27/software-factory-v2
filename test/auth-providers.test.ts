@@ -71,6 +71,42 @@ describe("provider authentication", () => {
     }
   });
 
+  test("a GitHub sign-in passes on the refresh token and when the token runs out, and only with repository access", async () => {
+    const answers = [
+      {
+        access_token: "gho_a",
+        scope: "read:user,repo,workflow",
+        refresh_token: "ghr_a",
+        expires_in: 28800,
+        refresh_token_expires_in: 15897600,
+      },
+      { access_token: "gho_b", scope: "read:user,repo,workflow" },
+      { access_token: "gho_c", scope: "read:user", refresh_token: "ghr_c", expires_in: 28800 },
+    ];
+    const kept: unknown[] = [];
+    let answer = 0;
+    const fetcher: typeof fetch = async (input) =>
+      String(input) === "https://github.com/login/oauth/access_token" ? json(answers[answer]) : json({ id: 12345 });
+    const sessions = new SessionStore(":memory:");
+    try {
+      const auth = new AuthProviders(config, sessions, fetcher, Date.now, (token, renewal) =>
+        kept.push([token, renewal]),
+      );
+
+      for (answer = 0; answer < answers.length; answer++) {
+        const start = await auth.start("github");
+        await auth.complete("github", callback(start.authorizationUrl, start.browserBinding));
+      }
+
+      expect(kept).toEqual([
+        ["gho_a", { refreshToken: "ghr_a", expiresInSeconds: 28800, refreshExpiresInSeconds: 15897600 }],
+        ["gho_b", undefined],
+      ]);
+    } finally {
+      sessions.close();
+    }
+  });
+
   test("rejects binding, provider, expired state, unsafe IDs and disallowed users without creating sessions", async () => {
     let now = Date.now();
     let id = 12345;

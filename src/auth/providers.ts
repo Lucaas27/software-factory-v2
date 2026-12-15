@@ -26,6 +26,17 @@ interface OidcMetadata {
 }
 
 const GITHUB_AUTHORIZE = "https://github.com/login/oauth/authorize";
+/**
+ * What a GitHub sign-in may give besides the token: a refresh token and when the token and the refresh token run out.
+ * Only some sign-ins do. Without them the token never runs out.
+ */
+export type RepositoryTokenRenewal = {
+  refreshToken: string;
+  expiresInSeconds: number;
+  refreshExpiresInSeconds?: number;
+};
+type KeepRepositoryToken = (accessToken: string, renewal?: RepositoryTokenRenewal) => void;
+
 const GITHUB_TOKEN = "https://github.com/login/oauth/access_token";
 const GITHUB_USER = "https://api.github.com/user";
 const TRANSACTION_LIFETIME = 10 * 60 * 1000;
@@ -171,14 +182,14 @@ export class AuthProviders {
   private readonly transactions = new Map<string, Transaction>();
 
   // Given when this server can use GitHub on the owner's behalf: signing in then asks for repository access.
-  private readonly keepRepositoryToken: ((accessToken: string) => void) | undefined;
+  private readonly keepRepositoryToken: KeepRepositoryToken | undefined;
 
   constructor(
     config: AuthConfig,
     sessions: VerifiedSessionStore,
     fetcher: Fetch = fetch,
     now: () => number = Date.now,
-    keepRepositoryToken?: (accessToken: string) => void,
+    keepRepositoryToken?: KeepRepositoryToken,
   ) {
     this.keepRepositoryToken = keepRepositoryToken;
     this.config = parseAuthConfig(config);
@@ -261,9 +272,10 @@ export class AuthProviders {
 
     let identity: VerifiedIdentity;
     let repositoryToken: string | undefined;
+    let renewal: RepositoryTokenRenewal | undefined;
     try {
       if (provider === "github") {
-        ({ identity, repositoryToken } = await this.githubIdentity(input.code, transaction));
+        ({ identity, repositoryToken, renewal } = await this.githubIdentity(input.code, transaction));
       } else {
         identity = await this.oidcIdentity(input.code, transaction);
       }
@@ -276,7 +288,7 @@ export class AuthProviders {
     // Only ever the allowed user's token.
     if (repositoryToken) {
       try {
-        this.keepRepositoryToken?.(repositoryToken);
+        this.keepRepositoryToken?.(repositoryToken, renewal);
       } catch {
         console.error("The GitHub token from signing in could not be saved");
       }
@@ -287,7 +299,7 @@ export class AuthProviders {
   private async githubIdentity(
     code: string,
     transaction: Transaction,
-  ): Promise<{ identity: VerifiedIdentity; repositoryToken?: string }> {
+  ): Promise<{ identity: VerifiedIdentity; repositoryToken?: string; renewal?: RepositoryTokenRenewal }> {
     const config = this.config.github!;
     const body = new URLSearchParams({
       client_id: config.clientId,
@@ -296,13 +308,21 @@ export class AuthProviders {
       redirect_uri: this.callbackUrl("github"),
       code_verifier: transaction.verifier,
     });
-    const token = z.object({ access_token: z.string().min(1).max(8192), scope: z.string().max(1024).optional() }).parse(
-      await requestJson(this.fetcher, GITHUB_TOKEN, {
-        method: "POST",
-        headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-        body,
-      }),
-    );
+    const token = z
+      .object({
+        access_token: z.string().min(1).max(8192),
+        scope: z.string().max(1024).optional(),
+        refresh_token: z.string().min(1).max(8192).optional(),
+        expires_in: z.number().positive().optional(),
+        refresh_token_expires_in: z.number().positive().optional(),
+      })
+      .parse(
+        await requestJson(this.fetcher, GITHUB_TOKEN, {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+          body,
+        }),
+      );
     const user = z.object({ id: z.number().int().positive().safe() }).parse(
       await requestJson(this.fetcher, GITHUB_USER, {
         headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token.access_token}` },
@@ -313,6 +333,15 @@ export class AuthProviders {
     return {
       identity: { provider: "github", subject: String(user.id) },
       ...(granted ? { repositoryToken: token.access_token } : {}),
+      ...(granted && token.refresh_token && token.expires_in
+        ? {
+            renewal: {
+              refreshToken: token.refresh_token,
+              expiresInSeconds: token.expires_in,
+              ...(token.refresh_token_expires_in ? { refreshExpiresInSeconds: token.refresh_token_expires_in } : {}),
+            },
+          }
+        : {}),
     };
   }
 

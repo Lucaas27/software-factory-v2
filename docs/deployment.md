@@ -112,6 +112,8 @@ issues, branches, pull requests and releases, so no token is pasted. It reaches 
 and agents run as the server's user: use trusted repositories only.
 `workflow` lets a job that edits GitHub Actions be pushed; such a change runs in CI with that repository's secrets, so
 read it before merging. Revoke at GitHub › Settings › Applications.
+If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
+an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 
 **Local mode** (`FACTORY_LOCAL_MODE=1`, set by `npm run local`) trusts requests that reach loopback directly. A
 request is not local if its Host is anything else or it carries `Forwarded`, `Via`, `X-Real-IP`, a Cloudflare header, a

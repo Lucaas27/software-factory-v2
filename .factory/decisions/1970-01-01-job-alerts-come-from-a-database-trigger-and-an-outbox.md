@@ -8,7 +8,7 @@ Owners want alerts when a job needs a look, without watching the dashboard.
 
 ## Decision
 
-A trigger on job_events (schema 56) copies each change into ready, waiting, done or failed into notification_outbox in the same transaction. A sender in claim maintenance posts due rows with bounded retry. Event id is job id plus event sequence.
+A trigger on job_events (schema 57) copies each change into ready, waiting, done or failed into notification_outbox in the same transaction. A sender in claim maintenance posts due rows with bounded retry. Event id is job id plus event sequence.
 
 ## Consequences
 

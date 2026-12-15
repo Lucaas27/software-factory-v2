@@ -1,27 +1,29 @@
-import { AuthProviders } from "../../auth/providers.ts";
+import { AuthProviders, type RepositoryTokenRenewal } from "../../auth/providers.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { SessionStore } from "../../storage/sessions.ts";
-import { TokenStore } from "../../storage/tokens.ts";
+import { GithubRenewal } from "../github-renewal.ts";
 import { readServerAuthConfig } from "./config.ts";
 import { AuthHttp } from "./http.ts";
 
 const singletonKey = Symbol.for("software-factory.auth-http");
 
 // Only the built-in worker uses stored GitHub tokens, and only a secret key lets one be stored.
-function repositoryTokenKeeper(databasePath: string): ((accessToken: string) => void) | undefined {
+function repositoryTokenKeeper(
+  databasePath: string,
+): ((accessToken: string, renewal?: RepositoryTokenRenewal) => void) | undefined {
   const secretKey = parseSecretKey(process.env.FACTORY_SECRET_KEY);
 
   if (process.env.FACTORY_BUILTIN_WORKER !== "1" || !secretKey) {
     return undefined;
   }
 
-  return (accessToken) => {
-    const tokens = new TokenStore(databasePath, { secretKey });
+  return (accessToken, renewal) => {
+    const saved = new GithubRenewal(databasePath, { secretKey });
 
     try {
-      tokens.set("github_account", accessToken);
+      saved.keep({ accessToken, ...(renewal ?? {}) });
     } finally {
-      tokens.close();
+      saved.close();
     }
   };
 }

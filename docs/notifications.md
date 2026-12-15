@@ -32,7 +32,7 @@ before acting. Nothing in the alert approves, merges or starts anything.
 
 ## How it works
 
-- A database trigger (schema 56) copies each change into `ready`, `waiting`, `done` or `failed` to a list
+- A database trigger (schema 57) copies each change into `ready`, `waiting`, `done` or `failed` to a list
   (`notification_outbox`) in the same transaction as the change, wherever in the code it is made. The source is the
   job event history, not the dashboard stream.
 - The event ID is `<job id>.<event sequence>`. A change is listed once. A later, genuine change (for example the same job

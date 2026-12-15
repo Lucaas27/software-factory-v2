@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { openDatabase } from "./database.ts";
 
-// The list of job changes waiting to be told to the owner. A database trigger (schema 56) adds a row in the same
+// The list of job changes waiting to be told to the owner. A database trigger (schema 57) adds a row in the same
 // transaction as each change into ready, waiting, done or failed. This store only reads that list and records how
 // sending went; it never decides what is worth telling.
 
