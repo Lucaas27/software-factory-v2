@@ -84,7 +84,7 @@ In `.env` for Compose, or the service environment otherwise (see `.env.example`)
   (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
 
 - Optional: Slack alerts for job changes, off by default (`FACTORY_NOTIFY_SLACK_ENABLED`,
-  `FACTORY_NOTIFY_SLACK_WEBHOOK_URL`). See [notifications.md](notifications.md).
+  `FACTORY_NOTIFY_SLACK_WEBHOOK_URL`), set in `notify.env`, not `.env`. See [notifications.md](notifications.md).
 
 In the image, agents run as a user of their own and work in the `factory-agent` volume; `/data` is closed to them
 (`docs/worker.md`). The `prepare` service sets this up before each start, and on the first start after upgrading copies

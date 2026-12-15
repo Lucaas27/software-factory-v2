@@ -74,7 +74,7 @@ export function localAgentHome(dataDir: string, provider: AgentProvider): string
 }
 
 // The environment an agent CLI sees for this machine's worker: its own HOME and sign-in folder, and nothing else.
-function agentEnvironment(provider: AgentProvider, home: string, path: string): Record<string, string> {
+export function agentEnvironment(provider: AgentProvider, home: string, path: string): Record<string, string> {
   const login = loginDirectory(provider, home);
 
   return { PATH: path, HOME: home, ...(login ? { [login.name]: login.path } : {}) };

@@ -55,22 +55,33 @@ before acting. Nothing in the alert approves, merges or starts anything.
 
 1. Create a private Slack channel only the owner (and the receiving bot or automation) can see.
 2. In Slack, create an app, turn on Incoming Webhooks and add a webhook for that channel.
-3. Put these in the server's environment (`.env` for Compose, which the factory and worker services both read), and
-   keep the file private:
+3. Put the two settings in `notify.env`, next to `compose.yaml`. Do **not** put them in `.env`. Every service reads
+   `.env`, including the worker whose agents run your jobs, while only the dashboard service (`factory`) reads
+   `notify.env`. The file is ignored by Git and left out of the image. Keep it private (`chmod 600 notify.env`):
 
    ```
    FACTORY_NOTIFY_SLACK_ENABLED=true
    FACTORY_NOTIFY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…
    ```
 
-4. Restart the factory service yourself, in a quiet moment. The settings are read when it starts. The log says
-   `[notify] Slack notifications are on`, or `stay off` with the name of the setting that is wrong (never its value).
-5. To switch off, remove `FACTORY_NOTIFY_SLACK_ENABLED` (or set it to anything but `true`) and restart. Rotate the webhook in Slack
-   if it may have leaked.
+   Agents never see it: the worker and gateway containers do not read the file, the launcher drops any
+   `FACTORY_NOTIFY_SLACK_*` value from worker and gateway processes, and agent commands get only a short fixed list of
+   variables (`PATH`, `HOME` and their own sign-in folder). Tests check this with a dummy value
+   (`test/notify-isolation.test.ts`). They read `compose.yaml`; they do not start Docker.
+4. Restart the factory service yourself, in a quiet moment (`docker compose up -d factory`). The settings are read when
+   it starts. The log says `[notify] Slack notifications are on`, or `stay off` with the name of the setting that is
+   wrong (never its value).
+5. To switch off, delete `notify.env` or set `FACTORY_NOTIFY_SLACK_ENABLED` to anything but `true`, and restart. Rotate
+   the webhook in Slack if it may have leaked.
+
+**Without Compose (one process, `npm run local`).** The dashboard and the worker share one process, so the address is
+visible to the process but still not to agents, because agent commands get the fixed variable list above. If you want
+full separation, run the dashboard and worker apart (`--web` and `--worker`); the worker drops the settings. If you
+cannot guarantee either, leave Slack alerts off in local mode.
 
 ## Safe synthetic end-to-end test
 
-This has **not** been run as part of this change. Do it once, on purpose, in a private test channel:
+**Real Slack delivery, and Slack waking the receiving assistant (Dot), have not been verified.** Nothing in this change posted to Slack. Only a local fake sink was used. Do this once, on purpose, in a private test channel:
 
 1. Set up the private channel and webhook as above, on a copy of the factory with test data, or in a quiet period.
 2. Create a job on a throwaway test repository and hold it, or use one that needs no real work. Release it and wait for
@@ -83,8 +94,10 @@ This has **not** been run as part of this change. Do it once, on purpose, in a p
    assistant's channel subscription; do not work around it by putting job text in the alert.
 5. Confirm the assistant opens the signed-in Factory UI to read the job before it does anything, and that it ignores
    a repeat of an event ID it has already seen.
-6. Stop the factory briefly, make a job change, and start it again within 2 hours; the message should arrive once after the
-   restart.
+6. Test a restart. The dashboard cannot be stopped and still record a job change, so do it the other way round. Set
+   the webhook path to a wrong one (Slack answers with an error), restart, and make one job change. The log shows the
+   try failing and being retried. Then put the right address back and restart within 2 hours. The message should arrive
+   once, with the same event ID as before.
 7. Remove the settings and restart when finished.
 
 To try it without Slack, run a local server that answers `200 ok` and read what it receives. The tests do this
