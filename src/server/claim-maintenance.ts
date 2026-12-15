@@ -1,4 +1,5 @@
 import { PullRequestClient } from "../delivery/providers.ts";
+import { deliverDue, readSlackConfig } from "../notifications/slack.ts";
 import { releaseAutomatically } from "../releases/automatic.ts";
 import { githubReleases } from "../releases/github.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
@@ -7,6 +8,7 @@ import { ClaimStore } from "../storage/claims.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { StorageMaintenance } from "../storage/maintenance.ts";
+import { NotificationStore } from "../storage/notifications.ts";
 import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
@@ -26,6 +28,8 @@ const tidyEveryMs = 6 * 60 * 60 * 1_000;
 const activityEveryMs = 3_000;
 // Repositories that release by themselves are looked at this often.
 const releaseEveryMs = 10 * 60 * 1_000;
+// Job changes waiting to be told to the owner are looked at this often.
+const notifyEveryMs = 5_000;
 
 type Maintenance = {
   databasePath: string;
@@ -52,6 +56,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const goals = new GoalStore(databasePath);
   const releases = new ReleaseStore(databasePath);
   const audit = new AuditStore(databasePath);
+  const notifications = new NotificationStore(databasePath);
   const activity = activityLog(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
@@ -136,6 +141,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
   const close = () => {
     tokens?.close();
+    notifications.close();
     goals.close();
     audit.close();
     activity.close();
@@ -166,6 +172,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const tidy = () => {
     try {
       const trimmed = storage.pruneFinishedJobs();
+      notifications.prune(Date.now());
       const compacted = storage.compactIfWasteful();
       storage.checkpoint();
 
@@ -209,7 +216,34 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     }
   };
 
+  // Off unless switched on in the environment. Sending is a side task: it runs apart from the jobs, and a failure
+  // stays here.
+  const slack = readSlackConfig(process.env);
+  let notifying = false;
+  const notifyRound = async () => {
+    if (notifying) {
+      return;
+    }
+
+    notifying = true;
+
+    try {
+      await deliverDue(notifications, slack);
+    } catch {
+      console.error("Sending notifications failed");
+    } finally {
+      notifying = false;
+    }
+  };
+
+  if (slack.enabled) {
+    console.log("[notify] Slack notifications are on");
+  } else if (slack.problem) {
+    console.error(`[notify] Slack notifications stay off: ${slack.problem}`);
+  }
+
   let timer: ReturnType<typeof setInterval>;
+  let notifyTimer: ReturnType<typeof setInterval> | undefined;
   let mergeTimer: ReturnType<typeof setInterval>;
   let releaseTimer: ReturnType<typeof setInterval>;
   let tidyTimer: ReturnType<typeof setInterval>;
@@ -233,6 +267,11 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     releaseTimer.unref();
     activityTimer = setInterval(printActivity, activityEveryMs);
     activityTimer.unref();
+
+    if (slack.enabled) {
+      notifyTimer = setInterval(() => void notifyRound(), notifyEveryMs);
+      notifyTimer.unref();
+    }
   } catch (error) {
     close();
     throw error;
@@ -248,6 +287,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         clearInterval(tidyTimer);
         clearInterval(releaseTimer);
         clearInterval(activityTimer);
+        clearInterval(notifyTimer);
         close();
       }
     },
