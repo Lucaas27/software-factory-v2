@@ -22,6 +22,8 @@ export type NewJob = {
   changeType: ChangeType;
   model?: string;
   effort?: string;
+  // Kept in Plan: no worker claims it until a person releases it.
+  held?: boolean;
   // Jobs that must be done before a worker may claim this one.
   dependsOn?: string[];
   // Held in memory until the job is created. The server seals them and never returns a value.

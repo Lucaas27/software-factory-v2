@@ -31,6 +31,16 @@ export const changeTypes = [
   ["revert", "Revert"],
 ] as const;
 
+// The form has two submit buttons; only "Save on hold" carries this name and value.
+export function isHoldRequest(submitter: unknown): boolean {
+  return (
+    typeof submitter === "object" &&
+    submitter !== null &&
+    (submitter as { name?: unknown }).name === "intent" &&
+    (submitter as { value?: unknown }).value === "hold"
+  );
+}
+
 export function NewJobDialog({
   open,
   onOpenChange,
@@ -103,6 +113,7 @@ export function NewJobDialog({
         changeType: String(data.get("changeType")) as NewJob["changeType"],
         ...(data.get("model") ? { model: String(data.get("model")) } : {}),
         ...(data.get("effort") ? { effort: String(data.get("effort")) } : {}),
+        ...(isHoldRequest((event.nativeEvent as SubmitEvent).submitter) ? { held: true } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
         ...(environment.success && environment.data.length ? { environment: environment.data } : {}),
       },
@@ -144,7 +155,9 @@ export function NewJobDialog({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>New job</DialogTitle>
-          <DialogDescription>It waits in Queued until a worker picks it up.</DialogDescription>
+          <DialogDescription>
+            Create job queues it for a worker. Save on hold keeps it in Plan until you release it.
+          </DialogDescription>
         </DialogHeader>
         <form id="new-job-form" className="flex flex-col gap-4" onSubmit={submit}>
           <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
@@ -264,7 +277,25 @@ export function NewJobDialog({
           <Button type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" form="new-job-form" disabled={pending || (!attempt && repositories.length === 0)}>
+          {!attempt && (
+            <Button
+              type="submit"
+              form="new-job-form"
+              name="intent"
+              value="hold"
+              variant="outline"
+              disabled={pending || repositories.length === 0}
+            >
+              Save on hold
+            </Button>
+          )}
+          <Button
+            type="submit"
+            form="new-job-form"
+            name="intent"
+            value="create"
+            disabled={pending || (!attempt && repositories.length === 0)}
+          >
             {pending ? "Creating…" : attempt ? "Retry same request" : "Create job"}
           </Button>
         </DialogFooter>
