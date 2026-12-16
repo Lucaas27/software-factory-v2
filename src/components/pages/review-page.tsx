@@ -19,7 +19,7 @@ import { Markdown, plainText } from "../ui/markdown";
 import { ago, JobSheet, repositoryLabel } from "../work/job-board";
 import { useJobs } from "./use-jobs";
 import "../job-actions/job-actions.css";
-import { QuestionNotice } from "../shell/attention";
+import { asks, attention, QuestionNotice } from "../shell/attention";
 import { JobNumber } from "../work/job-number";
 
 type Tab = "review" | "questions";
@@ -263,6 +263,7 @@ function ReviewCard({
             {label} · {ago(job.createdAt)}
           </span>
         </div>
+        {job.withLead && <Badge tone="info">With the lead agent</Badge>}
         <Badge tone="success">ready</Badge>
       </div>
       {job.description && (
@@ -356,13 +357,15 @@ export function ReviewPage() {
   );
   const refresh = () => jobs.refresh();
   const ready = jobs.items.filter((job) => job.state === "ready");
-  const waiting = jobs.items.filter((job) => job.state === "waiting");
+  const waiting = jobs.items.filter(asks);
+  // The lead agent's work is listed too, so the person can step in, but it is not counted as theirs.
+  const yours = attention(jobs.items);
   const openJob = openId ? (jobs.items.find((job) => job.id === openId) ?? null) : null;
   const agent = (job: Job) => ({ claude: "Claude", codex: "Codex", copilot: "Copilot" })[job.provider];
   const label = (job: Job) => (repoId ? agent(job) : `${repositoryLabel(job, repositories.items)} · ${agent(job)}`);
   const tabs = [
-    { id: "review", label: "Ready for review", count: ready.length },
-    { id: "questions", label: "Agent questions", count: waiting.length },
+    { id: "review", label: "Ready for review", count: yours.count - yours.asking },
+    { id: "questions", label: "Agent questions", count: yours.asking },
   ] as const;
 
   return (
@@ -403,7 +406,7 @@ export function ReviewPage() {
           </button>
         ))}
       </div>
-      {tab === "review" && <QuestionNotice asking={waiting.length} onShow={() => setTab("questions")} />}
+      {tab === "review" && <QuestionNotice asking={yours.asking} onShow={() => setTab("questions")} />}
       {!jobs.loaded && jobs.loading && (
         <p className="text-sm text-muted-foreground" role="status">
           Loading…
@@ -458,6 +461,7 @@ export function ReviewPage() {
                       {label(job)} · {ago(job.createdAt)}
                     </span>
                   </div>
+                  {job.withLead && <Badge tone="info">With the lead agent</Badge>}
                 </div>
                 <div className="job-actions">
                   <JobQuestionPanel jobId={job.id} waiting />

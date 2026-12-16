@@ -5,6 +5,7 @@ import { connectionHandlers } from "./connections.ts";
 import { errorFor } from "./errors.ts";
 import { goalHandlers } from "./goals.ts";
 import { jobHandlers } from "./jobs.ts";
+import { leadHandlers } from "./lead.ts";
 import { methodFor } from "./methods.ts";
 import { referenceHandlers } from "./reference.ts";
 import { repositoryHandlers } from "./repositories.ts";
@@ -46,6 +47,7 @@ export function createAdminApi(dependencies: Dependencies) {
   const handlers = [
     jobHandlers(context),
     goalHandlers(context),
+    leadHandlers(context),
     repositoryHandlers(context),
     settingsHandlers(context),
     referenceHandlers(context),

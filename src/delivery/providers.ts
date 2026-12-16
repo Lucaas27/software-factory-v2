@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type ChangedFile, secretsNamed } from "../lead/stops.ts";
 import { ProviderError } from "./provider-error.ts";
 import { type PublishedScreenshot, publishScreenshotBranch, type Screenshot } from "./screenshots.ts";
 
@@ -42,16 +43,67 @@ const githubPullState = z.object({
 });
 const githubCheckRuns = z.object({
   total_count: z.number().int(),
-  check_runs: z.array(z.object({ status: z.string(), conclusion: z.string().nullable() })).max(100),
+  check_runs: z
+    .array(
+      z.object({
+        status: z.string(),
+        conclusion: z.string().nullable(),
+        name: z.string().optional(),
+        output: z.object({ title: z.string().nullish(), summary: z.string().nullish() }).nullish(),
+      }),
+    )
+    .max(100),
 });
-const githubCombinedStatus = z.object({ state: z.string(), total_count: z.number().int() });
+const githubCombinedStatus = z.object({
+  state: z.string(),
+  total_count: z.number().int(),
+  statuses: z.array(z.object({ state: z.string(), context: z.string(), description: z.string().nullish() })).optional(),
+});
+const githubFiles = z.array(
+  z.object({
+    filename: z.string(),
+    changes: z.number().int(),
+    patch: z.string().optional(),
+    status: z.string().optional(),
+    previous_filename: z.string().optional(),
+    sha: z.string().nullish(),
+  }),
+);
+const githubFolder = z.array(z.object({ type: z.string(), path: z.string() }));
+const githubContent = z.object({ encoding: z.string(), content: z.string() });
+// A page of changed files holds their diffs, so it may be larger than other answers.
+const maxFilesResponseBytes = 8 * 1024 * 1024;
+const filesPerPage = 50;
+const maxChangedFiles = 300;
 const failedConclusions = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 const passedConclusions = new Set(["success", "neutral", "skipped"]);
 
 export { ProviderError };
 
 /** One look at a pull request the factory wants merged. `waiting` means look again later. */
-export type MergeStep = { merged: true } | { merged: false; reason: string } | { waiting: string; unstable?: true };
+export type MergeStep =
+  | { merged: true }
+  | { merged: false; reason: string; conflicting?: true }
+  | { waiting: string; unstable?: true };
+
+export type CheckResults = {
+  state: "running" | "passed" | "failed" | "none";
+  failed: { name: string; summary: string }[];
+  // Something neither passed nor failed, or there are more checks than one answer holds. Counts as failed.
+  unclear?: true;
+};
+
+/** A pull request as it is right now. */
+export type PullLook = { state: "open" | "closed" | "merged"; headSha: string; conflicting: boolean };
+
+export type ChangedFiles = {
+  // Every changed file, or null when there are too many to read.
+  files: ChangedFile[] | null;
+  changedLines: number;
+};
+
+const repositoryPath = (target: PublishTarget) =>
+  `repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
 
 export function remoteUrl(target: PublishTarget): string {
   const user = target.provider === "github" ? "x-access-token" : "x-token-auth";
@@ -86,6 +138,7 @@ export class PullRequestClient {
     method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
     path: string,
     body?: unknown,
+    maxBytes = maxResponseBytes,
   ): Promise<{ status: number; json: unknown }> {
     let response: Response | undefined;
 
@@ -130,7 +183,7 @@ export class PullRequestClient {
 
     const bytes = new Uint8Array(await response.arrayBuffer());
 
-    if (bytes.byteLength > maxResponseBytes) {
+    if (bytes.byteLength > maxBytes) {
       throw new ProviderError("The provider response was too large");
     }
 
@@ -223,7 +276,7 @@ export class PullRequestClient {
       return { merged: false, reason: "Only GitHub pull requests are merged automatically." };
     }
 
-    const repo = `repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
+    const repo = repositoryPath(target);
     const state = githubPullState.parse((await this.call("github", "GET", `${repo}/pulls/${pull.number}`)).json);
 
     if (state.merged) {
@@ -243,42 +296,27 @@ export class PullRequestClient {
       return {
         merged: false,
         reason: "The pull request conflicts with the main branch, so it was not merged. Use Fix conflicts.",
+        conflicting: true,
       };
     }
 
-    const runs = githubCheckRuns.parse(
-      (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/check-runs?per_page=100`)).json,
-    );
-    const combined = githubCombinedStatus.parse(
-      (await this.call("github", "GET", `${repo}/commits/${pull.headSha}/status`)).json,
-    );
+    const checks = await this.checks(target, pull.headSha);
 
-    if (
-      runs.check_runs.some(
-        (run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion),
-      ) ||
-      (["failure", "error"].includes(combined.state) && combined.total_count > 0)
-    ) {
-      return { merged: false, reason: "A check failed, so the pull request was not merged." };
+    if (checks.state === "failed") {
+      return {
+        merged: false,
+        reason: checks.unclear
+          ? "The checks did not all pass, so the pull request was not merged."
+          : "A check failed, so the pull request was not merged.",
+      };
     }
 
-    const running =
-      runs.check_runs.some((run) => run.status !== "completed") ||
-      (combined.total_count > 0 && combined.state === "pending");
-    const allPassed =
-      runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
-      runs.check_runs.length === runs.total_count;
-
-    if (runs.total_count + combined.total_count === 0 && !pull.allowNoChecks) {
+    if (checks.state === "none" && !pull.allowNoChecks) {
       return { waiting: "No checks have reported yet" };
     }
 
-    if (running) {
+    if (checks.state === "running") {
       return { waiting: "Checks were still running" };
-    }
-
-    if (!allPassed) {
-      return { merged: false, reason: "The checks did not all pass, so the pull request was not merged." };
     }
 
     if (state.mergeable_state === "unknown") {
@@ -319,6 +357,135 @@ export class PullRequestClient {
     }
 
     return { merged: true };
+  }
+
+  /** GitHub only. How the checks of one commit stand. A failed one is known before the others have finished. */
+  async checks(target: PublishTarget, headSha: string): Promise<CheckResults> {
+    const commit = `${repositoryPath(target)}/commits/${headSha}`;
+    const runs = githubCheckRuns.parse((await this.call("github", "GET", `${commit}/check-runs?per_page=100`)).json);
+    const combined = githubCombinedStatus.parse((await this.call("github", "GET", `${commit}/status`)).json);
+    const failed = [
+      ...runs.check_runs
+        .filter((run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion))
+        .map((run) => ({
+          name: run.name ?? "A check",
+          summary: [run.conclusion, run.output?.title, run.output?.summary].filter(Boolean).join(": ").slice(0, 2_000),
+        })),
+      ...(combined.statuses ?? [])
+        .filter((status) => status.state === "failure" || status.state === "error")
+        .map((status) => ({ name: status.context, summary: (status.description ?? status.state).slice(0, 2_000) })),
+    ];
+
+    if (failed.length || (["failure", "error"].includes(combined.state) && combined.total_count > 0)) {
+      return { state: "failed", failed };
+    }
+
+    if (runs.total_count + combined.total_count === 0) {
+      return { state: "none", failed };
+    }
+
+    if (
+      runs.check_runs.some((run) => run.status !== "completed") ||
+      (combined.total_count > 0 && combined.state === "pending")
+    ) {
+      return { state: "running", failed };
+    }
+
+    return runs.check_runs.every((run) => run.conclusion !== null && passedConclusions.has(run.conclusion)) &&
+      runs.check_runs.length === runs.total_count
+      ? { state: "passed", failed }
+      : { state: "failed", failed, unclear: true };
+  }
+
+  /** GitHub only. */
+  async look(target: PublishTarget, number: number): Promise<PullLook> {
+    const pull = githubPullState.parse(
+      (await this.call("github", "GET", `${repositoryPath(target)}/pulls/${number}`)).json,
+    );
+
+    return {
+      state: pull.merged ? "merged" : pull.state === "open" ? "open" : "closed",
+      headSha: pull.head.sha,
+      conflicting: pull.mergeable_state === "dirty",
+    };
+  }
+
+  /** GitHub only. What the pull request changes. GitHub leaves out the diff of a file that is too large or binary. */
+  async changedFiles(target: PublishTarget, number: number): Promise<ChangedFiles> {
+    const files: ChangedFile[] = [];
+    let changedLines = 0;
+
+    for (let page = 1; ; page += 1) {
+      const found = githubFiles.parse(
+        (
+          await this.call(
+            "github",
+            "GET",
+            `${repositoryPath(target)}/pulls/${number}/files?per_page=${filesPerPage}&page=${page}`,
+            undefined,
+            maxFilesResponseBytes,
+          )
+        ).json,
+      );
+
+      for (const file of found) {
+        files.push({
+          path: file.filename,
+          // No diff and no changed lines is also how GitHub shows a file it takes for binary. Only a move is empty.
+          patch: file.patch ?? (file.status === "renamed" && file.changes === 0 ? "" : null),
+          ...(file.previous_filename ? { previousPath: file.previous_filename } : {}),
+          ...(file.sha ? { sha: file.sha } : {}),
+        });
+        changedLines += file.changes;
+      }
+
+      if (files.length > maxChangedFiles) {
+        return { files: null, changedLines };
+      }
+
+      if (found.length < filesPerPage) {
+        return { files, changedLines };
+      }
+    }
+  }
+
+  /** GitHub only. The names of the secrets this branch's workflows already use. */
+  async workflowSecrets(target: PublishTarget, branch: string): Promise<Set<string>> {
+    const contents = (path: string) =>
+      this.call(
+        "github",
+        "GET",
+        `${repositoryPath(target)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`,
+      );
+    const names = new Set<string>();
+    let folder: z.output<typeof githubFolder>;
+
+    try {
+      folder = githubFolder.parse((await contents(".github/workflows")).json);
+    } catch (error) {
+      if (error instanceof ProviderError && error.status === 404) {
+        return names;
+      }
+      throw error;
+    }
+
+    for (const entry of folder.filter((item) => item.type === "file" && /\.ya?ml$/i.test(item.path)).slice(0, 50)) {
+      const file = githubContent.parse((await contents(entry.path)).json);
+
+      for (const name of secretsNamed(Buffer.from(file.content, "base64").toString("utf8"))) {
+        names.add(name);
+      }
+    }
+
+    return names;
+  }
+
+  /** GitHub only. Closes a pull request without merging it, saying why. Its branch is kept. */
+  async close(target: PublishTarget, number: number, comment: string): Promise<void> {
+    const repo = repositoryPath(target);
+
+    await this.call("github", "POST", `${repo}/issues/${number}/comments`, { body: comment });
+    await this.call("github", "PATCH", `${repo}/pulls/${number}`, { state: "closed" });
   }
 
   /** Opens a pull request, or returns the open one that already exists for the branch. */

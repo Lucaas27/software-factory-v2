@@ -495,6 +495,8 @@ export async function runWorker(
     readyProviders?: () => readonly AgentProvider[];
     // More folders Codex and Copilot may write to.
     writableDirectories?: readonly string[];
+    /** Runs the lead agent's decisions instead of jobs. */
+    lane?: "lead";
     // Where jobs reach the connections switched on for their repository.
     gatewayUrl?: string;
     proxyUrl?: string;
@@ -608,6 +610,7 @@ export async function runWorker(
     try {
       result = await execute({
         ...(ready ? { supportedProviders: ready } : {}),
+        ...(options.lane ? { lane: options.lane } : {}),
         apiUrl: config.apiUrl,
         credential,
         repositories,

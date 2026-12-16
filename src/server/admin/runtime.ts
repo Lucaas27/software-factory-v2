@@ -13,6 +13,7 @@ import { ConnectionStore } from "../../storage/connections.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
+import { LeadStore } from "../../storage/lead.ts";
 import { LimitStore } from "../../storage/limits.ts";
 import { StorageMaintenance } from "../../storage/maintenance.ts";
 import { ReleaseStore } from "../../storage/releases.ts";
@@ -120,6 +121,7 @@ function adminApi(): AdminApi {
       releases,
       agentModels: new AgentModelStore(databasePath),
       limits: new LimitStore(databasePath),
+      lead: new LeadStore(databasePath, { secretKey }),
       storageSize: (() => {
         const storage = new StorageMaintenance(databasePath);
         return () => storage.size();

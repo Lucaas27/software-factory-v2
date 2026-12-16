@@ -8,7 +8,7 @@ import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogTitle, SheetContent } from "../ui/dialog";
-import { goalHref, NewGoalDialog, progressTone, progressWords, useGoals } from "./goal-cards";
+import { goalHref, goalStatus, NewGoalDialog, useGoals } from "./goal-cards";
 
 /**
  * The assistant: a drawer on every page for talking to the planner. It lists goals still being planned and starts
@@ -88,7 +88,7 @@ function DraftGoals({ onOpen }: { onOpen: () => void }) {
           className="flex items-center justify-between gap-2 rounded-md border border-border p-3 text-sm no-underline hover:bg-muted"
         >
           <span className="truncate">{goal.title}</span>
-          <Badge tone={progressTone(goal.progress)}>{progressWords[goal.progress]}</Badge>
+          <Badge tone={goalStatus(goal).tone}>{goalStatus(goal).words}</Badge>
         </Link>
       ))}
     </section>

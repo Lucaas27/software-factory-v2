@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deliveryMode } from "../delivery/policy.ts";
+import { agentChoice } from "../jobs/model.ts";
 import {
   type ListRepositoriesInput,
   listRepositoriesInput,
@@ -14,7 +15,8 @@ import {
   repositoryInput,
   repositoryPlaybook,
 } from "../repositories/model.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
+import { switchOffLeads } from "./settings.ts";
 
 const repositoryRow = z.object({
   id: repositoryId,
@@ -28,7 +30,23 @@ const repositoryRow = z.object({
   auto_release: z.number().int().min(0).max(1).default(0),
   checks: z.string().default("[]"),
   playbook: z.string().default(""),
+  lead_enabled: z.number().int().min(0).max(1).default(0),
+  lead_provider: z.string().nullable().default(null),
+  lead_model: z.string().nullable().default(null),
+  lead_effort: z.string().nullable().default(null),
 });
+
+type LeadAgentRow = { lead_provider: string | null; lead_model: string | null; lead_effort: string | null };
+
+export function leadAgentOf(row: LeadAgentRow): Repository["leadAgent"] {
+  return row.lead_provider
+    ? agentChoice.parse({
+        provider: row.lead_provider,
+        ...(row.lead_model ? { model: row.lead_model } : {}),
+        ...(row.lead_effort ? { effort: row.lead_effort } : {}),
+      })
+    : null;
+}
 
 function toRepository(value: unknown): Repository {
   const row = repositoryRow.parse(value);
@@ -45,6 +63,8 @@ function toRepository(value: unknown): Repository {
     autoRelease: row.auto_release === 1,
     checks: parseChecks(row.checks),
     playbook: row.playbook,
+    lead: row.lead_enabled === 1,
+    leadAgent: leadAgentOf(row),
   };
 }
 
@@ -95,6 +115,8 @@ export class RepositoryStore {
       autoRelease: false,
       checks: [],
       playbook: "",
+      lead: false,
+      leadAgent: null,
     };
     const result = this.db
       .prepare(`
@@ -190,9 +212,12 @@ export class RepositoryStore {
   /** Sets the repository's delivery mode, or null to follow the global default. */
   setDeliveryMode(id: string, mode: z.infer<typeof deliveryMode> | null): Repository {
     const value = deliveryMode.nullable().parse(mode);
-    const row = this.db
-      .prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
-      .get(value, repositoryId.parse(id));
+    const row = inTransaction(this.db, () => {
+      this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ?").run(value, repositoryId.parse(id));
+      switchOffLeads(this.db);
+
+      return this.db.prepare("SELECT * FROM repositories WHERE id = ?").get(id);
+    });
 
     if (!row) {
       throw new Error("Repository not found");

@@ -28,6 +28,8 @@ export type RunnerConfiguration = {
   mcp?: { gatewayUrl: string; servers: readonly string[]; configFile?: string };
   // Codex and Copilot only: the folders outside the working directory that the agent may write to.
   writableDirectories?: readonly string[];
+  // The working directory is deliberately not a repository. Codex refuses to start in one unless told.
+  outsideRepository?: boolean;
 };
 
 export type SupervisedCommandConfiguration = {
@@ -614,6 +616,7 @@ export async function startAgent(
       "--json",
       "-C",
       config.cwd,
+      ...(config.outsideRepository ? ["--skip-git-repo-check"] : []),
       ...codexSandbox(writable, config.mcp ? [codexPassVariable] : []),
       ...codexConnections(config.mcp),
       ...choice,

@@ -37,7 +37,9 @@ export function methodFor(action: AdminAction): {
     action === "listPlaybooks" ||
     action === "listGoals" ||
     action === "getGoal" ||
-    action === "listGoalMessages";
+    action === "listGoalMessages" ||
+    action === "getLead" ||
+    action === "listLeadDecisions";
   const expectedMethod = readAction
     ? "GET"
     : action === "putRepository" ||
@@ -53,7 +55,8 @@ export function methodFor(action: AdminAction): {
         action === "setGitIdentity" ||
         action === "setJobAgent" ||
         action === "setGoalAgent" ||
-        action === "setGoalPlanner"
+        action === "setGoalPlanner" ||
+        action === "setLead"
       ? "PUT"
       : action === "removeToken" ||
           action === "clearGitIdentity" ||

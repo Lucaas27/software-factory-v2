@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { DeliveryMode } from "../delivery/policy.ts";
+import type { agentChoice } from "../jobs/model.ts";
 import { maxRepositoryPlaybookLength } from "../playbook/catalog.ts";
 
 const owner = z
@@ -85,6 +86,10 @@ export type Repository = z.output<typeof repositoryInput> & {
   checks: string[];
   // Instructions from the Playbooks page for every job in this repository.
   playbook: string;
+  // The lead agent decides here by itself. Only where finished work merges by itself.
+  lead: boolean;
+  // The agent the lead uses here. null is the one a new job would get.
+  leadAgent: z.output<typeof agentChoice> | null;
 };
 
 export type RepositoryPage = {

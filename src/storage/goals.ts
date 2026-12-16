@@ -4,9 +4,9 @@ import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
 import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
 import { recordAgentDecisions } from "./decisions.ts";
-import { archivableStates, deleteHeldJob, JobNotArchivableError } from "./jobs.ts";
+import { archivableStates, deleteHeldJob, isParked, JobNotArchivableError } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { literals } from "./sql.ts";
 
@@ -72,6 +72,8 @@ export type GoalSummary = Goal & {
   progress: GoalProgress;
   plannerState: JobState | null;
   jobs: { total: number; done: number; ready: number; failed: number };
+  // The lead agent deals with what this goal waits for, so it does not wait for a person.
+  withLead?: true;
 };
 
 export type GoalDetail = {
@@ -91,6 +93,8 @@ export type GoalJob = {
   state: JobState;
   held: boolean;
   dependsOn: string[];
+  // The agent asked something and gave its place back meanwhile.
+  parked?: true;
 };
 
 export type GoalIssueSummary = { number: number; title: string; url: string; replaces?: number };
@@ -100,12 +104,14 @@ export type GoalMessage = {
   author: "you" | "planner";
   text: string;
   createdAt: number;
+  // The lead agent wrote this in the owner's place.
+  byLead?: true;
   // Who wrote a planner's reply. Replies from before this was kept have none.
   agent?: { provider: string; model?: string; effort?: string };
 };
 
 /** The plan's jobs in an order that respects what each waits for, otherwise as listed. */
-function buildOrder(plan: GoalPlan): number[] {
+function buildOrder(plan: Pick<GoalPlan, "jobs">): number[] {
   const order: number[] = [];
   const placed = new Set<number>();
 
@@ -118,12 +124,29 @@ function buildOrder(plan: GoalPlan): number[] {
   return order;
 }
 
+function describeJob(job: GoalPlan["jobs"][number], issues: string, origin: string): string {
+  return [
+    job.outcome,
+    job.description,
+    issues,
+    job.acceptanceCriteria.length
+      ? `Acceptance criteria:\n${job.acceptanceCriteria.map((item) => `- ${item}`).join("\n")}`
+      : "",
+    origin,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export class GoalStateError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "GoalStateError";
   }
 }
+
+// A failed job the lead agent split counts for its goal through the jobs that replaced it.
+const notReplaced = "NOT EXISTS (SELECT 1 FROM jobs part WHERE part.split_from = jobs.id)";
 
 const activeStates = ["claimed", "working", "waiting", "verifying"];
 
@@ -197,8 +220,9 @@ function toGoal(value: unknown): Goal {
 export class GoalStore {
   private readonly db: DatabaseSync;
 
-  constructor(path: string) {
-    this.db = openDatabase(path);
+  /** With an open connection instead of a path, its changes are part of the caller's transaction. */
+  constructor(source: string | DatabaseSync) {
+    this.db = typeof source === "string" ? openDatabase(source) : source;
   }
 
   /** Creates the goal and queues its planner job in one step. The planner only reads; it never delivers. */
@@ -331,6 +355,12 @@ export class GoalStore {
     return row ? toGoal(row) : null;
   }
 
+  /** The goal whose plan made this job. */
+  ofJob(jobId: string): Goal | null {
+    const row = this.db.prepare("SELECT * FROM goals WHERE id = (SELECT goal_id FROM jobs WHERE id = ?)").get(jobId);
+    return row ? toGoal(row) : null;
+  }
+
   latestPlan(goalId: string): StoredPlan | null {
     const row = this.db
       .prepare(`
@@ -407,9 +437,11 @@ export class GoalStore {
       : undefined;
     const plannerState = plannerRow ? jobState.parse(z.object({ state: z.string() }).parse(plannerRow).state) : null;
     const states = this.db
-      .prepare("SELECT state FROM jobs WHERE goal_id = ?")
+      .prepare(`SELECT id, state FROM jobs WHERE goal_id = ? AND ${notReplaced}`)
       .all(goal.id)
-      .map((row) => z.object({ state: z.string() }).parse(row).state);
+      .map((row) => z.object({ id: z.string(), state: z.string() }).parse(row))
+      // A job that waits for an answer has not failed.
+      .map((job) => (isParked(this.db, job.id) ? "waiting" : job.state));
     const jobs = {
       total: states.length,
       done: states.filter((state) => state === "done").length,
@@ -425,7 +457,8 @@ export class GoalStore {
           goal.plannerJobId &&
           this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND held = 1 AND state = 'queued'").get(goal.plannerJobId),
       );
-    const failed = Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
+    const asking = Boolean(goal.plannerJobId && isParked(this.db, goal.plannerJobId));
+    const failed = !asking && Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
     const progress: GoalProgress =
       goal.state === "cancelled"
         ? "cancelled"
@@ -437,8 +470,8 @@ export class GoalStore {
               : children.some((child) => child.progress === "needs_review" || child.progress === "plan_ready")
                 ? "needs_review"
                 : "running"
-            : goal.state === "draft" && goal.discussing
-              ? plannerState === "done"
+            : goal.state === "draft" && (goal.discussing || asking)
+              ? plannerState === "done" || asking
                 ? "discussing"
                 : failed
                   ? "plan_failed"
@@ -472,7 +505,33 @@ export class GoalStore {
       progress,
       plannerState,
       jobs,
+      ...(this.isWithLead(goal, progress, children) ? { withLead: true as const } : {}),
     };
+  }
+
+  private isWithLead(goal: Goal, progress: GoalProgress, children: GoalSummary[]): boolean {
+    if (progress !== "plan_ready" && progress !== "plan_failed" && progress !== "needs_review") {
+      return false;
+    }
+
+    if (children.length > 0) {
+      return children.every(
+        (child) => child.withLead || (child.progress !== "needs_review" && child.progress !== "plan_ready"),
+      );
+    }
+
+    return Boolean(
+      this.db
+        .prepare(`
+        SELECT 1 FROM repositories r WHERE r.id = ? AND r.lead_enabled = 1 AND r.removed = 0
+          AND NOT EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1)
+          AND NOT EXISTS (
+            SELECT 1 FROM lead_items i LEFT JOIN jobs j ON j.id = i.subject_job_id
+            WHERE i.state = 'open' AND (i.subject_goal_id = ? OR i.subject_job_id = ? OR j.goal_id = ?)
+          )
+      `)
+        .get(goal.repositoryId, goal.id, goal.plannerJobId ?? null, goal.id),
+    );
   }
 
   /** Everything the goal page shows. The API and the live stream both send exactly this. */
@@ -498,6 +557,7 @@ export class GoalStore {
     phase: number | undefined;
     progress: GoalProgress;
     jobs: { total: number; done: number };
+    withLead?: true;
   }[] {
     return this.childrenOf(goalId).map((child) => ({
       id: child.id,
@@ -505,6 +565,7 @@ export class GoalStore {
       phase: child.phase,
       progress: child.progress,
       jobs: child.jobs,
+      ...(child.withLead ? { withLead: true as const } : {}),
     }));
   }
 
@@ -555,7 +616,7 @@ export class GoalStore {
   jobsOf(goalId: string): GoalJob[] {
     const rows = this.db
       .prepare(`
-      SELECT id, number, title, state, held FROM jobs WHERE goal_id = ? ORDER BY created_at, rowid LIMIT 50
+      SELECT id, number, title, state, held FROM jobs WHERE goal_id = ? AND ${notReplaced} ORDER BY created_at, rowid LIMIT 50
     `)
       .all(goalId);
     const waits = this.db.prepare("SELECT depends_on_job_id FROM job_dependencies WHERE job_id = ? ORDER BY rowid");
@@ -579,6 +640,7 @@ export class GoalStore {
         dependsOn: waits
           .all(row.id)
           .map((item) => z.object({ depends_on_job_id: z.string() }).parse(item).depends_on_job_id),
+        ...(isParked(this.db, row.id) ? { parked: true as const } : {}),
       };
     });
   }
@@ -586,7 +648,7 @@ export class GoalStore {
   messages(goalId: string, after = 0): GoalMessage[] {
     return this.db
       .prepare(`
-      SELECT id, author, text, created_at, agent FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
+      SELECT id, author, text, created_at, agent, by_lead FROM goal_messages WHERE goal_id = ? AND id > ? ORDER BY id LIMIT 200
     `)
       .all(goalId, after)
       .map((value) => {
@@ -597,6 +659,7 @@ export class GoalStore {
             text: z.string(),
             created_at: z.number().int(),
             agent: z.string().nullable(),
+            by_lead: z.number().int(),
           })
           .parse(value);
         return {
@@ -604,6 +667,7 @@ export class GoalStore {
           author: row.author,
           text: row.text,
           createdAt: row.created_at,
+          ...(row.by_lead ? { byLead: true as const } : {}),
           ...(row.agent ? { agent: messageAgent.parse(JSON.parse(row.agent)) } : {}),
         };
       });
@@ -613,7 +677,12 @@ export class GoalStore {
    * Adds the person's message to a draft goal's chat. When the planner is not running, its job is queued again so it
    * replies with a new plan; a queued or running planner reads the message on its next run.
    */
-  say(goalId: string, text: string, now = Date.now()): { message: GoalMessage; replanning: boolean } {
+  say(
+    goalId: string,
+    text: string,
+    now = Date.now(),
+    options: { by?: "lead" } = {},
+  ): { message: GoalMessage; replanning: boolean } {
     const body = z.string().trim().min(1).max(4_000).parse(text);
 
     return this.transaction(() => {
@@ -630,9 +699,9 @@ export class GoalStore {
       const id = Number(
         this.db
           .prepare(`
-        INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'you', ?, ?)
+        INSERT INTO goal_messages (goal_id, author, text, created_at, by_lead) VALUES (?, 'you', ?, ?, ?)
       `)
-          .run(goalId, body, now).lastInsertRowid,
+          .run(goalId, body, now, options.by ? 1 : 0).lastInsertRowid,
       );
       let replanning = false;
 
@@ -642,7 +711,7 @@ export class GoalStore {
           .parse(this.db.prepare("SELECT state, version FROM jobs WHERE id = ?").get(goal.plannerJobId));
 
         if (["ready", "failed", "stopped", "interrupted", "done"].includes(job.state)) {
-          this.moveJob(goal.plannerJobId, job.state, job.version, "queued", now);
+          this.moveJob(goal.plannerJobId, job.state, job.version, "queued", now, options.by);
           replanning = true;
         } else {
           replanning = job.state === "queued" || activeStates.includes(job.state);
@@ -768,17 +837,11 @@ export class GoalStore {
       const urls = new Map(given.map((issue) => [issue.number, issue.url]));
       const ids = plan.jobs.map(() => randomUUID());
       plan.jobs.forEach((job, index) => {
-        const description = [
-          job.outcome,
-          job.description,
+        const description = describeJob(
+          job,
           job.issues.map((number) => `GitHub issue #${number}: ${urls.get(number)}`).join("\n"),
-          job.acceptanceCriteria.length
-            ? `Acceptance criteria:\n${job.acceptanceCriteria.map((item) => `- ${item}`).join("\n")}`
-            : "",
           `Part of the goal "${goal.title}" (job ${index + 1} of ${plan.jobs.length}).`,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+        );
         this.insertJob(
           {
             id: ids[index],
@@ -894,6 +957,110 @@ export class GoalStore {
     });
   }
 
+  /** Why the lead agent may not split this job, in words that follow "but". Null when it may. */
+  splitProblem(jobId: string): string | null {
+    const row = z.object({ split_from: z.string().nullable(), secrets: z.number() }).parse(
+      this.db
+        .prepare(`
+          SELECT split_from, (SELECT COUNT(*) FROM job_environment WHERE job_id = jobs.id) AS secrets
+          FROM jobs WHERE id = ?
+        `)
+        .get(jobId),
+    );
+
+    return row.split_from
+      ? "it was already made by a split"
+      : row.secrets
+        ? "it has variables of its own, which only you can give to other jobs"
+        : null;
+  }
+
+  /**
+   * Replaces a failed job with smaller ones in the same goal. They start afresh from the main branch. Whatever waited
+   * for the old job waits for all of them, and the old one is put away. Returns the new jobs.
+   */
+  splitJob(jobId: string, parts: GoalPlan["jobs"], now = Date.now()): string[] {
+    return this.transaction(() => {
+      const old = z
+        .object({
+          number: z.number().int(),
+          title: z.string(),
+          repository_id: z.string(),
+          provider: z.string(),
+          model: z.string().nullable(),
+          effort: z.string().nullable(),
+          goal_id: z.string().nullable(),
+        })
+        .parse(
+          this.db
+            .prepare("SELECT number, title, repository_id, provider, model, effort, goal_id FROM jobs WHERE id = ?")
+            .get(jobId),
+        );
+      const ids = parts.map(() => randomUUID());
+      const wait = this.db.prepare("INSERT OR IGNORE INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)");
+
+      parts.forEach((part, index) => {
+        this.insertJob(
+          {
+            id: ids[index],
+            repositoryId: old.repository_id,
+            title: part.title,
+            description: describeJob(
+              part,
+              "",
+              `Part ${index + 1} of ${parts.length} of job #${old.number}, "${old.title}", which was split.`,
+            ),
+            provider: old.provider,
+            model: old.model ?? undefined,
+            effort: old.effort ?? undefined,
+            changeType: part.changeType,
+            held: false,
+            goalId: old.goal_id,
+          },
+          now + index,
+        );
+        this.db.prepare("UPDATE jobs SET split_from = ? WHERE id = ?").run(jobId, ids[index]);
+      });
+      parts.forEach((part, index) => {
+        for (const dependency of part.dependsOn) {
+          wait.run(ids[index], ids[dependency]);
+        }
+      });
+
+      for (const row of this.db.prepare("SELECT job_id FROM job_dependencies WHERE depends_on_job_id = ?").all(jobId)) {
+        for (const id of ids) {
+          wait.run(z.object({ job_id: z.string() }).parse(row).job_id, id);
+        }
+      }
+
+      this.db.prepare("DELETE FROM job_dependencies WHERE depends_on_job_id = ?").run(jobId);
+      this.moveIssues(jobId, parts, ids);
+      this.db.prepare("UPDATE jobs SET archived = 1, version = version + 1 WHERE id = ?").run(jobId);
+
+      return ids;
+    });
+  }
+
+  /** The old job's issues are closed by the last of its parts, which then waits for the others. */
+  private moveIssues(jobId: string, parts: GoalPlan["jobs"], ids: string[]): void {
+    if (!this.db.prepare("SELECT 1 FROM job_issues WHERE job_id = ?").get(jobId)) {
+      return;
+    }
+
+    const last = ids[buildOrder({ jobs: parts }).at(-1)!];
+
+    for (const id of ids) {
+      if (id !== last) {
+        this.db
+          .prepare("INSERT OR IGNORE INTO job_dependencies (job_id, depends_on_job_id) VALUES (?, ?)")
+          .run(last, id);
+      }
+    }
+
+    this.db.prepare("UPDATE job_issues SET job_id = ? WHERE job_id = ?").run(last, jobId);
+    this.db.prepare("UPDATE external_issues SET job_id = ? WHERE job_id = ?").run(last, jobId);
+  }
+
   /** Plans the phases whose turn has come: the one before them is finished. Returns the goals started. */
   startReadyPhases(now = Date.now()): string[] {
     const waiting = this.db
@@ -954,12 +1121,38 @@ export class GoalStore {
     });
   }
 
+  /**
+   * Goals in the lead agent's repositories whose last job was finished since then. A goal in phases is finished when
+   * all of them are; a phase by itself is not told.
+   */
+  finishedSince(since: number): { id: string; at: string }[] {
+    const recent = this.db
+      .prepare(`
+      SELECT COALESCE(g.parent_goal_id, g.id) AS id, MAX(e.created_at) AS at
+      FROM job_events e JOIN jobs j ON j.id = e.job_id AND j.state = 'done' JOIN goals g ON g.id = j.goal_id
+      JOIN repositories r ON r.id = g.repository_id AND r.lead_enabled = 1
+      WHERE e.created_at >= ? AND e.type = 'state_changed' AND json_extract(e.data, '$.to') = 'done'
+      GROUP BY 1
+    `)
+      .all(new Date(since).toISOString())
+      .map((row) => z.object({ id: z.string(), at: z.string() }).parse(row));
+
+    return recent.filter(({ id }) => {
+      const phases = this.db
+        .prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND state <> 'cancelled'")
+        .all(id)
+        .map((row) => z.object({ id: z.string() }).parse(row).id);
+
+      return phases.length ? phases.every((phase) => this.isFinished(phase)) : this.isFinished(id);
+    });
+  }
+
   /** An approved goal whose jobs are all done. */
   private isFinished(goalId: string): boolean {
     const row = this.db
       .prepare(`
       SELECT (SELECT state FROM goals WHERE id = ?) state, count(*) total, sum(state = 'done') done
-      FROM jobs WHERE goal_id = ?
+      FROM jobs WHERE goal_id = ? AND ${notReplaced}
     `)
       .get(goalId, goalId) as { state: string | null; total: number; done: number | null };
 
@@ -1081,7 +1274,7 @@ export class GoalStore {
     this.db.prepare("UPDATE goals SET updated_at = ? WHERE id = ?").run(now, goalId);
   }
 
-  private moveJob(id: string, from: string, version: number, to: string, now: number): void {
+  private moveJob(id: string, from: string, version: number, to: string, now: number, by?: "lead"): void {
     const changed = this.db
       .prepare("UPDATE jobs SET state = ?, version = ? WHERE id = ? AND version = ? AND state = ?")
       .run(to, version + 1, id, version, from);
@@ -1094,7 +1287,7 @@ export class GoalStore {
       .prepare(`
       INSERT INTO job_events (job_id, sequence, type, data, created_at) VALUES (?, ?, 'state_changed', ?, ?)
     `)
-      .run(id, version + 1, JSON.stringify({ from, to }), new Date(now).toISOString());
+      .run(id, version + 1, JSON.stringify({ from, to, ...(by ? { by } : {}) }), new Date(now).toISOString());
   }
 
   private insertPlannerJob(
@@ -1168,16 +1361,7 @@ export class GoalStore {
   }
 
   private transaction<T>(operation: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-
-    try {
-      const result = operation();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    return inTransaction(this.db, operation);
   }
 
   close(): void {

@@ -1,5 +1,6 @@
 "use client";
 
+import { LeadCard } from "../lead/lead-settings";
 import { AgentsCard } from "../settings/agents-card";
 import { ConnectionsCard } from "../settings/connections-card";
 import { GitIdentityCard } from "../settings/git-identity-card";
@@ -20,6 +21,7 @@ export function SettingsPage() {
         <ModelsCard />
         <GitIdentityCard />
         <ExecutionSettings />
+        <LeadCard />
         <StorageCard />
       </div>
     </>

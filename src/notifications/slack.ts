@@ -1,4 +1,10 @@
-import type { NotificationStore, NotifiedStatus, OutboxEntry, OutboxPolicy } from "../storage/notifications.ts";
+import type {
+  LeadAlert,
+  NotificationStore,
+  NotifiedStatus,
+  OutboxEntry,
+  OutboxPolicy,
+} from "../storage/notifications.ts";
 
 // Tells the owner, in a private Slack channel, that a job needs a look. It is an alert, not a request: the message
 // carries no job text except the one short summary a person typed on purpose for Slack, and the receiver must check
@@ -51,6 +57,16 @@ export const statusNames: Record<NotifiedStatus, string> = {
   done: "done",
   failed: "failed",
 };
+
+const leadSentences: Record<LeadAlert, string> = {
+  needs_you_job: "Factory needs you on job",
+  needs_you_plan: "Factory needs you on a plan.",
+  goal_finished: "A goal is finished.",
+  lead_paused: "The lead agent is paused.",
+  lead_limit: "The lead agent waits for its usage limit.",
+};
+
+const isLeadAlert = (status: OutboxEntry["status"]): status is LeadAlert => status in leadSentences;
 
 const sentences: Record<NotifiedStatus, string> = {
   ready: "is ready for review",
@@ -118,6 +134,36 @@ export function jobLink(origin: string, jobId: string): string {
   return `${origin}/work#job-${encodeURIComponent(jobId)}`;
 }
 
+/** The words, the name of the change and the page for an entry. Only fixed words, a number and ids. */
+function describe(
+  entry: OutboxEntry,
+  number: string,
+): { headline: string; status: string; link: { path: string; label: string } } {
+  const job = { path: jobLink("", entry.jobId), label: "Open job" };
+
+  if (isLeadAlert(entry.status)) {
+    const aboutGoal = entry.status === "needs_you_plan" || entry.status === "goal_finished";
+
+    return {
+      headline:
+        entry.status === "needs_you_job" ? `${leadSentences.needs_you_job}${number}.` : leadSentences[entry.status],
+      status: entry.status,
+      link:
+        entry.status === "needs_you_job"
+          ? job
+          : aboutGoal
+            ? { path: `/goals/${encodeURIComponent(entry.jobId)}`, label: "Open goal" }
+            : { path: "/", label: "Open Factory" },
+    };
+  }
+
+  return {
+    headline: `Factory job${number} ${entry.planReady ? "has a plan ready for approval" : sentences[entry.status]}.`,
+    status: entry.planReady ? "plan_ready_for_approval" : statusNames[entry.status],
+    link: job,
+  };
+}
+
 type PlainText = { type: "plain_text"; text: string; emoji: false };
 export type SlackBlock =
   | { type: "section"; text: PlainText | { type: "mrkdwn"; text: string; verbatim: true } }
@@ -136,9 +182,7 @@ const plain = (text: string): PlainText => ({ type: "plain_text", text, emoji: f
  */
 export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage {
   const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
-  const sentence = entry.planReady ? "has a plan ready for approval" : sentences[entry.status];
-  const status = entry.planReady ? "plan_ready_for_approval" : statusNames[entry.status];
-  const headline = `Factory job${number} ${sentence}.`;
+  const { headline, status, link } = describe(entry, number);
   const summary = entry.slackSummary ? plainSummary(entry.slackSummary) : "";
 
   return {
@@ -153,7 +197,7 @@ export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage 
               // `verbatim` stops Slack from turning anything else in this field into a link.
               text: {
                 type: "mrkdwn" as const,
-                text: `<${jobLink(origin, entry.jobId)}|Open job>`,
+                text: `<${origin}${link.path}|${link.label}>`,
                 verbatim: true as const,
               },
             },
@@ -165,7 +209,7 @@ export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage 
           plain(
             [
               `event: ${entry.eventId}`,
-              `job: ${entry.jobId}`,
+              ...(isLeadAlert(entry.status) ? [] : [`job: ${entry.jobId}`]),
               ...(entry.jobNumber === null ? [] : [`number: ${entry.jobNumber}`]),
               `status: ${status}`,
               `time: ${entry.occurredAt}`,
@@ -250,7 +294,7 @@ export async function deliverDue(
     } else if (result.outcome === "refused" || entry.attempt >= policy.maxAttempts) {
       store.markAbandoned(entry.eventId);
       round.abandoned += 1;
-      console.error(`[notify] gave up on a notification for job ${entry.jobId}`);
+      console.error(`[notify] gave up on notification ${entry.eventId}`);
     } else {
       if (result.waitMs) {
         store.retryNotBefore(entry.eventId, now() + result.waitMs);

@@ -38,6 +38,7 @@ title check. Never run `npm audit`.
 | Worker and agents | `src/workers/execution.ts`, `local.ts`, `isolation.ts`, `lanes.ts`, `slot.ts`, `slot-folders.ts`; `src/agents/runner.ts`, `sign-in.ts`, `slots.ts` |
 | Delivery and SCM | `src/delivery`, `src/scm`, `src/releases` |
 | Goals and planner | `src/goals/plan.ts`, `src/storage/goals.ts`, `src/server/events/goal-runtime.ts` |
+| Lead agent | `src/lead/` (decision shape, fixed rules, prompts), `src/server/lead-round.ts` (the loop), `src/storage/lead*.ts`, `src/server/admin/lead.ts`, `src/components/lead/`. Design: `docs/superpowers/specs/2026-12-16-lead-agent-design.md` |
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md` |
 
 ### Common changes
@@ -47,6 +48,7 @@ title check. Never run `npm audit`.
 - **New API action:** add the route file, add the name to `AdminAction` and its method to `methods.ts`, handle it in
   the matching handler file, document it in `api.md`.
 - **New store method:** SQL belongs in the store; parse every row with Zod.
+- A new place that changes a repository's delivery mode must call `switchOffLeads`: the lead agent merges by itself.
 - Lease shape changes break `toEqual` checks in `test/delivery.test.ts` and `test/local-worker.test.ts`.
 - After resolving a merge with `--ours`, run `node --check scripts/*.mjs`.
 
@@ -65,7 +67,7 @@ releases (manual and automatic); dependencies waiting for merges; archiving and 
 
 **Tested with fakes or stand-in models only:** Codex and Copilot on a real account (sign-in flow, usage-limit
 messages), agent questions and session resume, decisions written by agents, screenshot proofs, Bitbucket anything,
-quality gates running a real project's tests, OIDC sign-in, the MCP gateway against a server other than Supabase, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
+quality gates running a real project's tests, the lead agent (end to end with stand-in agents and a fake GitHub; not yet run on a real repository), OIDC sign-in, the MCP gateway against a server other than Supabase, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
 
 ## Next steps
 

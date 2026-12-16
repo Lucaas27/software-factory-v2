@@ -95,6 +95,7 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |
 | `FACTORY_DECISIONS_FILE` | Up to five decisions (title, context, decision, consequences). Written to `.factory/decisions/` in the branch and to the Reference page. |
 | `FACTORY_PLAN_FILE` | Planner jobs only: the JSON plan. |
+| `FACTORY_DECISION_FILE` | Lead agent runs only: the JSON decision. |
 
 ## Commits and pull requests
 
@@ -119,6 +120,17 @@ either 1–30 jobs (title, description, change type, acceptance criteria, depend
 2–8 phases for work too big for one plan. Planner jobs are never verified, never run gates and deliver nothing. The
 lease carries the goal chat (last 40 messages), imported issues, and for new projects an empty local repository with
 no remote (local worker only; the server creates the GitHub repository when the plan is approved).
+
+## Lead agent runs
+
+A decision of the lead agent is a job row of its own kind (`jobs.lead`), linked from `lead_runs`. The worker claims these
+in a lane of their own, one at a time, with the last agent user (slot 32), so a decision never waits for a build place
+and takes none. "Jobs at once" therefore goes up to 31.
+
+The lease carries the kind (`review`, `plan`, `question`, `failure`), the material the server collected and, for a
+review, the commit to check out. It carries no secrets, connections or publishing token, and nothing is verified,
+delivered or kept. The agent's only output is the JSON file named in `FACTORY_DECISION_FILE`, checked against
+`src/lead/decision.ts`; an invalid one gets one more try, and both tries share 20 minutes.
 
 ## Agents
 
@@ -198,3 +210,7 @@ It cannot protect:
 - a value that request bodies may carry, from an agent that sets out to store it at the service and read it back changed.
 
 It needs sign-in switched on and agents running as their own user, as in the Compose production setup.
+
+The lead agent's CLI starts in an empty folder beside its checkout, not in it. Coding CLIs load settings, hooks and
+instruction files from the folder they start in, and the checkout is the work being judged: a pull request could
+otherwise run a hook that writes the lead's decision. Keep it that way for any new provider.

@@ -49,6 +49,15 @@ import {
   decisionsPrompt,
   maxKnowledgeBytes,
 } from "../knowledge/decisions.ts";
+import {
+  decisionProblem,
+  type LeadDecision,
+  leadDecision,
+  leadKinds,
+  leadLimits,
+  leadMaterial,
+} from "../lead/decision.ts";
+import { leadPrompt } from "../lead/prompt.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
 import { maxMessageLength, readAgentNotes } from "../progress/notes.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
@@ -110,6 +119,8 @@ export type WorkerExecutionOptions = {
   runner?: RunnerOptions;
   runners?: Partial<Record<AgentProvider, RunnerOptions>>;
   supportedProviders?: readonly AgentProvider[];
+  /** Claims a run of the lead agent instead of a job. */
+  lane?: "lead";
   providerCredentials?: Partial<Record<AgentProvider, Record<string, string>>>;
   verify: (input: { job: Job; workspace: LocalWorkspace; signal: AbortSignal }) => Promise<boolean>;
   // Runs one of the repository's quality-gate commands in the job's checkout. Without it, gates are not run.
@@ -270,6 +281,18 @@ const claimSchema = z.object({
         .array(z.object({ number: z.number().int().positive(), closes: z.boolean() }))
         .max(maxGoalIssues)
         .default([]),
+      // Present when this is the lead agent, which judges what it is given instead of changing code.
+      lead: z
+        .object({
+          kind: z.enum(leadKinds),
+          material: leadMaterial,
+          headSha: z
+            .string()
+            .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+            .nullable(),
+        })
+        .nullable()
+        .default(null),
     })
     .nullable(),
   serverNow: z.number().int().safe(),
@@ -316,6 +339,7 @@ const maxQuestionLength = 2_000;
 const maxReviewLength = 4_000;
 const maxPlanBytes = 256 * 1024;
 const maxPlanFixRounds = 1;
+const maxDecisionBytes = 64 * 1024;
 // How many times the agent may try to fix failing quality gates before the job fails.
 const maxCheckFixRounds = 2;
 const checkOutputTail = 6_000;
@@ -798,7 +822,13 @@ export async function executeOneJob(
   }
 
   const started = clock.now();
-  const claim = claimSchema.parse(await post("claim", { requestId: randomUUID(), providers: supportedProviders }));
+  const claim = claimSchema.parse(
+    await post("claim", {
+      requestId: randomUUID(),
+      providers: supportedProviders,
+      ...(options.lane ? { lane: options.lane } : {}),
+    }),
+  );
 
   if (!claim.lease) {
     return { status: "empty" };
@@ -1301,6 +1331,7 @@ export async function executeOneJob(
     reply?: string,
     secretRequest?: string[],
     timedOut = false,
+    decision?: LeadDecision,
   ) {
     if (lostError || clock.now() >= deadline) {
       lose(new WorkerExecutionError("Lease safety deadline reached"));
@@ -1321,6 +1352,7 @@ export async function executeOneJob(
           ...(reply ? { reply } : {}),
           ...(secretRequest?.length ? { secretRequest } : {}),
           ...(timedOut ? { timedOut } : {}),
+          ...(decision ? { decision } : {}),
           ...(notes ? { notes } : {}),
         }),
       );
@@ -1355,6 +1387,7 @@ export async function executeOneJob(
     review?: string,
     decisions?: AgentDecision[],
     timedOut = false,
+    decision?: LeadDecision,
   ) {
     terminal = true;
     if (heartbeatTimer) {
@@ -1364,7 +1397,7 @@ export async function executeOneJob(
       await guard(heartbeat);
     }
 
-    await report(state, delivery, undefined, review, undefined, decisions, undefined, undefined, timedOut);
+    await report(state, delivery, undefined, review, undefined, decisions, undefined, undefined, timedOut, decision);
   }
 
   async function deliverResult(
@@ -1434,7 +1467,12 @@ export async function executeOneJob(
       }
 
       await guard(
-        Promise.resolve(options.onClaimed?.(slotClaim(lease.job, lease.generation, lease.repository ?? undefined))),
+        Promise.resolve(
+          // Nothing from the lead agent's copy is kept, so its branch is not named.
+          options.onClaimed?.(
+            slotClaim(lease.job, lease.generation, lease.lead ? undefined : (lease.repository ?? undefined)),
+          ),
+        ),
       );
 
       const repository =
@@ -1461,6 +1499,7 @@ export async function executeOneJob(
       }
       const name = `${lease.job.id}-${lease.generation}`;
       const conflict = lease.conflict;
+      const lead = lease.lead;
       // Work sent back carries on from its pull request, unless that branch is gone.
       const previous = conflict ? null : lease.continues;
       const previousCommit = previous
@@ -1478,7 +1517,7 @@ export async function executeOneJob(
       const continuing = previous && previousCommit ? previous : undefined;
       // Work that is already done is never done again: the next attempt starts from it.
       const found =
-        conflict || lease.startOver || lease.plan || lease.generation === 1
+        conflict || lease.startOver || lease.plan || lead || lease.generation === 1
           ? undefined
           : await guard(
               (options.savedWork ?? resumeSavedWork)(
@@ -1523,7 +1562,7 @@ export async function executeOneJob(
               throw new WorkerExecutionError("The pull request's branch no longer exists on the host");
             }),
           )
-        : (saved?.commit ?? previousCommit ?? repository.baseCommit);
+        : (lead?.headSha ?? saved?.commit ?? previousCommit ?? repository.baseCommit);
       workspace = await guard(
         (options.createWorkspace ?? createLocalWorkspace)(
           { repositoryPath: repository.repositoryPath, workspaceRoot: repository.workspaceRoot },
@@ -1559,13 +1598,24 @@ export async function executeOneJob(
       decisionsFile = join(factoryDirectory, "decisions.json");
       // Proof files are optional: a job still runs when the folder for them cannot be made.
       const proofPath = join(factoryDirectory, "proof");
-      proofDir = await guard(
-        makeAgentDirectories(proofPath).then(
-          () => proofPath,
-          () => undefined,
-        ),
-      );
-      say(`Started work on branch ${workspace.branch}.`);
+      proofDir = lead
+        ? undefined
+        : await guard(
+            makeAgentDirectories(proofPath).then(
+              () => proofPath,
+              () => undefined,
+            ),
+          );
+      const leadFile = join(factoryDirectory, "decision.json");
+      // An agent loads settings, hooks and instructions from the folder it starts in. The lead judges what is in the
+      // checkout, so it must not start there: a pull request could otherwise write the lead's decision itself.
+      const leadDirectory = join(factoryDirectory, "lead");
+      if (lead) {
+        await guard(makeAgentDirectories(leadDirectory).catch(() => {}));
+      }
+      if (!lead) {
+        say(`Started work on branch ${workspace.branch}.`);
+      }
       await report("working");
       if (`${lease.job.title}\n${lease.job.description}\n${lease.feedback ?? ""}`.includes(options.credential)) {
         throw new WorkerExecutionError("Job prompt contains the worker credential");
@@ -1592,7 +1642,8 @@ export async function executeOneJob(
               factoryDirectory,
               // Tools keep their package caches in the agent's own home folder.
               ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
-              ...(await guard((options.gitDirectories ?? commitDirectories)(workspace))),
+              // The lead agent commits nothing.
+              ...(lead ? [workspace.path] : await guard((options.gitDirectories ?? commitDirectories)(workspace))),
               ...(options.extraWritableDirectories ?? []),
             ];
       /** Writes what the job needs to use the proxy, and says what it could not be given. */
@@ -1660,12 +1711,17 @@ export async function executeOneJob(
         env: {
           ...selectedRunner.env,
           FACTORY_PROGRESS_FILE: progressFile,
-          FACTORY_QUESTION_FILE: questionFile,
-          ...(secretsFile ? { FACTORY_SECRETS_FILE: secretsFile } : {}),
-          FACTORY_REVIEW_FILE: reviewFile,
-          FACTORY_UNCHECKED_FILE: uncheckedFile,
-          FACTORY_DECISIONS_FILE: decisionsFile,
-          ...(outcomeFile ? { FACTORY_OUTCOME_FILE: outcomeFile } : {}),
+          // The lead agent has one way to answer, so it is told of no other.
+          ...(lead
+            ? { FACTORY_DECISION_FILE: leadFile }
+            : {
+                FACTORY_QUESTION_FILE: questionFile,
+                ...(secretsFile ? { FACTORY_SECRETS_FILE: secretsFile } : {}),
+                FACTORY_REVIEW_FILE: reviewFile,
+                FACTORY_UNCHECKED_FILE: uncheckedFile,
+                FACTORY_DECISIONS_FILE: decisionsFile,
+                ...(outcomeFile ? { FACTORY_OUTCOME_FILE: outcomeFile } : {}),
+              }),
           ...(lease.plan ? { FACTORY_PLAN_FILE: planFile, FACTORY_REPLY_FILE: replyFile } : {}),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
@@ -1675,7 +1731,8 @@ export async function executeOneJob(
           ...options.providerCredentials?.[lease.job.provider],
           ...(connections && lease.job.provider === "codex" ? { [codexPassVariable]: connections.pass } : {}),
         },
-        cwd: workspace.path,
+        cwd: lead ? leadDirectory : workspace.path,
+        ...(lead ? { outsideRepository: true } : {}),
         provider: lease.job.provider,
         ...(connections
           ? {
@@ -1687,7 +1744,7 @@ export async function executeOneJob(
             }
           : {}),
         ...(lease.job.model ? { model: lease.job.model } : {}),
-        ...(lease.job.effort ? { effort: lease.job.effort } : {}),
+        ...(lead?.material.small ? { effort: "low" } : lease.job.effort ? { effort: lease.job.effort } : {}),
       };
       const start =
         options.start ?? ((config, prompt, signal, sessionId) => startAgent(config, prompt, sessionId, signal));
@@ -1781,6 +1838,44 @@ export async function executeOneJob(
         conflictFiles = merge.files;
       }
 
+      if (lead) {
+        // Its result is the decision file: checked here, asked for once more, and carried out by the factory.
+        const ends = clock.now() + leadLimits.runMs;
+        const schema = leadDecision(lead.kind);
+        let prompt = leadPrompt(lead.kind, lead.material, workspace.path, lease.repository ?? {});
+        let sessionId: string | undefined;
+        let decision: LeadDecision | undefined;
+        for (let round = 0; ; round++) {
+          config.timeoutMs = Math.max(1, Math.min(selectedRunner.timeoutMs, Math.ceil(ends - clock.now())));
+          sessionId = (await runAgent(prompt, sessionId)).sessionId;
+          const text = await guard(readAgentFile(leadFile, maxDecisionBytes));
+          let problem = "The decision file is missing, empty or too large.";
+          if (text) {
+            try {
+              const parsed = schema.safeParse(JSON.parse(text));
+              if (parsed.success) {
+                decision = parsed.data;
+                break;
+              }
+              problem = `The decision is not valid: ${decisionProblem(parsed.error)}.`;
+            } catch {
+              problem = "The decision file is not valid JSON.";
+            }
+          }
+          say(problem);
+          if (round >= maxPlanFixRounds) {
+            break;
+          }
+          prompt =
+            `${problem} Write the whole decision to FACTORY_DECISION_FILE again, in the same JSON shape, and ` +
+            "finish.";
+        }
+        await report("verifying");
+        const state = decision ? "ready" : "failed";
+        await finish(state, undefined, undefined, undefined, false, decision);
+        return { status: state, jobId: lease.job.id, workspace };
+      }
+
       if (lease.repository?.knowledge.trim()) {
         say("Gave the agent the decisions and notes from the Reference page.");
       }
@@ -1800,7 +1895,10 @@ export async function executeOneJob(
                 "Report progress as you go: append one short plain sentence per line to the file named in the " +
                   "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
                 discussionPrompt(lease.plan, lease.plan.conversation),
-              ].join("\n\n")
+                lease.feedback,
+              ]
+                .filter(Boolean)
+                .join("\n\n")
             : lease.plan
               ? [
                   playbook && `# Playbook\n\n${playbook}`,
@@ -1816,6 +1914,8 @@ export async function executeOneJob(
                     lease.plan.phase,
                     lease.plan.currentPlan,
                   ),
+                  // The answer to a question it asked in an attempt that has ended.
+                  lease.feedback,
                   `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
                 ]
                   .filter(Boolean)

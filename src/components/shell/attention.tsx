@@ -3,11 +3,19 @@ import { MessageCircleQuestion } from "lucide-react";
 // How often the counts are read again, so a question shows up without a reload.
 const freshEveryMs = 30_000;
 
-/** How many jobs need you, and how many of those are an agent waiting for an answer. */
-export function attention(jobs: readonly { state: string }[]): { count: number; asking: number } {
-  const asking = jobs.filter((job) => job.state === "waiting").length;
+type Waits = { state: string; parked?: boolean; withLead?: boolean };
 
-  return { count: asking + jobs.filter((job) => job.state === "ready").length, asking };
+/** Whether this job's agent asked something that is not answered yet. */
+export function asks(job: Waits): boolean {
+  return job.state === "waiting" || job.parked === true;
+}
+
+/** How many jobs need you, and how many of those are an agent waiting for an answer. Not those the lead deals with. */
+export function attention(jobs: readonly Waits[]): { count: number; asking: number } {
+  const yours = jobs.filter((job) => !job.withLead);
+  const asking = yours.filter(asks).length;
+
+  return { count: asking + yours.filter((job) => job.state === "ready").length, asking };
 }
 
 type Page = {

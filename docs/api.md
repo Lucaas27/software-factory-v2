@@ -4,7 +4,7 @@ All paths start with `/api/v1`. The dashboard calls them with a signed-in sessio
 configured `Origin`. Workers use a separate bearer credential (see the end). Responses carry `Cache-Control: no-store`.
 Errors look like `{ error: { code, message, requestId, retryable } }`. Code: `src/app/api/v1/**` (thin route files)
 and `src/server/admin/` (`api.ts` checks sign-in, method and origin, then hands the action to a handler file:
-`jobs`, `goals`, `repositories`, `settings`, `reference`, `workers`).
+`jobs`, `goals`, `lead`, `repositories`, `settings`, `reference`, `workers`).
 
 Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nextCursor }` under their own name.
 
@@ -13,7 +13,7 @@ Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nex
 | Call | What it does |
 | --- | --- |
 | `GET /repositories` | Registered repositories. |
-| `PUT /repositories/{provider}/{owner}/{name}` | Register or change one. Accepts `defaultBranch`, `deliveryMode` (`inherit`, `manual`, `open_pr`, `auto_merge`), `checks` (up to 10 shell commands that must pass before Review), `playbook` (up to 20,000 characters; empty removes it), `enabled`, `autoRelease` (GitHub only). Repeating is safe; a different branch for the same repository is a 409. |
+| `PUT /repositories/{provider}/{owner}/{name}` | Register or change one. Accepts `defaultBranch`, `deliveryMode` (`inherit`, `manual`, `open_pr`, `auto_merge`), `checks` (up to 10 shell commands that must pass before Review), `playbook` (up to 20,000 characters; empty removes it), `enabled`, `autoRelease` (GitHub only), `lead` (`{ enabled, agent? }`; 409 `lead_unavailable` unless the repository is on GitHub and merges by itself). Repeating is safe; a different branch for the same repository is a 409. |
 | `DELETE /repositories/{provider}/{owner}/{name}` | Take it out (204). 409 `repository_busy` while jobs are unfinished; finished work is archived, drafts are cancelled, nothing is deleted. Adding it again brings it back. |
 | `GET/PUT …/{provider}/{owner}/{name}/secrets` | The repository's secret names; PUT `{ name, value, hosts?, inBody? }` sets one (up to 20; 409 `secret_limit`). `hosts` has the factory keep the value and send it only there, `null` gives it to the agent, left out keeps what it was; 409 `protection_unavailable` without sign-in and an agent user, 400 `protection_too_short` with fewer than 8 letters or digits after any prefix. Answers `{ names, protections }`; values are never returned. 409 `secrets_not_configured` without a secret key. |
 | `DELETE …/secrets/{secret}` | Remove one; answers with the names left. |
@@ -29,7 +29,7 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | Call | What it does |
 | --- | --- |
 | `POST /jobs` | Create. Body: `repositoryId, title, description, provider`, optional `workerId`, `model`, `effort`, `changeType` (a Conventional Commits type, default `chore`; names the branch and PR title), `held`, `dependsOn` (≤10 job ids), `environment` (≤20 `{name,value}`). Send a UUID `Idempotency-Key`: the same key and payload returns the first job for 24 hours; a different payload is a 409. |
-| `GET /jobs`, `GET /jobs/{id}` | List (`?repositoryId=`, `?archived=true`) or read. Jobs include `held`, `waitsFor` and `conflictingPullRequest` when they apply. |
+| `GET /jobs`, `GET /jobs/{id}` | List (`?repositoryId=`, `?archived=true`) or read. Jobs include `held`, `waitsFor`, `conflictingPullRequest`, `parked` (its agent gave its place back and waits for an answer) and `withLead` (the lead agent deals with it) when they apply. The lead agent's own runs are not listed. |
 | `PATCH /jobs/{id}/state` | `{ version, state, retryAnyway?, startOver? }`. A retry carries on from the saved work unless `startOver`. Stale version or a disallowed move is a 409, as is any change to a job a worker holds except `stopped`: that ends the attempt, frees its place, and the worker's next heartbeat stops the agent. Moving a failed, stopped or interrupted job to `queued` is a retry; past `maxAttempts` (default 3) it is 409 `retry_limit` unless `retryAnyway`. Nothing retries by itself. |
 | `GET /jobs/{id}/handoff` | Latest worker, expected branch and delivery result. |
 | `GET /jobs/{id}/events` | Server-sent events for one job. `Last-Event-ID` or `?after=` replays. |
@@ -42,7 +42,7 @@ Disabled repositories are hidden from pickers; their jobs keep running.
 | `GET/PUT /jobs/{id}/environment` | Names only are ever returned. PUT replaces; 409 while a worker holds the job; 409 `secrets_not_configured` when the server has no secret key. |
 | `PUT /jobs/{id}/dependencies`, `DELETE …/dependencies/{depId}` | Only while `queued` (409 `dependencies_locked`); circles are 409 `dependency_cycle`. |
 | `GET /jobs/{id}/notes` | Progress notes from the worker and the agent. |
-| `GET/PUT /jobs/{id}/question` | The agent's question, and the answer (409 `no_open_question` unless waiting). When `secrets` lists names the agent asked for, PUT also takes `secrets: [{ name, value }]` for those names; they are saved as repository secrets. |
+| `GET/PUT /jobs/{id}/question` | The agent's question, and the answer (409 `no_open_question` unless waiting or `parked`). Answering a parked job queues it again. When `secrets` lists names the agent asked for, PUT also takes `secrets: [{ name, value }]` for those names; they are saved as repository secrets. |
 | `GET /jobs/{id}/proofs`, `…/{proofId}` | Evidence files (screenshots, text), kept 7 days. |
 | `POST /jobs/{id}/archive` | `{ archived }` for done, failed, stopped or interrupted jobs. `POST /jobs/archive-done` archives every done job. |
 | `POST /jobs/{id}/fix-conflicts` | `{ version }` queues the agent to resolve a pull request that conflicts (409 `no_conflict`). |
@@ -83,13 +83,24 @@ a draft goal per phase; the first is planned at once, each later one waits until
 **New projects.** The plan carries `repository: { name, description, private }`. Approving creates that GitHub
 repository with a first commit, then the jobs. A taken name is 409 `repository_not_created`.
 
+## Lead agent
+
+| Call | What it does |
+| --- | --- |
+| `GET /lead` | `{ settings: { paused, runsPerDay }, runsLeftToday, items }`. `items` is what waits for the owner: question, recommendation, reason, the `stops` it was raised by and the changed lines that `matches`. |
+| `PUT /lead` | `{ paused?, runsPerDay? }`. Pausing stops the lead's runs and cancels merges it started. Answers like the read. |
+| `POST /lead/items/{id}/allow` | Let through what a stopped item showed. Only for items with `stops`; 409 `lead_item_settled` otherwise or once settled. |
+| `POST /lead/items/{id}/reply` | `{ text }`. An agent's question is answered with it; anything else the lead looks at again, with it as guidance. It never clears a stop. |
+| `POST /goals/{id}/hand-over` | Let the lead decide on a plan the owner has written to the planner about (204). |
+| `GET /lead/decisions?jobId=` or `?goalId=` | The newest 20 decisions carried out on a job or goal, with their reasons. |
+
 ## Reference and releases
 
 - `GET /decisions`, `POST /decisions`, `POST /decisions/{id}/archive`: decisions and notes. Agents read the newest
   (up to 24 KB) on every job; archived entries are left out.
 - `GET /playbooks`: the built-in playbooks.
 - `GET /source/{repositoryId}?branch=&path=`: read-only view of the local worker's clone.
-- `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `worker`, `factory`).
+- `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `lead`, `worker`, `factory`).
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`
   raises the minor version; `fix`, `perf`, `revert` the patch; the first is 1.0.0). `POST` publishes a GitHub release
   and tag `v<version>`; pull requests the factory did not merge are checked with GitHub first. Errors:
@@ -106,7 +117,7 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 - `GET/PUT/DELETE /git-identity`: the name and email agents commit as, for author and committer (`PUT { name, email }`;
   `DELETE` returns to the worker's default). Read for each job, so a change applies to the next one.
 - `GET /limits`: usage windows per provider; a provider with a future `pausedUntil` is not claimed.
-- `GET /usage?days=7|30|90`: token and cost totals.
+- `GET /usage?days=7|30|90`: token and cost totals, with the lead agent's part under `lead`.
 - `GET /agents`, `POST/DELETE /agents/{codex|copilot}/sign-in`, `POST …/sign-out`: sign agents in on the machine that
   runs jobs.
 - `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`, `bitbucket_publish`,

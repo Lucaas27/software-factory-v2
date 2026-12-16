@@ -60,7 +60,7 @@ export class DashboardApiError extends Error {
   }
 }
 
-async function request(path: string, init?: RequestInit): Promise<Response> {
+export async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await sessionFetch(path, {
@@ -115,6 +115,9 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
           "nothing_to_release",
           "release_failed",
           "release_conflict",
+          "lead_unavailable",
+          "lead_item_settled",
+          "provider_disabled",
         ].includes(body.error.code) &&
         typeof body.error.message === "string"
       ) {
@@ -507,7 +510,7 @@ export async function registerRepository(repository: NewRepository): Promise<voi
   );
 }
 
-type UsageTotals = {
+export type UsageTotals = {
   runs: number;
   inputTokens: number;
   outputTokens: number;
@@ -519,6 +522,8 @@ type UsageTotals = {
 export type UsageSummary = {
   days: number;
   total: UsageTotals;
+  // The part of the total that the lead agent used.
+  lead: UsageTotals;
   byDay: Array<UsageTotals & { day: string }>;
 };
 
@@ -546,6 +551,7 @@ export async function getUsage(days: 7 | 30 | 90, repositoryId?: string): Promis
       total.costUsd,
       total.costKnownRuns,
     ].every((value) => typeof value === "number") ||
+    !isRecord(body.lead) ||
     !Array.isArray(body.byDay)
   ) {
     throw new DashboardApiError(null);
@@ -845,6 +851,7 @@ export type GoalDetail = {
     phase?: number;
     progress: GoalSummary["progress"];
     jobs: { total: number; done: number };
+    withLead?: true;
   }[];
 };
 

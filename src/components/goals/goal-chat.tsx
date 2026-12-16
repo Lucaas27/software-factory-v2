@@ -89,7 +89,7 @@ export function GoalChat({ detail }: { detail: GoalDetail }) {
             }
           >
             <span className="mb-1 block text-xs font-medium text-muted-foreground">
-              {message.author === "you" ? "You" : "Planner"}
+              {message.author !== "you" ? "Planner" : message.byLead ? "Lead agent" : "You"}
               {message.agent && ` · ${agentLabel(message.agent)}`}
               {" · "}
               <time dateTime={new Date(message.createdAt).toISOString()}>{messageTime(message.createdAt)}</time>

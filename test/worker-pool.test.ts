@@ -18,12 +18,19 @@ test("the built-in worker asks for as many jobs at once as Settings allows, and 
   chmodSync(join(bin, "claude"), 0o755);
   // Claim requests are never answered, so each one still open belongs to a different lane.
   let waiting = 0;
-  const server = createServer((request, response) => {
-    waiting += 1;
+  let leads = 0;
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) {
+      body += chunk;
+    }
+    const lead = (JSON.parse(body) as { lane?: string }).lane === "lead" ? 1 : 0;
+    waiting += 1 - lead;
+    leads += lead;
     response.on("close", () => {
-      waiting -= 1;
+      waiting -= 1 - lead;
+      leads -= lead;
     });
-    request.resume();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   // The agent counts as signed in because a token is saved for it in Settings.
@@ -50,6 +57,8 @@ test("the built-in worker asks for as many jobs at once as Settings allows, and 
     await vi.waitFor(() => expect(waiting).toBe(3), { timeout: 5_000 });
     setLimit(5);
     await vi.waitFor(() => expect(waiting).toBe(5), { timeout: 5_000 });
+    // One more place, whatever the setting says, that only asks for the lead agent's runs.
+    await vi.waitFor(() => expect(leads).toBe(1), { timeout: 5_000 });
     controller.abort();
     await expect(running).resolves.toBeUndefined();
   } finally {

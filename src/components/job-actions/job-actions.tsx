@@ -189,7 +189,10 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
     }
   }
 
-  const availableActions = actionsFor(job.state);
+  // A question that waits for its answer is not a failure to retry: answering it queues the job again.
+  const availableActions: { label: string; state: JobState }[] = suppliedJob.parked
+    ? [{ label: "Stop job", state: "stopped" }]
+    : actionsFor(job.state);
   const confirmation = availableActions.find((action) => action.state === confirming);
 
   return (
@@ -197,7 +200,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
       {availableActions.length > 0 && (
         <div className="job-actions-controls">
           <h3>Manual controls</h3>
-          {job.state === "interrupted" && (
+          {job.state === "interrupted" && !suppliedJob.parked && (
             <p>
               Before retrying an interrupted job, verify that its previous worker has stopped; it may still be running.
             </p>
@@ -259,7 +262,7 @@ function JobActionsForJob({ job: suppliedJob, onRefresh }: Props) {
 
       {job.state === "ready" && <MergeApproval job={job} onRefresh={onRefresh} />}
 
-      <JobQuestionPanel jobId={job.id} waiting={job.state === "waiting"} />
+      <JobQuestionPanel jobId={job.id} waiting={job.state === "waiting" || suppliedJob.parked === true} />
 
       <JobProgress jobId={job.id} live={["claimed", "working", "waiting", "verifying"].includes(job.state)} />
 

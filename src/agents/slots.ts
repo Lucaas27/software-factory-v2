@@ -3,8 +3,12 @@
 // user.
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/** The highest number of jobs that can run at once. The image has a user for each. */
+/** How many slots there are. The image has a user for each. */
 export const slotCount = 32;
+/** The last slot is the lead agent's own, so its runs never wait for a build and no build waits for them. */
+export const leadSlot = slotCount;
+/** The highest number of jobs that can run at once. */
+export const maxConcurrentJobs = slotCount - 1;
 const slotName = /^agent([1-9]|[12][0-9]|3[0-2])$/;
 
 export function slotsDirectory(): string | undefined {

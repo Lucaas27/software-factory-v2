@@ -48,6 +48,10 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 - Releases: version and notes from merged work, GitHub release and tag; automatic per repository after a finished goal
   or a week (schema 41).
 
+- Lead agent (schema 59): off by default, per repository. It approves plans, reviews and merges finished work, answers
+  agents and rescues failed jobs, and asks in "Needs you" before releases, spending, new accounts or secrets, deleting
+  data and product changes. Not yet run on a real repository.
+
 ## Storage
 
 - Write-ahead mode; trimming of old notes and compaction every six hours; size shown in Settings.

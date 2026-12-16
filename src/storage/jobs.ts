@@ -25,7 +25,7 @@ import type { StoredNote } from "../progress/notes.ts";
 import { type ProofSummary, proofRetentionMs } from "../proofs/model.ts";
 import { fingerprint, seal } from "../secrets/crypto.ts";
 import type { JobEnvironmentInput } from "../secrets/env.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
 import { dependencyUnmet, unmergedPullRequest } from "./dependencies.ts";
 import { protectionColumns } from "./protection.ts";
 import { assertNotRemoved } from "./repositories.ts";
@@ -69,6 +69,22 @@ const jobSnapshot = z
   })
   .strict();
 
+/** Who or what changed a state, when it was not the owner. Kept with the change. */
+/** Whether the job's agent gave its place back while its question waits for the owner. */
+export function isParked(db: DatabaseSync, jobId: string): boolean {
+  return Boolean(
+    db
+      .prepare(`
+      SELECT 1 FROM jobs j JOIN job_events e ON e.job_id = j.id
+        AND e.sequence = (SELECT MAX(sequence) FROM job_events WHERE job_id = j.id)
+      WHERE j.id = ? AND j.state = 'interrupted' AND json_extract(e.data, '$.step') = 'park_question'
+    `)
+      .get(jobId),
+  );
+}
+
+export type ChangeSource = { automatic?: true; by?: "lead"; step?: string };
+
 const requestLifetimeMs = 24 * 60 * 60 * 1000;
 
 type UsageTotals = {
@@ -80,7 +96,23 @@ type UsageTotals = {
   costUsd: number;
   costKnownRuns: number;
 };
-export type UsageSummary = { days: number; total: UsageTotals; byDay: Array<UsageTotals & { day: string }> };
+const noUsage = (): UsageTotals => ({
+  runs: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0,
+  costKnownRuns: 0,
+});
+
+export type UsageSummary = {
+  days: number;
+  total: UsageTotals;
+  // The part of the total that the lead agent used.
+  lead: UsageTotals;
+  byDay: Array<UsageTotals & { day: string }>;
+};
 
 export class IdempotencyConflictError extends Error {
   constructor() {
@@ -154,6 +186,8 @@ export type StoredQuestion = {
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
+  // The lead agent answered it, not the owner.
+  byLead?: true;
 };
 
 export class RetryLimitError extends Error {
@@ -174,6 +208,8 @@ export type ReviewNote = {
   kind: "unsure" | "rework";
   text: string;
   createdAt: number;
+  // Feedback the lead agent wrote, not the owner.
+  byLead?: true;
 };
 
 export type LatestJobAttempt = {
@@ -300,8 +336,9 @@ export class JobStore {
   private readonly db: DatabaseSync;
   private readonly secretKey: Buffer | undefined;
 
-  constructor(path: string, options: { secretKey?: Buffer } = {}) {
-    this.db = openDatabase(path);
+  /** With an open connection instead of a path, its changes are part of the caller's transaction. */
+  constructor(source: string | DatabaseSync, options: { secretKey?: Buffer } = {}) {
+    this.db = typeof source === "string" ? openDatabase(source) : source;
     this.secretKey = options.secretKey;
   }
 
@@ -847,7 +884,7 @@ export class JobStore {
       const job = pending ? this.get(jobId) : null;
 
       if (job?.state === "ready") {
-        this.updateStateInside(job, "done", true);
+        this.updateStateInside(job, "done", { automatic: true });
       }
     });
   }
@@ -859,9 +896,10 @@ export class JobStore {
 
   /**
    * A person approves the work in Review: its pull request is merged once the checks pass, and the job is then done.
-   * This is their own decision, so it applies whatever the delivery mode.
+   * This is their own decision, so it applies whatever the delivery mode. The lead agent's decision is not marked as
+   * approved by a person, so a pull request without checks is not merged on it.
    */
-  approveMerge(id: string, expectedVersion: number): Job {
+  approveMerge(id: string, expectedVersion: number, options: { by?: "lead" } = {}): Job {
     z.number().int().min(1).parse(expectedVersion);
 
     return this.transaction(() => {
@@ -883,10 +921,17 @@ export class JobStore {
 
       this.db
         .prepare(`
-        UPDATE job_deliveries SET status = 'pull_request_open', approved = 1, merge_until = ?, detail = ?
+        UPDATE job_deliveries SET status = 'pull_request_open', approved = ?, lead_merge = ?, merge_until = ?, detail = ?
         WHERE job_id = ? AND generation = ?
       `)
-        .run(Date.now() + mergeWaitMs, "Approved. It merges once its checks pass.", id, generation);
+        .run(
+          options.by ? 0 : 1,
+          options.by ? 1 : 0,
+          Date.now() + mergeWaitMs,
+          "Approved. It merges once its checks pass.",
+          id,
+          generation,
+        );
       this.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(id);
 
       return this.get(id)!;
@@ -976,8 +1021,25 @@ export class JobStore {
    * The server stops trying: the pull request stays open and the job is in Review, coming back there when it was
    * already marked done, so it can be approved again or sent back.
    */
-  giveUpMerge(jobId: string, generation: number, reason: string): void {
+  giveUpMerge(jobId: string, generation: number, reason: string, conflicting = false): void {
     this.transaction(() => {
+      if (conflicting) {
+        this.markConflicting(jobId, generation, true);
+      } else {
+        // The lead's approval did not lead to a merge. Two of those and the owner is asked.
+        this.db
+          .prepare(`
+          UPDATE lead_runs SET action = 'merge_gave_up' WHERE id = (
+            SELECT id FROM lead_runs WHERE subject_job_id = ? AND action = 'merge' AND state = 'applied'
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
+          ) AND EXISTS (
+            SELECT 1 FROM job_deliveries
+            WHERE job_id = ? AND generation = ? AND lead_merge = 1 AND merge_until IS NOT NULL
+          )
+        `)
+          .run(jobId, jobId, generation);
+      }
+
       const update = this.db
         .prepare(`
         UPDATE job_deliveries SET status = 'not_merged', detail = ?, merge_until = NULL
@@ -987,7 +1049,7 @@ export class JobStore {
       const job = Number(update.changes) ? this.get(jobId) : null;
 
       if (job?.state === "done") {
-        this.updateStateInside(job, "ready", true);
+        this.updateStateInside(job, "ready", { automatic: true });
       } else if (job) {
         // Open screens read the job again only when its version moves.
         this.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(jobId);
@@ -1059,7 +1121,7 @@ export class JobStore {
   }
 
   /** Queue the job again to have its pull request's conflicts resolved on the same branch. */
-  fixConflicts(id: string, expectedVersion: number): Job {
+  fixConflicts(id: string, expectedVersion: number, options: { step?: true } = {}): Job {
     z.number().int().min(1).parse(expectedVersion);
 
     return this.transaction(() => {
@@ -1085,7 +1147,7 @@ export class JobStore {
       `)
         .run(id);
 
-      return this.updateStateInside(current, "queued");
+      return this.updateStateInside(current, "queued", options.step ? { step: "fix_conflict" } : {});
     });
   }
 
@@ -1127,7 +1189,7 @@ export class JobStore {
   question(jobId: string): StoredQuestion | null {
     const row = this.db
       .prepare(`
-      SELECT id, generation, question, asked_at, answer, answered_at, secrets FROM job_questions
+      SELECT id, generation, question, asked_at, answer, answered_at, secrets, by_lead FROM job_questions
       WHERE job_id = ? ORDER BY id DESC LIMIT 1
     `)
       .get(jobId);
@@ -1145,6 +1207,7 @@ export class JobStore {
         answer: z.string().nullable(),
         answered_at: z.number().int().nullable(),
         secrets: z.string().nullable(),
+        by_lead: z.number().int(),
       })
       .parse(row);
 
@@ -1156,11 +1219,51 @@ export class JobStore {
       askedAt: value.asked_at,
       answer: value.answer,
       answeredAt: value.answered_at,
+      ...(value.by_lead ? { byLead: true as const } : {}),
     };
   }
 
-  /** Records a person's answer to the open question. Only while the job is waiting and nothing was answered yet. */
-  answer(jobId: string, text: string): StoredQuestion {
+  /** Whether an agent's question is open: the agent waits for it, or gave its place back meanwhile. */
+  awaitsAnswer(jobId: string): boolean {
+    const state = this.get(jobId)?.state;
+
+    return (state === "waiting" || isParked(this.db, jobId)) && this.question(jobId)?.answer === null;
+  }
+
+  /** The jobs of these whose agent gave its place back while its question waits. */
+  parkedIds(ids: readonly string[]): Set<string> {
+    return new Set(ids.filter((id) => isParked(this.db, id)));
+  }
+
+  /** The jobs of these that wait for the lead agent and not for the owner. */
+  withLeadIds(ids: readonly string[]): Set<string> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+
+    return new Set(
+      this.db
+        .prepare(`
+        SELECT j.id FROM jobs j JOIN repositories r ON r.id = j.repository_id AND r.lead_enabled = 1 AND r.removed = 0
+        LEFT JOIN goals g ON g.planner_job_id = j.id
+        WHERE j.id IN (${placeholders(ids)}) AND j.lead = 0 AND j.archived = 0 AND j.held = 0
+          AND j.state IN ('ready', 'waiting', 'failed', 'interrupted')
+          AND NOT EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1)
+          AND NOT EXISTS (
+            SELECT 1 FROM lead_items i
+            WHERE i.state = 'open' AND (i.subject_job_id = j.id OR i.subject_goal_id = g.id)
+          )
+      `)
+        .all(...ids)
+        .map((row) => z.object({ id: z.string() }).parse(row).id),
+    );
+  }
+
+  /**
+   * Records the answer to the open question. An agent that still waits is given it; a job whose agent gave its place
+   * back is queued again, and the next attempt is told both.
+   */
+  answer(jobId: string, text: string, options: { by?: "lead" } = {}): StoredQuestion {
     const answer = z.string().trim().min(1).max(4_000).parse(text);
 
     return this.transaction(() => {
@@ -1172,13 +1275,23 @@ export class JobStore {
 
       const open = this.question(jobId);
 
-      if (job.state !== "waiting" || !open || open.answer !== null) {
+      if (!open || !this.awaitsAnswer(jobId)) {
         throw new NoOpenQuestionError();
       }
 
+      if (job.state !== "waiting") {
+        this.addRework(
+          jobId,
+          `Your attempt stopped because you asked a question.\n\nYou asked: ${open.question}\n\nThe answer: ${answer}`,
+          options.by === "lead",
+        );
+        // Answering is not another try at something that failed, so the attempt limit does not stand in its way.
+        this.transitionManually(jobId, job.version, "queued", { ...options, retryAnyway: true });
+      }
+
       this.db
-        .prepare("UPDATE job_questions SET answer = ?, answered_at = ? WHERE id = ?")
-        .run(answer, Date.now(), open.id);
+        .prepare("UPDATE job_questions SET answer = ?, answered_at = ?, by_lead = ? WHERE id = ?")
+        .run(answer, Date.now(), options.by ? 1 : 0, open.id);
 
       return this.question(jobId)!;
     });
@@ -1192,7 +1305,7 @@ export class JobStore {
     const since = now - days * 24 * 60 * 60 * 1000;
     const rows = this.db
       .prepare(`
-      SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day,
+      SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day, j.lead,
         COUNT(*) AS runs,
         SUM(u.input_tokens) AS input_tokens,
         SUM(u.output_tokens) AS output_tokens,
@@ -1202,13 +1315,14 @@ export class JobStore {
         SUM(CASE WHEN u.cost_usd IS NULL THEN 0 ELSE 1 END) AS cost_known_runs
       FROM job_usage u JOIN jobs j ON j.id = u.job_id
       WHERE u.created_at >= ? AND (? IS NULL OR j.repository_id = ?)
-      GROUP BY day ORDER BY day
+      GROUP BY day, j.lead ORDER BY day, j.lead
     `)
       .all(since, repositoryId ?? null, repositoryId ?? null)
       .map((value) =>
         z
           .object({
             day: z.string(),
+            lead: z.number().int(),
             runs: z.number().int(),
             input_tokens: z.number(),
             output_tokens: z.number(),
@@ -1219,38 +1333,27 @@ export class JobStore {
           })
           .parse(value),
       );
-    const total: UsageTotals = {
-      runs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      costUsd: 0,
-      costKnownRuns: 0,
-    };
-    const byDay = rows.map((row) => {
-      const day: UsageTotals & { day: string } = {
-        day: row.day,
-        runs: row.runs,
-        inputTokens: row.input_tokens,
-        outputTokens: row.output_tokens,
-        cacheReadTokens: row.cache_read_tokens,
-        cacheWriteTokens: row.cache_write_tokens,
-        costUsd: row.cost_usd ?? 0,
-        costKnownRuns: row.cost_known_runs,
-      };
-      total.runs += day.runs;
-      total.inputTokens += day.inputTokens;
-      total.outputTokens += day.outputTokens;
-      total.cacheReadTokens += day.cacheReadTokens;
-      total.cacheWriteTokens += day.cacheWriteTokens;
-      total.costUsd += day.costUsd;
-      total.costKnownRuns += day.costKnownRuns;
+    const total = noUsage();
+    const lead = noUsage();
+    const byDay: UsageSummary["byDay"] = [];
 
-      return day;
-    });
+    for (const row of rows) {
+      if (byDay.at(-1)?.day !== row.day) {
+        byDay.push({ day: row.day, ...noUsage() });
+      }
 
-    return { days, total, byDay };
+      for (const sum of [total, byDay.at(-1)!, ...(row.lead ? [lead] : [])]) {
+        sum.runs += row.runs;
+        sum.inputTokens += row.input_tokens;
+        sum.outputTokens += row.output_tokens;
+        sum.cacheReadTokens += row.cache_read_tokens;
+        sum.cacheWriteTokens += row.cache_write_tokens;
+        sum.costUsd += row.cost_usd ?? 0;
+        sum.costKnownRuns += row.cost_known_runs;
+      }
+    }
+
+    return { days, total, lead, byDay };
   }
 
   /** Proof files for a job, newest first. Files older than the retention period are removed first. */
@@ -1379,14 +1482,14 @@ export class JobStore {
       ? this.db
           .prepare(`
           SELECT * FROM jobs
-          WHERE ${scope}archived = ? AND (created_at < ? OR (created_at = ? AND id < ?))
+          WHERE ${scope}lead = 0 AND archived = ? AND (created_at < ? OR (created_at = ? AND id < ?))
           ORDER BY created_at DESC, id DESC LIMIT ?
         `)
           .all(...scoped, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1)
       : this.db
           .prepare(`
           SELECT * FROM jobs
-          WHERE ${scope}archived = ?
+          WHERE ${scope}lead = 0 AND archived = ?
           ORDER BY created_at DESC, id DESC LIMIT ?
         `)
           .all(...scoped, limit + 1);
@@ -1438,8 +1541,8 @@ export class JobStore {
   reviewNotes(jobId: string, limit = 50): ReviewNote[] {
     return this.db
       .prepare(`
-      SELECT id, generation, kind, text, created_at FROM (
-        SELECT id, generation, kind, text, created_at FROM job_review_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
+      SELECT id, generation, kind, text, created_at, by_lead FROM (
+        SELECT id, generation, kind, text, created_at, by_lead FROM job_review_notes WHERE job_id = ? ORDER BY id DESC LIMIT ?
       ) ORDER BY id
     `)
       .all(jobId, limit)
@@ -1451,10 +1554,18 @@ export class JobStore {
             kind: z.enum(["unsure", "rework"]),
             text: z.string(),
             created_at: z.number().int(),
+            by_lead: z.number().int(),
           })
           .parse(value);
 
-        return { id: row.id, generation: row.generation, kind: row.kind, text: row.text, createdAt: row.created_at };
+        return {
+          id: row.id,
+          generation: row.generation,
+          kind: row.kind,
+          text: row.text,
+          createdAt: row.created_at,
+          ...(row.by_lead ? { byLead: true as const } : {}),
+        };
       });
   }
 
@@ -1473,7 +1584,12 @@ export class JobStore {
    * A person sends a job in Review back to the queue with feedback for the next attempt. It is the person's own
    * choice to pay for another run, so the attempt limit does not apply.
    */
-  sendBack(id: string, expectedVersion: number, feedback: string, options: { startOver?: boolean } = {}): Job {
+  sendBack(
+    id: string,
+    expectedVersion: number,
+    feedback: string,
+    options: { startOver?: boolean; by?: "lead" } = {},
+  ): Job {
     const text = z.string().trim().min(1).max(4_000).parse(feedback);
     z.number().int().min(1).parse(expectedVersion);
 
@@ -1492,15 +1608,10 @@ export class JobStore {
         throw new InvalidJobTransitionError(current.state, "queued");
       }
 
-      const generation = this.latestAttempt(id)?.generation ?? 0;
-      this.db
-        .prepare(
-          "INSERT INTO job_review_notes (job_id, generation, kind, text, created_at) VALUES (?, ?, 'rework', ?, ?)",
-        )
-        .run(id, generation, text, Date.now());
+      this.addRework(id, text, options.by === "lead");
       this.setNextAttempt(id, this.nextAttempt(id, options.startOver) === "start_over" ? "start_over" : null);
 
-      return this.updateStateInside(current, "queued");
+      return this.updateStateInside(current, "queued", options.by ? { by: options.by } : {});
     });
   }
 
@@ -1508,7 +1619,7 @@ export class JobStore {
    * A person asks for a failed delivery to be tried again. The next attempt sends the commits already saved: no
    * agent runs, so nothing is spent and the attempt limit does not apply.
    */
-  redeliver(id: string, expectedVersion: number): Job {
+  redeliver(id: string, expectedVersion: number, options: { step?: true } = {}): Job {
     z.number().int().min(1).parse(expectedVersion);
 
     return this.transaction(() => {
@@ -1530,7 +1641,7 @@ export class JobStore {
 
       this.setNextAttempt(id, "redeliver");
 
-      return this.updateStateInside(current, "queued");
+      return this.updateStateInside(current, "queued", options.step ? { step: "redeliver" } : {});
     });
   }
 
@@ -1566,7 +1677,7 @@ export class JobStore {
     id: string,
     expectedVersion: number,
     next: JobState,
-    options: { retryAnyway?: boolean; startOver?: boolean } = {},
+    options: { retryAnyway?: boolean; startOver?: boolean; by?: "lead" } = {},
   ): Job {
     const state = jobState.parse(next);
     z.number().int().min(1).parse(expectedVersion);
@@ -1619,11 +1730,121 @@ export class JobStore {
         this.setNextAttempt(id, this.nextAttempt(id, options.startOver));
       }
 
-      return this.updateStateInside(current, state);
+      return this.updateStateInside(current, state, options.by ? { by: options.by } : {});
     });
   }
 
-  private updateStateInside(current: Job, state: JobState, automatic = false): Job {
+  /** The lead agent queues a failed job again and says what to do differently. The attempt limit applies. */
+  retryWithGuidance(id: string, expectedVersion: number, guidance: string): Job {
+    const text = z.string().trim().min(1).max(4_000).parse(guidance);
+
+    return this.transaction(() => {
+      this.addRework(id, text, true);
+
+      return this.transitionManually(id, expectedVersion, "queued", { by: "lead" });
+    });
+  }
+
+  /** How many more attempts the job may have before someone has to allow more. */
+  attemptsLeft(id: string): number {
+    const { count } = z
+      .object({ count: z.number().int() })
+      .parse(this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id));
+
+    return Math.max(0, readSettings(this.db).maxAttempts - count);
+  }
+
+  /** Finishes a job in Review whose pull request a person merged themselves: merging was the review. */
+  finishMerged(id: string, expectedVersion: number): void {
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.state === "ready" && job.version === expectedVersion) {
+        this.updateStateInside(job, "done", { automatic: true, step: "finish" });
+      }
+    });
+  }
+
+  /** Queues a job that did not end well again, by the factory itself. */
+  requeue(id: string, expectedVersion: number, step: string): void {
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.version === expectedVersion && (job.state === "failed" || job.state === "interrupted")) {
+        this.updateStateInside(job, "queued", { step });
+      }
+    });
+  }
+
+  /**
+   * Ends the attempt of an agent whose question waits for the owner, so its place is free. Answering later queues the
+   * job again.
+   */
+  parkQuestion(id: string, expectedVersion: number, now = Date.now()): void {
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.state !== "waiting" || job.version !== expectedVersion || !this.awaitsAnswer(id)) {
+        return;
+      }
+
+      // The worker's next heartbeat is refused, which stops the agent.
+      this.db
+        .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE job_id = ? AND state = 'waiting'")
+        .run(now, id);
+      const { version } = this.updateStateInside(job, "interrupted", { step: "park_question" });
+      // The owner's item is about the same question still.
+      this.db.prepare("UPDATE lead_items SET version = ? WHERE subject_job_id = ? AND state = 'open'").run(version, id);
+    });
+  }
+
+  /** The branch has a newer commit than the one delivered. Its checks start again, so the wait for them does too. */
+  moveHead(jobId: string, generation: number, headSha: string, now = Date.now()): void {
+    this.db
+      .prepare("UPDATE job_deliveries SET head_sha = ?, created_at = ? WHERE job_id = ? AND generation = ?")
+      .run(headSha, now, jobId, generation);
+  }
+
+  /** Open pull requests of jobs that a split replaced. */
+  replacedPullRequests(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
+    return this.db
+      .prepare(`
+      SELECT j.id AS jobId, d.generation, r.owner, r.name, d.pull_request_number AS number
+      FROM jobs j
+      JOIN repositories r ON r.id = j.repository_id AND r.provider = 'github'
+      JOIN job_deliveries d ON d.job_id = j.id AND d.pull_request_number IS NOT NULL
+        AND d.generation = (
+          SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id AND pull_request_number IS NOT NULL
+        )
+      WHERE d.status IN ('pull_request_open', 'not_merged') AND d.closed = 0
+        AND EXISTS (SELECT 1 FROM jobs part WHERE part.split_from = j.id)
+      LIMIT 20
+    `)
+      .all()
+      .map((row) =>
+        z
+          .object({
+            jobId: z.string(),
+            generation: z.number().int(),
+            owner: z.string(),
+            name: z.string(),
+            number: z.number().int(),
+          })
+          .parse(row),
+      );
+  }
+
+  /** What the next attempt is told about the ones before it. */
+  private addRework(id: string, text: string, byLead: boolean): void {
+    this.db
+      .prepare(`
+      INSERT INTO job_review_notes (job_id, generation, kind, text, created_at, by_lead)
+      VALUES (?, ?, 'rework', ?, ?, ?)
+    `)
+      .run(id, this.latestAttempt(id)?.generation ?? 0, text, Date.now(), byLead ? 1 : 0);
+  }
+
+  private updateStateInside(current: Job, state: JobState, source: ChangeSource = {}): Job {
     if (state === "queued") {
       assertNotRemoved(this.db, current.repositoryId);
     }
@@ -1658,7 +1879,7 @@ export class JobStore {
       .run(
         current.id,
         version,
-        JSON.stringify({ from: current.state, to: state, ...(automatic ? { automatic: true } : {}) }),
+        JSON.stringify({ from: current.state, to: state, ...source }),
         new Date().toISOString(),
       );
 
@@ -1687,24 +1908,14 @@ export class JobStore {
         return {
           sequence: row.sequence,
           type: row.type,
-          data: z.object({ from: jobState, to: jobState }).strict().nullable().parse(JSON.parse(row.data)),
+          data: z.object({ from: jobState, to: jobState }).nullable().parse(JSON.parse(row.data)),
           createdAt: row.created_at,
         };
       });
   }
 
   private transaction<T>(operation: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-
-    try {
-      const result = operation();
-      this.db.exec("COMMIT");
-
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    return inTransaction(this.db, operation);
   }
 
   close(): void {

@@ -23,8 +23,8 @@ test("settings have persisted defaults and versioned updates across connections"
       maxAttempts: 3,
     };
     expect(first.get()).toEqual(defaults);
-    const updated = first.update({ version: 1, maxConcurrent: 32, enabledProviders: [] });
-    expect(updated).toEqual({ ...defaults, version: 2, maxConcurrent: 32, enabledProviders: [] });
+    const updated = first.update({ version: 1, maxConcurrent: 31, enabledProviders: [] });
+    expect(updated).toEqual({ ...defaults, version: 2, maxConcurrent: 31, enabledProviders: [] });
     expect(() => second.update({ version: 1, maxConcurrent: 1, enabledProviders: ["claude"] })).toThrow(
       SettingsVersionConflictError,
     );
