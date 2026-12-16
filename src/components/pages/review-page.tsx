@@ -260,7 +260,8 @@ function ReviewCard({
             {job.title}
           </button>
           <span className="text-xs text-muted-foreground">
-            {label} · {ago(job.createdAt)}
+            {label} · created {ago(job.createdAt)}
+            {job.updatedAt && ` · updated ${ago(job.updatedAt)}`}
           </span>
         </div>
         {job.withLead && <Badge tone="info">With the lead agent</Badge>}

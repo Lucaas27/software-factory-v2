@@ -35,6 +35,8 @@ type AdminJobs = {
   awaitingMerge(ids: readonly string[]): Set<string>;
   parkedIds(ids: readonly string[]): Set<string>;
   withLeadIds(ids: readonly string[]): Set<string>;
+  leadActivity(ids: readonly string[]): Map<string, "queued" | "running">;
+  updatedTimes(ids: readonly string[]): Map<string, string>;
   setAgent: JobStore["setAgent"];
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;
