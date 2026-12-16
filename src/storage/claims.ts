@@ -689,17 +689,19 @@ export class ClaimStore {
       });
   }
 
+  /** What was said since the last finished attempt, oldest first. */
   private feedbackFor(jobId: string, generation: number): string | null {
-    const row = this.db
+    const said = this.db
       .prepare(`
       SELECT text FROM job_review_notes WHERE job_id = ? AND kind = 'rework' AND generation < ? AND generation >= (
         SELECT COALESCE(MAX(generation), 0) FROM job_attempts WHERE job_id = ? AND state = 'ready' AND generation < ?
       )
-      ORDER BY id DESC LIMIT 1
+      ORDER BY id
     `)
-      .get(jobId, generation, jobId, generation);
+      .all(jobId, generation, jobId, generation)
+      .map((row) => z.object({ text: z.string() }).parse(row).text);
 
-    return row ? z.object({ text: z.string() }).parse(row).text : null;
+    return said.length ? said.join("\n\n") : null;
   }
 
   private repositoryIdOf(jobId: string): string {

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { type LeadKind, leadLimits } from "../lead/decision.ts";
+import { isParked } from "./jobs.ts";
 import type { LeadQuestion, LeadSubject } from "./lead.ts";
 import { undeliveredWork } from "./undelivered.ts";
 
@@ -95,6 +96,21 @@ function stepsTaken(db: DatabaseSync, jobId: string, step: RoutineStep["step"]):
       `)
       .get(jobId, step, ownerActedAt(db, jobId), new Date(at).toISOString()),
   ).n;
+}
+
+/**
+ * Whether the owner answered in words about the job or plan as it is now, and the lead has not looked since. What code
+ * would ask is then for the lead to settle with those words.
+ */
+export function repliedSince(db: DatabaseSync, subject: string, version: number): boolean {
+  return Boolean(
+    db
+      .prepare(`
+      SELECT 1 FROM lead_items WHERE subject = ? AND state = 'replied' AND version = ?
+        AND closed_at >= COALESCE((SELECT MAX(created_at) + 1 FROM lead_runs WHERE subject = ?), 0)
+    `)
+      .get(subject, version, subject),
+  );
 }
 
 function latestQuestion(db: DatabaseSync, jobId: string) {
@@ -211,10 +227,16 @@ function lookAtJob(
     pull: null,
   });
   const step = (name: RoutineStep["step"]) => work.steps.push({ step: name, jobId: job.id, version: job.version });
-  const ask = (kind: LeadKind, question: string, reason: string, about: LeadSubject = subject) =>
-    work.questions.push({ subject: about, kind, question, reason });
+  const ask = (kind: LeadKind, question: string, reason: string, about: LeadSubject = subject) => {
+    // A reply to an agent's question goes to that agent, so only the others are the lead's.
+    if (kind !== "question" && repliedSince(db, `job:${job.id}`, job.version)) {
+      work.needs.push(need(kind, about));
+    } else {
+      work.questions.push({ subject: about, kind, question, reason });
+    }
+  };
 
-  if (job.state === "waiting") {
+  if (job.state === "waiting" || isParked(db, job.id)) {
     const open = latestQuestion(db, job.id);
 
     if (!open || open.answer !== null) {

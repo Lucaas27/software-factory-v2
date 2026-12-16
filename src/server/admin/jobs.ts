@@ -27,9 +27,10 @@ export function jobHandlers(context: Context): Handler {
   ): string {
     const open = jobs.question(jobId);
     const job = jobs.get(jobId);
+    const waiting = jobs.awaitsAnswer(jobId);
     const note = body.answer?.trim() ?? "";
 
-    if (job?.state !== "waiting" || !open || open.answer !== null || !open.secrets.length) {
+    if (!job || !waiting || !open?.secrets.length) {
       if (body.secrets) {
         throw new NoOpenQuestionError();
       }

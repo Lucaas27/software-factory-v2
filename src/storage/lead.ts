@@ -17,8 +17,9 @@ import type { StopMatch } from "../lead/stops.ts";
 import { maskNote } from "../progress/notes.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 import { openEnvironment } from "./environment.ts";
+import { GoalStore } from "./goals.ts";
 import { JobStore } from "./jobs.ts";
-import { type LeadWork, leadWork, ownerActedAt } from "./lead-needs.ts";
+import { type LeadWork, leadWork, ownerActedAt, repliedSince } from "./lead-needs.ts";
 import { leadAgentOf } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 
@@ -618,9 +619,42 @@ export class LeadStore {
     return this.settleItem(id, "allowed", null);
   }
 
-  /** The owner's words, given to the lead as guidance. They are never read as permission. */
+  /**
+   * The owner's words. An agent's question is answered with them; anything else the lead looks at again, with them as
+   * guidance. They are never read as permission.
+   */
   reply(id: string, text: string): LeadItem {
-    return this.settleItem(id, "replied", z.string().trim().min(1).max(4_000).parse(text));
+    const words = z.string().trim().min(1).max(4_000).parse(text);
+
+    return this.transaction(() => {
+      const item = this.settleItem(id, "replied", words);
+
+      if ("goalId" in item.subject) {
+        this.replyAboutPlan(item.subject.goalId, words);
+      } else if (item.kind === "question") {
+        new JobStore(this.db).answer(item.subject.jobId, words);
+      }
+
+      return item;
+    });
+  }
+
+  private replyAboutPlan(goalId: string, words: string): void {
+    const goal = z
+      .object({ new_project: z.number(), discussing: z.number() })
+      .parse(this.db.prepare("SELECT new_project, discussing FROM goals WHERE id = ?").get(goalId));
+
+    // The lead may not decide on these, so the words are for the planner.
+    if (goal.new_project || goal.discussing) {
+      new GoalStore(this.db).say(goalId, words, this.now());
+    } else {
+      this.markHandedOver(goalId);
+    }
+  }
+
+  /** Whether the owner's latest words about this subject still wait for the lead to look. */
+  replied(subject: LeadSubject, version: number): boolean {
+    return repliedSince(this.db, subjectKey(subject), version);
   }
 
   private settleItem(id: string, state: "allowed" | "replied", reply: string | null): LeadItem {
@@ -679,15 +713,19 @@ export class LeadStore {
   /** Lets the lead decide on a plan the owner has written to the planner about. A later message takes it back. */
   handOver(goalId: string): void {
     this.transaction(() => {
-      this.db
-        .prepare(`
-        UPDATE goals SET handed_over_after = COALESCE((SELECT MAX(id) FROM goal_messages WHERE goal_id = goals.id), 0)
-        WHERE id = ?
-      `)
-        .run(goalId);
+      this.markHandedOver(goalId);
       this.closeItemsFor({ goalId });
       this.resetCounts({ goalId });
     });
+  }
+
+  private markHandedOver(goalId: string): void {
+    this.db
+      .prepare(`
+      UPDATE goals SET handed_over_after = COALESCE((SELECT MAX(id) FROM goal_messages WHERE goal_id = goals.id), 0)
+      WHERE id = ?
+    `)
+      .run(goalId);
   }
 
   /** Everything the owner has allowed on this subject. */

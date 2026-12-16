@@ -160,6 +160,10 @@ function describeChecks(checks: CheckResults): string {
     return "All passed.";
   }
 
+  if (checks.state === "none" || checks.state === "running") {
+    return checks.state === "none" ? "No checks ran, so it cannot be merged by you." : "They have not finished.";
+  }
+
   return [
     checks.unclear ? "They did not all pass." : "At least one failed. Work with a failed check cannot be merged.",
     ...checks.failed.map((check) => `- ${check.name}: ${check.summary}`),

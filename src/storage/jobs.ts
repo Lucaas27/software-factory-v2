@@ -70,6 +70,19 @@ const jobSnapshot = z
   .strict();
 
 /** Who or what changed a state, when it was not the owner. Kept with the change. */
+/** Whether the job's agent gave its place back while its question waits for the owner. */
+export function isParked(db: DatabaseSync, jobId: string): boolean {
+  return Boolean(
+    db
+      .prepare(`
+      SELECT 1 FROM jobs j JOIN job_events e ON e.job_id = j.id
+        AND e.sequence = (SELECT MAX(sequence) FROM job_events WHERE job_id = j.id)
+      WHERE j.id = ? AND j.state = 'interrupted' AND json_extract(e.data, '$.step') = 'park_question'
+    `)
+      .get(jobId),
+  );
+}
+
 export type ChangeSource = { automatic?: true; by?: "lead"; step?: string };
 
 const requestLifetimeMs = 24 * 60 * 60 * 1000;
@@ -1194,7 +1207,17 @@ export class JobStore {
     };
   }
 
-  /** Records the answer to the open question. Only while the job is waiting and nothing was answered yet. */
+  /** Whether an agent's question is open: the agent waits for it, or gave its place back meanwhile. */
+  awaitsAnswer(jobId: string): boolean {
+    const state = this.get(jobId)?.state;
+
+    return (state === "waiting" || isParked(this.db, jobId)) && this.question(jobId)?.answer === null;
+  }
+
+  /**
+   * Records the answer to the open question. An agent that still waits is given it; a job whose agent gave its place
+   * back is queued again, and the next attempt is told both.
+   */
   answer(jobId: string, text: string, options: { by?: "lead" } = {}): StoredQuestion {
     const answer = z.string().trim().min(1).max(4_000).parse(text);
 
@@ -1207,8 +1230,18 @@ export class JobStore {
 
       const open = this.question(jobId);
 
-      if (job.state !== "waiting" || !open || open.answer !== null) {
+      if (!open || !this.awaitsAnswer(jobId)) {
         throw new NoOpenQuestionError();
+      }
+
+      if (job.state !== "waiting") {
+        this.addRework(
+          jobId,
+          `Your attempt stopped because you asked a question.\n\nYou asked: ${open.question}\n\nThe answer: ${answer}`,
+          options.by === "lead",
+        );
+        // Answering is not another try at something that failed, so the attempt limit does not stand in its way.
+        this.transitionManually(jobId, job.version, "queued", { ...options, retryAnyway: true });
       }
 
       this.db
@@ -1713,7 +1746,21 @@ export class JobStore {
    * job again.
    */
   parkQuestion(id: string, expectedVersion: number, now = Date.now()): void {
-    throw new Error(`Not built yet: ${id} ${expectedVersion} ${now}`);
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.state !== "waiting" || job.version !== expectedVersion || !this.awaitsAnswer(id)) {
+        return;
+      }
+
+      // The worker's next heartbeat is refused, which stops the agent.
+      this.db
+        .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE job_id = ? AND state = 'waiting'")
+        .run(now, id);
+      const { version } = this.updateStateInside(job, "interrupted", { step: "park_question" });
+      // The owner's item is about the same question still.
+      this.db.prepare("UPDATE lead_items SET version = ? WHERE subject_job_id = ? AND state = 'open'").run(version, id);
+    });
   }
 
   /** The branch has a newer commit than the one delivered. Its checks start again, so the wait for them does too. */

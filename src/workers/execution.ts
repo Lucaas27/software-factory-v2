@@ -1888,7 +1888,10 @@ export async function executeOneJob(
                 "Report progress as you go: append one short plain sentence per line to the file named in the " +
                   "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
                 discussionPrompt(lease.plan, lease.plan.conversation),
-              ].join("\n\n")
+                lease.feedback,
+              ]
+                .filter(Boolean)
+                .join("\n\n")
             : lease.plan
               ? [
                   playbook && `# Playbook\n\n${playbook}`,
@@ -1904,6 +1907,8 @@ export async function executeOneJob(
                     lease.plan.phase,
                     lease.plan.currentPlan,
                   ),
+                  // The answer to a question it asked in an attempt that has ended.
+                  lease.feedback,
                   `${decisionsPrompt} Record the choices your plan relies on, so that every job in it follows them.`,
                 ]
                   .filter(Boolean)

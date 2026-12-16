@@ -121,15 +121,17 @@ export function createLeadRound(
       }
 
       const checks = await client.checks(target, need.headSha);
+      // The owner was asked about the checks and answered in words: the lead goes on with those.
+      const answered = lead.replied(need.subject, need.version);
 
-      if (checks.state === "running") {
+      if (checks.state === "running" && !answered) {
         if (waited >= leadLimits.checksWaitMs) {
           askAboutChecks(need, "The checks of this pull request have not finished for an hour.");
         }
         return null;
       }
 
-      if (checks.state === "none") {
+      if (checks.state === "none" && !answered) {
         if (waited >= checksAppearMs) {
           askAboutChecks(need, "No checks ran on this pull request, so nothing shows that the work is sound.");
         }

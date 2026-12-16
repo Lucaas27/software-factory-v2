@@ -48,6 +48,7 @@ type AdminJobs = {
   redeliver(id: string, expectedVersion: number): Job;
   mergeable(id: string): boolean;
   approveMerge(id: string, expectedVersion: number): Job;
+  awaitsAnswer(id: string): boolean;
   answer(id: string, text: string): StoredQuestion;
   createIdempotent(
     input: JobInput,
