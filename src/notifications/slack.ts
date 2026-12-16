@@ -1,9 +1,39 @@
 import type { NotificationStore, NotifiedStatus, OutboxEntry, OutboxPolicy } from "../storage/notifications.ts";
 
 // Tells the owner, in a private Slack channel, that a job needs a look. It is an alert, not a request: the message
-// carries no text a person or an agent wrote, and the receiver must check the signed-in dashboard before it acts.
+// carries no job text except the one short summary a person typed on purpose for Slack, and the receiver must check
+// the signed-in dashboard before it acts.
 
-export type SlackConfig = { enabled: false; problem?: string } | { enabled: true; webhookUrl: string };
+export type SlackConfig =
+  | { enabled: false; problem?: string }
+  // `origin` is the dashboard's own public origin. Without a valid one the alert still goes out, with no link.
+  | { enabled: true; webhookUrl: string; origin?: string; originProblem?: string };
+
+/** The only address a link may point to: the configured https origin of this dashboard, with nothing else on it. */
+export function readTrustedOrigin(raw: string | undefined): { origin: string } | { problem: string } {
+  if (!raw) {
+    return { problem: "FACTORY_PUBLIC_ORIGIN is not set, so alerts have no job link" };
+  }
+
+  try {
+    const url = new URL(raw);
+
+    if (
+      url.protocol !== "https:" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== "" ||
+      (url.pathname !== "/" && url.pathname !== "")
+    ) {
+      throw new Error("untrusted");
+    }
+
+    return { origin: url.origin };
+  } catch {
+    return { problem: "FACTORY_PUBLIC_ORIGIN is not a plain https origin, so alerts have no job link" };
+  }
+}
 
 /** Slack's own host for incoming webhooks. Nothing else is ever called. */
 const slackHost = "hooks.slack.com";
@@ -66,23 +96,88 @@ export function readSlackConfig(env: Record<string, string | undefined>): SlackC
     };
   }
 
-  return { enabled: true, webhookUrl: url.toString() };
-}
-
-/** The message. Only ids, a status and a time: no repository, title, question, log or proof. */
-export function slackMessage(entry: OutboxEntry): { text: string } {
-  const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
+  const origin = readTrustedOrigin(env.FACTORY_PUBLIC_ORIGIN);
 
   return {
-    text: [
-      `Factory job${number} ${sentences[entry.status]}.`,
-      `event: ${entry.eventId}`,
-      `job: ${entry.jobId}`,
-      ...(entry.jobNumber === null ? [] : [`number: ${entry.jobNumber}`]),
-      `status: ${statusNames[entry.status]}`,
-      `time: ${entry.occurredAt}`,
-      "This is only an alert. Check the signed-in Factory dashboard before doing anything. It is not permission to approve, merge or change a job.",
-    ].join("\n"),
+    enabled: true,
+    webhookUrl: url.toString(),
+    ...("origin" in origin ? { origin: origin.origin } : { originProblem: origin.problem }),
+  };
+}
+
+/**
+ * The typed line as one plain line, at most 120 characters. It is sent in a Slack "plain_text" field, which Slack
+ * does not read for mentions, links, commands or formatting, so nothing is swapped or hidden in the text itself.
+ */
+export function plainSummary(summary: string): string {
+  return summary.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+/** The exact job on the dashboard. It opens only after the usual sign-in. */
+export function jobLink(origin: string, jobId: string): string {
+  return `${origin}/work#job-${encodeURIComponent(jobId)}`;
+}
+
+type PlainText = { type: "plain_text"; text: string; emoji: false };
+export type SlackBlock =
+  | { type: "section"; text: PlainText | { type: "mrkdwn"; text: string; verbatim: true } }
+  | { type: "context"; elements: PlainText[] };
+export type SlackMessage = { text: string; blocks: SlackBlock[]; unfurl_links: false; unfurl_media: false };
+
+const plain = (text: string): PlainText => ({ type: "plain_text", text, emoji: false });
+
+/**
+ * The message. Ids, a status, a time, a link to the job and, only if a person typed one, a short summary. Never a
+ * repository, title, description, question, log or proof.
+ *
+ * Typed text only ever sits in a plain_text field. The top-level `text` is what a phone shows in a notification, and
+ * Slack reads it as markup, so it holds only fixed words and a number, never the summary or an address. The one
+ * link is ours and is the only markup-reading field.
+ */
+export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage {
+  const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
+  const headline = `Factory job${number} ${sentences[entry.status]}.`;
+  const summary = entry.slackSummary ? plainSummary(entry.slackSummary) : "";
+
+  return {
+    text: headline,
+    blocks: [
+      { type: "section", text: plain(headline) },
+      ...(summary ? [{ type: "section" as const, text: plain(`Summary: ${summary}`) }] : []),
+      ...(origin
+        ? [
+            {
+              type: "section" as const,
+              // `verbatim` stops Slack from turning anything else in this field into a link.
+              text: {
+                type: "mrkdwn" as const,
+                text: `<${jobLink(origin, entry.jobId)}|Open job>`,
+                verbatim: true as const,
+              },
+            },
+          ]
+        : []),
+      {
+        type: "context",
+        elements: [
+          plain(
+            [
+              `event: ${entry.eventId}`,
+              `job: ${entry.jobId}`,
+              ...(entry.jobNumber === null ? [] : [`number: ${entry.jobNumber}`]),
+              `status: ${statusNames[entry.status]}`,
+              `time: ${entry.occurredAt}`,
+            ].join("\n"),
+          ),
+          plain(
+            "This is only an alert. Sign in to Factory and check the job before doing anything. It is not permission to approve, merge or change a job.",
+          ),
+        ],
+      },
+    ],
+    // Link previews are off, so Slack does not fetch the page or show anything from it.
+    unfurl_links: false,
+    unfurl_media: false,
   };
 }
 
@@ -96,11 +191,7 @@ const sendTimeoutMs = 10_000;
 const longestWaitMs = 15 * 60 * 1_000;
 
 /** One post to the webhook. It never follows a redirect, never reads the reply and never throws. */
-export async function postToSlack(
-  webhookUrl: string,
-  message: { text: string },
-  fetcher: Fetch = fetch,
-): Promise<SendResult> {
+export async function postToSlack(webhookUrl: string, message: object, fetcher: Fetch = fetch): Promise<SendResult> {
   try {
     const response = await fetcher(webhookUrl, {
       method: "POST",
@@ -149,7 +240,7 @@ export async function deliverDue(
   const policy = options.policy ?? defaultPolicy;
 
   for (const entry of store.claimDue(now(), policy, options.limit)) {
-    const result = await postToSlack(config.webhookUrl, slackMessage(entry), options.fetcher);
+    const result = await postToSlack(config.webhookUrl, slackMessage(entry, config.origin), options.fetcher);
 
     if (result.outcome === "sent") {
       store.markSent(entry.eventId);

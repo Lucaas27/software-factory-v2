@@ -337,6 +337,7 @@ export class JobStore {
       // Left out when empty, so a request made before dependencies existed still replays.
       ...(data.dependsOn.length ? { dependsOn: [...data.dependsOn].sort() } : {}),
       ...(data.held ? { held: true } : {}),
+      ...(data.slackSummary ? { slackSummary: data.slackSummary } : {}),
       ...(data.model ? { model: data.model } : {}),
       ...(data.effort ? { effort: data.effort } : {}),
       // A keyed fingerprint, so a replay with different variables conflicts without storing any value.
@@ -498,9 +499,9 @@ export class JobStore {
       .prepare(`
       INSERT INTO jobs (
         id, repository_id, title, description, provider, worker_id, change_type, state, version, created_at, held,
-        model, effort
+        model, effort, slack_summary
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
       .run(
         job.id,
@@ -516,6 +517,7 @@ export class JobStore {
         data.held ? 1 : 0,
         job.model ?? null,
         job.effort ?? null,
+        data.slackSummary || null,
       );
 
     if (data.externalIssue) {

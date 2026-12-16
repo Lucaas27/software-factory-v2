@@ -14,6 +14,8 @@ export type OutboxEntry = {
   jobNumber: number | null;
   status: NotifiedStatus;
   occurredAt: string;
+  // The line a person typed for Slack, if any.
+  slackSummary: string | null;
   // Which try this is, counting from 1.
   attempt: number;
 };
@@ -24,6 +26,7 @@ const row = z.object({
   job_number: z.number().int().nullable(),
   status: z.enum(["ready", "waiting", "done", "failed"]),
   occurred_at: z.string(),
+  slack_summary: z.string().nullable(),
   attempts: z.number().int(),
 });
 
@@ -62,7 +65,7 @@ export class NotificationStore {
       const due = this.db
         .prepare(`
         SELECT event_id, job_id, (SELECT number FROM jobs WHERE jobs.id = o.job_id) AS job_number, status, occurred_at,
-          attempts
+          (SELECT slack_summary FROM jobs WHERE jobs.id = o.job_id) AS slack_summary, attempts
         FROM notification_outbox o
         WHERE state = 'pending' AND next_attempt_at <= ?
         ORDER BY occurred_at, o.rowid LIMIT ?
@@ -82,6 +85,7 @@ export class NotificationStore {
           jobNumber: item.job_number,
           status: item.status,
           occurredAt: item.occurred_at,
+          slackSummary: item.slack_summary,
           attempt,
         });
       }

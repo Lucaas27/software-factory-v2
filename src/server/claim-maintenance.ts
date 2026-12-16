@@ -242,6 +242,10 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
 
   if (slack.enabled) {
     console.log("[notify] Slack notifications are on");
+
+    if (slack.originProblem) {
+      console.error(`[notify] ${slack.originProblem}`);
+    }
   } else if (slack.problem) {
     console.error(`[notify] Slack notifications stay off: ${slack.problem}`);
   }
