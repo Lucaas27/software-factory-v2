@@ -18,7 +18,8 @@ Three parts, each usable by itself:
 
 ## Goals
 
-- A decision starts within 30 seconds of being needed, even when every build place is busy.
+- A decision starts within 30 seconds of being possible, even when every build place is busy. A review becomes possible
+  when the pull request's checks have finished.
 - Every change is reviewed by a fresh agent session before it merges, in repositories where the lead is on.
 - Work goes from an approved goal to merged with no person involved, unless one of the stops below applies.
 - Every decision is recorded with its reason and shown as the lead's, never as the owner's.
@@ -28,7 +29,9 @@ Three parts, each usable by itself:
 
 - Reading or answering from Slack (part 2). Writing new goals or a product brief (part 3).
 - Changing how releases work. The repository's release setting decides, as today; the lead has no way to change it.
-- Bitbucket. The lead works on GitHub repositories only.
+- Bitbucket, and repositories that do not merge by themselves. The lead can be switched on only for a GitHub repository
+  whose delivery mode is `auto_merge`; changing the mode away switches it off. Other modes are the owner's choice to merge
+  by hand.
 - Local mode without separate agent users.
 
 ## What would make it a failure
@@ -51,10 +54,18 @@ How each is held:
 - **By what the lead can do.** Its only output is one decision from a fixed list. It gets no secrets, connections,
   publish token or API access, so it cannot release, buy, sign up, change settings or push.
 - **By fixed rules in code**, checked before its decision is carried out. These go to the owner whatever it says:
-  an agent asking for a secret; a new-project goal (it creates a repository); a change that adds a reference to a secret
-  the default branch does not use; a change whose added lines contain SQL that drops, truncates or deletes.
+  - an agent asking for a secret, and a new-project goal (it creates a repository);
+  - a workflow file that uses a `secrets.` name the default branch does not use;
+  - a changed line in a workflow or deploy setting that mentions production, since merging must not become a release;
+  - outside test files, an added `DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `DROP DATABASE`, `TRUNCATE` or `DELETE` with no
+    `WHERE`, and in a database migration any `DELETE`. Dropping an index or policy, `ON DELETE` clauses and an app's ordinary
+    `DELETE ... WHERE` are left to the lead's judgement.
 - **By its own judgement, for the rest.** Each decision must answer five yes/no questions, one per stop. Any yes, or
   an answer that is missing, goes to the owner.
+
+**Only a button clears a stop.** An item raised by a stop has an **Allow** button, which covers what that item showed (those
+lines, or that answer) on that job or plan. New matches ask again. A reply in words is passed to the lead as guidance and
+never counts as permission, because reading it as permission would be a judgement about a stop.
 
 The last group is judgement and can be wrong: no rule can recognise every change that costs money or alters the product.
 The instructions say to ask when in doubt, and the log makes mistakes visible.
@@ -63,12 +74,14 @@ The instructions say to ask when in doubt, and the log makes mistakes visible.
 
 | Subject | Starts when | Decisions |
 | --- | --- | --- |
-| Review | a job reaches Review, or its merge is given up | merge, accept (no pull request needed), send back with feedback, ask the owner |
+| Review | a job is in Review and its checks have finished, or its merge is given up | merge, accept (no pull request needed), send back with feedback, ask the owner |
 | Plan | a planner finishes a plan or phases | approve, ask the planner for changes, ask the owner |
-| Question | a building agent asks one | answer, ask the owner |
-| Failure | a job ends failed or interrupted | retry with guidance, split, ask the owner |
+| Question | a building or planning agent asks one | answer, ask the owner |
+| Failure | a job or planner run ends failed or interrupted | retry with guidance, split, ask the owner |
 
-A job a person stopped or holds is left alone. A goal still being discussed by the owner and the planner is left alone.
+Creating a goal is the owner's authority for it, so the lead may approve its plan. Two things are left alone: a job a
+person stopped or holds, and a plan the owner has written to the planner about. That plan is listed under Needs you, where
+the owner approves it or presses **Let the lead decide**.
 
 **Done by code, with no agent:** a merge conflict starts the existing conflict fix, and its result is then reviewed; a
 delivery that failed is delivered again once, then goes to the owner.
@@ -84,7 +97,10 @@ names what is wrong, where, and what would settle it. Matters of taste are not a
 
 - In these repositories `auto_merge` no longer merges on its own: the lead's decision is what starts the merge.
 - The merge uses the existing path and only for the commit that was reviewed. A newer commit needs a new review.
-- Failing checks always block. A repository with no checks at all goes to the owner.
+- The review waits for the checks, so it sees their results and is done once. If they have not finished after an hour, the
+  job goes to the owner. Failing checks always block: the lead can then only send the work back or ask.
+- A repository with no checks at all goes to the owner.
+- If the merge of a reviewed job is given up twice, it goes to the owner.
 - Documentation, test, CI and chore changes under 100 changed lines get a shorter review prompt and low effort.
 
 ### Plan
@@ -98,11 +114,19 @@ existing approval, so the next phase is planned by itself when the one before it
 Answered from the goal, the plan, recorded decisions and the repository. If none of them settles it and the answer
 would be a product choice, it goes to the owner. The answer reaches the agent the way an owner's does today.
 
+A waiting agent holds its build place. When a question has waited 30 minutes for the owner, the attempt ends and frees the
+place, and the job is shown as waiting for the owner, not as failed. Answering later queues the job again with the question
+and answer as guidance. No failure run starts for it.
+
 ### Failure
 
-The lead gets the last attempt's log and notes, names the cause, and then retries with guidance, or splits the job.
+The lead gets what the factory keeps about the last attempts (progress notes, review notes, delivery and check results),
+names the cause, and then retries with guidance, or splits the job. No new log is stored for this. A failed planner run can be
+retried or go to the owner; it cannot be split.
+
 Splitting creates 2 to 5 jobs in the same goal, in the form the planner uses. Whatever waited for the old job waits for
-the new ones; the old job is archived as replaced and no longer counts towards the goal being finished.
+the new ones; the old job is archived as replaced and no longer counts towards the goal being finished. The new jobs start
+from the default branch. The factory closes the old job's open pull request with a note and keeps its branch.
 
 ## Limits
 
@@ -134,7 +158,8 @@ today's rule: fixed words, a number and a link, no job text. For repositories wi
   that have not happened. Turning it off for one repository does the same there. Work then waits for the owner as today.
 - Switching it on takes up what already waits in that repository: jobs in Review, failed jobs and finished plans.
 
-The first repository to use it is the owner's app project. The factory's own repository stays off.
+The first repository to use it is the owner's app project. Merging there updates only its staging backend and private
+preview; production is a separate run by hand. The factory's own repository stays off.
 
 ## Approaches
 
@@ -168,7 +193,8 @@ The owner chose A for its stops and its lower token use.
 
 ## How we know it works
 
-- Tests for every decision, limit, fixed rule and stale result, with a stand-in agent.
+- Tests for every decision, limit, fixed rule and stale result, with a stand-in agent, including that a reply in words
+  does not clear a stop.
 - A test that a lead run's environment has no secret, connection or publish token.
 - A trial on the app project with the lead on, starting from what waits there now. The owner reads the first ten decisions.
 - After a week: median time in Review under 15 minutes not counting checks, fewer repeat builds than the 22 in 61 before,
