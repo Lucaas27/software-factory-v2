@@ -34,6 +34,13 @@ services:
       prepare:
         condition: service_completed_successfully
     command: ["sh", "-c", "exec node scripts/local.mjs --web $${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]
+    # Only this service reads notify.env, which holds the Slack alert settings. It stays out of .env, which the worker
+    # and gateway also read, so agents never see the Slack address. See docs/notifications.md.
+    env_file:
+      - path: .env
+        required: false
+      - path: notify.env
+        required: false
     # Reachable from this machine only. The tunnel reaches it over the Compose network.
     ports:
       - "127.0.0.1:${PORT:-3000}:3000"

@@ -50,6 +50,15 @@ const env = {
   FACTORY_SECRET_KEY: readFileSync(keyFile, "utf8").trim(),
 };
 
+// The Slack alert address is for the dashboard only. A worker or gateway process never keeps it, even if it was set.
+if (workerOnly || gatewayOnly) {
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("FACTORY_NOTIFY_SLACK_")) {
+      Reflect.deleteProperty(env, name);
+    }
+  }
+}
+
 if (signIn) {
   delete env.FACTORY_LOCAL_MODE;
 

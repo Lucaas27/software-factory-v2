@@ -9,4 +9,5 @@ node_modules/
 *.sqlite-wal
 *.tsbuildinfo
 tunnel.env
+notify.env
 .worker-commit

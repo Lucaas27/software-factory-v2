@@ -54,6 +54,7 @@ import { migration as m053 } from "./053-message-agent.ts";
 import { migration as m054 } from "./054-job-next-attempt.ts";
 import { migration as m055 } from "./055-approved-merges.ts";
 import { migration as m056 } from "./056-github-renewal.ts";
+import { migration as m057 } from "./057-notification-outbox.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -114,6 +115,7 @@ export const migrations: readonly Migration[] = [
   m054,
   m055,
   m056,
+  m057,
 ];
 
 export const currentVersion = migrations.length;
