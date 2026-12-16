@@ -58,7 +58,7 @@ export function ExecutionSettings() {
       return;
     }
 
-    if (!Number.isInteger(count) || count < 1 || count > 32) {
+    if (!Number.isInteger(count) || count < 1 || count > 31) {
       setMessage("Jobs at once must be a whole number from 1 to 31.");
       return;
     }

@@ -96,7 +96,23 @@ type UsageTotals = {
   costUsd: number;
   costKnownRuns: number;
 };
-export type UsageSummary = { days: number; total: UsageTotals; byDay: Array<UsageTotals & { day: string }> };
+const noUsage = (): UsageTotals => ({
+  runs: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0,
+  costKnownRuns: 0,
+});
+
+export type UsageSummary = {
+  days: number;
+  total: UsageTotals;
+  // The part of the total that the lead agent used.
+  lead: UsageTotals;
+  byDay: Array<UsageTotals & { day: string }>;
+};
 
 export class IdempotencyConflictError extends Error {
   constructor() {
@@ -1214,6 +1230,35 @@ export class JobStore {
     return (state === "waiting" || isParked(this.db, jobId)) && this.question(jobId)?.answer === null;
   }
 
+  /** The jobs of these whose agent gave its place back while its question waits. */
+  parkedIds(ids: readonly string[]): Set<string> {
+    return new Set(ids.filter((id) => isParked(this.db, id)));
+  }
+
+  /** The jobs of these that wait for the lead agent and not for the owner. */
+  withLeadIds(ids: readonly string[]): Set<string> {
+    if (ids.length === 0) {
+      return new Set();
+    }
+
+    return new Set(
+      this.db
+        .prepare(`
+        SELECT j.id FROM jobs j JOIN repositories r ON r.id = j.repository_id AND r.lead_enabled = 1 AND r.removed = 0
+        LEFT JOIN goals g ON g.planner_job_id = j.id
+        WHERE j.id IN (${placeholders(ids)}) AND j.lead = 0 AND j.archived = 0 AND j.held = 0
+          AND j.state IN ('ready', 'waiting', 'failed', 'interrupted')
+          AND NOT EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1)
+          AND NOT EXISTS (
+            SELECT 1 FROM lead_items i
+            WHERE i.state = 'open' AND (i.subject_job_id = j.id OR i.subject_goal_id = g.id)
+          )
+      `)
+        .all(...ids)
+        .map((row) => z.object({ id: z.string() }).parse(row).id),
+    );
+  }
+
   /**
    * Records the answer to the open question. An agent that still waits is given it; a job whose agent gave its place
    * back is queued again, and the next attempt is told both.
@@ -1260,7 +1305,7 @@ export class JobStore {
     const since = now - days * 24 * 60 * 60 * 1000;
     const rows = this.db
       .prepare(`
-      SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day,
+      SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch') AS day, j.lead,
         COUNT(*) AS runs,
         SUM(u.input_tokens) AS input_tokens,
         SUM(u.output_tokens) AS output_tokens,
@@ -1270,13 +1315,14 @@ export class JobStore {
         SUM(CASE WHEN u.cost_usd IS NULL THEN 0 ELSE 1 END) AS cost_known_runs
       FROM job_usage u JOIN jobs j ON j.id = u.job_id
       WHERE u.created_at >= ? AND (? IS NULL OR j.repository_id = ?)
-      GROUP BY day ORDER BY day
+      GROUP BY day, j.lead ORDER BY day, j.lead
     `)
       .all(since, repositoryId ?? null, repositoryId ?? null)
       .map((value) =>
         z
           .object({
             day: z.string(),
+            lead: z.number().int(),
             runs: z.number().int(),
             input_tokens: z.number(),
             output_tokens: z.number(),
@@ -1287,38 +1333,27 @@ export class JobStore {
           })
           .parse(value),
       );
-    const total: UsageTotals = {
-      runs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      costUsd: 0,
-      costKnownRuns: 0,
-    };
-    const byDay = rows.map((row) => {
-      const day: UsageTotals & { day: string } = {
-        day: row.day,
-        runs: row.runs,
-        inputTokens: row.input_tokens,
-        outputTokens: row.output_tokens,
-        cacheReadTokens: row.cache_read_tokens,
-        cacheWriteTokens: row.cache_write_tokens,
-        costUsd: row.cost_usd ?? 0,
-        costKnownRuns: row.cost_known_runs,
-      };
-      total.runs += day.runs;
-      total.inputTokens += day.inputTokens;
-      total.outputTokens += day.outputTokens;
-      total.cacheReadTokens += day.cacheReadTokens;
-      total.cacheWriteTokens += day.cacheWriteTokens;
-      total.costUsd += day.costUsd;
-      total.costKnownRuns += day.costKnownRuns;
+    const total = noUsage();
+    const lead = noUsage();
+    const byDay: UsageSummary["byDay"] = [];
 
-      return day;
-    });
+    for (const row of rows) {
+      if (byDay.at(-1)?.day !== row.day) {
+        byDay.push({ day: row.day, ...noUsage() });
+      }
 
-    return { days, total, byDay };
+      for (const sum of [total, byDay.at(-1)!, ...(row.lead ? [lead] : [])]) {
+        sum.runs += row.runs;
+        sum.inputTokens += row.input_tokens;
+        sum.outputTokens += row.output_tokens;
+        sum.cacheReadTokens += row.cache_read_tokens;
+        sum.cacheWriteTokens += row.cache_write_tokens;
+        sum.costUsd += row.cost_usd ?? 0;
+        sum.costKnownRuns += row.cost_known_runs;
+      }
+    }
+
+    return { days, total, lead, byDay };
   }
 
   /** Proof files for a job, newest first. Files older than the retention period are removed first. */

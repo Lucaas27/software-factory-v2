@@ -8,13 +8,14 @@ import { cn } from "../../lib/cn";
 import { listTokens, type TokenStatus } from "../dashboard/api";
 import { UsageLimits } from "../dashboard/usage-limits";
 import { UsageStats } from "../dashboard/usage-stats";
+import { NeedsYou } from "../lead/needs-you";
 import { ClaudeExpiryNotice } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { JobNumber } from "../work/job-number";
-import { stageOf, stages } from "../work/stages";
+import { stageOf, stages, stateText } from "../work/stages";
 import { useJobs } from "./use-jobs";
 
 const tones: Record<string, string> = {
@@ -57,6 +58,7 @@ export function DashboardPage() {
         }
       />
       <ClaudeExpiry />
+      <NeedsYou onChanged={jobs.refresh} />
       {jobs.error && (
         <p className="m-0 mb-4 text-sm text-danger" role="alert">
           Could not load jobs. {jobs.error}
@@ -120,7 +122,7 @@ export function RecentJobList({ jobs }: { jobs: Job[] }) {
               {job.title}
             </span>
             <span className="font-mono text-xs text-muted-foreground">{job.provider}</span>
-            <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{job.state}</span>
+            <span className="rounded-full bg-muted px-2 py-0.5 font-mono text-xs">{stateText(job)}</span>
           </Link>
         </li>
       ))}

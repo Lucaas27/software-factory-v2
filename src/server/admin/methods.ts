@@ -38,7 +38,8 @@ export function methodFor(action: AdminAction): {
     action === "listGoals" ||
     action === "getGoal" ||
     action === "listGoalMessages" ||
-    action === "getLead";
+    action === "getLead" ||
+    action === "listLeadDecisions";
   const expectedMethod = readAction
     ? "GET"
     : action === "putRepository" ||

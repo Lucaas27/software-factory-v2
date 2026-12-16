@@ -1,6 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { type LeadAction, type LeadDecision, leadDecision, leadLimits, stopsRaised } from "../lead/decision.ts";
+import {
+  type LeadAction,
+  type LeadDecision,
+  leadDecision,
+  leadLimits,
+  stopsRaised,
+  stopWords,
+} from "../lead/decision.ts";
 import { type StopMatch, unallowed } from "../lead/stops.ts";
 import { inTransaction } from "./database.ts";
 import { GoalStore } from "./goals.ts";
@@ -31,15 +38,6 @@ const wanted: Record<LeadAction, string> = {
   retry: "try this again",
   split: "split this job into smaller ones",
   ask_owner: "ask you",
-};
-
-/** The stops in plain words, as they are shown to the owner. */
-export const stopWords: Record<StopMatch["stop"], string> = {
-  release: "a production release",
-  spending: "spending money",
-  access: "new accounts, secrets or wider access",
-  data_deletion: "deleting data",
-  product_change: "changing what the product is",
 };
 
 /** Does what the run decided, in one transaction. Dropped when the job or plan is no longer as the lead saw it. */

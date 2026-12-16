@@ -239,6 +239,8 @@ export type JobQuestion = {
   askedAt: number;
   answer: string | null;
   answeredAt: number | null;
+  // The lead agent answered it.
+  byLead?: true;
 };
 
 const questionSchema = z
@@ -250,6 +252,7 @@ const questionSchema = z
     askedAt: z.number().int(),
     answer: z.string().nullable(),
     answeredAt: z.number().int().nullable(),
+    byLead: z.literal(true).optional(),
   })
   .nullable();
 

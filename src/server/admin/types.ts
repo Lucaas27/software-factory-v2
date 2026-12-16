@@ -33,6 +33,8 @@ type AdminAuth = {
 
 type AdminJobs = {
   awaitingMerge(ids: readonly string[]): Set<string>;
+  parkedIds(ids: readonly string[]): Set<string>;
+  withLeadIds(ids: readonly string[]): Set<string>;
   setAgent: JobStore["setAgent"];
   get(id: string): Job | null;
   list(input?: z.input<typeof listJobsInput>): JobPage;
@@ -216,6 +218,7 @@ export type Dependencies = {
     | "allow"
     | "reply"
     | "handOver"
+    | "decisions"
   >;
   // Signs Codex and Copilot in on this machine. Absent where jobs do not run here.
   agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
@@ -320,7 +323,8 @@ export type AdminAction =
   | "setLead"
   | "allowLeadItem"
   | "replyToLeadItem"
-  | "handOverGoal";
+  | "handOverGoal"
+  | "listLeadDecisions";
 export type Params = {
   id?: string;
   dependencyId?: string;

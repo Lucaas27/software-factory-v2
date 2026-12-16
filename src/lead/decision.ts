@@ -8,6 +8,15 @@ import { hasCycle, plannedJob } from "../goals/plan.ts";
 export const stopNames = ["release", "spending", "access", "data_deletion", "product_change"] as const;
 export type StopName = (typeof stopNames)[number];
 
+/** The stops in plain words, as they are shown to the owner. */
+export const stopWords: Record<StopName, string> = {
+  release: "a production release",
+  spending: "spending money",
+  access: "new accounts, secrets or wider access",
+  data_deletion: "deleting data",
+  product_change: "changing what the product is",
+};
+
 export const leadLimits = {
   sendBacks: 3,
   planChanges: 2,

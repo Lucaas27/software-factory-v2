@@ -13,6 +13,7 @@ import {
   setRepositoryDelivery,
   setRepositoryEnabled,
 } from "../dashboard/api";
+import { RepositoryLead } from "../lead/lead-settings";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
@@ -287,6 +288,7 @@ function RepositoryCard({
             ))}
           </Select>
         </Field>
+        <RepositoryLead repository={repository} disabled={pending} save={save} />
         <Field
           label="Checks before Review"
           hint={

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RequestError, readJson } from "../http.ts";
+import { query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** The lead agent: what it asks the owner, and the switch that pauses it. */
@@ -12,7 +13,8 @@ export function leadHandlers(context: Context): Handler {
       action !== "setLead" &&
       action !== "allowLeadItem" &&
       action !== "replyToLeadItem" &&
-      action !== "handOverGoal"
+      action !== "handOverGoal" &&
+      action !== "listLeadDecisions"
     ) {
       return undefined;
     }
@@ -29,6 +31,15 @@ export function leadHandlers(context: Context): Handler {
 
     if (action === "getLead") {
       return overview();
+    }
+
+    if (action === "listLeadDecisions") {
+      const search = query(request, ["jobId", "goalId"]);
+      const subject = z
+        .union([z.object({ jobId: z.string().uuid() }).strict(), z.object({ goalId: z.string().uuid() }).strict()])
+        .parse(Object.fromEntries(search));
+
+      return Response.json({ decisions: lead.decisions(subject) }, { headers: { "cache-control": "no-store" } });
     }
 
     if (action === "setLead") {

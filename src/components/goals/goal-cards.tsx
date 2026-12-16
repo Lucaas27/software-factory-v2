@@ -46,6 +46,13 @@ export function progressTone(progress: GoalSummary["progress"]) {
           : ("info" as const);
 }
 
+/** Where a goal stands, in words. What the lead agent deals with does not wait for the person. */
+export function goalStatus(goal: Pick<GoalSummary, "progress" | "withLead">) {
+  return goal.withLead
+    ? { words: "With the lead agent", tone: "info" as const }
+    : { words: progressWords[goal.progress], tone: progressTone(goal.progress) };
+}
+
 export function goalHref(goal: Pick<GoalSummary, "id">): string {
   return `/goals/${encodeURIComponent(goal.id)}`;
 }
@@ -151,6 +158,9 @@ function draftNote(goal: GoalSummary): string {
   if (goal.discussing) {
     return "Being talked through";
   }
+  if (goal.progress === "plan_ready" && goal.withLead) {
+    return "No jobs yet: the lead agent checks the plan";
+  }
   if (goal.progress === "plan_ready") {
     return "No jobs yet: the plan needs your approval";
   }
@@ -167,7 +177,7 @@ function phaseStatus(phase: GoalSummary): string {
   if (phase.progress === "waiting") {
     return "Waiting";
   }
-  const words = progressWords[phase.progress];
+  const { words } = goalStatus(phase);
   return phase.progress === "running" ? `${words} ${phase.jobs.done}/${phase.jobs.total}` : words;
 }
 
@@ -193,7 +203,7 @@ function SplitGoalCard({
             <Target className="size-4 shrink-0 text-primary" aria-hidden />
             <span className="truncate">{goal.title}</span>
           </span>
-          <Badge tone={progressTone(shown.progress)}>{progressWords[shown.progress]}</Badge>
+          <Badge tone={goalStatus(shown).tone}>{goalStatus(shown).words}</Badge>
         </div>
         <GoalProgressBar goal={goal} />
         <span className="text-xs text-muted-foreground">
@@ -264,7 +274,7 @@ export function ActiveGoals({
 
   // Said on the folded heading, so folding never hides that something is waiting for the person.
   const needYou = goals.filter(
-    (goal) => progressTone(goal.progress) === "warning" || goal.progress === "plan_failed",
+    (goal) => goalStatus(goal).tone === "warning" || (goal.progress === "plan_failed" && !goal.withLead),
   ).length;
   const Chevron = folded ? ChevronRight : ChevronDown;
 
@@ -323,7 +333,7 @@ export function ActiveGoals({
                     <Target className="size-4 shrink-0 text-primary" aria-hidden />
                     <span className="truncate">{goal.title}</span>
                   </span>
-                  <Badge tone={progressTone(goal.progress)}>{progressWords[goal.progress]}</Badge>
+                  <Badge tone={goalStatus(goal).tone}>{goalStatus(goal).words}</Badge>
                 </div>
                 <GoalProgressBar goal={goal} />
                 <span className="text-xs text-muted-foreground">

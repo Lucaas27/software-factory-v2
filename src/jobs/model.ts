@@ -135,6 +135,10 @@ export type Job = {
   mergePending?: boolean;
   // Added by the API. True while a person has not released the job; workers do not claim it.
   held?: boolean;
+  // Added by the API. The agent asked something and gave its place back meanwhile: the job waits for the answer.
+  parked?: boolean;
+  // Added by the API. The lead agent deals with this job, so it does not wait for a person.
+  withLead?: boolean;
 };
 
 export type JobEvent = {

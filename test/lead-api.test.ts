@@ -50,6 +50,11 @@ function setup(auth: { signedIn?: boolean; trusted?: boolean } = {}, options: { 
 
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
+  const read = async (action: Action, query: string) => {
+    const response = await admin(action, new Request(`https://f.example/api/v1/lead?${query}`), {});
+
+    return { status: response.status, body: await response.json() };
+  };
   const put = (body: object) =>
     call(
       "putRepository",
@@ -72,7 +77,7 @@ function setup(auth: { signedIn?: boolean; trusted?: boolean } = {}, options: { 
     return { id, item };
   };
 
-  return { ...f, audit, call, put, stopped };
+  return { ...f, audit, call, read, put, stopped };
 }
 
 test("every action needs a signed-in owner, and every change a trusted origin", async () => {
@@ -210,4 +215,21 @@ test("switching it off for a repository drops its runs at once", async () => {
   })!;
   expect((await f.put({ lead: { enabled: false } })).body.repository.lead).toBe(false);
   expect(f.lead.run(run)?.state).toBe("dropped");
+});
+
+test("a job's and a goal's decisions can be read, and the list marks jobs the lead has or that wait for you", async () => {
+  const f = setup();
+  const { id } = f.job();
+  f.delivered(id);
+
+  const read = (query: string) => f.read("listLeadDecisions", query);
+  expect(await read(`jobId=${id}`)).toEqual({ status: 200, body: { decisions: [] } });
+  expect((await read(`goalId=${f.planned().id}`)).status).toBe(200);
+  expect((await read("")).status).toBe(400);
+  expect((await read(`jobId=${id}&goalId=${id}`)).status).toBe(400);
+
+  expect((await f.read("listJobs", "")).body.jobs.find((job: { id: string }) => job.id === id)).toMatchObject({
+    withLead: true,
+  });
+  expect((await f.call("getJob", "GET", undefined, { id })).body.job).toMatchObject({ withLead: true });
 });

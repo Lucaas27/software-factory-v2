@@ -88,10 +88,14 @@ export function jobHandlers(context: Context): Handler {
       const held = jobs.heldIds(ids);
       const conflicts = jobs.conflicting(ids);
       const merging = jobs.awaitingMerge(ids);
+      const parked = jobs.parkedIds(ids);
+      const withLead = jobs.withLeadIds(ids);
       const listed = page.jobs.map((job) => ({
         ...job,
         ...(conflicts.has(job.id) ? { conflictingPullRequest: conflicts.get(job.id) } : {}),
         ...(merging.has(job.id) ? { mergePending: true } : {}),
+        ...(parked.has(job.id) ? { parked: true } : {}),
+        ...(withLead.has(job.id) ? { withLead: true } : {}),
         waitsFor: waiting.get(job.id) ?? [],
         held: held.has(job.id),
       }));
@@ -115,6 +119,8 @@ export function jobHandlers(context: Context): Handler {
             ...job,
             ...(conflict ? { conflictingPullRequest: conflict } : {}),
             ...(jobs.awaitingMerge([id]).has(id) ? { mergePending: true } : {}),
+            ...(jobs.parkedIds([id]).has(id) ? { parked: true } : {}),
+            ...(jobs.withLeadIds([id]).has(id) ? { withLead: true } : {}),
             waitsFor: jobs.waitsFor([id]).get(id) ?? [],
             held: jobs.heldIds([id]).has(id),
           },

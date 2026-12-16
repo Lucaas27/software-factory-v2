@@ -12,8 +12,22 @@ export const stages = [
 
 export type StageId = (typeof stages)[number]["id"];
 
+/** The job's state as people read it. */
+export function stateText(job: Pick<Job, "state" | "held" | "parked" | "withLead">): string {
+  if (job.parked) {
+    return job.withLead ? "waiting" : "waiting for you";
+  }
+
+  return job.held ? "held" : job.state;
+}
+
 // Failed, stopped and interrupted jobs are not on the board: they have no stage.
 export function stageOf(job: Job): StageId | null {
+  // Its agent gave its place back and goes on once its question is answered.
+  if (job.parked) {
+    return "run";
+  }
+
   switch (job.state) {
     case "queued":
       return job.held ? "plan" : "queued";

@@ -6,7 +6,7 @@ import { type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } 
 import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 import { recordAgentDecisions } from "./decisions.ts";
-import { archivableStates, deleteHeldJob, JobNotArchivableError } from "./jobs.ts";
+import { archivableStates, deleteHeldJob, isParked, JobNotArchivableError } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { literals } from "./sql.ts";
 
@@ -72,6 +72,8 @@ export type GoalSummary = Goal & {
   progress: GoalProgress;
   plannerState: JobState | null;
   jobs: { total: number; done: number; ready: number; failed: number };
+  // The lead agent deals with what this goal waits for, so it does not wait for a person.
+  withLead?: true;
 };
 
 export type GoalDetail = {
@@ -91,6 +93,8 @@ export type GoalJob = {
   state: JobState;
   held: boolean;
   dependsOn: string[];
+  // The agent asked something and gave its place back meanwhile.
+  parked?: true;
 };
 
 export type GoalIssueSummary = { number: number; title: string; url: string; replaces?: number };
@@ -433,9 +437,11 @@ export class GoalStore {
       : undefined;
     const plannerState = plannerRow ? jobState.parse(z.object({ state: z.string() }).parse(plannerRow).state) : null;
     const states = this.db
-      .prepare(`SELECT state FROM jobs WHERE goal_id = ? AND ${notReplaced}`)
+      .prepare(`SELECT id, state FROM jobs WHERE goal_id = ? AND ${notReplaced}`)
       .all(goal.id)
-      .map((row) => z.object({ state: z.string() }).parse(row).state);
+      .map((row) => z.object({ id: z.string(), state: z.string() }).parse(row))
+      // A job that waits for an answer has not failed.
+      .map((job) => (isParked(this.db, job.id) ? "waiting" : job.state));
     const jobs = {
       total: states.length,
       done: states.filter((state) => state === "done").length,
@@ -451,7 +457,8 @@ export class GoalStore {
           goal.plannerJobId &&
           this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND held = 1 AND state = 'queued'").get(goal.plannerJobId),
       );
-    const failed = Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
+    const asking = Boolean(goal.plannerJobId && isParked(this.db, goal.plannerJobId));
+    const failed = !asking && Boolean(plannerState && ["failed", "stopped", "interrupted"].includes(plannerState));
     const progress: GoalProgress =
       goal.state === "cancelled"
         ? "cancelled"
@@ -463,8 +470,8 @@ export class GoalStore {
               : children.some((child) => child.progress === "needs_review" || child.progress === "plan_ready")
                 ? "needs_review"
                 : "running"
-            : goal.state === "draft" && goal.discussing
-              ? plannerState === "done"
+            : goal.state === "draft" && (goal.discussing || asking)
+              ? plannerState === "done" || asking
                 ? "discussing"
                 : failed
                   ? "plan_failed"
@@ -498,7 +505,33 @@ export class GoalStore {
       progress,
       plannerState,
       jobs,
+      ...(this.isWithLead(goal, progress, children) ? { withLead: true as const } : {}),
     };
+  }
+
+  private isWithLead(goal: Goal, progress: GoalProgress, children: GoalSummary[]): boolean {
+    if (progress !== "plan_ready" && progress !== "plan_failed" && progress !== "needs_review") {
+      return false;
+    }
+
+    if (children.length > 0) {
+      return children.every(
+        (child) => child.withLead || (child.progress !== "needs_review" && child.progress !== "plan_ready"),
+      );
+    }
+
+    return Boolean(
+      this.db
+        .prepare(`
+        SELECT 1 FROM repositories r WHERE r.id = ? AND r.lead_enabled = 1 AND r.removed = 0
+          AND NOT EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1)
+          AND NOT EXISTS (
+            SELECT 1 FROM lead_items i LEFT JOIN jobs j ON j.id = i.subject_job_id
+            WHERE i.state = 'open' AND (i.subject_goal_id = ? OR i.subject_job_id = ? OR j.goal_id = ?)
+          )
+      `)
+        .get(goal.repositoryId, goal.id, goal.plannerJobId ?? null, goal.id),
+    );
   }
 
   /** Everything the goal page shows. The API and the live stream both send exactly this. */
@@ -524,6 +557,7 @@ export class GoalStore {
     phase: number | undefined;
     progress: GoalProgress;
     jobs: { total: number; done: number };
+    withLead?: true;
   }[] {
     return this.childrenOf(goalId).map((child) => ({
       id: child.id,
@@ -531,6 +565,7 @@ export class GoalStore {
       phase: child.phase,
       progress: child.progress,
       jobs: child.jobs,
+      ...(child.withLead ? { withLead: true as const } : {}),
     }));
   }
 
@@ -605,6 +640,7 @@ export class GoalStore {
         dependsOn: waits
           .all(row.id)
           .map((item) => z.object({ depends_on_job_id: z.string() }).parse(item).depends_on_job_id),
+        ...(isParked(this.db, row.id) ? { parked: true as const } : {}),
       };
     });
   }

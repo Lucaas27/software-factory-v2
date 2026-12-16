@@ -89,6 +89,18 @@ export type WaitingItem = LeadItem & {
   secrets: boolean;
   // The goal whose planner asks, when the job is a planner's.
   plannerOf: string | null;
+  // A plan that waits only because the owner wrote to its planner.
+  canHandOver: boolean;
+};
+
+/** A decision that was carried out, as the dashboard shows it. */
+export type LeadNote = {
+  id: string;
+  action: LeadAction | "merge_gave_up";
+  reason: string;
+  // The feedback, answer or guidance that went with it.
+  text: string | null;
+  decidedAt: number;
 };
 
 export type LeadCounts = { sendBacks: number; planChanges: number; retries: number; mergeGiveUps: number };
@@ -630,7 +642,11 @@ export class LeadStore {
         COALESCE(j.repository_id, g.repository_id) AS repository_id, p.id AS planner_of,
         i.kind = 'question' AND (
           SELECT secrets FROM job_questions WHERE job_id = j.id ORDER BY id DESC LIMIT 1
-        ) IS NOT NULL AS secrets
+        ) IS NOT NULL AS secrets,
+        i.kind = 'plan' AND i.stops = '[]' AND g.new_project = 0 AND g.discussing = 0 AND EXISTS (
+          SELECT 1 FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'you' AND m.by_lead = 0
+            AND m.id > g.handed_over_after
+        ) AS can_hand_over
       FROM lead_items i LEFT JOIN jobs j ON j.id = i.subject_job_id LEFT JOIN goals g ON g.id = i.subject_goal_id
       LEFT JOIN goals p ON p.planner_job_id = j.id
       WHERE i.id = ?
@@ -644,6 +660,7 @@ export class LeadStore {
           repository_id: z.string(),
           planner_of: z.string().nullable(),
           secrets: z.number(),
+          can_hand_over: z.number().nullable(),
         })
         .parse(about.get(item.id));
 
@@ -654,8 +671,38 @@ export class LeadStore {
         repositoryId: row.repository_id,
         secrets: row.secrets === 1,
         plannerOf: row.planner_of,
+        canHandOver: row.can_hand_over === 1,
       };
     });
+  }
+
+  /** What the lead decided about a job or goal, newest first. */
+  decisions(subject: LeadSubject): LeadNote[] {
+    return this.db
+      .prepare(`
+      SELECT id, action, decision, decided_at FROM lead_runs
+      WHERE subject = ? AND state = 'applied' AND action IS NOT NULL AND decision IS NOT NULL
+      ORDER BY decided_at DESC, rowid DESC LIMIT 20
+    `)
+      .all(subjectKey(subject))
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.string(),
+            action: z.custom<LeadNote["action"]>((action) => typeof action === "string"),
+            decision: json(z.object({ reason: z.string(), text: z.string().optional() })),
+            decided_at: z.number().int(),
+          })
+          .parse(value);
+
+        return {
+          id: row.id,
+          action: row.action,
+          reason: row.decision.reason,
+          text: row.decision.text ?? null,
+          decidedAt: row.decided_at,
+        };
+      });
   }
 
   /** Tells the owner that something happened. The same `key` is told once. */

@@ -92,7 +92,9 @@ export function JobQuestionPanel({ jobId, waiting }: { jobId: string; waiting: b
       <h3>The agent has a question</h3>
       <Markdown>{question.question}</Markdown>
       {answered ? (
-        <p role="status">You answered: {question.answer}</p>
+        <p role="status">
+          {question.byLead ? "The lead agent" : "You"} answered: {question.answer}
+        </p>
       ) : (
         <>
           {wanted.map((name) => (

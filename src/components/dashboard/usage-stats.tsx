@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
-import { getUsage, type UsageSummary } from "./api";
+import { getUsage, type UsageSummary, type UsageTotals } from "./api";
 
 type Days = 7 | 30 | 90;
 
@@ -99,8 +99,31 @@ export function UsageStats({ repositoryId, refreshKey }: { repositoryId: string;
           </Card>
         ))}
       </div>
+      {summary && <LeadUsage lead={summary.lead} />}
       <UsageChart byDay={summary?.byDay ?? []} days={days} />
     </section>
+  );
+}
+
+/** What the lead agent used of the totals above. Nothing is shown where it has not run. */
+export function LeadUsage({ lead }: { lead: UsageTotals }) {
+  if (lead.runs === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border bg-card px-4 py-3 text-sm">
+      <span className="font-medium">Lead agent</span>
+      <span className="text-xs text-muted-foreground">
+        {lead.runs} {lead.runs === 1 ? "run" : "runs"}, included above
+      </span>
+      <span className="ml-auto flex flex-wrap gap-x-4 font-mono text-xs">
+        <span>{formatTokens(lead.inputTokens)} in</span>
+        <span>{formatTokens(lead.outputTokens)} out</span>
+        <span>{formatTokens(lead.cacheReadTokens + lead.cacheWriteTokens)} cached</span>
+        <span>{lead.costKnownRuns > 0 ? `$${lead.costUsd.toFixed(2)}` : "no cost reported"}</span>
+      </span>
+    </div>
   );
 }
 

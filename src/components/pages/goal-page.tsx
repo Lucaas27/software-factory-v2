@@ -16,19 +16,13 @@ import {
   startGoalPhase,
   writeGoalPlan,
 } from "../dashboard/api";
-import {
-  ArchiveGoalButton,
-  GoalProgressBar,
-  goalCount,
-  goalHref,
-  isFinished,
-  progressTone,
-  progressWords,
-} from "../goals/goal-cards";
+import { ArchiveGoalButton, GoalProgressBar, goalCount, goalHref, goalStatus, isFinished } from "../goals/goal-cards";
 import { GoalChat } from "../goals/goal-chat";
 import { PhaseEditor, PlanEditor } from "../goals/plan-editor";
 import { ProjectRepositoryCard } from "../goals/project-repository";
 import { useGoal } from "../goals/use-goal";
+import { LeadNotes } from "../lead/lead-notes";
+import { aboutGoal, NeedsYou } from "../lead/needs-you";
 import { PageHeader } from "../shell/app-shell";
 import { useProject } from "../shell/project-context";
 import { Badge } from "../ui/badge";
@@ -82,12 +76,19 @@ export function GoalPage({ id }: { id: string }) {
         }${live ? "live" : "refreshing every 20 seconds"}`}
         actions={
           <>
-            <Badge tone={progressTone(detail.goal.progress)}>{progressWords[detail.goal.progress]}</Badge>
+            <Badge tone={goalStatus(detail.goal).tone}>{goalStatus(detail.goal).words}</Badge>
             {(detail.goal.archived || isFinished(detail.goal)) && (
               <ArchiveGoalButton goal={detail.goal} onChanged={() => router.push("/work")} />
             )}
           </>
         }
+      />
+      <NeedsYou
+        about={aboutGoal(
+          id,
+          (detail.jobs ?? []).map((job) => job.id),
+        )}
+        onChanged={refresh}
       />
       <PhaseNotice goal={detail.goal} onChanged={refresh} />
       {detail.goal.description && (
@@ -119,7 +120,10 @@ export function GoalPage({ id }: { id: string }) {
       ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <PlanSection key={detail.goal.id} detail={detail} />
-          <GoalChat detail={detail} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <GoalChat detail={detail} />
+            <LeadNotes subject={{ goalId: id }} version={`${detail.goal.state}-${detail.messages.length}`} />
+          </div>
         </div>
       )}
     </>
@@ -448,7 +452,7 @@ function GoalPhases({ children }: { children: NonNullable<GoalDetail["children"]
           <Link href={goalHref(phase)} className="font-medium">
             {phase.title}
           </Link>
-          <Badge tone={progressTone(phase.progress)}>{progressWords[phase.progress]}</Badge>
+          <Badge tone={goalStatus(phase).tone}>{goalStatus(phase).words}</Badge>
           {phase.jobs.total > 0 && (
             <span className="ml-auto text-xs text-muted-foreground">
               {phase.jobs.done}/{phase.jobs.total} jobs done
@@ -544,14 +548,18 @@ function GoalJobs({ jobs }: { jobs: GoalJob[] }) {
                 tone={
                   job.state === "done"
                     ? "success"
-                    : job.state === "ready" || job.state === "waiting"
+                    : job.parked || job.state === "ready" || job.state === "waiting"
                       ? "warning"
                       : ["failed", "stopped", "interrupted"].includes(job.state)
                         ? "danger"
                         : "info"
                 }
               >
-                {job.held && job.state === "queued" ? "Held" : (stateWords[job.state] ?? job.state)}
+                {job.held && job.state === "queued"
+                  ? "Held"
+                  : job.parked
+                    ? stateWords.waiting
+                    : (stateWords[job.state] ?? job.state)}
               </Badge>
             </span>
             {job.dependsOn.length > 0 && (

@@ -9,16 +9,16 @@ import type { Repository } from "../../repositories/model";
 import type { AgentConnection } from "../dashboard/api";
 import { deleteJob, dropJobDependency, fixJobConflicts, releaseJob, setJobArchived } from "../dashboard/api";
 import { JobActions } from "../job-actions/job-actions";
+import { LeadNotes } from "../lead/lead-notes";
+import { aboutJob, NeedsYou } from "../lead/needs-you";
 import { useAgents, waitingForAgent } from "../settings/agents-card";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle, SheetContent } from "../ui/dialog";
 import { Markdown, plainText } from "../ui/markdown";
-import { type StageId, stageOf, stages } from "../work/stages";
+import { type StageId, stageOf, stages, stateText } from "../work/stages";
 import { AgentChange } from "./agent-change";
 import { JobNumber } from "./job-number";
-
-const sideExits = ["failed", "stopped", "interrupted"] as const;
 
 const stageColours: Record<StageId, string> = {
   plan: "bg-muted-foreground",
@@ -71,7 +71,9 @@ export function ago(iso: string, now = Date.now()): string {
 }
 
 function StateBadge({ job }: { job: Job }) {
-  return <Badge tone={job.held ? "default" : stateTones[job.state]}>{job.held ? "held" : job.state}</Badge>;
+  const tone = job.parked ? "warning" : job.held ? "default" : stateTones[job.state];
+
+  return <Badge tone={tone}>{stateText(job)}</Badge>;
 }
 
 function ArchiveButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<void> }) {
@@ -345,6 +347,7 @@ function JobCard({
         <Badge>{agentNames[job.provider]}</Badge>
         {job.conflictingPullRequest && <Badge tone="warning">Has conflicts</Badge>}
         {job.mergePending && <Badge>Waiting for checks, merges by itself</Badge>}
+        {job.withLead && !job.mergePending && <Badge tone="info">With the lead agent</Badge>}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
           <Clock className="size-3" aria-hidden />
           {ago(job.createdAt)}
@@ -382,7 +385,7 @@ export function JobBoard({
   // Absent while looking at archived jobs.
   onArchiveDone?: () => void;
 }) {
-  const attention = jobs.filter((job) => (sideExits as readonly string[]).includes(job.state));
+  const attention = jobs.filter((job) => stageOf(job) === null);
   const { agents } = useAgents();
 
   return (
@@ -555,6 +558,7 @@ export function JobSheet({
               {repositoryLabel(job, repositories)} · created {ago(job.createdAt)}
             </DialogDescription>
           </DialogHeader>
+          <NeedsYou about={aboutJob(job.id)} onJob onChanged={onRefresh} />
           {job.held && (
             <div className="flex items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">
               <Pause className="size-4 text-muted-foreground" aria-hidden />
@@ -593,6 +597,7 @@ export function JobSheet({
           {["queued", "ready", "failed", "stopped", "interrupted"].includes(job.state) && (
             <AgentChange key={job.id} kind="jobs" current={job} onChanged={onRefresh} />
           )}
+          <LeadNotes key={`lead-${job.id}`} subject={{ jobId: job.id }} version={job.version} />
           <JobActions job={job} onRefresh={onRefresh} />
           {(job.archived || ["done", "failed", "stopped", "interrupted"].includes(job.state)) && (
             <div>
