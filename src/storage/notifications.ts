@@ -8,11 +8,16 @@ import { openDatabase } from "./database.ts";
 
 export type NotifiedStatus = "ready" | "waiting" | "done" | "failed";
 
+/** What the lead agent has to tell the owner. These are written by the code that finds them, not by the trigger. */
+export const leadAlerts = ["needs_you_job", "needs_you_plan", "goal_finished", "lead_paused", "lead_limit"] as const;
+export type LeadAlert = (typeof leadAlerts)[number];
+
 export type OutboxEntry = {
   eventId: string;
+  // The job the change is about. For a lead alert about a plan or goal it is that goal, and "" for one about neither.
   jobId: string;
   jobNumber: number | null;
-  status: NotifiedStatus;
+  status: NotifiedStatus | LeadAlert;
   // A planner has written a plan that nobody has approved yet.
   planReady: boolean;
   occurredAt: string;
@@ -26,7 +31,7 @@ const row = z.object({
   event_id: z.string(),
   job_id: z.string(),
   job_number: z.number().int().nullable(),
-  status: z.enum(["ready", "waiting", "done", "failed"]),
+  status: z.enum(["ready", "waiting", "done", "failed", ...leadAlerts]),
   plan_ready: z.number().int(),
   occurred_at: z.string(),
   slack_summary: z.string().nullable(),
@@ -41,6 +46,16 @@ export type OutboxPolicy = {
   /** Wait before the next try, given the try that was just made. */
   backoffMs: (attempt: number) => number;
 };
+
+/** Lists an alert of the lead agent, in the caller's transaction. The same `key` is never listed twice. */
+export function addLeadAlert(
+  db: DatabaseSync,
+  alert: { status: LeadAlert; key: string; subjectId?: string; at: string },
+): void {
+  db.prepare(
+    "INSERT OR IGNORE INTO notification_outbox (event_id, job_id, status, occurred_at) VALUES (?, ?, ?, ?)",
+  ).run(`${alert.status}.${alert.key}`, alert.subjectId ?? "", alert.status, alert.at);
+}
 
 export class NotificationStore {
   private readonly db: DatabaseSync;
@@ -70,6 +85,17 @@ export class NotificationStore {
         .prepare(`
         UPDATE notification_outbox SET state = 'expired'
         WHERE state = 'pending' AND status = 'ready' AND job_id IN (SELECT planner_job_id FROM goals)
+      `)
+        .run();
+
+      // A lead agent's own runs are never news. Where it is at work it deals with the rest, and asks when it must.
+      this.db
+        .prepare(`
+        UPDATE notification_outbox SET state = 'expired'
+        WHERE state = 'pending' AND status IN ('ready', 'waiting', 'done', 'failed') AND job_id IN (
+          SELECT j.id FROM jobs j LEFT JOIN repositories r ON r.id = j.repository_id
+          WHERE j.lead = 1 OR (r.lead_enabled = 1 AND NOT EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1))
+        )
       `)
         .run();
 

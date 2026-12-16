@@ -19,6 +19,7 @@ import {
   RetryLimitError,
   SecretsNotConfiguredError,
 } from "../../storage/jobs.ts";
+import { LeadItemError, LeadUnavailableError } from "../../storage/lead.ts";
 import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
 import { ProtectionTooShortError, SecretLimitError } from "../../storage/repository-secrets.ts";
 import { SettingsVersionConflictError } from "../../storage/settings.ts";
@@ -110,6 +111,14 @@ export function errorFor(
 
   if (error instanceof NoOpenQuestionError) {
     return errorResponse(409, "no_open_question", "The job is not waiting for an answer", requestId);
+  }
+
+  if (error instanceof LeadItemError) {
+    return errorResponse(409, "lead_item_settled", error.message, requestId);
+  }
+
+  if (error instanceof LeadUnavailableError) {
+    return errorResponse(409, "lead_unavailable", error.message, requestId);
   }
 
   if (error instanceof ConnectionExistsError) {

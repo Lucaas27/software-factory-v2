@@ -1085,6 +1085,32 @@ export class GoalStore {
     });
   }
 
+  /**
+   * Goals in the lead agent's repositories whose last job was finished since then. A goal in phases is finished when
+   * all of them are; a phase by itself is not told.
+   */
+  finishedSince(since: number): { id: string; at: string }[] {
+    const recent = this.db
+      .prepare(`
+      SELECT COALESCE(g.parent_goal_id, g.id) AS id, MAX(e.created_at) AS at
+      FROM job_events e JOIN jobs j ON j.id = e.job_id AND j.state = 'done' JOIN goals g ON g.id = j.goal_id
+      JOIN repositories r ON r.id = g.repository_id AND r.lead_enabled = 1
+      WHERE e.created_at >= ? AND e.type = 'state_changed' AND json_extract(e.data, '$.to') = 'done'
+      GROUP BY 1
+    `)
+      .all(new Date(since).toISOString())
+      .map((row) => z.object({ id: z.string(), at: z.string() }).parse(row));
+
+    return recent.filter(({ id }) => {
+      const phases = this.db
+        .prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND state <> 'cancelled'")
+        .all(id)
+        .map((row) => z.object({ id: z.string() }).parse(row).id);
+
+      return phases.length ? phases.every((phase) => this.isFinished(phase)) : this.isFinished(id);
+    });
+  }
+
   /** An approved goal whose jobs are all done. */
   private isFinished(goalId: string): boolean {
     const row = this.db

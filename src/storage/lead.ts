@@ -20,6 +20,7 @@ import { openEnvironment } from "./environment.ts";
 import { GoalStore } from "./goals.ts";
 import { JobStore } from "./jobs.ts";
 import { type LeadWork, leadWork, ownerActedAt, repliedSince } from "./lead-needs.ts";
+import { addLeadAlert, type LeadAlert } from "./notifications.ts";
 import { leadAgentOf } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 
@@ -77,6 +78,17 @@ export type LeadItem = {
   state: "open" | "allowed" | "replied" | "closed";
   reply: string | null;
   createdAt: number;
+};
+
+/** An open item with what the dashboard shows around it. */
+export type WaitingItem = LeadItem & {
+  title: string;
+  jobNumber: number | null;
+  repositoryId: string;
+  // The agent asks for variables, which are added on the job itself.
+  secrets: boolean;
+  // The goal whose planner asks, when the job is a planner's.
+  plannerOf: string | null;
 };
 
 export type LeadCounts = { sendBacks: number; planChanges: number; retries: number; mergeGiveUps: number };
@@ -585,9 +597,22 @@ export class LeadStore {
           this.versioned(input.subject)?.version ?? 0,
           this.now(),
         );
+      // A planner's question is about its goal's plan.
+      const goalId = "goalId" in input.subject ? input.subject.goalId : this.plannedBy(input.subject.jobId);
+      this.alert(
+        goalId ? "needs_you_plan" : "needs_you_job",
+        id,
+        goalId ?? ("jobId" in input.subject ? input.subject.jobId : undefined),
+      );
 
       return id;
     });
+  }
+
+  private plannedBy(jobId: string): string | null {
+    const row = this.db.prepare("SELECT id FROM goals WHERE planner_job_id = ?").get(jobId);
+
+    return row ? z.object({ id: z.string() }).parse(row).id : null;
   }
 
   /** What waits for the owner, oldest first. */
@@ -596,6 +621,67 @@ export class LeadStore {
       .prepare("SELECT * FROM lead_items WHERE state = 'open' ORDER BY created_at, rowid")
       .all()
       .map(toItem);
+  }
+
+  /** The same, with the title and number of what each is about. */
+  waiting(): WaitingItem[] {
+    const about = this.db.prepare(`
+      SELECT COALESCE(p.title, j.title, g.title) AS title, CASE WHEN p.id IS NULL THEN j.number END AS number,
+        COALESCE(j.repository_id, g.repository_id) AS repository_id, p.id AS planner_of,
+        i.kind = 'question' AND (
+          SELECT secrets FROM job_questions WHERE job_id = j.id ORDER BY id DESC LIMIT 1
+        ) IS NOT NULL AS secrets
+      FROM lead_items i LEFT JOIN jobs j ON j.id = i.subject_job_id LEFT JOIN goals g ON g.id = i.subject_goal_id
+      LEFT JOIN goals p ON p.planner_job_id = j.id
+      WHERE i.id = ?
+    `);
+
+    return this.items().map((item) => {
+      const row = z
+        .object({
+          title: z.string(),
+          number: z.number().int().nullable(),
+          repository_id: z.string(),
+          planner_of: z.string().nullable(),
+          secrets: z.number(),
+        })
+        .parse(about.get(item.id));
+
+      return {
+        ...item,
+        title: row.title,
+        jobNumber: row.number,
+        repositoryId: row.repository_id,
+        secrets: row.secrets === 1,
+        plannerOf: row.planner_of,
+      };
+    });
+  }
+
+  /** Tells the owner that something happened. The same `key` is told once. */
+  alert(status: LeadAlert, key: string, subjectId?: string, at = new Date(this.now()).toISOString()): void {
+    addLeadAlert(this.db, { status, key, at, ...(subjectId ? { subjectId } : {}) });
+  }
+
+  /** The agents of queued runs that have reached their usage limit. */
+  waitingForLimit(): string[] {
+    return this.db
+      .prepare(`
+      SELECT DISTINCT j.provider FROM lead_runs l JOIN jobs j ON j.id = l.job_id AND j.state = 'queued'
+      JOIN agent_limits a ON a.provider = j.provider AND a.paused_until > ?
+      WHERE l.state = 'queued'
+    `)
+      .all(this.now())
+      .map((row) => z.object({ provider: z.string() }).parse(row).provider);
+  }
+
+  /** Whether the owner was told something of this kind since then. */
+  alertedSince(status: LeadAlert, since: number): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM notification_outbox WHERE status = ? AND occurred_at >= ?")
+        .get(status, new Date(since).toISOString()),
+    );
   }
 
   /** What the owner replied or allowed on a subject, oldest first. */

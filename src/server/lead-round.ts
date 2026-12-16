@@ -27,6 +27,10 @@ const unreadable: StopMatch = {
 
 export type LeadRound = { run: () => Promise<void>; close: () => void };
 
+// A goal that was finished longer ago than this is no news, such as when the lead is switched on.
+const finishedNewsMs = 60 * 60_000;
+const limitQuietMs = 5 * 60 * 60_000;
+
 export function createLeadRound(
   databasePath: string,
   options: { client: () => LeadClient | null; now?: () => number; secretKey?: Buffer },
@@ -150,6 +154,8 @@ export function createLeadRound(
 
   const start = async (need: LeadNeed) => {
     if (lead.runsLeftToday() === 0) {
+      // Days are counted in UTC, so this is told once a day.
+      lead.alert("lead_paused", new Date(now()).toISOString().slice(0, 10));
       return;
     }
 
@@ -244,6 +250,18 @@ export function createLeadRound(
     });
   };
 
+  /** What the owner hears about besides questions. */
+  const tell = () => {
+    for (const { id, at } of goals.finishedSince(now() - finishedNewsMs)) {
+      lead.alert("goal_finished", id, id, at);
+    }
+
+    // An agent that does not say when it resets is tried every half hour, which is not news each time.
+    if (lead.waitingForLimit().length && !lead.alertedSince("lead_limit", now() - limitQuietMs)) {
+      lead.alert("lead_limit", String(now()));
+    }
+  };
+
   const round = async () => {
     lead.standDown();
     lead.closeSettled();
@@ -255,6 +273,7 @@ export function createLeadRound(
     await each(work.questions, "Asking the owner", (question) => void lead.ask(question));
     await each(work.needs, "Starting a decision", start);
     await closeReplaced();
+    tell();
   };
 
   return {

@@ -18,6 +18,7 @@ import type { ConnectionStore, ToolInfo } from "../../storage/connections.ts";
 import type { Decision, personEntry } from "../../storage/decisions.ts";
 import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
 import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
+import type { LeadStore } from "../../storage/lead.ts";
 import type { Release, ReleaseCandidate } from "../../storage/releases.ts";
 import type { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import type { SettingsStore } from "../../storage/settings.ts";
@@ -202,6 +203,20 @@ export type Dependencies = {
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   // Goals and their plans. Absent in tests that do not need them.
   goals?: AdminGoals;
+  // The lead agent. Absent in tests that do not need it.
+  lead?: Pick<
+    LeadStore,
+    | "settings"
+    | "setSettings"
+    | "runsLeftToday"
+    | "standDown"
+    | "setRepository"
+    | "waiting"
+    | "item"
+    | "allow"
+    | "reply"
+    | "handOver"
+  >;
   // Signs Codex and Copilot in on this machine. Absent where jobs do not run here.
   agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
   // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
@@ -300,7 +315,12 @@ export type AdminAction =
   | "approveGoal"
   | "cancelGoal"
   | "setToken"
-  | "removeToken";
+  | "removeToken"
+  | "getLead"
+  | "setLead"
+  | "allowLeadItem"
+  | "replyToLeadItem"
+  | "handOverGoal";
 export type Params = {
   id?: string;
   dependencyId?: string;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { changeType } from "../../delivery/conventional.ts";
 import { selectableDeliveryMode } from "../../delivery/policy.ts";
+import { agentChoice } from "../../jobs/model.ts";
 import { repositoryChecks, repositoryInput, repositoryPlaybook } from "../../repositories/model.ts";
 import { environmentName, environmentValue } from "../../secrets/env.ts";
 import { protectedHosts } from "../../secrets/protect.ts";
@@ -11,7 +12,7 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 /** Repositories: adding, changing and removing them, and importing their open issues. */
 export function repositoryHandlers(context: Context): Handler {
   const { jobs, repositories, repositorySecrets, connections, settings, log, openIssues } = context;
-  const { connectionsAllowed } = context;
+  const { connectionsAllowed, lead } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listRepositories") {
@@ -99,6 +100,8 @@ export function repositoryHandlers(context: Context): Handler {
           autoRelease: z.boolean().optional(),
           checks: repositoryChecks.optional(),
           playbook: repositoryPlaybook.optional(),
+          // Leaving the agent out keeps the one chosen; null is the one a new job would get.
+          lead: z.object({ enabled: z.boolean(), agent: agentChoice.nullable().optional() }).strict().optional(),
         })
         .strict()
         .parse(await readJson(request, 96 * 1_024));
@@ -182,6 +185,30 @@ export function repositoryHandlers(context: Context): Handler {
             : `Removed the playbook for ${label}`,
           repositoryId: repository.id,
         });
+      }
+
+      // After the delivery mode, which decides whether it may be on.
+      if (body.lead !== undefined) {
+        if (!lead) {
+          throw new RequestError(409, "lead_unavailable", "The lead agent is not available on this server");
+        }
+
+        if (body.lead.agent) {
+          assertEnabled(settings, body.lead.agent.provider);
+        }
+
+        const before = repository.lead;
+        lead.setRepository(repository.id, body.lead);
+        repository = repositories.get(repository.id)!;
+
+        if (before !== repository.lead) {
+          lead.standDown();
+          log({
+            action: "repository.lead",
+            summary: `${repository.lead ? "Turned on" : "Turned off"} the lead agent for ${label}`,
+            repositoryId: repository.id,
+          });
+        }
       }
 
       return Response.json(
