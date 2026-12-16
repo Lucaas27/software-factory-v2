@@ -1235,6 +1235,51 @@ export class JobStore {
     return new Set(ids.filter((id) => isParked(this.db, id)));
   }
 
+  /** When each of these jobs last changed state or had a progress note. */
+  updatedTimes(ids: readonly string[]): Map<string, string> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+
+    return new Map(
+      this.db
+        .prepare(`
+        SELECT j.id, COALESCE((SELECT MAX(created_at) FROM job_events WHERE job_id = j.id), j.created_at) AS event,
+          (SELECT MAX(created_at) FROM job_notes WHERE job_id = j.id) AS note
+        FROM jobs j WHERE j.id IN (${placeholders(ids)})
+      `)
+        .all(...ids)
+        .map((value) => {
+          const row = z.object({ id: z.string(), event: z.string(), note: z.number().nullable() }).parse(value);
+          const later = row.note !== null && row.note > Date.parse(row.event);
+
+          return [row.id, later ? new Date(row.note!).toISOString() : row.event];
+        }),
+    );
+  }
+
+  /** The jobs of these the lead agent has a run open for: waiting for its turn, or already going. */
+  leadActivity(ids: readonly string[]): Map<string, "queued" | "running"> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+
+    return new Map(
+      this.db
+        .prepare(`
+        SELECT l.subject_job_id AS id, l.state = 'queued' AND j.state = 'queued' AS waiting
+        FROM lead_runs l JOIN jobs j ON j.id = l.job_id
+        WHERE l.state IN ('queued', 'reported') AND l.subject_job_id IN (${placeholders(ids)})
+      `)
+        .all(...ids)
+        .map((value) => {
+          const row = z.object({ id: z.string(), waiting: z.number() }).parse(value);
+
+          return [row.id, row.waiting ? "queued" : "running"];
+        }),
+    );
+  }
+
   /** The jobs of these that wait for the lead agent and not for the owner. */
   withLeadIds(ids: readonly string[]): Set<string> {
     if (ids.length === 0) {

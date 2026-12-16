@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, Clock, GitBranch, Link2, Pause, Trash2 } from "lucide-react";
+import { Archive, Clock, GitBranch, Link2, LoaderCircle, Pause, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { NEW_PROJECT_ID } from "../../goals/new-project";
 import { type Job, type JobWaitsFor, jobRef } from "../../jobs/model";
@@ -288,6 +288,34 @@ function ReleaseButton({ job, onRefresh }: { job: Job; onRefresh: () => Promise<
   );
 }
 
+/** What is being done to the job right now, or null when it is just sitting there. */
+function activityOf(job: Job): string | null {
+  if (job.state === "claimed" || job.state === "working") {
+    return "Agent is working";
+  }
+
+  if (job.state === "verifying") {
+    return "Checking the work";
+  }
+
+  if (job.leadRun) {
+    return job.leadRun === "running" ? "Lead is working on this" : "Lead will look at this shortly";
+  }
+
+  return job.mergePending ? "Waiting for checks to merge" : null;
+}
+
+function Activity({ job }: { job: Job }) {
+  const words = activityOf(job);
+
+  return words ? (
+    <span role="status" className="flex items-center gap-1.5 text-xs text-primary">
+      <LoaderCircle className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+      {words}
+    </span>
+  ) : null;
+}
+
 function JobCard({
   job,
   repositories,
@@ -341,6 +369,7 @@ function JobCard({
             .join(", ")}
         </span>
       )}
+      <Activity job={job} />
       {waitingForAgent(job, agents) && <span className="text-xs text-warning">{waitingForAgent(job, agents)}</span>}
       <div className="flex flex-wrap items-center gap-1.5">
         <StateBadge job={job} />
@@ -348,9 +377,12 @@ function JobCard({
         {job.conflictingPullRequest && <Badge tone="warning">Has conflicts</Badge>}
         {job.mergePending && <Badge>Waiting for checks, merges by itself</Badge>}
         {job.withLead && !job.mergePending && <Badge tone="info">With the lead agent</Badge>}
-        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <Clock className="size-3" aria-hidden />
-          {ago(job.createdAt)}
+      </div>
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+        <Clock className="size-3 shrink-0" aria-hidden />
+        <span>
+          {`created ${ago(job.createdAt)}`}
+          {job.updatedAt && ` · updated ${ago(job.updatedAt)}`}
         </span>
       </div>
       {job.held && (
@@ -497,6 +529,9 @@ export function JobList({
             <th scope="col" className="px-3 py-2 font-medium">
               Created
             </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Updated
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -518,6 +553,7 @@ export function JobList({
                 <StateBadge job={job} />
               </td>
               <td className="px-3 py-2 text-muted-foreground">{ago(job.createdAt)}</td>
+              <td className="px-3 py-2 text-muted-foreground">{job.updatedAt && ago(job.updatedAt)}</td>
             </tr>
           ))}
         </tbody>
@@ -556,8 +592,10 @@ export function JobSheet({
             </DialogTitle>
             <DialogDescription>
               {repositoryLabel(job, repositories)} · created {ago(job.createdAt)}
+              {job.updatedAt && ` · updated ${ago(job.updatedAt)}`}
             </DialogDescription>
           </DialogHeader>
+          <Activity job={job} />
           <NeedsYou about={aboutJob(job.id)} onJob onChanged={onRefresh} />
           {job.held && (
             <div className="flex items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">

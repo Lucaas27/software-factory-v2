@@ -125,6 +125,10 @@ export type Job = {
   state: JobState;
   version: number;
   createdAt: string;
+  // Added by the API: when the job last changed state or had a progress note.
+  updatedAt?: string;
+  // Added by the API while the lead agent has a run open for the job.
+  leadRun?: "queued" | "running";
   // Added by the API when listing or reading a job. Empty or absent when nothing is unmet.
   waitsFor?: JobWaitsFor[];
   // True once a person has put the finished job away.
