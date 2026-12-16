@@ -118,3 +118,6 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - The image has Python 3, make, jq and ripgrep, so jobs can run checks that call them.
 - Optional Slack alerts when a job is ready for review, waiting for an answer, done or failed: off by default, ids and
   status only, kept in a retried outbox (schema 57). See `docs/notifications.md`. Not yet tried against real Slack.
+- What an agent cannot check where it runs no longer keeps its work from merging by itself; a real doubt still does.
+- A job whose agent runs out of time carries on by itself once, from the saved work.
+- Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".

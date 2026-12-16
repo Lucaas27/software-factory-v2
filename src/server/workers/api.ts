@@ -57,6 +57,8 @@ const reportSchema = leaseSchema
     secretRequest: z.array(z.string().max(64)).max(maxSecretRequest).optional(),
     state: z.enum(["working", "waiting", "verifying", "ready", "failed"]),
     delivery: deliveryReport.optional(),
+    // With `failed`: the agent ran out of time, so the job may be tried once more.
+    timedOut: z.literal(true).optional(),
   })
   .strict();
 const proofSchema = leaseSchema
@@ -151,7 +153,8 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, ...lease } = input;
+      const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, timedOut, ...lease } =
+        input;
 
       const job = claims.reportForCredential(
         credential,
@@ -165,6 +168,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
         decisions,
         reply,
         secretRequest,
+        timedOut,
       );
       return Response.json(
         { job },

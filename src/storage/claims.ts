@@ -78,6 +78,8 @@ export class ProofLimitError extends Error {
 }
 
 const activeStates = literals(["claimed", "working", "waiting", "verifying"]);
+// A job put back by itself is still having its work saved; another slot must not start without it.
+const savingMs = 60_000;
 const expirySweepLimit = 100;
 
 export type LeaseRepository = {
@@ -319,6 +321,10 @@ export class ClaimStore {
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
           WHERE d.job_id = jobs.id AND ${dependencyUnmet}
         )
+        AND NOT EXISTS (
+          SELECT 1 FROM job_events e WHERE e.job_id = jobs.id AND e.sequence = jobs.version AND e.created_at > ?
+            AND json_extract(e.data, '$.to') = 'queued' AND json_extract(e.data, '$.automatic')
+        )
         ${
           this.secretKey
             ? ""
@@ -328,7 +334,7 @@ export class ClaimStore {
       ORDER BY created_at, rowid
       LIMIT 1
     `)
-      .get(request.workerId, ...enabledProviders);
+      .get(request.workerId, ...enabledProviders, new Date(now - savingMs).toISOString());
 
     if (!row) {
       return { kind: "empty" };
@@ -802,6 +808,7 @@ export class ClaimStore {
     decisions?: unknown,
     reply?: string,
     secretRequest?: string[],
+    timedOut = false,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -846,10 +853,21 @@ export class ClaimStore {
       throw new z.ZodError([{ code: "custom", path: ["review"], message: "A review note needs a final state", input }]);
     }
 
+    if (timedOut && state !== "failed") {
+      throw new z.ZodError([
+        { code: "custom", path: ["timedOut"], message: "Out of time needs the failed state", input },
+      ]);
+    }
+
     return this.transaction(() => {
       const worker = this.authenticatedWorker(credential);
       const full = { ...lease, workerId: worker.id };
       this.addNotesInside(full, parsedNotes);
+
+      if (timedOut && !this.wasInterruptedBefore(full)) {
+        return this.tryAgainInside(full);
+      }
+
       const job = this.reportStateInside(full, state, this.clock(), report);
 
       if (question !== undefined) {
@@ -1038,6 +1056,30 @@ export class ClaimStore {
         .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
         .run(now, attempt.id);
     });
+  }
+
+  /** Whether the attempt before this one was cut short too. */
+  private wasInterruptedBefore(lease: z.output<typeof leaseInput>): boolean {
+    const attempt = this.activeAttempt(lease, this.clock());
+
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM job_attempts WHERE job_id = ? AND generation = ? AND state = 'interrupted'")
+        .get(attempt.job_id, attempt.generation - 1),
+    );
+  }
+
+  /** Puts a job whose agent ran out of time back in the queue. The next attempt carries on from what was saved. */
+  private tryAgainInside(lease: z.output<typeof leaseInput>): Job {
+    const now = this.clock();
+    const attempt = this.activeAttempt(lease, now);
+    this.addNotesInside(lease, {
+      worker: ["The agent ran out of time. The job is back in the queue and carries on by itself, once."],
+    });
+    const job = this.moveJob(this.moveJob(this.job(attempt.job_id), "interrupted"), "queued", true);
+    this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?").run(now, attempt.id);
+
+    return job;
   }
 
   /** Records what one agent run used. Capped per attempt so a faulty worker cannot fill the database. */
