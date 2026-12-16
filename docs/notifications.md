@@ -2,7 +2,7 @@
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner
 assistant (or you) does not need to watch the dashboard. It is **off by default** and sends nothing until you set it up.
-No real destination is configured in this repository, and the code has only been run against a local fake sink.
+No real destination is configured in this repository.
 
 | Job change | `status` in the message |
 | --- | --- |
@@ -11,6 +11,11 @@ No real destination is configured in this repository, and the code has only been
 | Into done | `done` |
 | A planner finished and its plan waits for approval | `plan_ready_for_approval` |
 | Into failed (it stays failed until a person retries it) | `failed` |
+
+In a repository with the lead agent on, those alerts stop (they come back while the lead is paused). Instead there is
+one when a job or a plan needs you (`needs_you_job`, `needs_you_plan`), when a goal is finished (`goal_finished`), when
+the lead has used up its runs for the day (`lead_paused`) and when its agent has reached a usage limit (`lead_limit`).
+They follow the same rules: fixed words, a link, no job text.
 
 ## What is sent, and what never is
 
@@ -106,7 +111,10 @@ cannot guarantee either, leave Slack alerts off in local mode.
 
 ## Safe synthetic end-to-end test
 
-**Real Slack delivery, and Slack waking the receiving assistant (Dot), have not been verified.** Nothing in this change posted to Slack. Only a local fake sink was used. Do this once, on purpose, in a private test channel:
+Alerts have been delivered to a real private channel. **A webhook message did not wake the assistant that read them**,
+even with the assistant mentioned in it (tried 16 December 2026 with a ChatGPT agent: a person's mention was answered
+in 13 seconds, the webhook's was picked up by the assistant's own 30-minute check). Do not rely on an alert to start
+work at once; the lead agent exists so that nothing has to. To check a new channel, do this once, on purpose:
 
 1. Set up the private channel and webhook as above, on a copy of the factory with test data, or in a quiet period.
 2. Create a job on a throwaway test repository and hold it, or use one that needs no real work. Release it and wait for

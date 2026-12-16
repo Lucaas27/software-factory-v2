@@ -23,6 +23,7 @@ flowchart LR
 | Jobs | The unit of work: a task for an agent on a repository, with a state machine (queued → claimed → working → verifying → ready → done, plus waiting, failed, stopped, interrupted), dependencies, attempts and history. | `src/jobs`, `src/storage/jobs.ts` |
 | Claims | How a worker takes a job: a lease with a generation number, heartbeats, and rejection of stale reports. Expired leases become `interrupted`, never auto-retried. | `src/storage/claims.ts` |
 | Goals and planner | A goal is a request in plain words. A planner agent turns it into a plan of jobs (or phases, for work too big), the person edits and approves it, and the jobs are created. | `src/goals`, `src/storage/goals.ts` |
+| Lead agent | Off by default, per repository. Code on the server works out what waits for a decision (finished work, a plan, an agent's question, a failed job), a worker runs an agent that writes one decision file, and code checks it against fixed rules and limits and carries it out. Releases, spending, new accounts or secrets, deleting data and product changes wait for the owner. | `src/lead`, `src/server/lead-round.ts`, `src/storage/lead*.ts` |
 | Worker | Runs inside the server process. Claims a job, makes a worktree, runs the agent, runs checks, delivers (branch, PR, auto-merge), reports. | `src/workers`, `src/agents`, `src/delivery` |
 | Agents | One runner per CLI (Claude Code, Codex, Copilot): flags, sign-in, model lists, usage and limit detection. | `src/agents` |
 | Gateway | A service of its own (`scripts/local.mjs --gateway`) that speaks MCP to a job and to the service it was given, so the job never holds the token. The job shows a pass that works only while its attempt runs. Only the tools ticked for the repository. | `src/gateway`, `src/storage/connections.ts` |
@@ -40,6 +41,10 @@ flowchart LR
 4. The job lands in **Review** with the reasons it needs a person (notes, proofs, unsure points). You approve, send it
    back with feedback, or let it merge. Finished work can be **released** (version and notes from the Conventional
    Commit types), by hand or automatically.
+
+With the **lead agent** on for a repository, it takes your part in steps 2 and 4: it approves plans, reviews each pull
+request once its checks have finished, and starts the merge or sends the work back. It asks you, in **Needs you** on the
+dashboard, at the stops above and when a limit is reached.
 
 ## Design choices
 
