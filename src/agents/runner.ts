@@ -71,6 +71,14 @@ export type AgentRun = {
 
 export const codexPassVariable = "FACTORY_GATEWAY_PASS";
 
+/** A run that was stopped because it took longer than it may. */
+export class AgentTimeoutError extends Error {
+  constructor() {
+    super("Agent process timed out");
+    this.name = "AgentTimeoutError";
+  }
+}
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const helpTimeoutMs = 5_000;
 const helpOutputBytes = 256 * 1024;
@@ -231,7 +239,7 @@ function launch(
     void terminate();
   };
   const onAbort = () => abort(new Error("Agent operation aborted"));
-  const timer = setTimeout(() => abort(new Error("Agent process timed out")), timeoutMs);
+  const timer = setTimeout(() => abort(new AgentTimeoutError()), timeoutMs);
   const collect = (target: Buffer[], chunk: Buffer) => {
     bytes += chunk.length;
     if (bytes > maxOutputBytes) {

@@ -1,6 +1,6 @@
 # Job notifications (Slack)
 
-The factory can post a short alert to a private Slack channel when a job reaches one of four states, so an owner
+The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner
 assistant (or you) does not need to watch the dashboard. It is **off by default** and sends nothing until you set it up.
 No real destination is configured in this repository, and the code has only been run against a local fake sink.
 
@@ -9,6 +9,7 @@ No real destination is configured in this repository, and the code has only been
 | Into ready for review | `ready_for_review` |
 | Into waiting for an agent answer | `waiting_for_answer` |
 | Into done | `done` |
+| A planner finished and its plan waits for approval | `plan_ready_for_approval` |
 | Into failed (it stays failed until a person retries it) | `failed` |
 
 ## What is sent, and what never is

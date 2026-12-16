@@ -136,7 +136,9 @@ const plain = (text: string): PlainText => ({ type: "plain_text", text, emoji: f
  */
 export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage {
   const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
-  const headline = `Factory job${number} ${sentences[entry.status]}.`;
+  const sentence = entry.planReady ? "has a plan ready for approval" : sentences[entry.status];
+  const status = entry.planReady ? "plan_ready_for_approval" : statusNames[entry.status];
+  const headline = `Factory job${number} ${sentence}.`;
   const summary = entry.slackSummary ? plainSummary(entry.slackSummary) : "";
 
   return {
@@ -165,7 +167,7 @@ export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage 
               `event: ${entry.eventId}`,
               `job: ${entry.jobId}`,
               ...(entry.jobNumber === null ? [] : [`number: ${entry.jobNumber}`]),
-              `status: ${statusNames[entry.status]}`,
+              `status: ${status}`,
               `time: ${entry.occurredAt}`,
             ].join("\n"),
           ),

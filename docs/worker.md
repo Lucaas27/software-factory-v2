@@ -72,6 +72,9 @@ five seconds. There are no remote workers: one server, one worker, as many jobs 
    A report that could not reach the dashboard (it is restarting) is sent again while the lease lasts.
    The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
    automatically; confirm the old worker has stopped before retrying.
+   An agent that runs longer than 30 minutes is stopped. The job then goes back to the queue by itself and carries on
+   from the saved work, after a minute so that work is saved first. If the attempt before it was cut short too, the job
+   fails instead.
 
 **Sent-back jobs.** While the earlier attempt's pull request is neither merged nor closed, the next attempt starts from
 its branch, adds commits and pushes to the same pull request, which again merges by itself in `auto_merge` mode. If the
@@ -86,7 +89,8 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | `FACTORY_PROGRESS_FILE` | One plain sentence per line. Shown in the job's "What happened", job variable and repository secret values hidden. |
 | `FACTORY_SECRETS_FILE` | Variables the agent needs, one `NAME: why` per line (up to 5; registered repositories only). The job waits as for a question; what the person adds is saved as repository secrets and the same session resumes with it set. Counts towards the three questions. |
 | `FACTORY_QUESTION_FILE` | A question for the person. The job goes to `waiting`; the answer arrives with a heartbeat and the same session resumes. At most three questions per attempt; waits 12 hours. |
-| `FACTORY_REVIEW_FILE` | Anything the agent is unsure about; shown in Review as "Agent unsure". |
+| `FACTORY_REVIEW_FILE` | A doubt someone should settle before the merge; shown in Review as "Agent unsure", and keeps the work from merging by itself. |
+| `FACTORY_UNCHECKED_FILE` | What nobody can check in the workspace, such as a real phone; shown in Review as "Could not be checked here". It does not hold up a merge. |
 | `FACTORY_OUTCOME_FILE` | What the agent did outside the repository, such as setting up a cloud service. With no commit, the job goes to Review with this report instead of failing. |
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |
 | `FACTORY_DECISIONS_FILE` | Up to five decisions (title, context, decision, consequences). Written to `.factory/decisions/` in the branch and to the Reference page. |

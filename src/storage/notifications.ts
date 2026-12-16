@@ -13,6 +13,8 @@ export type OutboxEntry = {
   jobId: string;
   jobNumber: number | null;
   status: NotifiedStatus;
+  // A planner has written a plan that nobody has approved yet.
+  planReady: boolean;
   occurredAt: string;
   // The line a person typed for Slack, if any.
   slackSummary: string | null;
@@ -25,6 +27,7 @@ const row = z.object({
   job_id: z.string(),
   job_number: z.number().int().nullable(),
   status: z.enum(["ready", "waiting", "done", "failed"]),
+  plan_ready: z.number().int(),
   occurred_at: z.string(),
   slack_summary: z.string().nullable(),
   attempts: z.number().int(),
@@ -62,10 +65,22 @@ export class NotificationStore {
         .prepare("UPDATE notification_outbox SET state = 'abandoned' WHERE state = 'pending' AND attempts >= ?")
         .run(policy.maxAttempts);
 
+      // A planner's job passes through ready on its way to done, and only done is news.
+      this.db
+        .prepare(`
+        UPDATE notification_outbox SET state = 'expired'
+        WHERE state = 'pending' AND status = 'ready' AND job_id IN (SELECT planner_job_id FROM goals)
+      `)
+        .run();
+
       const due = this.db
         .prepare(`
         SELECT event_id, job_id, (SELECT number FROM jobs WHERE jobs.id = o.job_id) AS job_number, status, occurred_at,
-          (SELECT slack_summary FROM jobs WHERE jobs.id = o.job_id) AS slack_summary, attempts
+          (SELECT slack_summary FROM jobs WHERE jobs.id = o.job_id) AS slack_summary, attempts,
+          status = 'done' AND EXISTS (
+            SELECT 1 FROM goals g JOIN goal_plans p ON p.goal_id = g.id
+            WHERE g.planner_job_id = o.job_id AND g.state = 'draft' AND g.discussing = 0
+          ) AS plan_ready
         FROM notification_outbox o
         WHERE state = 'pending' AND next_attempt_at <= ?
         ORDER BY occurred_at, o.rowid LIMIT ?
@@ -84,6 +99,7 @@ export class NotificationStore {
           jobId: item.job_id,
           jobNumber: item.job_number,
           status: item.status,
+          planReady: item.plan_ready === 1,
           occurredAt: item.occurred_at,
           slackSummary: item.slack_summary,
           attempt,

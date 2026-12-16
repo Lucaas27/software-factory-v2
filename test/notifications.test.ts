@@ -17,6 +17,7 @@ import {
 } from "../src/notifications/slack.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { NotificationStore, type OutboxPolicy } from "../src/storage/notifications.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
@@ -91,11 +92,25 @@ function open() {
     };
   };
 
+  /** The planner job at the front of the queue writes its plan. */
+  const plan = () => {
+    const lease = claims.claimForCredential(credential, randomUUID())!;
+    const reference = { attemptId: lease.attemptId, generation: lease.generation };
+    claims.reportForCredential(credential, reference, "working");
+    claims.reportForCredential(credential, reference, "verifying");
+    claims.reportForCredential(credential, reference, "ready", undefined, {}, undefined, undefined, {
+      summary: "One job.",
+      jobs: [{ title: "Do it", description: "", changeType: "feat", acceptanceCriteria: [], dependsOn: [] }],
+    });
+  };
+
   return {
     path,
+    repositoryId: repository.id,
     jobs,
     outbox,
     start,
+    plan,
     close() {
       for (const store of [repositories, settings, jobs, claims, workers, outbox]) {
         store.close();
@@ -301,6 +316,7 @@ test("the message for an unnumbered job leaves the number out", () => {
       jobId: "j",
       jobNumber: null,
       status: "done",
+      planReady: false,
       occurredAt: "2026-01-01T00:00:00.000Z",
       slackSummary: null,
       attempt: 1,
@@ -553,6 +569,7 @@ const sample = (over: Partial<Parameters<typeof slackMessage>[0]> = {}) => ({
   jobId: "j1",
   jobNumber: 7,
   status: "ready" as const,
+  planReady: false,
   occurredAt: "2026-01-01T00:00:00.000Z",
   slackSummary: null,
   attempt: 1,
@@ -724,4 +741,30 @@ test("a summary is never copied from the title or brief", () => {
   f.close();
 
   expect(stored.slack_summary).toBeNull();
+});
+
+test("a finished plan is announced once, as waiting for approval", async () => {
+  const f = open();
+  const goals = new GoalStore(f.path);
+  const goal = goals.create({
+    repositoryId: f.repositoryId,
+    title: secretTitle,
+    description: secretQuestion,
+    provider: "claude",
+  });
+  const { calls, fetcher } = sink(200);
+
+  f.plan();
+  await deliverDue(f.outbox, on, { fetcher, policy });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.text).toContain("status: plan_ready_for_approval");
+  expect(calls[0]!.text).toContain("has a plan ready for approval");
+  expect(calls[0]!.text).not.toContain(secretTitle);
+  expect(rows(f.path).map((row) => [row.job_id, row.status, row.state])).toEqual([
+    [goal.plannerJobId, "ready", "expired"],
+    [goal.plannerJobId, "done", "sent"],
+  ]);
+
+  goals.close();
+  f.close();
 });

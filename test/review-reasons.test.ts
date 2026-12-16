@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
-import { reviewReasons } from "../src/jobs/review.ts";
+import { joinReview, reviewReasons, splitReview } from "../src/jobs/review.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
@@ -53,6 +53,34 @@ test("review reasons describe the delivery, doubts, questions and missing proof 
       (reason) => reason.kind,
     ),
   ).toEqual(["manual_delivery"]);
+});
+
+test("what could not be checked here is shown apart from a doubt", () => {
+  const both = joinReview("I guessed the colour.", "No real iPhone here.", 4_000)!;
+  expect(splitReview(both)).toEqual({ doubt: "I guessed the colour.", unchecked: "No real iPhone here." });
+  expect(splitReview(joinReview(undefined, "No real iPhone here.", 4_000)!)).toEqual({
+    doubt: null,
+    unchecked: "No real iPhone here.",
+  });
+  // Notes from before the two were told apart are all doubts.
+  expect(splitReview("Old note")).toEqual({ doubt: "Old note", unchecked: null });
+  expect(joinReview(undefined, undefined, 4_000)).toBeUndefined();
+
+  const long = joinReview("d".repeat(5_000), "No real iPhone here.", 4_000)!;
+  expect(long.length).toBeLessThanOrEqual(4_000);
+  expect(splitReview(long).doubt).toMatch(/^d+$/);
+
+  expect(
+    reviewReasons({ delivery: null, unsure: both, questionsAsked: 0, proofs: 1, sentBack: 0 }).map((reason) => [
+      reason.kind,
+      reason.tone,
+      reason.detail,
+    ]),
+  ).toEqual([
+    ["manual_delivery", "info", expect.any(String)],
+    ["agent_unsure", "attention", "I guessed the colour."],
+    ["not_checked", "info", "No real iPhone here."],
+  ]);
 });
 
 test("an agent's doubts reach the Review Queue and a send-back carries feedback to the next attempt", async () => {
@@ -191,7 +219,10 @@ test("the worker passes feedback to the agent and sends back what the agent was 
   }
 });
 
-test("work the agent was unsure about is not left to merge by itself", async () => {
+test.each([
+  { file: "FACTORY_REVIEW_FILE", merges: false },
+  { file: "FACTORY_UNCHECKED_FILE", merges: true },
+])("what the agent writes to $file leaves the work to merge by itself: $merges", async ({ file, merges }) => {
   const root = mkdtempSync(join(tmpdir(), "factory-review-worker-"));
   const jobId = randomUUID();
   const job = { ...jobInput, id: jobId, state: "claimed" as const, version: 1, createdAt: "2026-01-01T00:00:00.000Z" };
@@ -235,7 +266,7 @@ test("work the agent was unsure about is not left to merge by itself", async () 
       fetch: fetchStub as typeof fetch,
       start: async (config: RunnerConfiguration, prompt: string): Promise<AgentRun> => {
         prompts.push(prompt);
-        writeFileSync(config.env.FACTORY_REVIEW_FILE!, "  I could not check dark mode.\n");
+        writeFileSync(config.env[file]!, "  I could not check dark mode.\n");
         return {
           completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
           stop: async () => {},
@@ -260,11 +291,18 @@ test("work the agent was unsure about is not left to merge by itself", async () 
 
     await expect(executeOneJob(options)).resolves.toMatchObject({ status: "ready" });
     const final = calls.filter((call) => call.action === "report").at(-1)!;
-    expect(final.body.delivery).toMatchObject({
-      status: "pull_request_open",
-      detail: "Pull request opened. It was not merged by itself because the agent was unsure; check it.",
-    });
-    expect(final.body.delivery).not.toHaveProperty("mergeWhenGreen");
+    expect(prompts[0]).toContain(file);
+    expect(final.body.review).toContain("I could not check dark mode.");
+
+    if (merges) {
+      expect(final.body.delivery).toMatchObject({ status: "pull_request_open", mergeWhenGreen: true });
+    } else {
+      expect(final.body.delivery).toMatchObject({
+        status: "pull_request_open",
+        detail: "Pull request opened. It was not merged by itself because the agent was unsure; check it.",
+      });
+      expect(final.body.delivery).not.toHaveProperty("mergeWhenGreen");
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
