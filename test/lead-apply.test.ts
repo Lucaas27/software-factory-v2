@@ -376,7 +376,7 @@ test("an Allow on an agent's question does not let the same stop through at the 
   expect(review(factory, id, decision({ action: "merge", stops: { ...no, product_change: true } }))).toBe("asked");
 });
 
-test("an Allow on lines the rules matched does not silence what the lead itself raises", () => {
+test("one Allow covers a stop on that commit, whether the rules found it or the lead raised it", () => {
   const factory = openLead();
   const { id } = factory.job();
   factory.delivered(id);
@@ -384,8 +384,22 @@ test("an Allow on lines the rules matched does not silence what the lead itself 
   expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
   factory.lead.allow(factory.lead.items()[0].id);
   expect(review(factory, id, decision({ action: "merge", stops: { ...no, data_deletion: true } }), facts)).toBe(
-    "asked",
+    "applied",
   );
+});
+
+test("an Allow on lines the rules matched does not cover what the lead raises on later work", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  const facts = { ...clean, matches: [drop] };
+  expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(review(factory, id, decision({ action: "send_back", text: "Add a test" }), facts)).toBe("applied");
+  const next = "b".repeat(40);
+  factory.delivered(id, { headSha: next });
+  const raised = decision({ action: "merge", stops: { ...no, data_deletion: true } });
+  expect(review(factory, id, raised, { ...clean, headSha: next })).toBe("asked");
   expect(factory.jobs.pendingMerges()).toEqual([]);
 });
 
