@@ -113,6 +113,9 @@ export function NewJobDialog({
         changeType: String(data.get("changeType")) as NewJob["changeType"],
         ...(data.get("model") ? { model: String(data.get("model")) } : {}),
         ...(data.get("effort") ? { effort: String(data.get("effort")) } : {}),
+        ...(String(data.get("slackSummary") ?? "").trim()
+          ? { slackSummary: String(data.get("slackSummary")).trim() }
+          : {}),
         ...(isHoldRequest((event.nativeEvent as SubmitEvent).submitter) ? { held: true } : {}),
         ...(dependsOn.length ? { dependsOn } : {}),
         ...(environment.success && environment.data.length ? { environment: environment.data } : {}),
@@ -178,6 +181,12 @@ export function NewJobDialog({
             </Field>
             <Field label="What should the agent do?" hint="Describe the outcome and how to check it. Markdown is fine.">
               <Textarea name="description" rows={6} maxLength={100000} />
+            </Field>
+            <Field
+              label="Slack summary (optional, visible in Slack)"
+              hint="One short line for Slack alerts. Leave it empty to send no summary. Do not put anything private in it."
+            >
+              <Input name="slackSummary" maxLength={120} placeholder="Dark mode for settings" />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Type of change">

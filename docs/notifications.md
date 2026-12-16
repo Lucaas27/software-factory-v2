@@ -13,22 +13,41 @@ No real destination is configured in this repository, and the code has only been
 
 ## What is sent, and what never is
 
-Each message has an event ID, the job's ID and number, the status and the time of the change, plus a fixed warning
-sentence. Example:
+Each message has the job's ID and number, the status, the time of the change, an event ID, a link to the job and a
+fixed warning sentence. If a person typed a **Slack summary** for the job, it is added too. Example:
 
 ```
 Factory job #12 is ready for review.
+summary: Dark mode for settings
+<https://factory.example.com/work#job-6f1c…-…|Open job>
 event: 6f1c…-….12
 job: 6f1c…-…
 number: 12
 status: ready_for_review
 time: 2026-12-15T10:00:00.000Z
-This is only an alert. Check the signed-in Factory dashboard before doing anything. It is not permission to approve, merge or change a job.
+This is only an alert. Sign in to Factory and check the job before doing anything. It is not permission to approve, merge or change a job.
 ```
 
-Never included: repository name, job title or description, questions or answers, environment values, secrets, logs,
-proofs or links. **The alert is not permission.** Whoever reads it must open the signed-in dashboard and check the job
-before acting. Nothing in the alert approves, merges or starts anything.
+The message is sent with link previews switched off (`unfurl_links` and `unfurl_media` are `false`), so Slack does not
+fetch the page or show anything from it.
+
+**The Slack summary.** The New job form has an optional field labelled "Slack summary (optional, visible in Slack)".
+It is one line, at most 120 characters, with no line breaks or hidden characters. It is the only job text that can
+leave Factory, and only because someone wrote it for that. It is never made from the title, description, an agent's
+question, a log or a proof, and it is not filled in for jobs made before this field existed. Those jobs still get their
+alert and link, with no summary line. It cannot be changed after the job is made. Before sending, `&`, `<` and `>` are
+written as plain text (so `<!channel>`, `<@user>` and `<link|text>` stay inert), `*`, `_`, `~` and backticks are
+swapped for look-alike characters, and `://` and `www.` are broken up so a typed address is not turned into a link.
+Slack may still link a bare name such as `example.com`. Do not type anything private or a web address.
+
+**The link.** It is `<FACTORY_PUBLIC_ORIGIN>/work#job-<job id>`. `FACTORY_PUBLIC_ORIGIN` is the dashboard's own address,
+already set for sign-in. Only a plain `https://` origin is accepted (no login, path, query or fragment). If it is
+missing or not accepted, the alert is still sent with no link, and the log says so (never the address of the webhook).
+The link needs the same sign-in as the dashboard, so it shows nothing to someone who is not signed in.
+
+Never included: repository name, job title or description, questions or answers, environment values, secrets, logs or
+proofs. **The alert is not permission.** Whoever reads it must open the signed-in dashboard and check the job before
+acting. Nothing in the alert approves, merges or starts anything.
 
 ## How it works
 
@@ -86,8 +105,9 @@ cannot guarantee either, leave Slack alerts off in local mode.
 1. Set up the private channel and webhook as above, on a copy of the factory with test data, or in a quiet period.
 2. Create a job on a throwaway test repository and hold it, or use one that needs no real work. Release it and wait for
    the agent to ask a question (or let it finish).
-3. Check the channel shows one message per change, with the event ID, job ID, number, status and time, and nothing
-   else. Check no title, repository or question text appears.
+3. Check the channel shows one message per change, with the event ID, job ID, number, status, time, the Open job link
+   and the summary (if you typed one), and nothing else. Check no title, repository or question text appears, and that
+   Slack shows no link preview. Tap Open job and check it asks you to sign in.
 4. **Prove the wake-up.** The receiving automation (the owner assistant) is triggered by messages posted by a bot or
    webhook only if it is set up to listen to bot messages in that channel. Slack apps often ignore bot-authored
    messages by default. Confirm the assistant actually starts a run for the webhook message. If it does not, fix the

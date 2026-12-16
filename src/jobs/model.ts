@@ -12,6 +12,19 @@ const githubIssue = z
   })
   .strict();
 
+// Bidirectional and invisible characters could make a Slack line read differently from what was typed.
+const unsafeSummaryCharacters = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+/** One line a person wrote on purpose to be shown in Slack. Empty counts as not given. */
+export const slackSummary = z
+  .string()
+  .trim()
+  .max(120)
+  .refine(
+    (value) => !unsafeSummaryCharacters.test(value),
+    "Use one plain line, with no line breaks or hidden characters",
+  );
+
 export const jobInput = z
   .object({
     repositoryId: z.string().trim().min(1).max(200),
@@ -29,6 +42,8 @@ export const jobInput = z
     // Queued but not claimed until a person releases it. Imported issues start held.
     held: z.boolean().default(false),
     externalIssue: githubIssue.optional(),
+    // Shown in Slack alerts when it is given. Never made from the title, description or anything else.
+    slackSummary: slackSummary.optional(),
     // Left out, the agent uses its own default.
     model: modelName.optional(),
     effort: effortName.optional(),

@@ -24,6 +24,8 @@ export type NewJob = {
   effort?: string;
   // Kept in Plan: no worker claims it until a person releases it.
   held?: boolean;
+  // Shown in Slack alerts. Typed on purpose; never made from the title or description.
+  slackSummary?: string;
   // Jobs that must be done before a worker may claim this one.
   dependsOn?: string[];
   // Held in memory until the job is created. The server seals them and never returns a value.

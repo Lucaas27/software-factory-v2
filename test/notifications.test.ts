@@ -7,9 +7,11 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   deliverDue,
+  escapeSummary,
   type Fetch,
   postToSlack,
   readSlackConfig,
+  readTrustedOrigin,
   type SlackConfig,
   slackMessage,
 } from "../src/notifications/slack.ts";
@@ -22,7 +24,8 @@ import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 const hook = "https://hooks.slack.com/services/T000/B000/not-a-real-secret";
-const on: SlackConfig = { enabled: true, webhookUrl: hook };
+const origin = "https://factory.example.com";
+const on: SlackConfig = { enabled: true, webhookUrl: hook, origin };
 const policy: OutboxPolicy = { maxAttempts: 3, maxAgeMs: 60 * 60_000, backoffMs: () => 1_000 };
 const secretTitle = "Rotate the Acme payroll keys";
 const secretQuestion = "Which Acme production password should I use?";
@@ -49,7 +52,7 @@ function open() {
   const { credential } = workers.redeemEnrollment(workers.issueEnrollment({ name: "w", providers: ["claude"] }).token);
 
   /** A job a worker has claimed and started. */
-  const start = () => {
+  const start = (slackSummary?: string) => {
     const job = jobs.create({
       repositoryId: repository.id,
       title: secretTitle,
@@ -57,6 +60,7 @@ function open() {
       provider: "claude",
       workerId: null,
       changeType: "feat",
+      ...(slackSummary === undefined ? {} : { slackSummary }),
     }).job;
     const lease = claims.claimForCredential(credential, randomUUID())!;
     const reference = { attemptId: lease.attemptId, generation: lease.generation };
@@ -185,6 +189,7 @@ test("disabled by default: nothing is sent and nothing is switched on without th
   expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true", FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook })).toEqual({
     enabled: true,
     webhookUrl: hook,
+    originProblem: expect.any(String),
   });
 });
 
@@ -267,11 +272,16 @@ test("a message holds ids, a status and a time, and nothing a person or agent wr
     "pull/9",
     "hooks.slack.com",
     "not-a-real-secret",
+    "summary:",
   ]) {
     expect(text, hidden).not.toContain(hidden);
   }
 
-  expect(Object.keys(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body)))).toEqual(["text"]);
+  expect(Object.keys(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body)))).toEqual([
+    "unfurl_links",
+    "unfurl_media",
+    "text",
+  ]);
 });
 
 test("the message for an unnumbered job leaves the number out", () => {
@@ -281,6 +291,7 @@ test("the message for an unnumbered job leaves the number out", () => {
     jobNumber: null,
     status: "done",
     occurredAt: "2026-01-01T00:00:00.000Z",
+    slackSummary: null,
     attempt: 1,
   }).text;
 
@@ -523,4 +534,140 @@ test("the address is never written to the log", async () => {
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.join("\n")).not.toContain("not-a-real-secret");
   expect(lines.join("\n")).not.toContain("hooks.slack.com");
+});
+
+const sample = (over: Partial<Parameters<typeof slackMessage>[0]> = {}) => ({
+  eventId: "j1.2",
+  jobId: "j1",
+  jobNumber: 7,
+  status: "ready" as const,
+  occurredAt: "2026-01-01T00:00:00.000Z",
+  slackSummary: null,
+  attempt: 1,
+  ...over,
+});
+
+test("every status carries the exact job link, and the summary only when one was typed", async () => {
+  const f = open();
+  const run = f.start("Dark mode for settings");
+  run.report("waiting");
+  run.report("working");
+  run.report("verifying");
+  run.ready();
+  f.jobs.transition(run.job.id, f.jobs.get(run.job.id)!.version, "done");
+  const failing = f.start("Fix the login page");
+  failing.report("failed");
+  const old = f.start();
+  old.report("waiting");
+  const { calls, fetcher } = sink(200);
+  await deliverDue(f.outbox, on, { fetcher, policy, limit: 20 });
+  f.close();
+
+  expect(calls).toHaveLength(5);
+  const link = (id: string) => `<${origin}/work#job-${id}|Open job>`;
+  const forJob = (id: string) => calls.filter((call) => call.text.includes(`job: ${id}`));
+
+  expect(forJob(run.job.id)).toHaveLength(3);
+  for (const call of forJob(run.job.id)) {
+    expect(call.text).toContain(link(run.job.id));
+    expect(call.text).toContain("summary: Dark mode for settings");
+  }
+  expect(forJob(failing.job.id)[0]!.text).toContain(link(failing.job.id));
+  expect(forJob(failing.job.id)[0]!.text).toContain("summary: Fix the login page");
+  // A job with no summary still gets its alert and its link.
+  expect(forJob(old.job.id)[0]!.text).toContain(link(old.job.id));
+  expect(forJob(old.job.id)[0]!.text).not.toContain("summary:");
+  // Nothing but the typed line leaves: no title, brief, repository, branch or pull request.
+  for (const call of calls) {
+    for (const hidden of [secretTitle, secretQuestion, "acme", "payroll", "feat/x", "pull/9"]) {
+      expect(call.text, hidden).not.toContain(hidden);
+    }
+  }
+});
+
+test("previews are switched off in the request body", async () => {
+  const f = open();
+  f.start("x").report("waiting");
+  const { fetcher } = sink(200);
+  await deliverDue(f.outbox, on, { fetcher, policy });
+  f.close();
+
+  expect(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body))).toMatchObject({
+    unfurl_links: false,
+    unfurl_media: false,
+  });
+});
+
+test("a summary cannot add a mention, a link, a command or formatting", () => {
+  const hostile =
+    "<!channel> <!here> <@U123> <https://evil.example|click> &amp; *bold* _it_ ~x~ `c` https://evil.example www.evil.example";
+  const text = slackMessage(sample({ slackSummary: hostile }), origin).text;
+  const line = text.split("\n").find((item) => item.startsWith("summary: "))!;
+
+  expect(line).not.toMatch(/[<>]/);
+  expect(line).not.toMatch(/[*_~`]/);
+  expect(line).not.toContain("://");
+  expect(line).not.toContain("www.");
+  expect(line).toContain("&lt;!channel&gt;");
+  expect(line).toContain("&amp;amp;");
+  // The one real link is ours.
+  expect(text.match(/<[^>]*>/g)).toEqual([`<${origin}/work#job-j1|Open job>`]);
+  expect(escapeSummary("a\nb\t c")).toBe("a b c");
+});
+
+test("a link only ever goes to the configured plain https origin", () => {
+  expect(readTrustedOrigin("https://factory.example.com")).toEqual({ origin });
+  expect(readTrustedOrigin("https://factory.example.com/")).toEqual({ origin });
+
+  for (const bad of [
+    undefined,
+    "",
+    "http://factory.example.com",
+    "https://user:pw@factory.example.com",
+    "https://factory.example.com/app",
+    "https://factory.example.com?x=1",
+    "javascript:alert(1)",
+    "not a url",
+  ]) {
+    expect("problem" in readTrustedOrigin(bad), String(bad)).toBe(true);
+  }
+
+  const config = readSlackConfig({
+    FACTORY_NOTIFY_SLACK_ENABLED: "true",
+    FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook,
+    FACTORY_PUBLIC_ORIGIN: "http://evil.example",
+  });
+  expect(config).toMatchObject({ enabled: true });
+  expect(config).not.toHaveProperty("origin");
+  // Without a trusted origin the alert is still sent, with no link.
+  expect(slackMessage(sample()).text).not.toContain("Open job");
+  expect(slackMessage(sample()).text).toContain("status: ready_for_review");
+});
+
+test("the summary is checked when a job is made: one plain line, 120 characters at most", () => {
+  const f = open();
+  const { repositoryId } = f.start().job;
+  const base = { title: "t", description: "", provider: "claude" as const, workerId: null };
+  const make = (slackSummary: string) => f.jobs.create({ ...base, repositoryId, slackSummary });
+
+  expect(() => make("x".repeat(121))).toThrow();
+  expect(() => make("two\nlines")).toThrow();
+  expect(() => make("hidden\u202eflip")).toThrow();
+  expect(() => make("x".repeat(120))).not.toThrow();
+  // Empty counts as none.
+  expect(make("   ").job.id).toBeTruthy();
+  f.close();
+});
+
+test("a summary is never copied from the title or brief", () => {
+  const f = open();
+  const run = f.start();
+  const db = openDatabase(f.path);
+  const stored = db.prepare("SELECT slack_summary FROM jobs WHERE id = ?").get(run.job.id) as {
+    slack_summary: unknown;
+  };
+  db.close();
+  f.close();
+
+  expect(stored.slack_summary).toBeNull();
 });

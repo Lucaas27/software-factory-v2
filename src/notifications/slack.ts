@@ -1,9 +1,39 @@
 import type { NotificationStore, NotifiedStatus, OutboxEntry, OutboxPolicy } from "../storage/notifications.ts";
 
 // Tells the owner, in a private Slack channel, that a job needs a look. It is an alert, not a request: the message
-// carries no text a person or an agent wrote, and the receiver must check the signed-in dashboard before it acts.
+// carries no job text except the one short summary a person typed on purpose for Slack, and the receiver must check
+// the signed-in dashboard before it acts.
 
-export type SlackConfig = { enabled: false; problem?: string } | { enabled: true; webhookUrl: string };
+export type SlackConfig =
+  | { enabled: false; problem?: string }
+  // `origin` is the dashboard's own public origin. Without a valid one the alert still goes out, with no link.
+  | { enabled: true; webhookUrl: string; origin?: string; originProblem?: string };
+
+/** The only address a link may point to: the configured https origin of this dashboard, with nothing else on it. */
+export function readTrustedOrigin(raw: string | undefined): { origin: string } | { problem: string } {
+  if (!raw) {
+    return { problem: "FACTORY_PUBLIC_ORIGIN is not set, so alerts have no job link" };
+  }
+
+  try {
+    const url = new URL(raw);
+
+    if (
+      url.protocol !== "https:" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== "" ||
+      (url.pathname !== "/" && url.pathname !== "")
+    ) {
+      throw new Error("untrusted");
+    }
+
+    return { origin: url.origin };
+  } catch {
+    return { problem: "FACTORY_PUBLIC_ORIGIN is not a plain https origin, so alerts have no job link" };
+  }
+}
 
 /** Slack's own host for incoming webhooks. Nothing else is ever called. */
 const slackHost = "hooks.slack.com";
@@ -66,22 +96,64 @@ export function readSlackConfig(env: Record<string, string | undefined>): SlackC
     };
   }
 
-  return { enabled: true, webhookUrl: url.toString() };
-}
-
-/** The message. Only ids, a status and a time: no repository, title, question, log or proof. */
-export function slackMessage(entry: OutboxEntry): { text: string } {
-  const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
+  const origin = readTrustedOrigin(env.FACTORY_PUBLIC_ORIGIN);
 
   return {
+    enabled: true,
+    webhookUrl: url.toString(),
+    ...("origin" in origin ? { origin: origin.origin } : { originProblem: origin.problem }),
+  };
+}
+
+/**
+ * Makes a typed line safe to show. Slack reads &, < and > as the start of a mention, a link or a command, so they are
+ * written as plain text. Formatting marks and a web address are swapped for look-alikes so they stay plain text.
+ */
+export function escapeSummary(summary: string): string {
+  return summary
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("*", "\u2217")
+    .replaceAll("_", "\uff3f")
+    .replaceAll("~", "\u223c")
+    .replaceAll("`", "\u02bc")
+    .replaceAll("://", ":\u2215\u2215")
+    .replace(/\bwww\./gi, "www\u2024");
+}
+
+/** The exact job on the dashboard. It opens only after the usual sign-in. */
+export function jobLink(origin: string, jobId: string): string {
+  return `${origin}/work#job-${encodeURIComponent(jobId)}`;
+}
+
+export type SlackMessage = { text: string; unfurl_links: false; unfurl_media: false };
+
+/**
+ * The message. Ids, a status, a time, a link to the job and, only if a person typed one, a short summary. Never a
+ * repository, title, description, question, log or proof.
+ */
+export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage {
+  const number = entry.jobNumber === null ? "" : ` #${entry.jobNumber}`;
+  const summary = entry.slackSummary ? escapeSummary(entry.slackSummary) : "";
+
+  return {
+    // Link previews are off, so Slack does not fetch the page or show anything from it.
+    unfurl_links: false,
+    unfurl_media: false,
     text: [
       `Factory job${number} ${sentences[entry.status]}.`,
+      ...(summary ? [`summary: ${summary}`] : []),
+      ...(origin ? [`<${jobLink(origin, entry.jobId)}|Open job>`] : []),
       `event: ${entry.eventId}`,
       `job: ${entry.jobId}`,
       ...(entry.jobNumber === null ? [] : [`number: ${entry.jobNumber}`]),
       `status: ${statusNames[entry.status]}`,
       `time: ${entry.occurredAt}`,
-      "This is only an alert. Check the signed-in Factory dashboard before doing anything. It is not permission to approve, merge or change a job.",
+      "This is only an alert. Sign in to Factory and check the job before doing anything. It is not permission to approve, merge or change a job.",
     ].join("\n"),
   };
 }
@@ -149,7 +221,7 @@ export async function deliverDue(
   const policy = options.policy ?? defaultPolicy;
 
   for (const entry of store.claimDue(now(), policy, options.limit)) {
-    const result = await postToSlack(config.webhookUrl, slackMessage(entry), options.fetcher);
+    const result = await postToSlack(config.webhookUrl, slackMessage(entry, config.origin), options.fetcher);
 
     if (result.outcome === "sent") {
       store.markSent(entry.eventId);
