@@ -101,3 +101,14 @@ export function decisionProblem(error: z.ZodError): string {
 
   return issue ? `${issue.path.join(".") || "decision"}: ${issue.message}` : "The decision is not valid";
 }
+
+/** What a run is given to judge. The server collects it, so the agent needs no access of its own. */
+export const leadMaterial = z
+  .object({
+    title: z.string().max(300),
+    // A small change gets the short review.
+    small: z.boolean(),
+    sections: z.array(z.object({ heading: z.string().max(200), text: z.string().max(60_000) }).strict()).max(30),
+  })
+  .strict();
+export type LeadMaterial = z.output<typeof leadMaterial>;

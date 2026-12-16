@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deliveryMode } from "../delivery/policy.ts";
+import { agentChoice } from "../jobs/model.ts";
 import {
   type ListRepositoriesInput,
   listRepositoriesInput,
@@ -28,7 +29,23 @@ const repositoryRow = z.object({
   auto_release: z.number().int().min(0).max(1).default(0),
   checks: z.string().default("[]"),
   playbook: z.string().default(""),
+  lead_enabled: z.number().int().min(0).max(1).default(0),
+  lead_provider: z.string().nullable().default(null),
+  lead_model: z.string().nullable().default(null),
+  lead_effort: z.string().nullable().default(null),
 });
+
+type LeadAgentRow = { lead_provider: string | null; lead_model: string | null; lead_effort: string | null };
+
+export function leadAgentOf(row: LeadAgentRow): Repository["leadAgent"] {
+  return row.lead_provider
+    ? agentChoice.parse({
+        provider: row.lead_provider,
+        ...(row.lead_model ? { model: row.lead_model } : {}),
+        ...(row.lead_effort ? { effort: row.lead_effort } : {}),
+      })
+    : null;
+}
 
 function toRepository(value: unknown): Repository {
   const row = repositoryRow.parse(value);
@@ -45,6 +62,8 @@ function toRepository(value: unknown): Repository {
     autoRelease: row.auto_release === 1,
     checks: parseChecks(row.checks),
     playbook: row.playbook,
+    lead: row.lead_enabled === 1,
+    leadAgent: leadAgentOf(row),
   };
 }
 
@@ -95,6 +114,8 @@ export class RepositoryStore {
       autoRelease: false,
       checks: [],
       playbook: "",
+      lead: false,
+      leadAgent: null,
     };
     const result = this.db
       .prepare(`
