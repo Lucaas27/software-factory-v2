@@ -376,7 +376,7 @@ test("an Allow on an agent's question does not let the same stop through at the 
   expect(review(factory, id, decision({ action: "merge", stops: { ...no, product_change: true } }))).toBe("asked");
 });
 
-test("an Allow on lines the rules matched does not silence what the lead itself raises", () => {
+test("one Allow covers a stop on that commit, whether the rules found it or the lead raised it", () => {
   const factory = openLead();
   const { id } = factory.job();
   factory.delivered(id);
@@ -384,8 +384,22 @@ test("an Allow on lines the rules matched does not silence what the lead itself 
   expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
   factory.lead.allow(factory.lead.items()[0].id);
   expect(review(factory, id, decision({ action: "merge", stops: { ...no, data_deletion: true } }), facts)).toBe(
-    "asked",
+    "applied",
   );
+});
+
+test("an Allow on lines the rules matched does not cover what the lead raises on later work", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  const facts = { ...clean, matches: [drop] };
+  expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(review(factory, id, decision({ action: "send_back", text: "Add a test" }), facts)).toBe("applied");
+  const next = "b".repeat(40);
+  factory.delivered(id, { headSha: next });
+  const raised = decision({ action: "merge", stops: { ...no, data_deletion: true } });
+  expect(review(factory, id, raised, { ...clean, headSha: next })).toBe("asked");
   expect(factory.jobs.pendingMerges()).toEqual([]);
 });
 
@@ -422,4 +436,70 @@ test("after a reply about a closed pull request, the lead cannot call the job do
   factory.lead.reply(factory.lead.ask(question), "Why was this closed?");
   expect(review(factory, id, decision({ action: "accept" }), { ...clean, headSha: null })).toBe("asked");
   expect(factory.jobs.get(id)?.state).toBe("ready");
+});
+
+function wornOut() {
+  const factory = openLead();
+  const { id } = factory.job();
+  const fail = () => {
+    factory.clock.now += 60_000;
+    factory.attempt(id, "failed");
+    factory.clock.now += 60_000;
+  };
+
+  for (let round = 0; round < factory.settings.get().maxAttempts; round += 1) {
+    fail();
+  }
+
+  const retry = () =>
+    applyDecision(
+      factory.db,
+      decide(factory, "failure", { jobId: id }, decision({ action: "retry", text: "Push after each step." })),
+      clean,
+      factory.clock.now,
+    );
+
+  return { factory, id, fail, retry };
+}
+
+test("a job out of attempts asks the owner for one more, and says that a reply gives it", () => {
+  const { factory, id, retry } = wornOut();
+  expect(retry()).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("failed");
+  expect(factory.lead.items()).toMatchObject([
+    { stops: [], question: expect.stringMatching(/used all its attempts.*Reply/) },
+  ]);
+});
+
+test("the owner's reply gives a job out of attempts one more try, and only one", () => {
+  const { factory, id, fail, retry } = wornOut();
+  expect(retry()).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "Try again");
+  expect(retry()).toBe("applied");
+  expect(factory.jobs.get(id)?.state).toBe("queued");
+  fail();
+  expect(retry()).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("failed");
+});
+
+test("an Allow about the failure gives the try too", () => {
+  const { factory, id, retry } = wornOut();
+  factory.lead.ask({
+    subject: { jobId: id },
+    kind: "failure",
+    stops: ["product_change"],
+    question: "May a narrower job continue?",
+    reason: "It timed out.",
+  });
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(retry()).toBe("applied");
+});
+
+test("a reply about something else does not give a job more attempts", () => {
+  const { factory, id, retry } = wornOut();
+  factory.lead.reply(
+    factory.lead.ask({ subject: { jobId: id }, kind: "review", question: "No checks ran.", reason: "r" }),
+    "That is fine",
+  );
+  expect(retry()).toBe("asked");
 });

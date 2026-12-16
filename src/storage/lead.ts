@@ -918,26 +918,33 @@ export class LeadStore {
   }
 
   /**
-   * The stops the lead raised itself on this subject: those the owner allowed for exactly `about`, and those that were
-   * answered in words for this kind of decision and have not been allowed since.
+   * Where the stops on this subject stand: those the owner allowed for exactly `about`, whether the fixed rules or the
+   * lead raised them, and those the lead raised that were answered in words for this kind of decision and have not been
+   * allowed since.
    */
   judgements(subject: LeadSubject, kind: LeadKind, about: string) {
     const items = this.db
       .prepare(`
-      SELECT kind, about, state, judged FROM lead_items
+      SELECT kind, about, state, stops, judged FROM lead_items
       WHERE subject = ? AND state IN ('allowed', 'replied') ORDER BY created_at, rowid
     `)
       .all(subjectKey(subject))
       .map((row) =>
         z
-          .object({ kind: z.enum(leadKinds), about: z.string(), state: z.string(), judged: json(z.array(stop)) })
+          .object({
+            kind: z.enum(leadKinds),
+            about: z.string(),
+            state: z.string(),
+            stops: json(z.array(stop)),
+            judged: json(z.array(stop)),
+          })
           .parse(row),
       );
     const allowed = new Set<StopMatch["stop"]>();
     const owed = new Set<StopMatch["stop"]>();
 
     for (const item of items) {
-      for (const name of item.judged) {
+      for (const name of item.state === "allowed" ? item.stops : item.judged) {
         if (item.state === "allowed") {
           owed.delete(name);
           if (item.about === about) {
@@ -950,6 +957,22 @@ export class LeadStore {
     }
 
     return { allowed: [...allowed], owed: [...owed] };
+  }
+
+  /**
+   * Whether the owner answered about this job's failure since its last attempt began. That is their word for one more
+   * try, even past the attempt limit; the next attempt uses it up.
+   */
+  grantsAttempt(jobId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(`
+        SELECT 1 FROM lead_items
+        WHERE subject_job_id = ? AND kind = 'failure' AND state IN ('allowed', 'replied')
+          AND closed_at > COALESCE((SELECT MAX(created_at) FROM job_attempts WHERE job_id = ?), 0)
+      `)
+        .get(jobId, jobId),
+    );
   }
 
   private transaction<T>(operation: () => T): T {

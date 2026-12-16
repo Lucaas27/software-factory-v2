@@ -1734,14 +1734,17 @@ export class JobStore {
     });
   }
 
-  /** The lead agent queues a failed job again and says what to do differently. The attempt limit applies. */
-  retryWithGuidance(id: string, expectedVersion: number, guidance: string): Job {
+  /**
+   * The lead agent queues a failed job again and says what to do differently. The attempt limit applies unless the
+   * owner asked for another try.
+   */
+  retryWithGuidance(id: string, expectedVersion: number, guidance: string, retryAnyway = false): Job {
     const text = z.string().trim().min(1).max(4_000).parse(guidance);
 
     return this.transaction(() => {
       this.addRework(id, text, true);
 
-      return this.transitionManually(id, expectedVersion, "queued", { by: "lead" });
+      return this.transitionManually(id, expectedVersion, "queued", { by: "lead", retryAnyway });
     });
   }
 

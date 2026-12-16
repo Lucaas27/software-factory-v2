@@ -225,7 +225,11 @@ function limitsLeft({ lead, jobs, goals }: MaterialStores, need: LeadNeed): Sect
     lines.push(problem ? `You cannot split it: ${problem}.` : "You can split it.");
 
     if ("jobId" in need.subject && jobs.attemptsLeft(need.subject.jobId) === 0) {
-      lines.push("The job has used all its attempts, so it cannot be tried again.");
+      lines.push(
+        lead.grantsAttempt(need.subject.jobId)
+          ? "The job has used all its attempts, but the owner answered you since the last one, so it can be tried once more."
+          : "The job has used all its attempts, so it can be tried again only if the owner says so. A retry asks them.",
+      );
     }
   }
 
