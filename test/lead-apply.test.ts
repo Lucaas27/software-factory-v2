@@ -423,3 +423,69 @@ test("after a reply about a closed pull request, the lead cannot call the job do
   expect(review(factory, id, decision({ action: "accept" }), { ...clean, headSha: null })).toBe("asked");
   expect(factory.jobs.get(id)?.state).toBe("ready");
 });
+
+function wornOut() {
+  const factory = openLead();
+  const { id } = factory.job();
+  const fail = () => {
+    factory.clock.now += 60_000;
+    factory.attempt(id, "failed");
+    factory.clock.now += 60_000;
+  };
+
+  for (let round = 0; round < factory.settings.get().maxAttempts; round += 1) {
+    fail();
+  }
+
+  const retry = () =>
+    applyDecision(
+      factory.db,
+      decide(factory, "failure", { jobId: id }, decision({ action: "retry", text: "Push after each step." })),
+      clean,
+      factory.clock.now,
+    );
+
+  return { factory, id, fail, retry };
+}
+
+test("a job out of attempts asks the owner for one more, and says that a reply gives it", () => {
+  const { factory, id, retry } = wornOut();
+  expect(retry()).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("failed");
+  expect(factory.lead.items()).toMatchObject([
+    { stops: [], question: expect.stringMatching(/used all its attempts.*Reply/) },
+  ]);
+});
+
+test("the owner's reply gives a job out of attempts one more try, and only one", () => {
+  const { factory, id, fail, retry } = wornOut();
+  expect(retry()).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "Try again");
+  expect(retry()).toBe("applied");
+  expect(factory.jobs.get(id)?.state).toBe("queued");
+  fail();
+  expect(retry()).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("failed");
+});
+
+test("an Allow about the failure gives the try too", () => {
+  const { factory, id, retry } = wornOut();
+  factory.lead.ask({
+    subject: { jobId: id },
+    kind: "failure",
+    stops: ["product_change"],
+    question: "May a narrower job continue?",
+    reason: "It timed out.",
+  });
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(retry()).toBe("applied");
+});
+
+test("a reply about something else does not give a job more attempts", () => {
+  const { factory, id, retry } = wornOut();
+  factory.lead.reply(
+    factory.lead.ask({ subject: { jobId: id }, kind: "review", question: "No checks ran.", reason: "r" }),
+    "That is fine",
+  );
+  expect(retry()).toBe("asked");
+});

@@ -207,7 +207,14 @@ function carryOut(
         return instead(`it already did so ${leadLimits.retries} times`);
       }
       if ("jobId" in subject) {
-        jobs.retryWithGuidance(subject.jobId, run.version, decision.text!);
+        const granted = lead.grantsAttempt(subject.jobId);
+        if (jobs.attemptsLeft(subject.jobId) === 0 && !granted) {
+          return ask(
+            "This job has used all its attempts, and the lead would try it once more. Reply if you want that.",
+            decision.text,
+          );
+        }
+        jobs.retryWithGuidance(subject.jobId, run.version, decision.text!, granted);
       } else {
         goals.say(subject.goalId, decision.text!, now, by);
       }

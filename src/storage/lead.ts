@@ -952,6 +952,22 @@ export class LeadStore {
     return { allowed: [...allowed], owed: [...owed] };
   }
 
+  /**
+   * Whether the owner answered about this job's failure since its last attempt began. That is their word for one more
+   * try, even past the attempt limit; the next attempt uses it up.
+   */
+  grantsAttempt(jobId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(`
+        SELECT 1 FROM lead_items
+        WHERE subject_job_id = ? AND kind = 'failure' AND state IN ('allowed', 'replied')
+          AND closed_at > COALESCE((SELECT MAX(created_at) FROM job_attempts WHERE job_id = ?), 0)
+      `)
+        .get(jobId, jobId),
+    );
+  }
+
   private transaction<T>(operation: () => T): T {
     return inTransaction(this.db, operation);
   }
