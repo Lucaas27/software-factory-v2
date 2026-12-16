@@ -190,6 +190,20 @@ test("the decision is kept, from a workspace at the commit it looked at, and not
   expect(run.prompts[0]).toContain("Add a basket");
 });
 
+test("the agent does not start inside the work it reviews, whose own settings and hooks would load", async () => {
+  const f = open();
+  f.review();
+  const run = await execute(f, [JSON.stringify(merge)]);
+  await run.result;
+  const { path: checkout } = await run.createWorkspace.mock.results[0].value;
+  const [config] = run.configs;
+  expect(config.cwd).not.toBe(checkout);
+  expect(config.cwd.startsWith(`${checkout}/`)).toBe(false);
+  expect(checkout.startsWith(`${config.cwd}/`)).toBe(false);
+  expect(config.outsideRepository).toBe(true);
+  expect(run.prompts[0]).toContain(checkout);
+});
+
 test("a small change is reviewed with low effort", async () => {
   const f = open();
   f.review(true);

@@ -136,3 +136,19 @@ test("the migration can run twice", () => {
   expect(() => migration.up(db)).not.toThrow();
   db.close();
 });
+
+test("switching the lead on takes back merges that wait for checks, so they are reviewed first", () => {
+  const f = openLead({ on: false });
+  const waiting = f.job().id;
+  f.delivered(waiting);
+  const approved = f.job("By hand").id;
+  f.delivered(approved);
+  f.db.prepare("UPDATE job_deliveries SET merge_until = ? WHERE job_id = ?").run(f.clock.now + 60_000, waiting);
+  f.db
+    .prepare("UPDATE job_deliveries SET merge_until = ?, approved = 1 WHERE job_id = ?")
+    .run(f.clock.now + 60_000, approved);
+  f.lead.setRepository(f.repository.id, { enabled: true });
+  const merging = f.db.prepare("SELECT job_id FROM job_deliveries WHERE merge_until IS NOT NULL").all();
+  expect(merging).toEqual([{ job_id: approved }]);
+  expect(f.lead.work().needs).toMatchObject([{ kind: "review", subject: { jobId: waiting } }]);
+});

@@ -127,12 +127,26 @@ function carryOut(
 ): LeadOutcome {
   const { subject, kind } = run;
   const allowed = lead.allowedFor(subject);
-  const raised = stopsRaised(decision).filter((stop) => !allowed.stops.includes(stop));
+  const about = lead.aboutOf(subject, kind, run.headSha);
+  const judgements = lead.judgements(subject, kind, about);
+  // What was answered in words is still owed an Allow, whatever the lead says the second time.
+  const owed = decision.action === "merge" || decision.action === "approve" ? judgements.owed : [];
+  const raised = [...new Set([...stopsRaised(decision), ...owed])].filter((stop) => !judgements.allowed.includes(stop));
   // The rules look at what would ship, so they hold back a merge. Work that is sent back ships nothing.
   const matches = decision.action === "merge" ? unallowed(facts.matches, allowed.matches) : [];
   const stops = [...new Set([...raised, ...matches.map((match) => match.stop)])];
   const ask = (question: string, recommendation = decision.recommendation): LeadOutcome => {
-    lead.ask({ subject, kind, stops, matches, question, recommendation, reason: decision.reason });
+    lead.ask({
+      subject,
+      kind,
+      stops,
+      matches,
+      judged: raised,
+      about,
+      question,
+      recommendation,
+      reason: decision.reason,
+    });
     lead.settleRun(run.id, "applied", "ask_owner");
     return "asked";
   };
@@ -164,6 +178,9 @@ function carryOut(
     case "accept":
       if (run.headSha !== null) {
         return instead("its pull request would stay open");
+      }
+      if (jobs.deliveries(jobOf(run))[0]?.status !== "no_changes") {
+        return instead("its work has not reached the main branch");
       }
       jobs.transitionManually(jobOf(run), run.version, "done", by);
       break;

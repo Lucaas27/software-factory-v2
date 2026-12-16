@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { stopMatches, unallowed } from "../src/lead/stops.ts";
+import { stopMatches, tooManyFiles, unallowed } from "../src/lead/stops.ts";
 
 const workflow = ".github/workflows/a.yml";
 const migration = "supabase/migrations/1.sql";
@@ -56,4 +56,32 @@ test("what was allowed is not asked again, and anything new is", () => {
   const both = stopMatches([{ path: migration, patch: added("DROP TABLE a;", "DROP TABLE b;") }], new Set());
   expect(unallowed(first, first)).toEqual([]);
   expect(unallowed(both, first).map((match) => match.line)).toEqual(["DROP TABLE b;"]);
+});
+
+test.each([
+  ["every secret handed to another workflow", "secrets: inherit"],
+  ["every secret read at once", `all: ${"$"}{{ toJSON(secrets) }}`],
+])("%s is new access", (_name, line) => {
+  expect(stops(workflow, added(line))).toEqual(["access"]);
+});
+
+test("an Allow for a file that could not be read does not cover a later version of it", () => {
+  const at = (sha: string) => stopMatches([{ path: migration, patch: null, sha }], new Set());
+  expect(unallowed(at("1".repeat(40)), at("1".repeat(40)))).toEqual([]);
+  expect(unallowed(at("2".repeat(40)), at("1".repeat(40)))).toHaveLength(1);
+});
+
+test("an Allow for too many files to read does not cover a later commit", () => {
+  expect(unallowed([tooManyFiles("a".repeat(40))], [tooManyFiles("a".repeat(40))])).toEqual([]);
+  expect(unallowed([tooManyFiles("b".repeat(40))], [tooManyFiles("a".repeat(40))])).toHaveLength(1);
+});
+
+test.each([
+  ["into the workflows", "docs/x.yml", workflow, ["access", "release"]],
+  ["out of the workflows", workflow, "docs/x.yml", ["access", "release"]],
+  ["into the migrations", "docs/x.sql", migration, ["data_deletion"]],
+  ["between ordinary files", "src/a.ts", "src/b.ts", []],
+])("a file moved %s without edits", (_name, previousPath, path, expected) => {
+  const found = stopMatches([{ path, previousPath, patch: "" }], new Set()).map((match) => match.stop);
+  expect(found.sort()).toEqual(expected);
 });

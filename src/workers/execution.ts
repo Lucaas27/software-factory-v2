@@ -1607,6 +1607,12 @@ export async function executeOneJob(
             ),
           );
       const leadFile = join(factoryDirectory, "decision.json");
+      // An agent loads settings, hooks and instructions from the folder it starts in. The lead judges what is in the
+      // checkout, so it must not start there: a pull request could otherwise write the lead's decision itself.
+      const leadDirectory = join(factoryDirectory, "lead");
+      if (lead) {
+        await guard(makeAgentDirectories(leadDirectory).catch(() => {}));
+      }
       if (!lead) {
         say(`Started work on branch ${workspace.branch}.`);
       }
@@ -1637,7 +1643,7 @@ export async function executeOneJob(
               // Tools keep their package caches in the agent's own home folder.
               ...(selectedRunner.env.HOME ? [selectedRunner.env.HOME] : []),
               // The lead agent commits nothing.
-              ...(lead ? [] : await guard((options.gitDirectories ?? commitDirectories)(workspace))),
+              ...(lead ? [workspace.path] : await guard((options.gitDirectories ?? commitDirectories)(workspace))),
               ...(options.extraWritableDirectories ?? []),
             ];
       /** Writes what the job needs to use the proxy, and says what it could not be given. */
@@ -1725,7 +1731,8 @@ export async function executeOneJob(
           ...options.providerCredentials?.[lease.job.provider],
           ...(connections && lease.job.provider === "codex" ? { [codexPassVariable]: connections.pass } : {}),
         },
-        cwd: workspace.path,
+        cwd: lead ? leadDirectory : workspace.path,
+        ...(lead ? { outsideRepository: true } : {}),
         provider: lease.job.provider,
         ...(connections
           ? {
@@ -1835,7 +1842,7 @@ export async function executeOneJob(
         // Its result is the decision file: checked here, asked for once more, and carried out by the factory.
         const ends = clock.now() + leadLimits.runMs;
         const schema = leadDecision(lead.kind);
-        let prompt = leadPrompt(lead.kind, lead.material, lease.repository ?? {});
+        let prompt = leadPrompt(lead.kind, lead.material, workspace.path, lease.repository ?? {});
         let sessionId: string | undefined;
         let decision: LeadDecision | undefined;
         for (let round = 0; ; round++) {

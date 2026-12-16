@@ -61,6 +61,9 @@ export type LeadQuestion = {
   kind: LeadKind;
   stops?: StopMatch["stop"][];
   matches?: StopMatch[];
+  // The stops the lead raised itself, and what they were raised about. An Allow covers them there and nowhere else.
+  judged?: StopMatch["stop"][];
+  about?: string;
   question: string;
   recommendation?: string;
   reason: string;
@@ -259,6 +262,20 @@ export class LeadStore {
     this.transaction(() => {
       if (input.enabled && !this.canLead(id)) {
         throw new LeadUnavailableError();
+      }
+
+      if (input.enabled) {
+        // A merge that already waits for checks was never reviewed. One the owner approved stays theirs.
+        this.db
+          .prepare(`
+          UPDATE job_deliveries SET merge_until = NULL, detail = 'The lead agent reviews this before it merges.'
+          WHERE approved = 0 AND merge_until IS NOT NULL AND status = 'pull_request_open'
+            AND job_id IN (
+              SELECT j.id FROM jobs j JOIN repositories r ON r.id = j.repository_id
+              WHERE r.id = ? AND r.lead_enabled = 0
+            )
+        `)
+          .run(id);
       }
 
       this.db.prepare("UPDATE repositories SET lead_enabled = ? WHERE id = ?").run(input.enabled ? 1 : 0, id);
@@ -591,9 +608,9 @@ export class LeadStore {
       const id = randomUUID();
       this.db
         .prepare(`
-        INSERT INTO lead_items (id, subject, subject_job_id, subject_goal_id, kind, stops, matches, question,
-          recommendation, reason, version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO lead_items (id, subject, subject_job_id, subject_goal_id, kind, stops, matches, judged, about,
+          question, recommendation, reason, version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -603,6 +620,9 @@ export class LeadStore {
           input.kind,
           JSON.stringify(input.stops ?? []),
           JSON.stringify(input.matches ?? []),
+          // Raised by the lead unless the caller says otherwise; lines the rules matched are kept by themselves.
+          JSON.stringify(input.judged ?? (input.matches?.length ? [] : (input.stops ?? []))),
+          input.about ?? this.aboutOf(input.subject, input.kind, null),
           input.question.slice(0, 4_000),
           input.recommendation?.slice(0, 1_000) ?? null,
           input.reason.slice(0, 1_000),
@@ -872,6 +892,64 @@ export class LeadStore {
       stops: [...new Set(items.flatMap((item) => item.stops))],
       matches: items.flatMap((item) => item.matches),
     };
+  }
+
+  /** What a decision is about, as far as an Allow goes: the commit, or the question, plan or attempt as it stands. */
+  aboutOf(subject: LeadSubject, kind: LeadKind, headSha: string | null): string {
+    if (headSha) {
+      return `commit:${headSha}`;
+    }
+
+    const [query, id] =
+      "goalId" in subject
+        ? kind === "plan"
+          ? ["SELECT MAX(id) AS id FROM goal_plans WHERE goal_id = ?", subject.goalId]
+          : [
+              `SELECT MAX(generation) AS id FROM job_attempts
+               WHERE job_id = (SELECT planner_job_id FROM goals WHERE id = ?)`,
+              subject.goalId,
+            ]
+        : kind === "question"
+          ? ["SELECT MAX(id) AS id FROM job_questions WHERE job_id = ?", subject.jobId]
+          : ["SELECT MAX(generation) AS id FROM job_attempts WHERE job_id = ?", subject.jobId];
+    const found = z.object({ id: z.number().nullable() }).parse(this.db.prepare(query).get(id));
+
+    return `${kind}:${found.id ?? 0}`;
+  }
+
+  /**
+   * The stops the lead raised itself on this subject: those the owner allowed for exactly `about`, and those that were
+   * answered in words for this kind of decision and have not been allowed since.
+   */
+  judgements(subject: LeadSubject, kind: LeadKind, about: string) {
+    const items = this.db
+      .prepare(`
+      SELECT kind, about, state, judged FROM lead_items
+      WHERE subject = ? AND state IN ('allowed', 'replied') ORDER BY created_at, rowid
+    `)
+      .all(subjectKey(subject))
+      .map((row) =>
+        z
+          .object({ kind: z.enum(leadKinds), about: z.string(), state: z.string(), judged: json(z.array(stop)) })
+          .parse(row),
+      );
+    const allowed = new Set<StopMatch["stop"]>();
+    const owed = new Set<StopMatch["stop"]>();
+
+    for (const item of items) {
+      for (const name of item.judged) {
+        if (item.state === "allowed") {
+          owed.delete(name);
+          if (item.about === about) {
+            allowed.add(name);
+          }
+        } else if (item.kind === kind) {
+          owed.add(name);
+        }
+      }
+    }
+
+    return { allowed: [...allowed], owed: [...owed] };
   }
 
   private transaction<T>(operation: () => T): T {

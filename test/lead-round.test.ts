@@ -183,7 +183,9 @@ test("too many changed files to read count as unread, so the owner decides", asy
   await round.run();
   lead.report(runs()[0].id, decision({ action: "merge" }));
   await next();
-  expect(lead.items()).toMatchObject([{ kind: "review", matches: [{ line: "Too many changed files to check" }] }]);
+  expect(lead.items()).toMatchObject([
+    { kind: "review", matches: [{ line: expect.stringContaining("Too many changed files to check") }] },
+  ]);
 });
 
 test("a GitHub error leaves everything for a later round, and an hour of them asks the owner", async () => {

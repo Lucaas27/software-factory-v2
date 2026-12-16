@@ -210,3 +210,7 @@ It cannot protect:
 - a value that request bodies may carry, from an agent that sets out to store it at the service and read it back changed.
 
 It needs sign-in switched on and agents running as their own user, as in the Compose production setup.
+
+The lead agent's CLI starts in an empty folder beside its checkout, not in it. Coding CLIs load settings, hooks and
+instruction files from the folder they start in, and the checkout is the work being judged: a pull request could
+otherwise run a hook that writes the lead's decision. Keep it that way for any new provider.

@@ -1,6 +1,6 @@
 import type { ChangedFiles, CheckResults, PublishTarget, PullRequestClient } from "../delivery/providers.ts";
 import { leadLimits } from "../lead/decision.ts";
-import { type StopMatch, stopMatches } from "../lead/stops.ts";
+import { stopMatches, tooManyFiles } from "../lead/stops.ts";
 import { openDatabase } from "../storage/database.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
@@ -19,11 +19,6 @@ export type LeadClient = Pick<PullRequestClient, "look" | "checks" | "changedFil
 const checksAppearMs = 5 * 60_000;
 // One pull request is looked at this often while its checks run.
 const lookEveryMs = 20_000;
-const unreadable: StopMatch = {
-  stop: "data_deletion",
-  path: "More than 300 files",
-  line: "Too many changed files to check",
-};
 
 export type LeadRound = { run: () => Promise<void>; close: () => void };
 
@@ -205,7 +200,7 @@ export function createLeadRound(
     const usesSecrets = changed.files?.some(({ path }) => path.startsWith(".github/")) ?? false;
     const matches = changed.files
       ? stopMatches(changed.files, usesSecrets ? await client.workflowSecrets(target, branch) : new Set())
-      : [unreadable];
+      : [tooManyFiles(run.headSha)];
 
     // A check that started again has not passed. The merge waits for it, as it does for any other.
     return { headSha: pull.headSha, matches, checks: checks.state === "running" ? "passed" : checks.state };

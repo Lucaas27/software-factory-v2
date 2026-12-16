@@ -52,14 +52,16 @@ test("changed files are read page by page, and a diff GitHub leaves out is null"
     "pulls/7/files?per_page=50&page=1": many,
     "pulls/7/files?per_page=50&page=2": [
       { filename: "big.sql", changes: 9000 },
-      { filename: "moved.ts", changes: 0 },
+      { filename: "moved.ts", changes: 0, status: "renamed", previous_filename: "old.ts", sha: "abc" },
+      { filename: "db/2.sql", changes: 0, status: "modified", sha: "def" },
     ],
   });
   const { files, changedLines } = await client.changedFiles(target, 7);
-  expect(files).toHaveLength(52);
+  expect(files).toHaveLength(53);
   expect(files!.slice(50)).toEqual([
     { path: "big.sql", patch: null },
-    { path: "moved.ts", patch: "" },
+    { path: "moved.ts", patch: "", previousPath: "old.ts", sha: "abc" },
+    { path: "db/2.sql", patch: null, sha: "def" },
   ]);
   expect(changedLines).toBe(9050);
 });

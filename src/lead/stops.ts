@@ -4,10 +4,15 @@ import type { StopName } from "./decision.ts";
 // says. They catch the plain cases; the rest is the lead's judgement.
 
 /** `patch` is the file's part of the diff, or null when it could not be read, for example because it is too large. */
-export type ChangedFile = { path: string; patch: string | null };
+export type ChangedFile = { path: string; patch: string | null; previousPath?: string; sha?: string };
 export type StopMatch = { stop: StopName; path: string; line: string };
 
 const unread = "The change could not be read";
+
+/** Named with the commit, so an Allow for it does not cover whatever is pushed later. */
+export function tooManyFiles(headSha: string): StopMatch {
+  return { stop: "data_deletion", path: "More than 300 files", line: `Too many changed files to check (${headSha})` };
+}
 const isWorkflow = (path: string) => /^\.github\/(workflows|actions)\/.+\.ya?ml$/i.test(path);
 const isDeploySetting = (path: string) =>
   /(^|\/)(wrangler[^/]*\.(toml|jsonc?)|fly\.toml|vercel\.json|Dockerfile|(docker-)?compose[^/]*\.ya?ml)$/i.test(path);
@@ -16,6 +21,7 @@ const isTest = (path: string) =>
 const isMigration = (path: string) => /(^|\/)migrations?\//i.test(path);
 const isSql = (path: string) => /\.sql$/i.test(path);
 
+const everySecret = /\bsecrets\s*:\s*inherit\b|\btoJSON\s*\(\s*secrets\s*\)/i;
 const secretName = /\bsecrets(?:\.|\[\s*['"])([A-Za-z_][A-Za-z0-9_]*)/g;
 /** The secrets a workflow file uses, by name. */
 export function secretsNamed(text: string): string[] {
@@ -59,22 +65,30 @@ function deletions(lines: readonly Line[], everyOne: boolean): string[] {
 export function stopMatches(files: readonly ChangedFile[], knownSecrets: ReadonlySet<string>): StopMatch[] {
   const found: StopMatch[] = [];
 
-  for (const { path, patch } of files) {
+  for (const { path, patch, previousPath, sha } of files) {
     const add = (stop: StopName, line: string) => found.push({ stop, path, line: line.slice(0, 300) });
     const deploys = isWorkflow(path) || isDeploySetting(path);
     const holdsData = !isTest(path);
     const sql = isSql(path) || isMigration(path);
 
+    // A move shows none of the file's lines, so into or out of a watched place it is as good as unread.
+    const moved = previousPath !== undefined && previousPath !== path ? previousPath : null;
+    const either = (is: (name: string) => boolean) => is(path) || (moved !== null && is(moved));
+    const unseen = (is: (name: string) => boolean) =>
+      patch === null ? either(is) : moved !== null && is(path) !== is(moved);
+    const line = sha ? `${unread} (version ${sha})` : unread;
+
+    if (unseen(isWorkflow)) {
+      add("access", line);
+    }
+    if (unseen((name) => isWorkflow(name) || isDeploySetting(name))) {
+      add("release", line);
+    }
+    if (unseen((name) => !isTest(name) && isSql(name)) || unseen((name) => !isTest(name) && isMigration(name))) {
+      add("data_deletion", line);
+    }
+
     if (patch === null) {
-      if (isWorkflow(path)) {
-        add("access", unread);
-      }
-      if (deploys) {
-        add("release", unread);
-      }
-      if (holdsData && sql) {
-        add("data_deletion", unread);
-      }
       continue;
     }
 
@@ -82,6 +96,9 @@ export function stopMatches(files: readonly ChangedFile[], knownSecrets: Readonl
 
     for (const { sign, text } of lines) {
       if (isWorkflow(path) && sign === "+") {
+        if (everySecret.test(text)) {
+          add("access", text);
+        }
         for (const name of secretsNamed(text)) {
           if (!knownSecrets.has(name)) {
             add("access", text);

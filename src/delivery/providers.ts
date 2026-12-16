@@ -60,7 +60,14 @@ const githubCombinedStatus = z.object({
   statuses: z.array(z.object({ state: z.string(), context: z.string(), description: z.string().nullish() })).optional(),
 });
 const githubFiles = z.array(
-  z.object({ filename: z.string(), changes: z.number().int(), patch: z.string().optional() }),
+  z.object({
+    filename: z.string(),
+    changes: z.number().int(),
+    patch: z.string().optional(),
+    status: z.string().optional(),
+    previous_filename: z.string().optional(),
+    sha: z.string().nullish(),
+  }),
 );
 const githubFolder = z.array(z.object({ type: z.string(), path: z.string() }));
 const githubContent = z.object({ encoding: z.string(), content: z.string() });
@@ -422,7 +429,13 @@ export class PullRequestClient {
       );
 
       for (const file of found) {
-        files.push({ path: file.filename, patch: file.patch ?? (file.changes === 0 ? "" : null) });
+        files.push({
+          path: file.filename,
+          // No diff and no changed lines is also how GitHub shows a file it takes for binary. Only a move is empty.
+          patch: file.patch ?? (file.status === "renamed" && file.changes === 0 ? "" : null),
+          ...(file.previous_filename ? { previousPath: file.previous_filename } : {}),
+          ...(file.sha ? { sha: file.sha } : {}),
+        });
         changedLines += file.changes;
       }
 

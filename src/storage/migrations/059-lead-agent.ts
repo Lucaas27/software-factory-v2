@@ -69,6 +69,9 @@ export const migration: Migration = {
         kind TEXT NOT NULL,
         stops TEXT NOT NULL DEFAULT '[]',
         matches TEXT NOT NULL DEFAULT '[]',
+        -- The stops the lead raised itself, and what they were raised about: a commit, or a plan or question as it stood.
+        judged TEXT NOT NULL DEFAULT '[]',
+        about TEXT NOT NULL DEFAULT '',
         question TEXT NOT NULL,
         recommendation TEXT,
         reason TEXT NOT NULL,

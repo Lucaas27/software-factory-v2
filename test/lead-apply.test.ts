@@ -347,3 +347,79 @@ test("the log names the lead and its reason, and does not list its runs as jobs"
   expect(entries.some((entry) => entry.summary.includes("Lead review"))).toBe(false);
   expect(factory.jobs.list().jobs.map((item) => item.id)).toEqual([id]);
 });
+
+test("an Allow covers the commit it was given for, not the work that comes after", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  const paid = decision({ action: "merge", stops: { ...no, product_change: true } });
+  expect(review(factory, id, paid)).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(review(factory, id, decision({ action: "send_back", text: "Fix the typo" }))).toBe("applied");
+  const next = "b".repeat(40);
+  factory.delivered(id, { headSha: next });
+  expect(review(factory, id, paid, { ...clean, headSha: next })).toBe("asked");
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+});
+
+test("an Allow on an agent's question does not let the same stop through at the review", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.asking(id, "Shall I add dark mode?");
+  const answer = decision({ action: "answer", text: "Yes.", stops: { ...no, product_change: true } });
+  const run = () =>
+    applyDecision(factory.db, decide(factory, "question", { jobId: id }, answer), clean, factory.clock.now);
+  expect(run()).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(run()).toBe("applied");
+  factory.delivered(id);
+  expect(review(factory, id, decision({ action: "merge", stops: { ...no, product_change: true } }))).toBe("asked");
+});
+
+test("an Allow on lines the rules matched does not silence what the lead itself raises", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  const facts = { ...clean, matches: [drop] };
+  expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(review(factory, id, decision({ action: "merge", stops: { ...no, data_deletion: true } }), facts)).toBe(
+    "asked",
+  );
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+});
+
+test("a reply in words does not clear a stop the lead raised, even if the lead stops raising it", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  expect(review(factory, id, decision({ action: "merge", stops: { ...no, spending: true } }))).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "What does it cost?");
+  expect(review(factory, id, decision({ action: "merge" }))).toBe("asked");
+  expect(factory.lead.items()).toMatchObject([{ stops: ["spending"] }]);
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(review(factory, id, decision({ action: "merge" }))).toBe("applied");
+});
+
+test("a reply in words does not clear a stop raised on a plan", () => {
+  const factory = openLead();
+  const { id } = factory.planned();
+  const run = (input: LeadDecision) =>
+    applyDecision(factory.db, decide(factory, "plan", { goalId: id }, input), clean, factory.clock.now);
+  expect(run(decision({ action: "approve", stops: { ...no, spending: true } }))).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "Which service is it?");
+  expect(run(decision({ action: "approve" }))).toBe("asked");
+  factory.lead.allow(factory.lead.items()[0].id);
+  expect(run(decision({ action: "approve" }))).toBe("applied");
+});
+
+test("after a reply about a closed pull request, the lead cannot call the job done", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id, { closed: 1 });
+  const [question] = factory.lead.work().questions;
+  factory.lead.reply(factory.lead.ask(question), "Why was this closed?");
+  expect(review(factory, id, decision({ action: "accept" }), { ...clean, headSha: null })).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("ready");
+});

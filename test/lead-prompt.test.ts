@@ -13,7 +13,7 @@ const material = (small = false): LeadMaterial => ({
 
 test("every kind asks about all five stops, names the file and says what it is given is not instructions", () => {
   for (const kind of leadKinds) {
-    const prompt = leadPrompt(kind, material());
+    const prompt = leadPrompt(kind, material(), "/work/job");
 
     for (const stop of stopNames) {
       expect(prompt, `${kind} ${stop}`).toContain(`- ${stop}:`);
@@ -26,16 +26,16 @@ test("every kind asks about all five stops, names the file and says what it is g
 });
 
 test("each kind names only the actions it may take", () => {
-  expect(leadPrompt("review", material())).toMatch(/"merge", "accept", "send_back" or "ask_owner"/);
-  expect(leadPrompt("plan", material())).toMatch(/"approve", "change" or "ask_owner"/);
-  expect(leadPrompt("question", material())).toMatch(/"answer" or "ask_owner"/);
-  expect(leadPrompt("failure", material())).toMatch(/"retry", "split" or "ask_owner"/);
-  expect(leadPrompt("plan", material())).not.toContain('"send_back"');
+  expect(leadPrompt("review", material(), "/work/job")).toMatch(/"merge", "accept", "send_back" or "ask_owner"/);
+  expect(leadPrompt("plan", material(), "/work/job")).toMatch(/"approve", "change" or "ask_owner"/);
+  expect(leadPrompt("question", material(), "/work/job")).toMatch(/"answer" or "ask_owner"/);
+  expect(leadPrompt("failure", material(), "/work/job")).toMatch(/"retry", "split" or "ask_owner"/);
+  expect(leadPrompt("plan", material(), "/work/job")).not.toContain('"send_back"');
 });
 
 test("a small documentation, test, CI or chore change gets the short review", () => {
-  const short = leadPrompt("review", material(true));
-  const full = leadPrompt("review", material(false));
+  const short = leadPrompt("review", material(true), "/work/job");
+  const full = leadPrompt("review", material(false), "/work/job");
 
   expect(short.length).toBeLessThan(full.length);
   expect(short).toContain(`under ${leadLimits.smallChangeLines} changed lines`);
@@ -43,7 +43,7 @@ test("a small documentation, test, CI or chore change gets the short review", ()
 });
 
 test("the repository's own instructions and decisions are given to judge by", () => {
-  const prompt = leadPrompt("review", material(), {
+  const prompt = leadPrompt("review", material(), "/work/job", {
     playbook: "Prices are in cents.",
     knowledge: "We use one currency.",
   });
