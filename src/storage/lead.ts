@@ -7,12 +7,14 @@ import {
   type LeadAction,
   type LeadKind,
   type LeadMaterial,
+  leadDecision,
   leadKinds,
   leadMaterial,
   stopNames,
 } from "../lead/decision.ts";
 import type { StopMatch } from "../lead/stops.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
+import { type LeadWork, leadWork, ownerActedAt } from "./lead-needs.ts";
 import { leadAgentOf } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
 
@@ -171,8 +173,9 @@ export class LeadStore {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
 
-  constructor(path: string, options: { now?: () => number } = {}) {
-    this.db = openDatabase(path);
+  /** With an open connection instead of a path, its changes are part of the caller's transaction. */
+  constructor(source: string | DatabaseSync, options: { now?: () => number } = {}) {
+    this.db = typeof source === "string" ? openDatabase(source) : source;
     this.now = options.now ?? Date.now;
   }
 
@@ -358,23 +361,55 @@ export class LeadStore {
     return row ? toRun(row) : null;
   }
 
+  /** Keeps what a run decided, until it is carried out. Only once, and only in the form its kind allows. */
+  report(id: string, decision: unknown): void {
+    const run = this.run(id);
+
+    if (run) {
+      this.db
+        .prepare("UPDATE lead_runs SET state = 'reported', decision = ? WHERE id = ? AND state = 'queued'")
+        .run(JSON.stringify(leadDecision(run.kind).parse(decision)), id);
+    }
+  }
+
   settleRun(id: string, state: "applied" | "dropped" | "failed", action?: LeadAction | "merge_gave_up"): void {
     this.db
       .prepare("UPDATE lead_runs SET state = ?, action = ?, decided_at = ? WHERE id = ?")
       .run(state, action ?? null, this.now(), id);
   }
 
-  /** What the lead did to a subject since the owner last acted on it. */
+  /** What waits for a decision right now, and what code does about it alone. */
+  work(): LeadWork {
+    return this.settings().paused
+      ? { needs: [], steps: [], questions: [] }
+      : leadWork(this.db, this.now(), (subject) => this.counts(subject).mergeGiveUps);
+  }
+
+  /** The job a subject's versions are counted on: the job itself, or the goal's planner. */
+  private versioned(subject: LeadSubject): { id: string; version: number } | null {
+    const row =
+      "jobId" in subject
+        ? this.db.prepare("SELECT id, version FROM jobs WHERE id = ?").get(subject.jobId)
+        : this.db
+            .prepare("SELECT p.id, p.version FROM goals g JOIN jobs p ON p.id = g.planner_job_id WHERE g.id = ?")
+            .get(subject.goalId);
+
+    return row ? z.object({ id: z.string(), version: z.number().int() }).parse(row) : null;
+  }
+
+  /** What the lead did to a subject since the owner last acted on it or answered about it. */
   counts(subject: LeadSubject): LeadCounts {
     const key = subjectKey(subject);
+    const job = this.versioned(subject);
+    const since = job ? ownerActedAt(this.db, job.id) : 0;
     const rows = this.db
       .prepare(`
       SELECT action, COUNT(*) AS n FROM lead_runs
-      WHERE subject = ? AND state = 'applied' AND action IS NOT NULL
+      WHERE subject = ? AND state = 'applied' AND action IS NOT NULL AND version >= ?
         AND decided_at > COALESCE((SELECT at FROM lead_resets WHERE subject = ?), 0)
       GROUP BY action
     `)
-      .all(key, key)
+      .all(key, since, key)
       .map((row) => z.object({ action: z.string(), n: z.number() }).parse(row));
     const of = (action: string) => rows.find((row) => row.action === action)?.n ?? 0;
 
@@ -409,8 +444,8 @@ export class LeadStore {
       this.db
         .prepare(`
         INSERT INTO lead_items (id, subject, subject_job_id, subject_goal_id, kind, stops, matches, question,
-          recommendation, reason, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          recommendation, reason, version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -423,6 +458,7 @@ export class LeadStore {
           input.question.slice(0, 4_000),
           input.recommendation?.slice(0, 1_000) ?? null,
           input.reason.slice(0, 1_000),
+          this.versioned(input.subject)?.version ?? 0,
           this.now(),
         );
 
@@ -484,6 +520,43 @@ export class LeadStore {
       .run(this.now(), subjectKey(subject));
   }
 
+  /** Closes the questions the owner settled by acting on the job or plan itself, and those of a lead that is off. */
+  closeSettled(): void {
+    this.db
+      .prepare(`
+      UPDATE lead_items SET state = 'closed', closed_at = ? WHERE state = 'open' AND (
+        EXISTS (
+          SELECT 1 FROM jobs j JOIN repositories r ON r.id = j.repository_id WHERE j.id = subject_job_id AND (
+            j.version <> lead_items.version OR j.archived = 1 OR r.lead_enabled = 0
+            OR (lead_items.kind = 'question' AND (
+              SELECT answer FROM job_questions WHERE job_id = j.id ORDER BY id DESC LIMIT 1
+            ) IS NOT NULL)
+          )
+        )
+        OR EXISTS (
+          SELECT 1 FROM goals g JOIN jobs p ON p.id = g.planner_job_id JOIN repositories r ON r.id = g.repository_id
+          WHERE g.id = subject_goal_id
+            AND (p.version <> lead_items.version OR g.state <> 'draft' OR g.archived = 1 OR r.lead_enabled = 0)
+        )
+      )
+    `)
+      .run(this.now());
+  }
+
+  /** Lets the lead decide on a plan the owner has written to the planner about. A later message takes it back. */
+  handOver(goalId: string): void {
+    this.transaction(() => {
+      this.db
+        .prepare(`
+        UPDATE goals SET handed_over_after = COALESCE((SELECT MAX(id) FROM goal_messages WHERE goal_id = goals.id), 0)
+        WHERE id = ?
+      `)
+        .run(goalId);
+      this.closeItemsFor({ goalId });
+      this.resetCounts({ goalId });
+    });
+  }
+
   /** Everything the owner has allowed on this subject. */
   allowedFor(subject: LeadSubject): { stops: StopMatch["stop"][]; matches: StopMatch[] } {
     const items = this.db
@@ -498,17 +571,7 @@ export class LeadStore {
   }
 
   private transaction<T>(operation: () => T): T {
-    this.db.exec("BEGIN IMMEDIATE");
-
-    try {
-      const result = operation();
-      this.db.exec("COMMIT");
-
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    return inTransaction(this.db, operation);
   }
 
   close(): void {

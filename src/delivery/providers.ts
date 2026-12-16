@@ -51,7 +51,10 @@ const passedConclusions = new Set(["success", "neutral", "skipped"]);
 export { ProviderError };
 
 /** One look at a pull request the factory wants merged. `waiting` means look again later. */
-export type MergeStep = { merged: true } | { merged: false; reason: string } | { waiting: string; unstable?: true };
+export type MergeStep =
+  | { merged: true }
+  | { merged: false; reason: string; conflicting?: true }
+  | { waiting: string; unstable?: true };
 
 export function remoteUrl(target: PublishTarget): string {
   const user = target.provider === "github" ? "x-access-token" : "x-token-auth";
@@ -243,6 +246,7 @@ export class PullRequestClient {
       return {
         merged: false,
         reason: "The pull request conflicts with the main branch, so it was not merged. Use Fix conflicts.",
+        conflicting: true,
       };
     }
 

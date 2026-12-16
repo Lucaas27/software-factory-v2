@@ -15,10 +15,21 @@ export const migration: Migration = {
 
     // A run of the lead agent is a job of its own kind: the worker runs it, and no page lists it as work.
     add("jobs", "lead", "INTEGER NOT NULL DEFAULT 0");
+    // The failed job this one was made from. That job is replaced, and no longer counts for its goal.
+    add("jobs", "split_from", "TEXT");
+    db.exec("CREATE INDEX IF NOT EXISTS jobs_split_from ON jobs (split_from) WHERE split_from IS NOT NULL");
     add("repositories", "lead_enabled", "INTEGER NOT NULL DEFAULT 0");
     add("repositories", "lead_provider", "TEXT");
     add("repositories", "lead_model", "TEXT");
     add("repositories", "lead_effort", "TEXT");
+    // What the lead wrote in the owner's place, so it is never taken for the owner's.
+    add("goal_messages", "by_lead", "INTEGER NOT NULL DEFAULT 0");
+    add("job_review_notes", "by_lead", "INTEGER NOT NULL DEFAULT 0");
+    add("job_questions", "by_lead", "INTEGER NOT NULL DEFAULT 0");
+    // The lead asked for this merge, so pausing the lead cancels it.
+    add("job_deliveries", "lead_merge", "INTEGER NOT NULL DEFAULT 0");
+    // The owner's messages up to this one no longer keep the plan from the lead.
+    add("goals", "handed_over_after", "INTEGER NOT NULL DEFAULT 0");
 
     // `subject` is "job:<id>" or "goal:<id>". A run or an item belongs to exactly one.
     db.exec(`
@@ -61,6 +72,7 @@ export const migration: Migration = {
         question TEXT NOT NULL,
         recommendation TEXT,
         reason TEXT NOT NULL,
+        version INTEGER NOT NULL,
         state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'allowed', 'replied', 'closed')),
         reply TEXT,
         created_at INTEGER NOT NULL,
@@ -70,22 +82,6 @@ export const migration: Migration = {
       CREATE UNIQUE INDEX IF NOT EXISTS lead_items_open ON lead_items (subject) WHERE state = 'open';
 
       CREATE TABLE IF NOT EXISTS lead_resets (subject TEXT PRIMARY KEY, at INTEGER NOT NULL);
-    `);
-
-    // The lead merges by itself, so it goes off with the setting that allows that. It stays off until switched on.
-    db.exec(`
-      CREATE TRIGGER IF NOT EXISTS lead_off_with_repository AFTER UPDATE OF delivery_mode ON repositories
-      WHEN NEW.lead_enabled = 1 AND COALESCE(
-        NEW.delivery_mode, (SELECT delivery_mode FROM execution_settings WHERE id = 1)
-      ) <> 'auto_merge'
-      BEGIN
-        UPDATE repositories SET lead_enabled = 0 WHERE id = NEW.id;
-      END;
-      CREATE TRIGGER IF NOT EXISTS lead_off_with_settings AFTER UPDATE OF delivery_mode ON execution_settings
-      WHEN NEW.delivery_mode <> 'auto_merge'
-      BEGIN
-        UPDATE repositories SET lead_enabled = 0 WHERE delivery_mode IS NULL;
-      END;
     `);
   },
 };

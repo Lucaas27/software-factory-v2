@@ -6,7 +6,7 @@ import { openDatabase } from "./database.ts";
 // One timeline of who did what. Job state changes and deliveries are read from the tables that already record them;
 // everything else a person does in the dashboard is written to audit_log.
 
-export type AuditActor = "you" | "worker" | "factory";
+export type AuditActor = "you" | "lead" | "worker" | "factory";
 
 export type AuditEntry = {
   id: string;
@@ -43,6 +43,15 @@ const stateLabels: Record<string, string> = {
   interrupted: "interrupted",
 };
 
+// What the factory did by itself in a repository with a lead agent.
+const stepChanges: Record<string, { action: string; verb: string }> = {
+  fix_conflict: { action: "job.conflict_fix", verb: "Queued to fix its conflicts" },
+  redeliver: { action: "job.redelivered", verb: "Queued to deliver its work again" },
+  finish: { action: "job.merged_done", verb: "Done, its pull request was merged" },
+  park_question: { action: "job.question_parked", verb: "Gave its place back while its question waits for you" },
+  other: { action: "job.changed", verb: "Changed by the factory" },
+};
+
 /** Who made a state change, from the change itself: only people approve, retry, send back or stop queued work. */
 function describeChange(
   from: string,
@@ -58,6 +67,9 @@ function describeChange(
   if (from === "ready" && to === "queued") {
     return { actor: "you", action: "job.sent_back", verb: "Sent back for rework" };
   }
+  if (from === "interrupted" && to === "queued" && automatic) {
+    return { actor: "factory", action: "job.requeued", verb: "Queued again" };
+  }
   if ((from === "failed" || from === "stopped" || from === "interrupted") && to === "queued") {
     return { actor: "you", action: "job.retried", verb: "Retried" };
   }
@@ -72,6 +84,19 @@ function describeChange(
   }
   return { actor: "worker", action: `job.${to}`, verb: `Now ${stateLabels[to] ?? to}` };
 }
+
+const leadVerbs: Record<string, string> = {
+  merge: "Approved for merging",
+  merge_gave_up: "Approved for merging, which did not work",
+  accept: "Accepted",
+  send_back: "Sent back for rework",
+  approve: "Approved the plan",
+  change: "Asked the planner for changes",
+  answer: "Answered the agent",
+  retry: "Queued again",
+  split: "Split into smaller jobs",
+  ask_owner: "Asked you",
+};
 
 const deliveryVerbs: Record<string, string> = {
   merged: "Merged the pull request",
@@ -166,7 +191,7 @@ export class AuditStore {
         (SELECT 1 FROM goals g WHERE g.planner_job_id = e.job_id) AS planner
       FROM job_events e
       JOIN jobs j ON j.id = e.job_id
-      WHERE e.created_at < ? ${scope}
+      WHERE e.created_at < ? AND j.lead = 0 AND json_extract(e.data, '$.by') IS NULL ${scope}
       ORDER BY e.created_at DESC LIMIT ?
     `)
       .all(before >= 253402300800000 ? "9999-12-31T23:59:59.999Z" : new Date(before).toISOString(), ...args, limit)
@@ -185,7 +210,12 @@ export class AuditStore {
           .parse(value);
         const at = Date.parse(row.created_at);
         const change = z
-          .object({ from: z.string(), to: z.string(), automatic: z.boolean().optional() })
+          .object({
+            from: z.string(),
+            to: z.string(),
+            automatic: z.boolean().optional(),
+            step: z.string().optional(),
+          })
           .nullable()
           .catch(null)
           .parse(JSON.parse(row.data));
@@ -202,7 +232,9 @@ export class AuditStore {
                       action: "goal.plan_ready",
                       verb: "Plan written, waiting for your approval",
                     }
-                  : describeChange(change.from, change.to, change.automatic);
+                  : change.step
+                    ? { actor: "factory" as const, ...(stepChanges[change.step] ?? stepChanges.other) }
+                    : describeChange(change.from, change.to, change.automatic);
 
         return {
           id: `event:${row.job_id}:${row.sequence}`,
@@ -248,6 +280,40 @@ export class AuditStore {
         };
       });
 
+    const decided = this.db
+      .prepare(`
+      SELECT l.id, l.action, l.decided_at, json_extract(l.decision, '$.reason') AS reason, l.subject_job_id,
+        COALESCE(s.title, g.title) AS title, COALESCE(s.repository_id, g.repository_id) AS repository_id
+      FROM lead_runs l LEFT JOIN jobs s ON s.id = l.subject_job_id LEFT JOIN goals g ON g.id = l.subject_goal_id
+      JOIN jobs j ON j.id = l.job_id
+      WHERE l.state = 'applied' AND l.decided_at < ? ${scope}
+      ORDER BY l.decided_at DESC LIMIT ?
+    `)
+      .all(before, ...args, limit)
+      .map((value) => {
+        const row = z
+          .object({
+            id: z.string(),
+            action: z.string(),
+            decided_at: z.number().int(),
+            reason: z.string().nullable(),
+            subject_job_id: z.string().nullable(),
+            title: z.string(),
+            repository_id: z.string(),
+          })
+          .parse(value);
+
+        return {
+          id: `lead:${row.id}`,
+          at: row.decided_at,
+          actor: "lead" as const,
+          action: `lead.${row.action}`,
+          summary: `${leadVerbs[row.action] ?? row.action}: ${row.title}${row.reason ? ` (${row.reason})` : ""}`,
+          jobId: row.subject_job_id,
+          repositoryId: row.repository_id,
+        };
+      });
+
     const logged = this.db
       .prepare(`
       SELECT id, at, actor, action, summary, job_id, repository_id FROM audit_log
@@ -279,7 +345,7 @@ export class AuditStore {
         };
       });
 
-    return [...events, ...deliveries, ...logged].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+    return [...events, ...deliveries, ...decided, ...logged].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
   }
 
   close(): void {

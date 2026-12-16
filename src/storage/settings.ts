@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { type DeliveryMode, deliveryMode, selectableDeliveryMode } from "../delivery/policy.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
 
 const providers = z
   .array(z.enum(["claude", "codex", "copilot"]))
@@ -90,6 +90,17 @@ export function readSettings(db: DatabaseSync): ExecutionSettings {
   );
 }
 
+/**
+ * The lead agent merges by itself, so it goes off wherever finished work no longer may. It stays off until switched on
+ * again. Call it after changing how work is delivered, in the same transaction.
+ */
+export function switchOffLeads(db: DatabaseSync): void {
+  db.prepare(`
+    UPDATE repositories SET lead_enabled = 0 WHERE lead_enabled = 1
+      AND COALESCE(delivery_mode, (SELECT delivery_mode FROM execution_settings WHERE id = 1)) <> 'auto_merge'
+  `).run();
+}
+
 export class SettingsStore {
   private readonly db: DatabaseSync;
 
@@ -103,21 +114,26 @@ export class SettingsStore {
 
   update(input: SettingsUpdate): ExecutionSettings {
     const data = settingsUpdateInput.parse(input);
-    const row = this.db
-      .prepare(`
+    const row = inTransaction(this.db, () => {
+      const updated = this.db
+        .prepare(`
       UPDATE execution_settings
       SET version = version + 1, max_concurrent = ?, enabled_providers = ?,
           delivery_mode = COALESCE(?, delivery_mode), max_attempts = COALESCE(?, max_attempts)
       WHERE id = 1 AND version = ?
       RETURNING version, max_concurrent, enabled_providers, delivery_mode, max_attempts
     `)
-      .get(
-        data.maxConcurrent,
-        JSON.stringify(data.enabledProviders),
-        data.deliveryMode ?? null,
-        data.maxAttempts ?? null,
-        data.version,
-      );
+        .get(
+          data.maxConcurrent,
+          JSON.stringify(data.enabledProviders),
+          data.deliveryMode ?? null,
+          data.maxAttempts ?? null,
+          data.version,
+        );
+      switchOffLeads(this.db);
+
+      return updated;
+    });
 
     if (!row) {
       throw new SettingsVersionConflictError();

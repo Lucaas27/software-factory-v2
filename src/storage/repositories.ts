@@ -15,7 +15,8 @@ import {
   repositoryInput,
   repositoryPlaybook,
 } from "../repositories/model.ts";
-import { openDatabase } from "./database.ts";
+import { inTransaction, openDatabase } from "./database.ts";
+import { switchOffLeads } from "./settings.ts";
 
 const repositoryRow = z.object({
   id: repositoryId,
@@ -211,9 +212,12 @@ export class RepositoryStore {
   /** Sets the repository's delivery mode, or null to follow the global default. */
   setDeliveryMode(id: string, mode: z.infer<typeof deliveryMode> | null): Repository {
     const value = deliveryMode.nullable().parse(mode);
-    const row = this.db
-      .prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ? RETURNING *")
-      .get(value, repositoryId.parse(id));
+    const row = inTransaction(this.db, () => {
+      this.db.prepare("UPDATE repositories SET delivery_mode = ? WHERE id = ?").run(value, repositoryId.parse(id));
+      switchOffLeads(this.db);
+
+      return this.db.prepare("SELECT * FROM repositories WHERE id = ?").get(id);
+    });
 
     if (!row) {
       throw new Error("Repository not found");

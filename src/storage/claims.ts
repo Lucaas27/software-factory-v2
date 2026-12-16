@@ -572,13 +572,16 @@ export class ClaimStore {
       .parse(row);
     const conversation = this.db
       .prepare(`
-      SELECT author, text FROM (SELECT id, author, text FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40)
+      SELECT author, text, by_lead FROM (
+        SELECT id, author, text, by_lead FROM goal_messages WHERE goal_id = ? ORDER BY id DESC LIMIT 40
+      )
       ORDER BY id
     `)
       .all(goal.id)
       .map((value) => {
-        const message = z.object({ author: z.string(), text: z.string() }).parse(value);
-        return `${message.author === "you" ? "Person" : "You (planner)"}: ${message.text}`;
+        const message = z.object({ author: z.string(), text: z.string(), by_lead: z.number() }).parse(value);
+        const author = message.author !== "you" ? "You (planner)" : message.by_lead ? "Lead agent" : "Person";
+        return `${author}: ${message.text}`;
       })
       .join("\n\n")
       .slice(-24_000);
@@ -1051,7 +1054,7 @@ export class ClaimStore {
           ],
         },
       );
-      this.moveJob(this.moveJob(job, "interrupted"), "queued");
+      this.moveJob(this.moveJob(job, "interrupted"), "queued", true);
       this.db
         .prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?")
         .run(now, attempt.id);
@@ -1214,11 +1217,16 @@ export class ClaimStore {
         );
     }
 
+    // Where the lead agent reviews, its decision starts the merge.
     if (state === "ready" && delivery?.mergeWhenGreen && delivery.status === "pull_request_open") {
       this.db
         .prepare(`
         UPDATE job_deliveries SET merge_until = ? WHERE job_id = ? AND generation = ?
           AND EXISTS (SELECT 1 FROM job_attempts WHERE id = ? AND delivery_mode = 'auto_merge')
+          AND NOT EXISTS (
+            SELECT 1 FROM jobs j JOIN repositories r ON r.id = j.repository_id AND r.lead_enabled = 1
+            WHERE j.id = job_deliveries.job_id
+          )
       `)
         .run(now + mergeWaitMs, attempt.job_id, attempt.generation, attempt.id);
     }

@@ -16,7 +16,7 @@ type PendingStore = {
   pendingMerges(): PendingMerge[];
   mergeIsPending(jobId: string, generation: number): boolean;
   markMerged(jobId: string, generation: number, detail: string): void;
-  giveUpMerge(jobId: string, generation: number, reason: string): void;
+  giveUpMerge(jobId: string, generation: number, reason: string, conflicting?: boolean): void;
 };
 
 export type MergeOutcome = { merged: boolean; reason?: string };
@@ -37,9 +37,9 @@ export async function mergePendingPullRequests(
   for (const item of store.pendingMerges()) {
     const key = `${item.jobId}:${item.generation}`;
     const expired = () => now() >= item.until;
-    const giveUp = (reason: string) => {
+    const giveUp = (reason: string, conflicting = false) => {
       unstable.delete(key);
-      store.giveUpMerge(item.jobId, item.generation, reason);
+      store.giveUpMerge(item.jobId, item.generation, reason, conflicting);
       options.onOutcome?.(item, { merged: false, reason });
     };
 
@@ -87,7 +87,7 @@ export async function mergePendingPullRequests(
           console.error(`Could not delete the branch of merged pull request #${item.number}`);
         });
       } else {
-        giveUp(step.reason);
+        giveUp(step.reason, step.conflicting === true);
       }
     } catch (error) {
       console.error(`Could not merge pull request #${item.number} of ${item.owner}/${item.name}`);

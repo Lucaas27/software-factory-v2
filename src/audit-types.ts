@@ -2,6 +2,7 @@
 export const auditTypes = {
   job: { label: "Jobs", prefixes: ["job", "work"] },
   goal: { label: "Goals", prefixes: ["goal"] },
+  lead: { label: "Lead agent", prefixes: ["lead"] },
   delivery: { label: "Pull requests and releases", prefixes: ["delivery", "release"] },
   repository: { label: "Repositories", prefixes: ["repository"] },
   reference: { label: "Reference", prefixes: ["reference"] },

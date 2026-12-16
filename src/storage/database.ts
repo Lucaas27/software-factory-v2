@@ -45,3 +45,22 @@ export function openDatabase(path: string): DatabaseSync {
     throw error;
   }
 }
+
+/** Runs the operation in one transaction, or as part of the one already open on this connection. */
+export function inTransaction<T>(db: DatabaseSync, operation: () => T): T {
+  if (db.isTransaction) {
+    return operation();
+  }
+
+  db.exec("BEGIN IMMEDIATE");
+
+  try {
+    const result = operation();
+    db.exec("COMMIT");
+
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
