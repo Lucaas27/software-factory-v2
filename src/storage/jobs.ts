@@ -1677,6 +1677,81 @@ export class JobStore {
     });
   }
 
+  /** How many more attempts the job may have before someone has to allow more. */
+  attemptsLeft(id: string): number {
+    const { count } = z
+      .object({ count: z.number().int() })
+      .parse(this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id));
+
+    return Math.max(0, readSettings(this.db).maxAttempts - count);
+  }
+
+  /** Finishes a job in Review whose pull request a person merged themselves: merging was the review. */
+  finishMerged(id: string, expectedVersion: number): void {
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.state === "ready" && job.version === expectedVersion) {
+        this.updateStateInside(job, "done", { automatic: true, step: "finish" });
+      }
+    });
+  }
+
+  /** Queues a job that did not end well again, by the factory itself. */
+  requeue(id: string, expectedVersion: number, step: string): void {
+    this.transaction(() => {
+      const job = this.get(id);
+
+      if (job?.version === expectedVersion && (job.state === "failed" || job.state === "interrupted")) {
+        this.updateStateInside(job, "queued", { step });
+      }
+    });
+  }
+
+  /**
+   * Ends the attempt of an agent whose question waits for the owner, so its place is free. Answering later queues the
+   * job again.
+   */
+  parkQuestion(id: string, expectedVersion: number, now = Date.now()): void {
+    throw new Error(`Not built yet: ${id} ${expectedVersion} ${now}`);
+  }
+
+  /** The branch has a newer commit than the one delivered. Its checks start again, so the wait for them does too. */
+  moveHead(jobId: string, generation: number, headSha: string, now = Date.now()): void {
+    this.db
+      .prepare("UPDATE job_deliveries SET head_sha = ?, created_at = ? WHERE job_id = ? AND generation = ?")
+      .run(headSha, now, jobId, generation);
+  }
+
+  /** Open pull requests of jobs that a split replaced. */
+  replacedPullRequests(): { jobId: string; generation: number; owner: string; name: string; number: number }[] {
+    return this.db
+      .prepare(`
+      SELECT j.id AS jobId, d.generation, r.owner, r.name, d.pull_request_number AS number
+      FROM jobs j
+      JOIN repositories r ON r.id = j.repository_id AND r.provider = 'github'
+      JOIN job_deliveries d ON d.job_id = j.id AND d.pull_request_number IS NOT NULL
+        AND d.generation = (
+          SELECT MAX(generation) FROM job_deliveries WHERE job_id = j.id AND pull_request_number IS NOT NULL
+        )
+      WHERE d.status IN ('pull_request_open', 'not_merged') AND d.closed = 0
+        AND EXISTS (SELECT 1 FROM jobs part WHERE part.split_from = j.id)
+      LIMIT 20
+    `)
+      .all()
+      .map((row) =>
+        z
+          .object({
+            jobId: z.string(),
+            generation: z.number().int(),
+            owner: z.string(),
+            name: z.string(),
+            number: z.number().int(),
+          })
+          .parse(row),
+      );
+  }
+
   /** What the next attempt is told about the ones before it. */
   private addRework(id: string, text: string, byLead: boolean): void {
     this.db

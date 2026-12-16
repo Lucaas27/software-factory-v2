@@ -9,11 +9,15 @@ import {
   type LeadMaterial,
   leadDecision,
   leadKinds,
+  leadLimits,
   leadMaterial,
   stopNames,
 } from "../lead/decision.ts";
 import type { StopMatch } from "../lead/stops.ts";
+import { maskNote } from "../progress/notes.ts";
 import { inTransaction, openDatabase } from "./database.ts";
+import { openEnvironment } from "./environment.ts";
+import { JobStore } from "./jobs.ts";
 import { type LeadWork, leadWork, ownerActedAt } from "./lead-needs.ts";
 import { leadAgentOf } from "./repositories.ts";
 import { readSettings } from "./settings.ts";
@@ -172,11 +176,13 @@ function toItem(value: unknown): LeadItem {
 export class LeadStore {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
+  private readonly secretKey: Buffer | undefined;
 
   /** With an open connection instead of a path, its changes are part of the caller's transaction. */
-  constructor(source: string | DatabaseSync, options: { now?: () => number } = {}) {
+  constructor(source: string | DatabaseSync, options: { now?: () => number; secretKey?: Buffer } = {}) {
     this.db = typeof source === "string" ? openDatabase(source) : source;
     this.now = options.now ?? Date.now;
+    this.secretKey = options.secretKey;
   }
 
   settings(): LeadSettings {
@@ -308,12 +314,27 @@ export class LeadStore {
           input.version,
           input.generation ?? null,
           input.headSha ?? null,
-          JSON.stringify(material),
+          JSON.stringify(this.masked(jobId, material)),
           this.now(),
         );
 
       return id;
     });
+  }
+
+  /** Hides the values of the repository's secrets in everything the lead is given and everything it writes. */
+  private masked<T>(jobId: string, value: T): T {
+    const secrets = this.secretKey ? openEnvironment(this.db, this.secretKey, jobId).map((entry) => entry.value) : [];
+    const mask = (part: unknown): unknown =>
+      typeof part === "string"
+        ? maskNote(part, secrets)
+        : Array.isArray(part)
+          ? part.map(mask)
+          : part && typeof part === "object"
+            ? Object.fromEntries(Object.entries(part).map(([name, inner]) => [name, mask(inner)]))
+            : part;
+
+    return secrets.length ? (mask(value) as T) : value;
   }
 
   private insertRunJob(repositoryId: string, kind: LeadKind, title: string): string {
@@ -368,8 +389,110 @@ export class LeadStore {
     if (run) {
       this.db
         .prepare("UPDATE lead_runs SET state = 'reported', decision = ? WHERE id = ? AND state = 'queued'")
-        .run(JSON.stringify(leadDecision(run.kind).parse(decision)), id);
+        .run(JSON.stringify(this.masked(run.jobId, leadDecision(run.kind).parse(decision))), id);
     }
+  }
+
+  /** Decisions that wait to be carried out, oldest first. */
+  reported(): LeadRun[] {
+    return this.db
+      .prepare("SELECT * FROM lead_runs WHERE state = 'reported' ORDER BY created_at, rowid")
+      .all()
+      .map(toRun);
+  }
+
+  /** Ends a run that cannot come to anything, and asks the owner in its place. */
+  giveUp(id: string, reason: string): void {
+    this.transaction(() => {
+      const run = this.run(id)!;
+      this.ask({
+        subject: run.subject,
+        kind: run.kind,
+        question: "The lead agent could not come to a decision. Please decide here.",
+        reason,
+      });
+      this.settleRun(id, "failed");
+    });
+  }
+
+  /** A run that failed is tried once more. After that the owner is asked. */
+  retryFailedRuns(): void {
+    const jobs = new JobStore(this.db);
+    const failed = this.db
+      .prepare(`
+      SELECT l.id, j.id AS job_id, j.version, j.state = 'stopped' AS stopped,
+        (SELECT COUNT(*) FROM job_events WHERE job_id = j.id AND json_extract(data, '$.step') = 'retry') AS retries
+      FROM lead_runs l JOIN jobs j ON j.id = l.job_id
+      WHERE l.state = 'queued' AND j.state IN ('failed', 'interrupted', 'stopped')
+    `)
+      .all()
+      .map((row) =>
+        z
+          .object({
+            id: z.string(),
+            job_id: z.string(),
+            version: z.number().int(),
+            stopped: z.number(),
+            retries: z.number().int(),
+          })
+          .parse(row),
+      );
+
+    for (const run of failed) {
+      if (run.stopped || run.retries >= leadLimits.tries - 1) {
+        this.giveUp(run.id, run.stopped ? "Its run was stopped." : "Its run failed twice.");
+      } else {
+        jobs.requeue(run.job_id, run.version, "retry");
+      }
+    }
+  }
+
+  /**
+   * Stops runs about a job or plan that has changed since, or that the lead may no longer decide on, so they spend
+   * nothing more. Where the lead is off or paused, the merges it started are cancelled too.
+   */
+  standDown(): void {
+    const { paused } = this.settings();
+
+    this.transaction(() => {
+      const stale = this.db
+        .prepare(`
+        SELECT l.id, j.id AS job_id, j.version, j.state FROM lead_runs l
+        JOIN jobs j ON j.id = l.job_id JOIN repositories r ON r.id = j.repository_id
+        WHERE l.state IN ('queued', 'reported') AND (? OR r.lead_enabled = 0 OR l.version <> COALESCE(
+          (SELECT version FROM jobs WHERE id = l.subject_job_id),
+          (SELECT p.version FROM goals g JOIN jobs p ON p.id = g.planner_job_id WHERE g.id = l.subject_goal_id)
+        ))
+      `)
+        .all(paused ? 1 : 0)
+        .map((row) =>
+          z.object({ id: z.string(), job_id: z.string(), version: z.number().int(), state: z.string() }).parse(row),
+        );
+
+      for (const run of stale) {
+        if (["queued", "claimed", "working", "waiting", "verifying"].includes(run.state)) {
+          new JobStore(this.db).transitionManually(run.job_id, run.version, "stopped");
+        }
+        this.settleRun(run.id, "dropped");
+      }
+
+      const merges = this.db
+        .prepare(`
+        UPDATE job_deliveries SET merge_until = NULL, detail = 'The lead agent is off, so this waits for you.'
+        WHERE lead_merge = 1 AND merge_until IS NOT NULL AND (? OR EXISTS (
+          SELECT 1 FROM jobs j JOIN repositories r ON r.id = j.repository_id
+          WHERE j.id = job_deliveries.job_id AND r.lead_enabled = 0
+        ))
+        RETURNING job_id
+      `)
+        .all(paused ? 1 : 0);
+
+      for (const row of merges) {
+        this.db
+          .prepare("UPDATE jobs SET version = version + 1 WHERE id = ?")
+          .run(z.object({ job_id: z.string() }).parse(row).job_id);
+      }
+    });
   }
 
   settleRun(id: string, state: "applied" | "dropped" | "failed", action?: LeadAction | "merge_gave_up"): void {
@@ -471,6 +594,16 @@ export class LeadStore {
     return this.db
       .prepare("SELECT * FROM lead_items WHERE state = 'open' ORDER BY created_at, rowid")
       .all()
+      .map(toItem);
+  }
+
+  /** What the owner replied or allowed on a subject, oldest first. */
+  answered(subject: LeadSubject): LeadItem[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM lead_items WHERE subject = ? AND state IN ('allowed', 'replied') ORDER BY created_at, rowid",
+      )
+      .all(subjectKey(subject))
       .map(toItem);
   }
 

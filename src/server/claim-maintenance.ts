@@ -14,6 +14,7 @@ import { RepositoryStore } from "../storage/repositories.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { activityLog } from "./activity-log.ts";
 import { GithubRenewal } from "./github-renewal.ts";
+import { createLeadRound } from "./lead-round.ts";
 import { mergePendingPullRequests } from "./merge-pending.ts";
 import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
 
@@ -31,6 +32,8 @@ const activityEveryMs = 3_000;
 const releaseEveryMs = 10 * 60 * 1_000;
 // Job changes waiting to be told to the owner are looked at this often.
 const notifyEveryMs = 5_000;
+// What waits for the lead agent is looked at this often. It costs nothing where no repository has one.
+const leadEveryMs = 5_000;
 // A GitHub sign-in that runs out is renewed before it does; this is how often that is looked at.
 const renewEveryMs = 5 * 60 * 1_000;
 
@@ -63,9 +66,12 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const activity = activityLog(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
-  const publisher = () => {
+  const publishToken = () => {
     tokens ??= new TokenStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
-    const token = tokens.read("github_publish");
+    return tokens.read("github_publish");
+  };
+  const publisher = () => {
+    const token = publishToken();
     if (!token) {
       return null;
     }
@@ -81,6 +87,21 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         stillWanted: () => boolean,
       ) => pulls.tryMerge({ provider: "github", owner, name }, pull, stillWanted),
     };
+  };
+  const lead = createLeadRound(databasePath, {
+    secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY),
+    client: () => {
+      const token = publishToken();
+
+      return token ? new PullRequestClient(token) : null;
+    },
+  });
+  const leadRound = async () => {
+    try {
+      await lead.run();
+    } catch {
+      console.error("The lead agent's round failed");
+    }
   };
   const checker = mergeChecker ?? publisher;
   let checking = false;
@@ -144,6 +165,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   };
   const close = () => {
     renewal?.close();
+    lead.close();
     tokens?.close();
     notifications.close();
     goals.close();
@@ -274,6 +296,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     }
   };
 
+  let leadTimer: ReturnType<typeof setInterval>;
   let timer: ReturnType<typeof setInterval>;
   let renewTimer: ReturnType<typeof setInterval>;
   let mergeTimer: ReturnType<typeof setInterval>;
@@ -293,6 +316,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     timer.unref();
     mergeTimer = setInterval(() => void mergeRound(), mergeEveryMs);
     mergeTimer.unref();
+    leadTimer = setInterval(() => void leadRound(), leadEveryMs);
+    leadTimer.unref();
     tidyTimer = setInterval(tidy, tidyEveryMs);
     tidyTimer.unref();
     releaseTimer = setInterval(() => void releaseRound(), releaseEveryMs);
@@ -318,6 +343,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         delete state[maintenanceKey];
         clearInterval(timer);
         clearInterval(mergeTimer);
+        clearInterval(leadTimer);
         clearInterval(tidyTimer);
         clearInterval(releaseTimer);
         clearInterval(activityTimer);

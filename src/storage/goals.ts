@@ -351,6 +351,12 @@ export class GoalStore {
     return row ? toGoal(row) : null;
   }
 
+  /** The goal whose plan made this job. */
+  ofJob(jobId: string): Goal | null {
+    const row = this.db.prepare("SELECT * FROM goals WHERE id = (SELECT goal_id FROM jobs WHERE id = ?)").get(jobId);
+    return row ? toGoal(row) : null;
+  }
+
   latestPlan(goalId: string): StoredPlan | null {
     const row = this.db
       .prepare(`

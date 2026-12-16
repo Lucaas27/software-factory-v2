@@ -17,6 +17,11 @@ const isMigration = (path: string) => /(^|\/)migrations?\//i.test(path);
 const isSql = (path: string) => /\.sql$/i.test(path);
 
 const secretName = /\bsecrets(?:\.|\[\s*['"])([A-Za-z_][A-Za-z0-9_]*)/g;
+/** The secrets a workflow file uses, by name. */
+export function secretsNamed(text: string): string[] {
+  return [...text.matchAll(secretName)].map(([, name]) => name);
+}
+
 const destroys = /\bDROP\s+(TABLE|COLUMN|SCHEMA|DATABASE)\b|\bTRUNCATE\s+TABLE\b/i;
 // Without TABLE it is also an ordinary English word, so it counts only where the file is SQL.
 const shortTruncate = /\bTRUNCATE\s+(ONLY\s+)?["'`\w]/i;
@@ -77,7 +82,7 @@ export function stopMatches(files: readonly ChangedFile[], knownSecrets: Readonl
 
     for (const { sign, text } of lines) {
       if (isWorkflow(path) && sign === "+") {
-        for (const [, name] of text.matchAll(secretName)) {
+        for (const name of secretsNamed(text)) {
           if (!knownSecrets.has(name)) {
             add("access", text);
           }
