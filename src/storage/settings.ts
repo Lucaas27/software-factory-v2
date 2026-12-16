@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { maxConcurrentJobs } from "../agents/slots.ts";
 import { type DeliveryMode, deliveryMode, selectableDeliveryMode } from "../delivery/policy.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 
@@ -15,7 +16,7 @@ const version = z
 export const settingsUpdateInput = z
   .object({
     version,
-    maxConcurrent: z.number().int().min(1).max(32),
+    maxConcurrent: z.number().int().min(1).max(maxConcurrentJobs),
     enabledProviders: providers,
     // Omitted means "keep the current mode".
     deliveryMode: selectableDeliveryMode.optional(),
@@ -71,7 +72,8 @@ function toSettings(value: unknown): ExecutionSettings {
 
   return {
     version: row.version,
-    maxConcurrent: row.max_concurrent,
+    // 32 could be chosen before the lead agent had the last place.
+    maxConcurrent: Math.min(row.max_concurrent, maxConcurrentJobs),
     enabledProviders: providers.parse(JSON.parse(row.enabled_providers)),
     deliveryMode: row.delivery_mode,
     maxAttempts: row.max_attempts,

@@ -26,14 +26,14 @@ export const leadLimits = {
 export const leadKinds = ["review", "plan", "question", "failure"] as const;
 export type LeadKind = (typeof leadKinds)[number];
 
-const actions = {
+export const leadActions = {
   review: ["merge", "accept", "send_back", "ask_owner"],
   plan: ["approve", "change", "ask_owner"],
   question: ["answer", "ask_owner"],
   failure: ["retry", "split", "ask_owner"],
 } as const satisfies Record<LeadKind, readonly string[]>;
 
-export type LeadAction = (typeof actions)[LeadKind][number];
+export type LeadAction = (typeof leadActions)[LeadKind][number];
 
 const needsText: readonly string[] = ["send_back", "change", "answer", "retry", "ask_owner"];
 
@@ -62,7 +62,7 @@ export type LeadDecision = {
 export function leadDecision(kind: LeadKind): z.ZodType<LeadDecision> {
   return z
     .object({
-      action: z.enum(actions[kind] as readonly LeadAction[]),
+      action: z.enum(leadActions[kind] as readonly LeadAction[]),
       reason: z.string().trim().min(1).max(1_000),
       stops: answers,
       text: z.string().trim().min(1).max(4_000).optional(),

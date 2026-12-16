@@ -29,6 +29,8 @@ const requestIdSchema = z
   .object({
     requestId: z.string().uuid(),
     providers: requestedProvidersSchema.optional(),
+    // The lead agent's own place asks for its runs only.
+    lane: z.literal("lead").optional(),
   })
   .strict();
 const leaseSchema = z
@@ -59,6 +61,8 @@ const reportSchema = leaseSchema
     delivery: deliveryReport.optional(),
     // With `failed`: the agent ran out of time, so the job may be tried once more.
     timedOut: z.literal(true).optional(),
+    // What the lead agent decided.
+    decision: z.unknown().optional(),
   })
   .strict();
 const proofSchema = leaseSchema
@@ -113,7 +117,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
 
       if (action === "claim") {
         const input = requestIdSchema.parse(body);
-        const lease = claims.claimForCredential(credential, input.requestId, input.providers);
+        const lease = claims.claimForCredential(credential, input.requestId, input.providers, input.lane);
         return Response.json(
           { lease, serverNow: now() },
           {
@@ -153,8 +157,8 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       }
 
       const input = reportSchema.parse(body);
-      const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, timedOut, ...lease } =
-        input;
+      const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, ...rest } = input;
+      const { timedOut, decision, ...lease } = rest;
 
       const job = claims.reportForCredential(
         credential,
@@ -169,6 +173,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
         reply,
         secretRequest,
         timedOut,
+        decision,
       );
       return Response.json(
         { job },

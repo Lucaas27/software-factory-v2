@@ -59,7 +59,7 @@ export function ExecutionSettings() {
     }
 
     if (!Number.isInteger(count) || count < 1 || count > 32) {
-      setMessage("Jobs at once must be a whole number from 1 to 32.");
+      setMessage("Jobs at once must be a whole number from 1 to 31.");
       return;
     }
 
@@ -133,7 +133,7 @@ export function ExecutionSettings() {
                   <Input
                     type="number"
                     min="1"
-                    max="32"
+                    max="31"
                     step="1"
                     required
                     value={maxConcurrent}

@@ -8,7 +8,7 @@ import { readCodexLimits } from "../agents/codex-limits.ts";
 import { listClaudeModels, listCodexModels, listCopilotModels } from "../agents/models.ts";
 import type { AgentProvider } from "../agents/runner.ts";
 import { AgentSignIns } from "../agents/sign-in.ts";
-import { slotPaths } from "../agents/slots.ts";
+import { leadSlot, slotPaths } from "../agents/slots.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { parseSecretKey } from "../secrets/crypto.ts";
 import { AgentModelStore } from "../storage/agent-models.ts";
@@ -446,7 +446,7 @@ export async function runLocalWorker(options: {
 
   const settings = new SettingsStore(options.databasePath);
   // One loop runs one job at a time; there is one loop for each job the settings allow at once.
-  const runJobs = async (lane: number) => {
+  const runJobs = async (lane: number, kind?: "lead") => {
     const folders = workFolders({
       dataDir: options.dataDir,
       slot: lane,
@@ -496,6 +496,7 @@ export async function runLocalWorker(options: {
 
     await runWorker(laneConfig, {
       ...(spec ? { slot: { claimed: (claim) => prepareSlot(spec, claim), finished: () => cleanSlot(spec) } } : {}),
+      ...(kind ? { lane: kind } : {}),
       signal: options.signal,
       ...(options.drain ? { drain: options.drain } : {}),
       publishTokens: tokens,
@@ -537,14 +538,18 @@ export async function runLocalWorker(options: {
   };
 
   try {
-    await runLanes({
-      count: () => settings.get().maxConcurrent,
-      run: runJobs,
+    const lanes = {
       signal: options.drain ? AbortSignal.any([options.signal, options.drain]) : options.signal,
       recheckMs: options.recheckMs ?? 5_000,
       retryMs: 5_000,
-      onError: (error) => options.log(`Worker stopped: ${String((error as Error)?.message ?? error).slice(0, 300)}`),
-    });
+      onError: (error: unknown) =>
+        options.log(`Worker stopped: ${String((error as Error)?.message ?? error).slice(0, 300)}`),
+    };
+    await Promise.all([
+      runLanes({ ...lanes, count: () => settings.get().maxConcurrent, run: (lane) => runJobs(lane) }),
+      // The lead agent has a place of its own, so it never waits for a build.
+      runLanes({ ...lanes, count: () => 1, run: () => runJobs(leadSlot, "lead") }),
+    ]);
   } finally {
     clearInterval(modelTimer);
     clearInterval(limitTimer);

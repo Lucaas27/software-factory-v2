@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { AgentProvider } from "../agents/runner.ts";
+import { maxConcurrentJobs } from "../agents/slots.ts";
 import { type DeliveryMode, deliveryMode, effectiveDeliveryMode, mergeWaitMs } from "../delivery/policy.ts";
 import { type DeliveryReport, deliveryReport } from "../delivery/report.ts";
 import { authorityCertificate } from "../gateway/authority.ts";
@@ -10,6 +11,7 @@ import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalIssue, goalIssue, goalPlan } from "../goals/plan.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { agentDecisions } from "../knowledge/decisions.ts";
+import { type LeadKind, type LeadMaterial, leadKinds, leadMaterial } from "../lead/decision.ts";
 import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
 import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
@@ -24,6 +26,7 @@ import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { dependencyUnmet } from "./dependencies.ts";
 import { openEnvironment } from "./environment.ts";
 import { toJob } from "./jobs.ts";
+import { LeadStore } from "./lead.ts";
 import { pausedProviders, recordLimits } from "./limits.ts";
 import { readSettings } from "./settings.ts";
 import { literals, placeholders } from "./sql.ts";
@@ -40,6 +43,8 @@ const claimInput = z
     workerId: z.string().trim().min(1).max(200),
     requestId: z.string().uuid(),
     providers: requestedProvidersSchema,
+    // Asks for the lead agent's runs only. Without it, none of them is handed out.
+    lane: z.literal("lead").optional(),
   })
   .strict();
 const leaseInput = z
@@ -149,6 +154,8 @@ export type Lease = {
   } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
+  // Set when this is a run of the lead agent: it judges what it is given and returns a decision.
+  lead: { kind: LeadKind; material: LeadMaterial; headSha: string | null } | null;
 };
 
 type ClaimOutcome = { kind: "lost" } | { kind: "empty" } | { kind: "claimed"; lease: Lease };
@@ -213,7 +220,9 @@ export class ClaimStore {
       .max(300_000)
       .parse(options.leaseMs ?? 60_000);
     this.maxConcurrent =
-      options.maxConcurrent === undefined ? undefined : z.number().int().min(1).max(32).parse(options.maxConcurrent);
+      options.maxConcurrent === undefined
+        ? undefined
+        : z.number().int().min(1).max(maxConcurrentJobs).parse(options.maxConcurrent);
     this.now = options.now ?? Date.now;
     this.db = openDatabase(path);
   }
@@ -230,6 +239,7 @@ export class ClaimStore {
     credential: string,
     requestId: string,
     providers?: z.input<typeof requestedProvidersSchema>,
+    lane?: "lead",
   ): Lease | null {
     const parsedRequestId = z.string().uuid().parse(requestId);
     const requestedProviders = providers === undefined ? undefined : requestedProvidersSchema.parse(providers);
@@ -245,6 +255,7 @@ export class ClaimStore {
           workerId: worker.id,
           requestId: parsedRequestId,
           providers: requestedProviders ?? worker.providers,
+          lane,
         },
         this.clock(),
       );
@@ -285,22 +296,23 @@ export class ClaimStore {
           workerId: attempt.worker_id,
           expiresAt: attempt.lease_expires_at,
           job: this.withDefaults(job),
-          ...this.handover(job.id, attempt.id, job.provider),
-          deliveryMode: attempt.delivery_mode,
-          repository: this.repositoryFor(job.repositoryId)?.repository ?? null,
-          feedback: this.feedbackFor(job.id, attempt.generation),
-          plan: this.planFor(job.id),
-          issues: this.issuesFor(job.id),
-          ...this.extrasFor(job, attempt.id, attempt.delivery_mode),
+          ...this.contentsFor(job, attempt.id, attempt.generation, attempt.delivery_mode),
         },
       };
     }
 
-    const { count } = z
-      .object({ count: z.number().int() })
-      .parse(this.db.prepare(`SELECT COUNT(*) AS count FROM job_attempts WHERE state IN (${activeStates})`).get());
+    const lead = request.lane === "lead" ? 1 : 0;
+    const { count } = z.object({ count: z.number().int() }).parse(
+      this.db
+        .prepare(`
+        SELECT COUNT(*) AS count FROM job_attempts a JOIN jobs j ON j.id = a.job_id
+        WHERE a.state IN (${activeStates}) AND j.lead = ?
+      `)
+        .get(lead),
+    );
 
-    const maxConcurrent = Math.min(settings.maxConcurrent, this.maxConcurrent ?? settings.maxConcurrent);
+    // The lead agent has one place, on top of those for building.
+    const maxConcurrent = lead ? 1 : Math.min(settings.maxConcurrent, this.maxConcurrent ?? settings.maxConcurrent);
     // An agent that has hit its usage limit gets no work until it resets.
     const paused = pausedProviders(this.db, now);
     const enabledProviders = request.providers.filter(
@@ -315,7 +327,7 @@ export class ClaimStore {
     const row = this.db
       .prepare(`
       SELECT * FROM jobs
-      WHERE state = 'queued' AND held = 0 AND (worker_id IS NULL OR worker_id = ?)
+      WHERE state = 'queued' AND held = 0 AND lead = ? AND (worker_id IS NULL OR worker_id = ?)
         AND provider IN (${marks})
         AND NOT EXISTS (
           SELECT 1 FROM job_dependencies d JOIN jobs dep ON dep.id = d.depends_on_job_id
@@ -334,7 +346,7 @@ export class ClaimStore {
       ORDER BY created_at, rowid
       LIMIT 1
     `)
-      .get(request.workerId, ...enabledProviders, new Date(now - savingMs).toISOString());
+      .get(lead, request.workerId, ...enabledProviders, new Date(now - savingMs).toISOString());
 
     if (!row) {
       return { kind: "empty" };
@@ -351,9 +363,10 @@ export class ClaimStore {
     const attemptId = randomUUID();
     const expiresAt = now + this.leaseMs;
     const registered = this.repositoryFor(job.repositoryId);
-    const mode = registered
-      ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode, registered.repository.provider)
-      : "manual";
+    const mode =
+      registered && !lead
+        ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode, registered.repository.provider)
+        : "manual";
 
     this.db
       .prepare(`
@@ -379,14 +392,65 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.withDefaults(this.moveJob(job, "claimed")),
-        ...this.handover(job.id, attemptId, job.provider),
-        deliveryMode: mode,
-        repository: registered?.repository ?? null,
-        feedback: this.feedbackFor(job.id, generation),
-        plan: this.planFor(job.id),
-        issues: this.issuesFor(job.id),
-        ...this.extrasFor(job, attemptId, mode),
+        ...this.contentsFor(job, attemptId, generation, mode),
       },
+    };
+  }
+
+  /** What an attempt is given to work with. */
+  private contentsFor(
+    job: Job,
+    attemptId: string,
+    generation: number,
+    mode: DeliveryMode,
+  ): Omit<Lease, "attemptId" | "generation" | "workerId" | "expiresAt" | "job"> {
+    const repository = this.repositoryFor(job.repositoryId)?.repository ?? null;
+    const run = this.leadRunOf(job.id);
+
+    // It reads what others wrote, so it holds nothing worth taking: no secrets, connections or way to deliver.
+    if (run) {
+      const { kind, material, headSha } = run;
+
+      return {
+        environment: {},
+        secretNames: [],
+        deliveryMode: "manual",
+        repository,
+        feedback: null,
+        plan: null,
+        issues: [],
+        lead: { kind, material, headSha },
+      };
+    }
+
+    return {
+      ...this.handover(job.id, attemptId, job.provider),
+      deliveryMode: mode,
+      repository,
+      feedback: this.feedbackFor(job.id, generation),
+      plan: this.planFor(job.id),
+      issues: this.issuesFor(job.id),
+      lead: null,
+      ...this.extrasFor(job, attemptId, mode),
+    };
+  }
+
+  private leadRunOf(jobId: string): (NonNullable<Lease["lead"]> & { id: string }) | null {
+    const row = this.db.prepare("SELECT id, kind, material, head_sha FROM lead_runs WHERE job_id = ?").get(jobId);
+
+    if (!row) {
+      return null;
+    }
+
+    const run = z
+      .object({ id: z.string(), kind: z.enum(leadKinds), material: z.string(), head_sha: z.string().nullable() })
+      .parse(row);
+
+    return {
+      id: run.id,
+      kind: run.kind,
+      material: leadMaterial.parse(JSON.parse(run.material)),
+      headSha: run.head_sha,
     };
   }
 
@@ -812,6 +876,7 @@ export class ClaimStore {
     reply?: string,
     secretRequest?: string[],
     timedOut = false,
+    decision?: unknown,
   ): Job {
     const lease = workerLeaseInput.parse(input);
     const parsedNotes = notesInput.parse(notes);
@@ -867,11 +932,27 @@ export class ClaimStore {
       const full = { ...lease, workerId: worker.id };
       this.addNotesInside(full, parsedNotes);
 
-      if (timedOut && !this.wasInterruptedBefore(full)) {
+      const run = this.leadRunOf(this.activeAttempt(full, this.clock()).job_id);
+
+      if (decision !== undefined ? !run || state !== "ready" : run && state === "ready") {
+        throw new z.ZodError([
+          { code: "custom", path: ["decision"], message: "A decision is what a lead run ends with", input },
+        ]);
+      }
+
+      // The lead has its own rule for trying a run again.
+      if (timedOut && !run && !this.wasInterruptedBefore(full)) {
         return this.tryAgainInside(full);
       }
 
       const job = this.reportStateInside(full, state, this.clock(), report);
+
+      if (run && state === "ready") {
+        new LeadStore(this.db, { now: this.now, secretKey: this.secretKey }).report(run.id, decision);
+        this.movePlannerOn(job, ["done"]);
+
+        return job;
+      }
 
       if (question !== undefined) {
         const attempt = this.activeAttempt(full, this.clock());
