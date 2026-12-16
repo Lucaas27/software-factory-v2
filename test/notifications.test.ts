@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   deliverDue,
-  plainSummary,
   type Fetch,
+  plainSummary,
   postToSlack,
   readSlackConfig,
   readTrustedOrigin,
@@ -295,15 +295,17 @@ test("a message holds ids, a status and a time, and nothing a person or agent wr
 });
 
 test("the message for an unnumbered job leaves the number out", () => {
-  const text = flat(slackMessage({
-    eventId: "j.2",
-    jobId: "j",
-    jobNumber: null,
-    status: "done",
-    occurredAt: "2026-01-01T00:00:00.000Z",
-    slackSummary: null,
-    attempt: 1,
-  }));
+  const text = flat(
+    slackMessage({
+      eventId: "j.2",
+      jobId: "j",
+      jobNumber: null,
+      status: "done",
+      occurredAt: "2026-01-01T00:00:00.000Z",
+      slackSummary: null,
+      attempt: 1,
+    }),
+  );
 
   expect(text).not.toContain("number:");
   expect(text).toContain("status: done");

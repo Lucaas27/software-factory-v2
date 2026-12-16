@@ -149,7 +149,11 @@ export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage 
             {
               type: "section" as const,
               // `verbatim` stops Slack from turning anything else in this field into a link.
-              text: { type: "mrkdwn" as const, text: `<${jobLink(origin, entry.jobId)}|Open job>`, verbatim: true as const },
+              text: {
+                type: "mrkdwn" as const,
+                text: `<${jobLink(origin, entry.jobId)}|Open job>`,
+                verbatim: true as const,
+              },
             },
           ]
         : []),
@@ -187,11 +191,7 @@ const sendTimeoutMs = 10_000;
 const longestWaitMs = 15 * 60 * 1_000;
 
 /** One post to the webhook. It never follows a redirect, never reads the reply and never throws. */
-export async function postToSlack(
-  webhookUrl: string,
-  message: object,
-  fetcher: Fetch = fetch,
-): Promise<SendResult> {
+export async function postToSlack(webhookUrl: string, message: object, fetcher: Fetch = fetch): Promise<SendResult> {
   try {
     const response = await fetcher(webhookUrl, {
       method: "POST",
