@@ -8,7 +8,7 @@ Alerts go to an outside service.
 
 ## Decision
 
-Messages hold event id, job id and number, status, time and a link to the job on FACTORY_PUBLIC_ORIGIN (https only; no link if it is not a plain https origin). One exception: an optional Slack summary (one line, at most 120 characters) that a person typed on purpose in the New job form, labelled as visible in Slack. It is escaped before sending, previews are off, and it is never made from the title, brief, questions, logs or proof. Never repository, title, other user text, questions, environment, logs or proof. The receiver rechecks the signed-in dashboard.
+Messages hold event id, job id and number, status, time and a link to the job on FACTORY_PUBLIC_ORIGIN (https only; no link if it is not a plain https origin). One exception: an optional Slack summary (one line, at most 120 characters) that a person typed on purpose in the New job form, labelled as visible in Slack. It goes only in a Slack plain_text block field (never in the markup-read fallback text), previews are off, and it is never made from the title, brief, questions, logs or proof. Never repository, title, other user text, questions, environment, logs or proof. The receiver rechecks the signed-in dashboard.
 
 ## Consequences
 

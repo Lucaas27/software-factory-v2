@@ -14,11 +14,12 @@ No real destination is configured in this repository, and the code has only been
 ## What is sent, and what never is
 
 Each message has the job's ID and number, the status, the time of the change, an event ID, a link to the job and a
-fixed warning sentence. If a person typed a **Slack summary** for the job, it is added too. Example:
+fixed warning sentence. If a person typed a **Slack summary** for the job, it is added too. The message is sent as
+Slack blocks. This is what a person reads, in order (the `Open job` link is the only part Slack reads as markup):
 
 ```
 Factory job #12 is ready for review.
-summary: Dark mode for settings
+Summary: Dark mode for settings
 <https://factory.example.com/work#job-6f1c…-…|Open job>
 event: 6f1c…-….12
 job: 6f1c…-…
@@ -35,10 +36,14 @@ fetch the page or show anything from it.
 It is one line, at most 120 characters, with no line breaks or hidden characters. It is the only job text that can
 leave Factory, and only because someone wrote it for that. It is never made from the title, description, an agent's
 question, a log or a proof, and it is not filled in for jobs made before this field existed. Those jobs still get their
-alert and link, with no summary line. It cannot be changed after the job is made. Before sending, `&`, `<` and `>` are
-written as plain text (so `<!channel>`, `<@user>` and `<link|text>` stay inert), `*`, `_`, `~` and backticks are
-swapped for look-alike characters, and `://` and `www.` are broken up so a typed address is not turned into a link.
-Slack may still link a bare name such as `example.com`. Do not type anything private or a web address.
+alert and link, with no summary line. It cannot be changed after the job is made.
+
+The summary is sent as typed, in a Slack `plain_text` block field (with emoji codes switched off). Slack does not read
+that kind of field for mentions, links, commands or formatting, so `<!channel>`, `<@user>`, `<https://x|y>`, `*bold*`,
+a web address and a bare name like `example.com` all stay plain text. The phone notification and any text-only view
+use the top-level `text` field, which Slack does read as markup, so it holds only fixed words and the job number:
+`Factory job #12 is ready for review.` The summary is never put in it. The tests send hostile summaries to a local fake
+sink and check this. How Slack itself draws the block has not been checked against real Slack.
 
 **The link.** It is `<FACTORY_PUBLIC_ORIGIN>/work#job-<job id>`. `FACTORY_PUBLIC_ORIGIN` is the dashboard's own address,
 already set for sign-in. Only a plain `https://` origin is accepted (no login, path, query or fragment). If it is

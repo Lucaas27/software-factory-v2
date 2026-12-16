@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   deliverDue,
-  escapeSummary,
+  plainSummary,
   type Fetch,
   postToSlack,
   readSlackConfig,
@@ -30,6 +30,15 @@ const policy: OutboxPolicy = { maxAttempts: 3, maxAgeMs: 60 * 60_000, backoffMs:
 const secretTitle = "Rotate the Acme payroll keys";
 const secretQuestion = "Which Acme production password should I use?";
 const dirs: string[] = [];
+
+type Body = { text: string; blocks?: { text?: { text: string }; elements?: { text: string }[] }[] };
+
+/** Every visible line of a payload, the fallback text and each block, as one string. */
+function flat(body: Body): string {
+  return [body.text, ...(body.blocks ?? []).flatMap((b) => [b.text?.text, ...(b.elements ?? []).map((e) => e.text)])]
+    .filter(Boolean)
+    .join("\n");
+}
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
@@ -99,7 +108,7 @@ function sink(...statuses: number[]) {
   const calls: { url: string; init: RequestInit; text: string }[] = [];
   const fetcher: Fetch = vi.fn(async (url, init) => {
     const status = statuses.length > 1 ? statuses.shift()! : (statuses[0] ?? 200);
-    calls.push({ url, init, text: JSON.parse(String(init.body)).text });
+    calls.push({ url, init, text: flat(JSON.parse(String(init.body))) });
 
     return new Response("ok", { status });
   });
@@ -272,20 +281,21 @@ test("a message holds ids, a status and a time, and nothing a person or agent wr
     "pull/9",
     "hooks.slack.com",
     "not-a-real-secret",
-    "summary:",
+    "Summary:",
   ]) {
     expect(text, hidden).not.toContain(hidden);
   }
 
-  expect(Object.keys(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body)))).toEqual([
+  expect(Object.keys(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body))).sort()).toEqual([
+    "blocks",
+    "text",
     "unfurl_links",
     "unfurl_media",
-    "text",
   ]);
 });
 
 test("the message for an unnumbered job leaves the number out", () => {
-  const text = slackMessage({
+  const text = flat(slackMessage({
     eventId: "j.2",
     jobId: "j",
     jobNumber: null,
@@ -293,7 +303,7 @@ test("the message for an unnumbered job leaves the number out", () => {
     occurredAt: "2026-01-01T00:00:00.000Z",
     slackSummary: null,
     attempt: 1,
-  }).text;
+  }));
 
   expect(text).not.toContain("number:");
   expect(text).toContain("status: done");
@@ -499,7 +509,7 @@ test("a local fake sink receives the real request and answers ok", async () => {
     expect(round.sent).toBe(1);
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ method: "POST", path: "/services/T/B/x", type: "application/json" });
-    expect(JSON.parse(received[0]!.body).text).toContain("status: waiting_for_answer");
+    expect(flat(JSON.parse(received[0]!.body))).toContain("status: waiting_for_answer");
   } finally {
     server.close();
   }
@@ -570,13 +580,13 @@ test("every status carries the exact job link, and the summary only when one was
   expect(forJob(run.job.id)).toHaveLength(3);
   for (const call of forJob(run.job.id)) {
     expect(call.text).toContain(link(run.job.id));
-    expect(call.text).toContain("summary: Dark mode for settings");
+    expect(call.text).toContain("Summary: Dark mode for settings");
   }
   expect(forJob(failing.job.id)[0]!.text).toContain(link(failing.job.id));
-  expect(forJob(failing.job.id)[0]!.text).toContain("summary: Fix the login page");
+  expect(forJob(failing.job.id)[0]!.text).toContain("Summary: Fix the login page");
   // A job with no summary still gets its alert and its link.
   expect(forJob(old.job.id)[0]!.text).toContain(link(old.job.id));
-  expect(forJob(old.job.id)[0]!.text).not.toContain("summary:");
+  expect(forJob(old.job.id)[0]!.text).not.toContain("Summary:");
   // Nothing but the typed line leaves: no title, brief, repository, branch or pull request.
   for (const call of calls) {
     for (const hidden of [secretTitle, secretQuestion, "acme", "payroll", "feat/x", "pull/9"]) {
@@ -598,21 +608,63 @@ test("previews are switched off in the request body", async () => {
   });
 });
 
-test("a summary cannot add a mention, a link, a command or formatting", () => {
-  const hostile =
-    "<!channel> <!here> <@U123> <https://evil.example|click> &amp; *bold* _it_ ~x~ `c` https://evil.example www.evil.example";
-  const text = slackMessage(sample({ slackSummary: hostile }), origin).text;
-  const line = text.split("\n").find((item) => item.startsWith("summary: "))!;
+test("a summary only ever sits in a plain_text field, never in markup Slack reads", () => {
+  const hostile = [
+    "<!channel> <!here> <@U123> <#C123> <!subteam^S1> <https://evil.example|click> <mailto:a@b.c|x>",
+    "&amp; *bold* _it_ ~x~ `c` :tada: https://evil.example www.evil.example evil.example a@evil.example",
+  ].join(" ");
+  const message = slackMessage(sample({ slackSummary: hostile }), origin);
+  const markup = (message.blocks as { text?: { type: string; text: string } }[])
+    .map((block) => block.text)
+    .filter((text) => text && text.type !== "plain_text");
 
-  expect(line).not.toMatch(/[<>]/);
-  expect(line).not.toMatch(/[*_~`]/);
-  expect(line).not.toContain("://");
-  expect(line).not.toContain("www.");
-  expect(line).toContain("&lt;!channel&gt;");
-  expect(line).toContain("&amp;amp;");
-  // The one real link is ours.
-  expect(text.match(/<[^>]*>/g)).toEqual([`<${origin}/work#job-j1|Open job>`]);
-  expect(escapeSummary("a\nb\t c")).toBe("a b c");
+  // The typed text is kept as typed, in a plain_text field with emoji codes off.
+  const typed = JSON.stringify(message.blocks).includes(JSON.stringify(plainSummary(hostile)).slice(1, -1));
+  expect(typed).toBe(true);
+  expect(message.blocks).toContainEqual({
+    type: "section",
+    text: { type: "plain_text", text: `Summary: ${plainSummary(hostile)}`, emoji: false },
+  });
+  // The only field Slack reads as markup is our own link. The fallback text carries no typed text at all.
+  expect(markup).toEqual([{ type: "mrkdwn", text: `<${origin}/work#job-j1|Open job>`, verbatim: true }]);
+  expect(message.text).toBe("Factory job #7 is ready for review.");
+  expect(message.text).not.toMatch(/[<>.:@]\w|evil/);
+  expect(JSON.stringify(message).match(/"type":"mrkdwn"/g)).toHaveLength(1);
+  expect(plainSummary("a\nb\t c")).toBe("a b c");
+  expect(plainSummary("x".repeat(200))).toHaveLength(120);
+});
+
+test("hostile summaries reach a local fake sink as plain_text only, with previews off", async () => {
+  const f = open();
+  const hostile = "<!channel> <@U123> <https://evil.example|go> example.com https://evil.example www.evil.example *x*";
+  f.start(hostile).report("waiting");
+  const received: string[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      received.push(body);
+      res.end("ok");
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const port = (server.address() as { port: number }).port;
+  const local = (url: string, init: RequestInit) => fetch(url.replace(hook, `http://127.0.0.1:${port}/`), init);
+
+  try {
+    await deliverDue(f.outbox, on, { fetcher: local, policy });
+  } finally {
+    server.close();
+    f.close();
+  }
+
+  const body = JSON.parse(received[0]!);
+  expect(body).toMatchObject({ unfurl_links: false, unfurl_media: false });
+  expect(body.text).not.toContain("evil");
+  expect(body.text).not.toContain("example");
+  const summaryBlock = body.blocks.find((b: { text?: { text: string } }) => b.text?.text.startsWith("Summary:"));
+  expect(summaryBlock.text).toEqual({ type: "plain_text", text: `Summary: ${hostile}`, emoji: false });
+  expect(body.blocks.filter((b: { text?: { type: string } }) => b.text?.type === "mrkdwn")).toHaveLength(1);
 });
 
 test("a link only ever goes to the configured plain https origin", () => {
@@ -640,8 +692,8 @@ test("a link only ever goes to the configured plain https origin", () => {
   expect(config).toMatchObject({ enabled: true });
   expect(config).not.toHaveProperty("origin");
   // Without a trusted origin the alert is still sent, with no link.
-  expect(slackMessage(sample()).text).not.toContain("Open job");
-  expect(slackMessage(sample()).text).toContain("status: ready_for_review");
+  expect(flat(slackMessage(sample()))).not.toContain("Open job");
+  expect(flat(slackMessage(sample()))).toContain("status: ready_for_review");
 });
 
 test("the summary is checked when a job is made: one plain line, 120 characters at most", () => {
