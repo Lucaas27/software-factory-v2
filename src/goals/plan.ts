@@ -23,7 +23,7 @@ export const goalIssue = z.object({
 
 export type GoalIssue = z.output<typeof goalIssue>;
 
-const plannedJob = z
+export const plannedJob = z
   .object({
     title: z.string().trim().min(1).max(300),
     // What the person gets from this job, in everyday words. Plans written before it have none.
@@ -96,7 +96,7 @@ export const goalPlan = z
 
 export type GoalPlan = z.output<typeof goalPlan>;
 
-function hasCycle(edges: readonly (readonly number[])[]): boolean {
+export function hasCycle(edges: readonly (readonly number[])[]): boolean {
   const state = edges.map(() => 0);
   const visit = (node: number): boolean => {
     if (state[node] === 1) {
