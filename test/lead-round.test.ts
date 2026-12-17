@@ -25,6 +25,7 @@ function setup(options: Parameters<typeof openLead>[0] = {}) {
     })),
     workflowSecrets: vi.fn<LeadClient["workflowSecrets"]>(async () => new Set<string>()),
     close: vi.fn<LeadClient["close"]>(async () => {}),
+    retryFailedChecks: vi.fn<LeadClient["retryFailedChecks"]>(async () => false),
   };
   const round = createLeadRound(factory.path, { client: () => client, now: () => factory.clock.now });
   const runs = () =>
@@ -315,4 +316,48 @@ test("two rounds never run at once", async () => {
   expect(client.look).toHaveBeenCalledTimes(1);
   answer({ state: "open", headSha: head, conflicting: false });
   await first;
+});
+
+test("a failed check is run once more before the lead or the owner hears of it", async () => {
+  const { job, delivered, client, round, runs, lead, next } = setup();
+  delivered(job().id);
+  client.checks.mockResolvedValue({ state: "failed", failed: [{ name: "android", summary: "bad download" }] });
+  client.retryFailedChecks.mockResolvedValue(true);
+  await round.run();
+  expect(client.retryFailedChecks).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "shop" }),
+    head,
+    expect.any(Number),
+  );
+  expect(runs()).toEqual([]);
+  client.checks.mockResolvedValue({ state: "running", failed: [] });
+  await next(2 * 60 * 60_000);
+  expect(lead.items()).toEqual([]);
+  client.retryFailedChecks.mockResolvedValue(false);
+  client.checks.mockResolvedValue({ state: "passed", failed: [] });
+  await next();
+  expect(runs()).toMatchObject([{ kind: "review", state: "queued" }]);
+});
+
+test("a check that cannot be run again goes to the lead as it is", async () => {
+  const { job, delivered, client, round, runs } = setup();
+  delivered(job().id);
+  client.checks.mockResolvedValue({ state: "failed", failed: [{ name: "e2e", summary: "2 failed" }] });
+  client.retryFailedChecks.mockRejectedValue(new ProviderError("no", 403));
+  await round.run();
+  expect(runs()).toMatchObject([{ kind: "review", state: "queued" }]);
+});
+
+test("a question about work that has since been merged is closed, and the job finishes", async () => {
+  const { job, delivered, db, lead, jobs, round, next } = setup();
+  const { id } = job();
+  delivered(id);
+  lead.ask({ subject: { jobId: id }, kind: "review", question: "A check failed.", reason: "r" });
+  await round.run();
+  expect(lead.items()).toHaveLength(1);
+  db.prepare("UPDATE job_deliveries SET status = 'merged' WHERE job_id = ?").run(id);
+  await next();
+  await next();
+  expect(lead.items()).toEqual([]);
+  expect(jobs.get(id)?.state).toBe("done");
 });
