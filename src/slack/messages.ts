@@ -1,4 +1,5 @@
-import { goalPlan, productProblem } from "../goals/plan.ts";
+import { z } from "zod";
+import { designMissing, goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackNotice, SlackPending } from "../storage/slack.ts";
 
@@ -18,6 +19,7 @@ const plain = (text: string, max = 2_900): Plain => ({ type: "plain_text", text:
 // What one section holds. An Allow is only offered when everything it lets through fits, whole.
 const sectionMax = 2_900;
 const shownMatches = 8;
+const designBriefMax = 600;
 const section = (text: string): Block => ({ type: "section", text: plain(text) });
 const message = (text: string, blocks: Block[]): SlackText => ({
   text,
@@ -101,20 +103,60 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
   return message(headline, blocks);
 }
 
-/** A product's brief and its goals, to approve. `question` holds the plan as it was stored. */
-export function briefMessage(pending: SlackPending, origin?: string): SlackText {
+/**
+ * A product's brief and its goals, to approve. `question` holds the plan as it was stored. Once `settled`, a design is
+ * named without its screens, and without its link unless the goal is still a draft: approving or cancelling deletes
+ * the stored design, while an older version of a draft can still be opened.
+ */
+export function briefMessage(pending: SlackPending, origin?: string, settled = false): SlackText {
   const plan = goalPlan.parse(JSON.parse(pending.question));
-  const headline = "A product brief is ready for you.";
+  const version = pending.designVersion;
+  const headline = version === null ? "A product brief is ready for you." : `Design v${version} is ready.`;
   const brief = plan.brief ?? plan.summary;
   const steps = plan.phases ?? plan.jobs;
-  const blocks: Block[] = [section(`${headline}\n${pending.title}`)];
+  // A plain address: Slack makes it a link, and the title next to it stays plain text.
+  const open =
+    origin && pending.goalId
+      ? `Open on your phone → ${origin}/design/${encodeURIComponent(pending.goalId)}/v${version}/index.html`
+      : "Open the factory's dashboard to see it.";
+  const blocks: Block[] = [
+    section(
+      version === null
+        ? `${headline}\n${pending.title}`
+        : settled
+          ? `Design v${version} for ${pending.title}.`
+          : `Design v${version} for ${pending.title} is ready: brief, ${pending.screens} screens, ${steps.length} goals. ${open}`,
+    ),
+  ];
+
+  // The address above is plain text, which a phone may not open with a tap. This link is built only from the trusted
+  // origin, an encoded id and a number, so nothing in it can break Slack's link syntax.
+  if (version !== null && (!settled || pending.draft) && origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/design/${encodeURIComponent(pending.goalId)}/v${version}/index.html|Open the design>`,
+        verbatim: true,
+      },
+    });
+  }
 
   if (pending.recommendation) {
     blocks.push(section(`The planner says:\n${pending.recommendation}`));
   }
 
-  for (let at = 0; at < brief.length; at += sectionMax) {
-    blocks.push(section(brief.slice(at, at + sectionMax)));
+  if (version !== null) {
+    // The whole brief is in the design; the message only says what it is about. Cut by characters, not UTF-16
+    // units, so an emoji is never split in half.
+    const characters = Array.from(brief);
+    blocks.push(
+      section(characters.length > designBriefMax ? `${characters.slice(0, designBriefMax).join("")}…` : brief),
+    );
+  } else {
+    for (let at = 0; at < brief.length; at += sectionMax) {
+      blocks.push(section(brief.slice(at, at + sectionMax)));
+    }
   }
 
   blocks.push(section(plan.phases ? "The goals, in the order they are built:" : "The jobs:"));
@@ -125,17 +167,21 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
     blocks.push(section(step));
   }
 
-  const complete = productProblem(plan) === null;
+  // A new product's pack can be refused while its plan is kept: there is then nothing to commit.
+  const missing = pending.design === "new" && version === null;
+  const complete = productProblem(plan) === null && !missing;
   const whole = shown.every((step) => step.length <= sectionMax) && shown.length <= 30;
   blocks.push({
     type: "context",
     elements: [
       plain(
-        !complete
-          ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
-          : whole
-            ? "Approve to start, or reply in this thread to change it."
-            : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
+        missing
+          ? designMissing
+          : !complete
+            ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
+            : whole
+              ? "Approve to start, or reply in this thread to change it."
+              : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
       ),
     ],
   });
@@ -152,7 +198,11 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
           value: pending.ref,
           confirm: {
             title: plain("Approve this?"),
-            text: plain("The first goal is planned right away."),
+            text: plain(
+              pending.design === "new"
+                ? "This creates the repository and starts the first goal."
+                : "The first goal is planned right away.",
+            ),
             confirm: plain("Approve"),
             deny: plain("Cancel"),
           },
@@ -160,6 +210,96 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
       ],
     });
   }
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
+const lookShows = z.object({ product: z.string(), links: z.array(z.string()) });
+
+/**
+ * Goal 1 of a product is built: the owner checks it against the design before the next goal starts. The design was
+ * deleted at approval, so the message links to the pull requests and the goal, never to the design.
+ */
+export function lookMessage(pending: SlackPending, origin?: string): SlackText {
+  const { product, links } = lookShows.parse(JSON.parse(pending.question));
+  const headline = "Goal 1 is built. Check it matches the design.";
+  const blocks: Block[] = [
+    section(
+      `Goal 1 of ${product} is built: ${pending.title}. Check it matches the design, then tap Looks right to start ` +
+        "the next goal. Reply here with what is wrong to have it fixed.",
+    ),
+  ];
+
+  // Addresses come from the database: only a plain https one becomes a link, so none can break Slack's link syntax.
+  const tappable = links
+    .filter((url) => /^https:\/\/[^\s|<>]+$/.test(url))
+    .map((url) => {
+      const number = /\/(\d+)\/?$/.exec(url)?.[1];
+
+      return `<${url}|${number ? `#${number}` : "Pull request"}>`;
+    });
+
+  if (tappable.length) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `Pull requests: ${tappable.join(" ")}`, verbatim: true },
+    });
+  }
+
+  blocks.push(
+    { type: "context", elements: [plain("Tap Looks right, or reply in this thread.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "looks_right",
+          style: "primary",
+          text: plain("Looks right"),
+          value: pending.ref,
+          confirm: {
+            title: plain("Does it look right?"),
+            text: plain("The next goal starts now."),
+            confirm: plain("Looks right"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    },
+  );
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
+/** A design's planner gave up. A reply in the thread has it tried again. */
+export function designFailedMessage(pending: SlackPending, origin?: string): SlackText {
+  const headline = "I couldn't finish a design.";
+  const blocks: Block[] = [
+    section(`I couldn't finish the design for ${pending.title}. Reply here to have it tried again.`),
+    { type: "context", elements: [plain("Reply in this thread.")] },
+  ];
 
   if (origin && pending.goalId) {
     blocks.push({
@@ -224,7 +364,14 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
     return message(outcome, [section(outcome)]);
   }
 
-  const { blocks } = shown.kind === "brief" ? briefMessage(shown, origin) : itemMessage(shown, origin);
+  const { blocks } =
+    shown.kind === "brief"
+      ? briefMessage(shown, origin, true)
+      : shown.kind === "look"
+        ? lookMessage(shown, origin)
+        : shown.kind === "design_failed"
+          ? designFailedMessage(shown, origin)
+          : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

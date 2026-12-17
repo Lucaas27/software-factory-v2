@@ -96,7 +96,8 @@ test("the file is only compacted when a good part of it is free space", () => {
   db.exec("CREATE TABLE filler (v TEXT)");
   const insert = db.prepare("INSERT INTO filler VALUES (?)");
 
-  for (let index = 0; index < 400; index++) {
+  // Far more than the empty schema, which grows with every migration.
+  for (let index = 0; index < 800; index++) {
     insert.run("x".repeat(4_000));
   }
 

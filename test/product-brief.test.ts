@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "vitest";
 import { goalPlan, plannerPrompt, productProblem } from "../src/goals/plan.ts";
+import { approveProduct } from "../src/server/product-approval.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import { briefMessage, settledMessage } from "../src/slack/messages.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { DesignStore } from "../src/storage/designs.ts";
 import { leadWork } from "../src/storage/lead-needs.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -32,6 +34,12 @@ function open(options: { on?: boolean } = {}) {
   closing.push(slack);
   slack.setOwner(owner);
   const said: string[] = [];
+  const designs = new DesignStore(f.path);
+  closing.push(designs);
+  // A brief without a design never reaches GitHub.
+  const offline = async (): Promise<never> => {
+    throw new Error("GitHub is not used for a brief");
+  };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -39,6 +47,20 @@ function open(options: { on?: boolean } = {}) {
     goals: f.goals,
     repositories: f.repositories,
     settings: f.settings,
+    approveProduct: (goalId, approved) =>
+      approveProduct(
+        {
+          goals: f.goals,
+          designs,
+          repositories: f.repositories,
+          lead: f.lead,
+          log: () => {},
+          createRepository: offline,
+          commit: offline,
+        },
+        goalId,
+        approved,
+      ),
     log: () => {},
     say: async (_channel, text) => void said.push(text),
   };

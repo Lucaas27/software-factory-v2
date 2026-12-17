@@ -3,8 +3,10 @@ import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage }
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
 import {
   briefMessage,
+  designFailedMessage,
   doneMessage,
   itemMessage,
+  lookMessage,
   noticeMessage,
   replyMessage,
   type SlackText,
@@ -12,6 +14,7 @@ import {
 } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AuditStore } from "../storage/audit.ts";
+import { DesignStore } from "../storage/designs.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { LeadStore } from "../storage/lead.ts";
@@ -19,6 +22,7 @@ import { RepositoryStore } from "../storage/repositories.ts";
 import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
@@ -38,7 +42,14 @@ export type SlackChat = { run: () => Promise<void>; close: () => void };
 
 export function createSlackChat(
   databasePath: string,
-  options: { secretKey?: Buffer; origin?: string; fetcher?: SlackFetch; open?: (url: string) => SocketLike },
+  options: {
+    secretKey?: Buffer;
+    origin?: string;
+    fetcher?: SlackFetch;
+    open?: (url: string) => SocketLike;
+    // What approving a product does on GitHub. Tests answer for it.
+    projects?: ProductProjects;
+  },
 ): SlackChat {
   const fetcher = options.fetcher ?? fetch;
   const trusted = readTrustedOrigin(options.origin);
@@ -51,6 +62,8 @@ export function createSlackChat(
   const repositories = new RepositoryStore(databasePath);
   const settings = new SettingsStore(databasePath);
   const audit = new AuditStore(databasePath);
+  const designs = new DesignStore(databasePath);
+  const projects = options.projects ?? githubProjects(tokens);
   let socket: SlackSocket | null = null;
   let running = false;
   let closed = false;
@@ -75,6 +88,13 @@ export function createSlackChat(
     }
   };
 
+  const log = (entry: Parameters<SlackDeps["log"]>[0]) => {
+    try {
+      audit.record(entry);
+    } catch {
+      console.error("[slack] could not write the audit log");
+    }
+  };
   const depsFor = (botToken: string): SlackDeps => ({
     slack,
     lead,
@@ -82,13 +102,21 @@ export function createSlackChat(
     goals,
     repositories,
     settings,
-    log: (entry) => {
-      try {
-        audit.record(entry);
-      } catch {
-        console.error("[slack] could not write the audit log");
-      }
-    },
+    approveProduct: (goalId, plan) =>
+      approveProduct(
+        {
+          goals,
+          designs,
+          repositories,
+          lead,
+          log,
+          createRepository: projects.create,
+          commit: projects.commit,
+        },
+        goalId,
+        plan,
+      ),
+    log,
     say: async (channel, text, thread) => {
       await postMessage(
         botToken,
@@ -136,7 +164,14 @@ export function createSlackChat(
     try {
       for (const pending of slack.unposted()) {
         try {
-          const message = pending.kind === "brief" ? briefMessage(pending, origin) : itemMessage(pending, origin);
+          const message =
+            pending.kind === "brief"
+              ? briefMessage(pending, origin)
+              : pending.kind === "look"
+                ? lookMessage(pending, origin)
+                : pending.kind === "design_failed"
+                  ? designFailedMessage(pending, origin)
+                  : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {
@@ -182,8 +217,14 @@ export function createSlackChat(
       }
 
       for (const message of slack.settled()) {
-        await change(message, settledMessage(message.outcome, slack.shown(message.kind, message.ref), origin));
-        slack.closed(message.channel, message.ts);
+        const shown = slack.shown(message.kind, message.ref);
+        await change(message, settledMessage(message.outcome, shown, origin));
+        // A superseded design of a draft still links to its pages, so it is changed again when the goal ends.
+        slack.closed(
+          message.channel,
+          message.ts,
+          shown?.kind === "brief" && shown.draft && shown.designVersion !== null,
+        );
       }
 
       report("sending", null);
@@ -209,7 +250,7 @@ export function createSlackChat(
     close: () => {
       closed = true;
       socket?.stop();
-      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit]) {
+      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit, designs]) {
         store.close();
       }
     },

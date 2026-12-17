@@ -41,7 +41,9 @@ save about 1.5 GB). Its cache folder is writable by agent sandboxes through `FAC
 changes before and after. The images are shown on the job (kept 7 days) and, for GitHub, in the pull request. For that
 they are committed to a `factory-screenshots` branch that is rewritten as a single commit and drops files older than 7
 days, so the repository does not grow. If a branch of that name holds anything else, it is left alone and the pull
-request says so. Images cannot be masked, so jobs should only show test data.
+request says so. Images cannot be masked, so jobs should only show test data. `factory-screenshot` takes an address,
+a folder or a single local page (`page.html`), then `--size 390x844` and `--scale 1` when one sharp-then-smaller capture
+is not wanted; the designing planner uses it on each mockup page. Schemes other than http and https are refused.
 
 **Connections.** The `gateway` service makes the calls a job makes to an outside MCP server, so the job never holds the
 token. It publishes no port and is reached only by jobs, over the Compose network, with a pass that ends

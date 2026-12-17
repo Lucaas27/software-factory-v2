@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { deliveryReport } from "../../delivery/report.ts";
+import { designLimits, designPath } from "../../goals/design-pack.ts";
 import { maxReply } from "../../goals/new-project.ts";
 import { InvalidJobTransitionError } from "../../jobs/model.ts";
 import { progressNotes } from "../../progress/notes.ts";
@@ -10,16 +11,18 @@ import {
   ClaimRequestConflictError,
   type ClaimStore,
   LeaseLostError,
+  NotDesigningError,
   ProofLimitError,
   requestedProvidersSchema,
   WorkerCapabilityMismatchError,
 } from "../../storage/claims.ts";
+import { DesignLimitError, InvalidDesignError } from "../../storage/designs.ts";
 import { agentLimits } from "../../usage/limits.ts";
 import { usageInput } from "../../usage/model.ts";
 import { WorkerAuthenticationError } from "../../workers/credentials.ts";
 import { errorResponse, RequestError, readJson } from "../http.ts";
 
-type WorkerAction = "claim" | "heartbeat" | "report" | "proof" | "usage" | "limits";
+type WorkerAction = "claim" | "heartbeat" | "report" | "proof" | "design" | "usage" | "limits";
 type Dependencies = {
   claims: ClaimStore;
   now?: () => number;
@@ -75,9 +78,21 @@ const proofSchema = leaseSchema
       .regex(/^[A-Za-z0-9+/]+={0,2}$/),
   })
   .strict();
+// Base64 of one design file at its largest.
+const maxDesignData = Math.ceil(designLimits.fileBytes / 3) * 4;
+const designSchema = leaseSchema
+  .extend({
+    path: designPath,
+    data: z
+      .string()
+      .max(maxDesignData)
+      .regex(/^[A-Za-z0-9+/]*={0,2}$/),
+  })
+  .strict();
 const usageSchema = leaseSchema.extend(usageInput.shape).strict();
 const limitsSchema = leaseSchema.extend({ limits: agentLimits }).strict();
 const MAX_PROOF_BODY_BYTES = 1_500_000;
+const MAX_DESIGN_BODY_BYTES = maxDesignData + 4_096;
 const MAX_BODY_BYTES = 8_192;
 const MAX_PROGRESS_BODY_BYTES = 65_536;
 // A planner's report carries its whole plan.
@@ -108,11 +123,13 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
         request,
         action === "proof"
           ? MAX_PROOF_BODY_BYTES
-          : action === "report"
-            ? MAX_REPORT_BODY_BYTES
-            : action === "heartbeat"
-              ? MAX_PROGRESS_BODY_BYTES
-              : MAX_BODY_BYTES,
+          : action === "design"
+            ? MAX_DESIGN_BODY_BYTES
+            : action === "report"
+              ? MAX_REPORT_BODY_BYTES
+              : action === "heartbeat"
+                ? MAX_PROGRESS_BODY_BYTES
+                : MAX_BODY_BYTES,
       );
 
       if (action === "claim") {
@@ -156,6 +173,12 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
         return Response.json({ id }, { headers: { "cache-control": "no-store" } });
       }
 
+      if (action === "design") {
+        const { path, data, ...lease } = designSchema.parse(body);
+        claims.addDesignFileForCredential(credential, lease, path, Buffer.from(data, "base64"));
+        return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+      }
+
       const input = reportSchema.parse(body);
       const { state, delivery, notes, question, review, plan, decisions, reply, secretRequest, ...rest } = input;
       const { timedOut, decision, ...lease } = rest;
@@ -188,6 +211,18 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
 
       if (error instanceof InvalidProofError) {
         return errorResponse(400, "invalid_proof", error.message, requestId);
+      }
+
+      if (error instanceof DesignLimitError) {
+        return errorResponse(409, "design_limit", error.message, requestId);
+      }
+
+      if (error instanceof InvalidDesignError) {
+        return errorResponse(400, "invalid_design", error.message, requestId);
+      }
+
+      if (error instanceof NotDesigningError) {
+        return errorResponse(409, "not_designing", error.message, requestId);
       }
 
       if (error instanceof ProofLimitError) {

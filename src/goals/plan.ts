@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { plainWriting } from "../agents/plain-writing.ts";
 import { changeType } from "../delivery/conventional.ts";
-import { newProjectPlanRules, projectRepository } from "./new-project.ts";
+import { newProjectPlanRules, noRepository, projectRepository } from "./new-project.ts";
 
 // What a planner agent returns for a goal: a short summary and an ordered list of jobs. Dependencies point at other
 // jobs in the same list by their position (0 is the first job). Loaded by the worker, so keep it type-strip safe.
@@ -51,6 +51,8 @@ const plannedPhase = z
   .object({
     title: z.string().trim().min(1).max(300),
     description: z.string().trim().min(1).max(20_000),
+    // Marks a designed product's first goal: the real app with sample data, built from the approved design.
+    sampleApp: z.literal(true).optional(),
   })
   .strict();
 
@@ -73,10 +75,6 @@ export const goalPlan = z
       context.addIssue({ code: "custom", path: ["phases"], message: "A plan lists jobs or phases, not both" });
     } else if (!plan.phases && plan.jobs.length === 0) {
       context.addIssue({ code: "custom", path: ["jobs"], message: "The plan needs at least one job" });
-    }
-
-    if (plan.phases && plan.repository) {
-      context.addIssue({ code: "custom", path: ["phases"], message: "A new project cannot be split into phases" });
     }
 
     plan.jobs.forEach((job, index) => {
@@ -119,6 +117,39 @@ export function hasCycle(edges: readonly (readonly number[])[]): boolean {
 /** What is wrong with a valid plan as the answer to a product goal, or null. */
 export function productProblem(plan: GoalPlan): string | null {
   return plan.brief && plan.phases ? null : 'a product needs a "brief" and "phases", and no jobs';
+}
+
+/** Why a product could not be approved, in words for the owner. */
+export class ProductApprovalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProductApprovalError";
+  }
+}
+
+/** Said when a new product's newest plan came without a design, which happens when its pack was refused. */
+export const designMissing = "The design is missing. Reply in this thread to have it designed again.";
+
+/** What is wrong with a valid plan as the answer to a product goal with a design, or null. */
+export function designProblem(plan: GoalPlan, newProduct: boolean): string | null {
+  const product = productProblem(plan);
+  if (product) {
+    return product;
+  }
+  const phases = plan.phases ?? [];
+  // Goal 1 as the sample-data app, and the owner's look at it, are for new products only.
+  if (!newProduct) {
+    return phases.some((phase) => phase.sampleApp)
+      ? 'phases: an existing repository has no sample-data goal; remove "sampleApp"'
+      : null;
+  }
+  if (!phases[0]?.sampleApp) {
+    return 'phases.0: the first goal is the real app with sample data, from the approved design, with "sampleApp": true';
+  }
+  if (phases.slice(1).some((phase) => phase.sampleApp)) {
+    return 'phases: only the first goal is the sample-data app; remove "sampleApp" from the others';
+  }
+  return plan.repository ? null : "repository: a new product needs a repository name";
 }
 
 /** Plain words for the first problem with a plan, to tell the agent or the person what to fix. */
@@ -183,6 +214,48 @@ const briefRules =
   "for another agent to start. " +
   "Job and phase descriptions say what to change and where, not why or how the repository looks today.";
 
+const designPackRules = [
+  "# The design",
+  "Alongside the plan, write a design pack for the person to look at on their phone. Write its files flat into the " +
+    "folder named in the FACTORY_DESIGN_DIR environment variable, using only lower-case letters, digits and hyphens " +
+    "in names: brief.md, flow.md, style.md, tokens.json, index.html, one page per screen (such as home.html), and " +
+    "shots/ for screenshots. Nothing else goes in the folder. At most 40 files, 512 KB a file, 4 MB in all.",
+  "brief.md holds the five steps of the design playbook and what is left out. flow.md shows every screen and how the " +
+    "user moves between them, as a Mermaid diagram. style.md and tokens.json hold the colours, fonts, spacing, corner " +
+    "radius and icons. index.html opens the design and links to every screen.",
+  "Design 5 to 7 screens. Fill them with realistic sample data, never real people's data or secrets.",
+  "Pages are plain HTML and CSS, each one self-contained: put the CSS in a <style> element in the page, and draw " +
+    "icons as inline SVG; leave xmlns off <svg>, HTML does not need it. The factory refuses a pack whose pages have " +
+    "scripts, event attributes such as onclick, forms, frames, objects or embeds, a <base> or <meta http-equiv> tag, " +
+    "@import, javascript: or data:text/html anywhere, or any outside address (http:, https: or // in any attribute " +
+    "or in url()). Link only to the pack's own pages, with relative links such as " +
+    'href="home.html". Do not link to or show the screenshots in shots/: they are for the factory\'s reviewer. ' +
+    "Write & as &amp;. Use no other character references than &amp; &lt; &gt; &quot; &apos; &nbsp;: type other " +
+    "characters as they are. Use no backslash anywhere in a page, not even in CSS.",
+  "Screens link to each other as the app would. Each screen with data has a small state switcher of links to " +
+    "<screen>-empty.html, <screen>-loading.html and <screen>-error.html, and back.",
+  "Lay pages out for a phone 390 wide. If the product has a web app, the same pages also lay out at 1280 wide, and " +
+    "your self-review checks that width too.",
+  "Before you finish, follow the self-review in the design playbook. Save a screenshot of every screen, at 390×844, " +
+    "as shots/<screen>.png (shots/home.png for home.html).",
+  "Earlier versions of this design, if any, are in the folder named in the FACTORY_DESIGN_VERSIONS environment " +
+    "variable, one folder per version. Start from the newest, or from the one the person names, and write the full " +
+    "new version: nothing is kept from an earlier one unless you write it again.",
+  "If something you need is missing, ask at most three questions, in one message, written to the file named in the " +
+    "FACTORY_QUESTION_FILE environment variable. If nothing is missing, ask nothing.",
+].join("\n\n");
+
+const newDesignRules =
+  'Add a "repository" object to the plan: {"name": "short-kebab-case", "description": "one line", "private": false}. ' +
+  "A new product's repository is public. The plan's first phase is the real app with sample data, from the " +
+  'approved design. Mark it, and only it, with "sampleApp": true: {"title": "...", "description": "...", ' +
+  '"sampleApp": true}.';
+
+const existingDesignRules =
+  "Write a design pack only if this repository has screens (an app or a website). If it has none, write the plan " +
+  'without a design and ignore the design rules below. Mark no phase with "sampleApp": this repository already ' +
+  "exists, so its phases build on it.";
+
 export function plannerPrompt(
   goal: { title: string; description: string },
   conversation = "",
@@ -191,6 +264,7 @@ export function plannerPrompt(
   phase = false,
   currentPlan = "",
   product = false,
+  design: "new" | "existing" | null = null,
 ): string {
   return [
     "You are planning, not building. " +
@@ -204,11 +278,17 @@ export function plannerPrompt(
         : ", then split the goal into a short list " +
           `of jobs (1 to ${maxPlanJobs}) that other agents will build one at a time, each as its own pull request.`),
     newProject
-      ? newProjectPlanRules
+      ? // A designed product has phases, not jobs, so the new-project rules about a setup job do not apply.
+        design === "new"
+        ? `${noRepository} The design pack you write to FACTORY_DESIGN_DIR is not project files: it is expected.`
+        : newProjectPlanRules
       : "Do not change, commit or push anything. Only read the code and write the plan file.",
     "Write the plan as JSON to the file named in the FACTORY_PLAN_FILE environment variable, in this shape:",
     product && productRules,
     product && plainWriting,
+    design === "new" && newDesignRules,
+    design === "existing" && existingDesignRules,
+    design && designPackRules,
     !product &&
       JSON.stringify(
         {

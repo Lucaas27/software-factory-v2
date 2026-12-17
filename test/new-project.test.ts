@@ -50,6 +50,10 @@ async function setup(options: { create?: (input: typeof repository_) => Promise<
         created.push(input);
         return { owner: "acme", name: input.name, defaultBranch: "main" };
       },
+      // A new project's plan has jobs, not a design: nothing is committed for it.
+      commit: async () => {
+        throw new Error("Nothing is committed for a new project");
+      },
     },
   });
   const workerApi = createWorkerApi({ claims: stores.claims });

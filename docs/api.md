@@ -83,6 +83,26 @@ a draft goal per phase; the first is planned at once, each later one waits until
 **New projects.** The plan carries `repository: { name, description, private }`. Approving creates that GitHub
 repository with a first commit, then the jobs. A taken name is 409 `repository_not_created`.
 
+**Products.** A product's plan (`brief` and `phases`) is approved by the same code as Slack's **Approve**. For a new
+product it creates the repository public whatever `private` says, sets its delivery to `auto_merge`, switches the lead
+on, commits the design version of the plan being approved to `design/` on the default branch (`docs: add the approved design`), makes the
+phase goals and then deletes every stored version. For a repository the factory has, a design is committed the same
+way to `design/` on its default branch. A retry after a failure carries on from the repository already created. 409
+`product_not_approved` when the newest plan of a new product has no design ("The design is missing. Reply in this
+thread to have it designed again."), when the same product is already being approved ("This is already being
+approved."), or when GitHub refused the commit ("GitHub refused the commit to <branch>, so nothing was approved." and
+GitHub's reason; nothing else changes), 409 `projects_unavailable` where this server cannot approve products.
+
+**Design pages.** Outside `/api/v1`, for the owner's browser: `GET /design/{goalId}/v{N}/{path}` serves one file of
+version N of a goal's design (`index.html`, `name.html`, `name.md`, `name.json`, `shots/name.png`), and
+`GET /design/{goalId}/v{N}` sends the browser on to its `index.html` (Next.js drops a trailing slash, and relative
+links between pages need the folder in the address). Pages are served with
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`, `nosniff`,
+`Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`: nothing in them runs, and they cannot act as the
+signed-in owner. `.md` is `text/plain`. Signed out, a page answers 302 to `/` (the sign-in page), not 401. Any other
+miss (a bad version, an unknown goal, a path that is not a design file, a design removed after approval, a goal that
+is no longer a draft) is the same 404 `not_found`.
+
 ## Lead agent
 
 | Call | What it does |
@@ -98,7 +118,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 
 - `GET /decisions`, `POST /decisions`, `POST /decisions/{id}/archive`: decisions and notes. Agents read the newest
   (up to 24 KB) on every job; archived entries are left out.
-- `GET /playbooks`: the built-in playbooks.
+- `GET /playbooks`: the built-in playbooks: the factory's, the design playbook the planner follows when it designs a
+  product, and the pinned references for `feat` and `fix` jobs.
 - `GET /source/{repositoryId}?branch=&path=`: read-only view of the local worker's clone.
 - `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `lead`, `worker`, `factory`).
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`
@@ -152,8 +173,11 @@ copy it with `scripts/backup.mjs`, never by copying the one file.
 The built-in worker talks to the server over the same API, with a credential it created for itself. There is no
 worker list, enrolment or revoke in the dashboard.
 
-Worker side, with `Authorization: Bearer <credential>`: `POST /workers/claim`, `heartbeat`, `report`, `proof`,
-`usage`, `limits`. Claims are leases with a generation number; a stale report is rejected. Heartbeats and claims return
-`serverNow` so the worker needs no synchronised clock. A report that says the agent hit a usage limit ends the attempt
-as interrupted and pauses that provider until its reset time. Attempts that miss their lease become `interrupted`
-(swept every 30 seconds) and are never retried automatically. `docs/worker.md` covers the worker's behaviour.
+Worker side, with `Authorization: Bearer <credential>`: `POST /workers/claim`, `heartbeat`, `report`, `proof`, `design`,
+`usage`, `limits`. `design` takes one file of a designing planner's pack, `{ attemptId, generation, path, data }` with
+`data` in base64; it answers 400 `invalid_design` for a file the checks refuse, 409 `design_limit` past 40 files or 4 MB
+or once the run's pack is finished, and 409 `not_designing` for an attempt that is not designing a product. Claims are
+leases with a generation number; a stale report is rejected. Heartbeats and claims return `serverNow` so the worker
+needs no synchronised clock. A report that says the agent hit a usage limit ends the attempt as interrupted and pauses
+that provider until its reset time. Attempts that miss their lease become `interrupted` (swept every 30 seconds) and are
+never retried automatically. `docs/worker.md` covers the worker's behaviour.

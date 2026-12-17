@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import {
   makeAgentDirectories,
   readAgentBytes,
   removeAgentPath,
+  runAgentCommand,
   writeAgentFile,
 } from "../agents/agent-user.ts";
 import { effortName, modelName } from "../agents/model-names.ts";
@@ -30,8 +31,10 @@ import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
 import { deliverWork } from "../delivery/publish.ts";
 import type { DeliveryReport } from "../delivery/report.ts";
 import type { Screenshot } from "../delivery/screenshots.ts";
+import { designLimits, designPackProblems, designPath } from "../goals/design-pack.ts";
 import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
 import {
+  designProblem,
   type GoalPlan,
   goalIssue,
   goalPlan,
@@ -57,9 +60,11 @@ import {
   leadKinds,
   leadLimits,
   leadMaterial,
+  withoutImages,
 } from "../lead/decision.ts";
 import { leadPrompt } from "../lead/prompt.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
+import { readDesignPlaybook } from "../playbook/files.ts";
 import { maxMessageLength, readAgentNotes } from "../progress/notes.ts";
 import { kindForFile, maxImageBytes, maxProofsPerAttempt, maxTextBytes, proofName } from "../proofs/model.ts";
 import { environmentName, jobEnvironmentMap, maskSecrets, maxSecretRequest } from "../secrets/env.ts";
@@ -276,6 +281,25 @@ const claimSchema = z.object({
           discussing: z.boolean().default(false),
           phase: z.boolean().default(false),
           product: z.boolean().default(false),
+          // Set when the planner designs the product as well: a pack of mockups next to the plan.
+          design: z.enum(["new", "existing"]).optional(),
+          // The newest stored version, and the one the person's latest message names. Screenshots are left out.
+          designVersions: z
+            .array(
+              z.object({
+                version: z.number().int().positive(),
+                files: z
+                  .array(
+                    z.object({
+                      path: designPath.refine((path) => !path.startsWith("shots/")),
+                      text: z.string().max(designLimits.fileBytes),
+                    }),
+                  )
+                  .max(designLimits.files),
+              }),
+            )
+            .max(2)
+            .default([]),
         })
         .nullable()
         .default(null),
@@ -343,6 +367,7 @@ const maxQuestionLength = 2_000;
 const maxReviewLength = 4_000;
 const maxPlanBytes = 256 * 1024;
 const maxPlanFixRounds = 1;
+const minDesignUploadMs = 30_000;
 const maxDecisionBytes = 64 * 1024;
 // How many times the agent may try to fix failing quality gates before the job fails.
 const maxCheckFixRounds = 2;
@@ -370,6 +395,80 @@ async function readLimited(path: string): Promise<string> {
     return (await readFile(path, "utf8")).trim();
   } catch {
     return "";
+  }
+}
+
+type DesignFile = { path: string; bytes: Buffer };
+
+/** The pack the planner wrote, read with the agent's rights, and everything wrong with it. */
+async function readDesignPack(directory: string): Promise<{ found: number; files: DesignFile[]; problems: string[] }> {
+  const paths = [
+    ...(await listAgentFiles(directory)),
+    ...(await listAgentFiles(join(directory, "shots"))).map((name) => `shots/${name}`),
+  ].sort();
+
+  // Counted before reading, so a folder of thousands of files is not read at all.
+  if (paths.length > designLimits.files) {
+    return {
+      found: paths.length,
+      files: [],
+      problems: [`The design has ${paths.length} files; the limit is ${designLimits.files}.`],
+    };
+  }
+
+  const files: DesignFile[] = [];
+  const unread: string[] = [];
+
+  for (const path of paths) {
+    const bytes = await readAgentBytes(join(directory, path), designLimits.fileBytes);
+
+    if (bytes) {
+      files.push({ path, bytes });
+    } else {
+      unread.push(`${path} could not be read or is larger than 512 KB.`);
+    }
+  }
+
+  return { found: paths.length, files, problems: [...unread, ...designPackProblems(files)] };
+}
+
+/** Writes the pull request's screenshots for the lead, from base64. */
+async function writeLeadImages(directory: string, images: readonly { name: string; data: string }[]): Promise<void> {
+  await makeAgentDirectories(directory);
+
+  for (const image of images) {
+    // The names were checked as plain file names, so none of them leads out of the folder.
+    await writeAgentFile(join(directory, image.name), Buffer.from(image.data, "base64"), { exclusive: true });
+  }
+}
+
+/** Writes earlier versions of the design as v<N>/ folders the planner can read but not change. */
+async function writeDesignVersions(
+  directory: string,
+  versions: readonly { version: number; files: readonly { path: string; text: string }[] }[],
+): Promise<void> {
+  const written: string[] = [];
+
+  for (const { version, files } of versions) {
+    const folder = join(directory, `v${version}`);
+    await makeAgentDirectories(folder);
+
+    for (const file of files) {
+      const path = join(folder, file.path);
+      await writeAgentFile(path, file.text, { exclusive: true });
+      written.push(path);
+    }
+  }
+
+  // Read-only, so the planner writes the new version in full instead of editing an old one in place.
+  if (!written.length) {
+    return;
+  }
+
+  if (inAgentDirectory(directory)) {
+    await runAgentCommand(directory, "/bin/chmod", ["a-w", "--", ...written]);
+  } else {
+    await Promise.all(written.map((path) => chmod(path, 0o444)));
   }
 }
 
@@ -462,13 +561,41 @@ async function loadPlaybook(
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
   const reference = vendored ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file)) : "";
+
+  return [
+    base,
+    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
+    await repositoryPlaybook(workspacePath, fromDashboard, knowledge),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * The design playbook, then for an existing repository what the repository adds to every playbook. The factory
+ * playbook is left out: it is about changing code.
+ */
+async function loadDesignPlaybook(
+  design: "new" | "existing",
+  workspacePath: string,
+  fromDashboard = "",
+  knowledge = "",
+): Promise<string> {
+  return [
+    await readDesignPlaybook(playbookDirectory),
+    design === "existing" && (await repositoryPlaybook(workspacePath, fromDashboard, knowledge)),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The instructions from the Playbooks page, the repository's own `.factory/playbook.md` and the Reference notes. */
+async function repositoryPlaybook(workspacePath: string, fromDashboard: string, knowledge: string): Promise<string> {
   // The repository's own file is read with the agent's rights: a link in it must not reach the factory's files.
   const own = await readAgentBytes(join(workspacePath, ".factory", "playbook.md"), maxPlaybookBytes);
   const extra = own ? own.toString("utf8").trim() : "";
 
   return [
-    base,
-    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
     fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
     knowledge.trim() && knowledgeSection(knowledge),
@@ -850,6 +977,8 @@ export async function executeOneJob(
   let heartbeat: Promise<void> | undefined;
   let terminal = false;
   let lostError: Error | undefined;
+  // The lead's copies of the screenshots, removed however the run ends.
+  let leadImages: string | undefined;
   let resolvedRepository: Repository | undefined;
   let activeRun: AgentRun | undefined;
   let stopPromise: Promise<void> | undefined;
@@ -1610,12 +1739,46 @@ export async function executeOneJob(
               () => undefined,
             ),
           );
+      // A designing planner writes its pack here, and finds the earlier versions next to it.
+      const designDir = lease.plan?.design ? join(factoryDirectory, "design") : undefined;
+      const versionsDir = join(factoryDirectory, "design-versions");
+      if (designDir && lease.plan) {
+        await guard(makeAgentDirectories(designDir, join(designDir, "shots"), versionsDir));
+        await guard(writeDesignVersions(versionsDir, lease.plan.designVersions));
+      }
+      async function clearDesign() {
+        if (designDir) {
+          await removeAgentPath(designDir);
+          await removeAgentPath(versionsDir);
+        }
+      }
       const leadFile = join(factoryDirectory, "decision.json");
       // An agent loads settings, hooks and instructions from the folder it starts in. The lead judges what is in the
       // checkout, so it must not start there: a pull request could otherwise write the lead's decision itself.
       const leadDirectory = join(factoryDirectory, "lead");
+      // The pull request's screenshots, kept outside the checkout so the work under review cannot change them.
+      const imagesDirectory = join(leadDirectory, "images");
+      let leadMaterial = lead?.material;
       if (lead) {
         await guard(makeAgentDirectories(leadDirectory).catch(() => {}));
+        if (lead.material.images.length) {
+          leadImages = imagesDirectory;
+          // Without them the lead still reviews the code, so this does not end the run.
+          const written = await guard(
+            writeLeadImages(imagesDirectory, lead.material.images).then(
+              () => true,
+              () => false,
+            ),
+          );
+          if (!written) {
+            say("The screenshots could not be given to the lead, so it reviews without them.");
+            await guard(removeAgentPath(imagesDirectory));
+            leadMaterial = withoutImages(
+              lead.material,
+              lead.material.images.map((image) => image.name),
+            );
+          }
+        }
       }
       if (!lead) {
         say(`Started work on branch ${workspace.branch}.`);
@@ -1728,6 +1891,7 @@ export async function executeOneJob(
                 ...(outcomeFile ? { FACTORY_OUTCOME_FILE: outcomeFile } : {}),
               }),
           ...(lease.plan ? { FACTORY_PLAN_FILE: planFile, FACTORY_REPLY_FILE: replyFile } : {}),
+          ...(designDir ? { FACTORY_DESIGN_DIR: designDir, FACTORY_DESIGN_VERSIONS: versionsDir } : {}),
           ...(proofDir ? { FACTORY_PROOF_DIR: proofDir } : {}),
           // Per-job variables first, so nothing the factory controls can be overridden by them.
           ...lease.environment,
@@ -1756,6 +1920,16 @@ export async function executeOneJob(
       const playbook = await guard(
         loadPlaybook(workspace.path, lease.job.changeType, lease.repository?.playbook, lease.repository?.knowledge),
       );
+      const plannerPlaybook = lease.plan?.design
+        ? await guard(
+            loadDesignPlaybook(
+              lease.plan.design,
+              workspace.path,
+              lease.repository?.playbook,
+              lease.repository?.knowledge,
+            ),
+          )
+        : playbook;
 
       async function runAgent(
         prompt: string,
@@ -1847,7 +2021,7 @@ export async function executeOneJob(
         // Its result is the decision file: checked here, asked for once more, and carried out by the factory.
         const ends = clock.now() + leadLimits.runMs;
         const schema = leadDecision(lead.kind);
-        let prompt = leadPrompt(lead.kind, lead.material, workspace.path, lease.repository ?? {});
+        let prompt = leadPrompt(lead.kind, leadMaterial ?? lead.material, workspace.path, lease.repository ?? {});
         let sessionId: string | undefined;
         let decision: LeadDecision | undefined;
         for (let round = 0; ; round++) {
@@ -1906,11 +2080,16 @@ export async function executeOneJob(
                 .join("\n\n")
             : lease.plan
               ? [
-                  playbook && `# Playbook\n\n${playbook}`,
+                  plannerPlaybook && `# Playbook\n\n${plannerPlaybook}`,
                   "Report progress as you go: append one short plain sentence per line to the file named in the " +
                     "FACTORY_PROGRESS_FILE environment variable. Never write secrets.",
-                  "If you cannot plan without a decision only the person can make, write ONE clear question to the file " +
-                    "named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be resumed with the answer.",
+                  designDir
+                    ? "Only when something you need is missing, write at most three questions, together in one " +
+                      "message, to the file named in the FACTORY_QUESTION_FILE environment variable, then stop. You " +
+                      "will be resumed with the answers."
+                    : "If you cannot plan without a decision only the person can make, write ONE clear question to " +
+                      "the file named in the FACTORY_QUESTION_FILE environment variable, then stop. You will be " +
+                      "resumed with the answer.",
                   plannerPrompt(
                     lease.plan,
                     lease.plan.conversation,
@@ -1919,6 +2098,7 @@ export async function executeOneJob(
                     lease.plan.phase,
                     lease.plan.currentPlan,
                     lease.plan.product,
+                    lease.plan.design ?? null,
                   ),
                   // The answer to a question it asked in an attempt that has ended.
                   lease.feedback,
@@ -2024,53 +2204,100 @@ export async function executeOneJob(
       if (lease.plan) {
         // A planner only reads. Its result is the plan file: checked here, retried once, never delivered.
         let plan: GoalPlan | undefined;
+        let pack: DesignFile[] = [];
+        let kept: string | undefined;
         for (let round = 0; ; round++) {
-          const text = await guard(readAgentFile(planFile, maxPlanBytes));
+          const text = (await guard(readAgentFile(planFile, maxPlanBytes))) ?? kept;
           // Asked something that changes nothing, the planner answers and leaves the plan alone.
           const answer = !text && lease.plan.currentPlan ? await guard(readAgentFile(replyFile, maxReply)) : "";
           if (answer) {
+            await clearDesign();
             await report("verifying");
             await finishPlan(undefined, await guard(readDecisions()), answer);
             return { status: "ready", jobId: lease.job.id, workspace };
           }
-          let problem = "The plan file is missing or empty.";
+          const written = designDir ? await guard(readDesignPack(designDir)) : undefined;
+          // An existing repository without screens gets no design, and then a plain product plan is the answer.
+          const designed = lease.plan.design === "new" || Boolean(written?.found);
+          const packProblems = designed ? (written?.problems ?? []) : [];
+          let planIssue: string | null = "The plan file is missing or empty.";
+          let parsedPlan: GoalPlan | undefined;
           if (text) {
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
               const unknown = parsed.success ? unknownIssues(parsed.data, lease.plan.issues) : [];
               const missing = !parsed.success
                 ? null
-                : lease.plan.newProject
-                  ? newProjectProblem(parsed.data)
-                  : lease.plan.product
-                    ? productProblem(parsed.data)
-                    : null;
-              if (parsed.success && !unknown.length && !missing) {
-                plan = parsed.data;
-                break;
-              }
-              problem = !parsed.success
+                : designed
+                  ? designProblem(parsed.data, lease.plan.design === "new")
+                  : lease.plan.newProject
+                    ? newProjectProblem(parsed.data)
+                    : lease.plan.product
+                      ? productProblem(parsed.data)
+                      : null;
+              planIssue = !parsed.success
                 ? `The plan is not valid: ${planProblem(parsed.error)}.`
                 : missing
                   ? `The plan is not valid: ${missing}.`
-                  : `The plan names issue #${unknown.join(", #")}, which this goal was not given.`;
+                  : unknown.length
+                    ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
+                    : null;
+              parsedPlan = parsed.success ? parsed.data : undefined;
             } catch {
-              problem = "The plan file is not valid JSON.";
+              planIssue = "The plan file is not valid JSON.";
             }
           }
+          if (!planIssue && parsedPlan && !packProblems.length) {
+            plan = parsedPlan;
+            pack = designed ? (written?.files ?? []) : [];
+            break;
+          }
+          // A good plan sent back only for its design is kept, so fixing the pages does not mean writing it again.
+          kept = planIssue ? undefined : text;
+          // Everything at once: the planner gets one more try, so a problem left unsaid could not be fixed.
+          const problem = [
+            planIssue,
+            packProblems.length && `The design is not ready:\n${packProblems.map((line) => `- ${line}`).join("\n")}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          const fix = [
+            planIssue && "Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON shape.",
+            packProblems.length && "Fix the files in FACTORY_DESIGN_DIR.",
+            !planIssue && "The plan is fine: write it again only to change it.",
+            "Then finish.",
+          ]
+            .filter(Boolean)
+            .join(" ");
           if (round >= maxPlanFixRounds) {
             say(`${problem} The planner could not write a valid plan.`);
             break;
           }
-          say(`${problem} Asking the planner to write it again.`);
-          outcome = await runAgent(
-            `${problem} Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON ` + "shape, and finish.",
-            outcome.sessionId,
-          );
+          say(`${problem}\n\nAsking the planner to fix it.`);
+          outcome = await runAgent(`${problem}\n\n${fix}`, outcome.sessionId);
         }
+        await clearDesign();
         await report("verifying");
         if (plan) {
           say(`The planner wrote a plan with ${plan.jobs.length} job${plan.jobs.length === 1 ? "" : "s"}.`);
+          // Every file arrives before the plan, or the job fails: half a design must never reach the person.
+          for (const file of pack) {
+            try {
+              await post(
+                "design",
+                { ...reference, path: file.path, data: file.bytes.toString("base64") },
+                // Never a near-zero wait: the server refuses a file sent after the lease ends, so waiting is safe.
+                Math.max(deadline - clock.now(), minDesignUploadMs),
+              );
+            } catch (error) {
+              throw new WorkerExecutionError(`The factory did not take the design file ${file.path}`, {
+                cause: error,
+              });
+            }
+          }
+          if (pack.length) {
+            say(`Sent the design: ${pack.length} files.`);
+          }
           await finishPlan(plan, await guard(readDecisions()));
           return { status: "ready", jobId: lease.job.id, workspace };
         }
@@ -2233,6 +2460,9 @@ export async function executeOneJob(
       throw lostError ?? error;
     }
   } finally {
+    if (leadImages) {
+      await removeAgentPath(leadImages);
+    }
     options.signal?.removeEventListener("abort", shutdown);
     if (deadlineTimer) {
       clock.clearTimeout(deadlineTimer);

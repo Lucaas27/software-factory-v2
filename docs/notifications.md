@@ -22,8 +22,35 @@ a tunnel or a login page unchanged.
   guides the lead.
 - Something that touches a release, spending, an account or secret, deleting data or what the product is has an
   **Allow** button, which asks you to confirm. Only the button lets it through. A reply never does, whatever it says.
-- A product brief arrives with an **Approve** button. Reply in its thread to have it written again. To start one,
-  write `product <repository>: what it should do and look like`.
+- To start a new product, write `product new: what it should do and look like`. The planner may ask up to three
+  questions first. Then a design arrives: "Design v1 for <name> is ready: brief, 5 screens, 4 goals. Open on your
+  phone → <link>", with the start of the brief, the goals and an **Approve** button. The link opens the mockups behind
+  the dashboard's sign-in. Reply in its thread to change it: each reply gives the next version and a new message, and
+  only the newest one can be approved. An older message keeps its link while the goal is a draft, and loses it once
+  the goal is approved or cancelled.
+- **Approve** on a new product's design asks you to confirm ("This creates the repository and starts the first goal."),
+  then creates a public repository with the lead switched on and delivery set to merge by itself, commits the design to
+  `design/` and starts the first goal: "Approved. Created <owner>/<name> with the design in design/. 4 goals; the first
+  is being planned now." The stored design is then deleted, so the message keeps no link to it. If GitHub refuses, the
+  reply says why and nothing is approved; tap Approve again to carry on. A second tap while the first is still
+  at work is answered "This is already being approved." and does nothing. When the planner's pages were refused, the
+  message has no Approve and says the design is missing: reply in its thread to have it designed again.
+- If the planner cannot finish a design (its job failed, was stopped or was cut off), you get "I couldn't finish the
+  design for <name>. Reply here to have it tried again." A reply in its thread sends your words to the planner and
+  queues it again; each new failure brings a new message.
+- When goal 1 of a new product (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
+  built: <title>. Check it matches the design, then tap Looks right to start the next goal. Reply here with what is
+  wrong to have it fixed." It lists the newest pull requests of goal 1 (at most 10), not the design, which is gone by
+  then. Goal 2 starts only when you tap **Looks right** ("Thanks. The next goal starts now."). A reply in its thread
+  sets a goal to fix what you wrote instead ("I've set a goal to fix that. I'll ask again when it's done."), and once
+  that fix is done a new message asks again. Looks right on an older message of the same goal still counts, once.
+- For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
+  gets a design as above, and approving it commits the design to `design/` on the default branch ("Approved. The
+  design is in design/ on main, the default branch. 4 goals; the first is being planned now."). If GitHub refuses the
+  commit, for example to a protected branch, the reply says "GitHub refused the commit to main, so nothing was
+  approved." with GitHub's reason, and nothing changes. Its goals build on the repository as it is: there is no
+  sample-data goal 1 and no **Looks right** wait, which are for new products only. Any other repository gets a
+  text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.
 - Outside a thread, `status` lists what waits for you and what is running, `pause` stops the lead agent and `resume` starts it again.

@@ -22,9 +22,15 @@ async function read(path: string): Promise<string> {
   }
 }
 
+/** The rules the planner follows when it designs a product, trimmed. Empty when the file is missing. */
+export async function readDesignPlaybook(directory: string): Promise<string> {
+  return (await read(join(directory, "design.md"))).trim();
+}
+
 /** The playbooks that ship with the factory, read from its `playbook/` folder. Missing files come back empty. */
 export async function readBuiltInPlaybooks(directory: string): Promise<PlaybookDocument[]> {
   const factory = await read(join(directory, "default.md"));
+  const design = await read(join(directory, "design.md"));
   const source = (await read(join(directory, "vendor", "pstack", "SOURCE.md"))).trim() || null;
   const vendored = await Promise.all(
     Object.entries(vendoredPlaybooks).map(async ([type, entry]) => ({
@@ -38,6 +44,13 @@ export async function readBuiltInPlaybooks(directory: string): Promise<PlaybookD
 
   return [
     { id: "factory", title: "Factory playbook", appliesTo: "every job", content: factory, source: null },
+    {
+      id: "design",
+      title: "Design playbook",
+      appliesTo: "the planner, when it designs a product",
+      content: design,
+      source: null,
+    },
     ...vendored,
   ];
 }

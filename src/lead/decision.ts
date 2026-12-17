@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { hasCycle, plannedJob } from "../goals/plan.ts";
+import { proofName } from "../proofs/model.ts";
 
 // What the lead agent may decide. Its answer is a file in this shape and nothing else, so what is not listed here it
 // cannot do. Loaded by the worker, so keep it type-strip safe.
@@ -111,13 +112,51 @@ export function decisionProblem(error: z.ZodError): string {
   return issue ? `${issue.path.join(".") || "decision"}: ${issue.message}` : "The decision is not valid";
 }
 
+export const maxLeadImages = 8;
+// A 1 MB picture in base64.
+export const maxLeadImageData = 1_400_000;
+
+const materialWith = <Image extends z.ZodType>(image: Image) =>
+  z
+    .object({
+      title: z.string().max(300),
+      // A small change gets the short review.
+      small: z.boolean(),
+      sections: z.array(z.object({ heading: z.string().max(200), text: z.string().max(60_000) }).strict()).max(30),
+      // Each name becomes a file name in the lead's folder, so it is a plain one.
+      images: z.array(image).max(maxLeadImages).default([]),
+    })
+    .strict();
+
 /** What a run is given to judge. The server collects it, so the agent needs no access of its own. */
-export const leadMaterial = z
-  .object({
-    title: z.string().max(300),
-    // A small change gets the short review.
-    small: z.boolean(),
-    sections: z.array(z.object({ heading: z.string().max(200), text: z.string().max(60_000) }).strict()).max(30),
-  })
-  .strict();
+export const leadMaterial = materialWith(
+  z.object({ name: proofName, data: z.string().max(maxLeadImageData) }).strict(),
+);
 export type LeadMaterial = z.output<typeof leadMaterial>;
+export type LeadMaterialInput = z.input<typeof leadMaterial>;
+
+/**
+ * The material as it is kept until the run is claimed. Screenshots are named by their proof, not copied: proofs are
+ * deleted after a week, and a copy here would outlive them.
+ */
+export const storedLeadMaterial = materialWith(z.object({ name: proofName, proofId: z.string().max(100) }).strict());
+export type StoredLeadMaterial = z.output<typeof storedLeadMaterial>;
+export type StoredLeadMaterialInput = z.input<typeof storedLeadMaterial>;
+
+/** How a screenshot is named among the proofs, when the lead is given it and when not. */
+export const givenImage = (name: string) => `${name}: a picture, in images/${name}`;
+export const notShown = (name: string) => `${name}: a picture, which is not shown here`;
+
+/** The material without these screenshots, which are then named among the proofs as not shown. */
+export function withoutImages<
+  Material extends { sections: StoredLeadMaterial["sections"]; images: { name: string }[] },
+>(material: Material, names: readonly string[]): Material {
+  return {
+    ...material,
+    sections: material.sections.map((section) => ({
+      ...section,
+      text: names.reduce((text, name) => text.replaceAll(givenImage(name), notShown(name)), section.text),
+    })),
+    images: material.images.filter((image) => !names.includes(image.name)),
+  };
+}

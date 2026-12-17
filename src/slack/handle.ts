@@ -1,12 +1,16 @@
 import { z } from "zod";
-import { productProblem } from "../goals/plan.ts";
+import { ProviderError } from "../delivery/provider-error.ts";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
+import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
+import { CommitError } from "../scm/github-commit.ts";
+import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
 import type { AuditRecord } from "../storage/audit.ts";
-import type { GoalStore } from "../storage/goals.ts";
+import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
 import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
 import type { SettingsStore } from "../storage/settings.ts";
-import type { SlackStore } from "../storage/slack.ts";
+import { lookGoal, type SlackStore } from "../storage/slack.ts";
 
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
 // and each event once.
@@ -15,9 +19,14 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "approvePhases" | "create" | "latestPlan" | "say">;
+  goals: Pick<GoalStore, "addFix" | "create" | "latestPlan" | "lookedRight" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
+  /** The one approval of a product, shared with the dashboard. */
+  approveProduct(
+    goalId: string,
+    plan: GoalPlan,
+  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string }>;
   log(entry: AuditRecord): void;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
@@ -49,7 +58,11 @@ const clickEvent = z.object({
     channel: z.object({ id: z.string() }),
     message: z.object({ ts: z.string() }),
     actions: z.tuple([
-      z.object({ action_id: z.enum(["allow", "approve_brief"]), value: z.string(), action_ts: z.string() }),
+      z.object({
+        action_id: z.enum(["allow", "approve_brief", "looks_right"]),
+        value: z.string(),
+        action_ts: z.string(),
+      }),
     ]),
   }),
 });
@@ -66,11 +79,18 @@ export function typed(text: string): string {
 
 const already = "This was already dealt with, so nothing was changed.";
 const howToProduct =
-  "Write: product <repository>: what it should do and look like\nI'll send you a brief and the goals to approve.";
+  "Write: product new: what it should do and look like\nI'll send you a design to approve.\n\n" +
+  "Or, for a repository you have: product <repository>: what it should do and look like\n" +
+  "I'll send you a brief and the goals to approve.";
+// How long a design usually takes, for the owner to know when to look again.
+const designMinutes = 20;
 const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
   "• status: what is running and what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
+  "• product new: what you want: I design a new product, for you to approve\n" +
   "• product <repository>: what you want: I write a brief and the goals, for you to approve";
+
+const noAgent = "No agent is switched on. Switch one on in the dashboard's Settings first.";
 
 function product(deps: SlackDeps, text: string): string {
   const asked = /^product\s+([^\s:]+)\s*:\s*([\s\S]+)$/i.exec(text);
@@ -80,7 +100,29 @@ function product(deps: SlackDeps, text: string): string {
   }
 
   const [, name, description] = asked;
+  const provider = deps.settings.get().enabledProviders[0];
+  const title = description.split("\n")[0].trim().slice(0, 120);
   const named = name.toLowerCase();
+
+  // Before the repositories: a repository called new is still reached as owner/new.
+  if (named === "new") {
+    if (!provider) {
+      return noAgent;
+    }
+
+    deps.goals.create({
+      repositoryId: NEW_PROJECT_ID,
+      title,
+      description: description.trim(),
+      provider,
+      product: true,
+      design: "new",
+    });
+    deps.log({ action: "goal.created", summary: `Started designing a new product from Slack: ${title}` });
+
+    return `Designing ${title}. I'll message you when it's ready, usually in about ${designMinutes} minutes.`;
+  }
+
   const all = deps.repositories.list();
   const matching = all.filter(
     (repository) =>
@@ -94,14 +136,20 @@ function product(deps: SlackDeps, text: string): string {
   }
 
   const [repository] = matching;
-  const provider = deps.settings.get().enabledProviders[0];
 
   if (!provider) {
-    return "No agent is switched on. Switch one on in the dashboard's Settings first.";
+    return noAgent;
   }
 
-  const title = description.split("\n")[0].trim().slice(0, 120);
-  deps.goals.create({ repositoryId: repository.id, title, description: description.trim(), provider, product: true });
+  // Designed only when the repository has screens: the planner decides, and a plan without a design is a brief.
+  deps.goals.create({
+    repositoryId: repository.id,
+    title,
+    description: description.trim(),
+    provider,
+    product: true,
+    design: "existing",
+  });
   deps.log({ action: "goal.created", summary: `Set a product goal from Slack: ${title}`, repositoryId: repository.id });
 
   return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;
@@ -124,7 +172,11 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
     if (user.id === owner && deps.slack.first(`click:${value}:${action_ts}`)) {
       await deps.say(
         channel.id,
-        attempt(() => (action_id === "allow" ? allow(deps, value) : approveBrief(deps, value))),
+        action_id === "allow"
+          ? attempt(() => allow(deps, value))
+          : action_id === "looks_right"
+            ? attempt(() => looksRight(deps, value))
+            : await approveBrief(deps, value),
         message.ts,
       );
     }
@@ -188,21 +240,52 @@ function allow(deps: SlackDeps, id: string): string {
   return "Allowed. It carries on from here.";
 }
 
-function approveBrief(deps: SlackDeps, ref: string): string {
-  const goalId = deps.slack.briefGoal(ref, true);
-  const stored = goalId ? deps.goals.latestPlan(goalId) : null;
+/** The owner's look at goal 1: the next goal starts. Any look message of the goal counts, once. */
+function looksRight(deps: SlackDeps, ref: string): string {
+  const goalId = lookGoal(ref);
 
-  if (!goalId || !stored || stored.id !== Number.parseInt(ref, 10)) {
+  if (!deps.goals.lookedRight(goalId, (deps.now ?? Date.now)())) {
     return already;
   }
-  if (productProblem(stored.plan)) {
-    return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
+
+  deps.log({ action: "goal.looked_right", summary: "Said from Slack that goal 1 looks right" });
+
+  return "Thanks. The next goal starts now.";
+}
+
+// What approving can meet on the way, said as it is: each is in words for the owner and never holds a token.
+const sayable = [RepositoryCreationError, RepositoryNameTakenError, CommitError, ProviderError, GoalStateError];
+
+/** Approving waits for GitHub, so unlike the other actions it is awaited. */
+async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
+  try {
+    const goalId = deps.slack.briefGoal(ref, true);
+    const stored = goalId ? deps.goals.latestPlan(goalId) : null;
+
+    if (!goalId || !stored || stored.id !== Number.parseInt(ref, 10)) {
+      return already;
+    }
+    if (productProblem(stored.plan)) {
+      return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
+    }
+    const { goalIds, repository, designBranch } = await deps.approveProduct(goalId, stored.plan);
+    const goals = `${goalIds.length} goals; the first is being planned now.`;
+
+    return repository
+      ? `Approved. Created ${repository.owner}/${repository.name} with the design in design/. ${goals}`
+      : designBranch
+        ? `Approved. The design is in design/ on ${designBranch}, the default branch. ${goals}`
+        : `Approved. ${goals}`;
+  } catch (error) {
+    // These already say what to do next, such as replying to have the design made again.
+    if (error instanceof ProductApprovalError) {
+      return error.message;
+    }
+
+    return sayable.some((kind) => error instanceof kind)
+      ? `That didn't work, so it was not approved. ${(error as Error).message}`
+      : "That didn't work, so nothing was changed. Open the dashboard and try it there.";
   }
-
-  const made = deps.goals.approvePhases(goalId, stored.plan);
-  deps.log({ action: "goal.approved", summary: "Approved a product brief from Slack" });
-
-  return `Approved. ${made.length} goals, and the first one is being planned now.`;
 }
 
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
@@ -231,6 +314,41 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
     deps.log({ action: "goal.message", summary: "Replied to a product brief from Slack" });
 
     return "Sent to the planner. The new brief will arrive here.";
+  }
+
+  if (about.kind === "design_failed") {
+    const goalId = deps.slack.failedDesignGoal(about.ref);
+
+    if (!goalId) {
+      return already;
+    }
+
+    deps.goals.say(goalId, words);
+    deps.log({ action: "goal.message", summary: "Asked from Slack for a failed design to be tried again" });
+
+    return "Sent to the planner. The design will arrive here.";
+  }
+
+  if (about.kind === "look") {
+    let fix: { repositoryId: string };
+
+    try {
+      fix = deps.goals.addFix(lookGoal(about.ref), words, (deps.now ?? Date.now)());
+    } catch (error) {
+      // Looked at already, or gone: a reply then changes nothing.
+      if (error instanceof GoalStateError || error instanceof GoalNotFoundError) {
+        return already;
+      }
+      throw error;
+    }
+
+    deps.log({
+      action: "goal.created",
+      summary: "Set a goal from Slack to fix what differs from the design",
+      repositoryId: fix.repositoryId,
+    });
+
+    return "I've set a goal to fix that. I'll ask again when it's done.";
   }
 
   if (about.kind === "question") {

@@ -6,12 +6,13 @@ import { agentChoice } from "../jobs/model.ts";
 import {
   type LeadAction,
   type LeadKind,
-  type LeadMaterial,
   leadDecision,
   leadKinds,
   leadLimits,
-  leadMaterial,
+  type StoredLeadMaterial,
+  type StoredLeadMaterialInput,
   stopNames,
+  storedLeadMaterial,
 } from "../lead/decision.ts";
 import type { StopMatch } from "../lead/stops.ts";
 import { maskNote } from "../progress/notes.ts";
@@ -38,7 +39,7 @@ export type LeadRunInput = {
   version: number;
   generation?: number;
   headSha?: string;
-  material: LeadMaterial;
+  material: StoredLeadMaterialInput;
 };
 
 export type LeadRun = {
@@ -50,7 +51,7 @@ export type LeadRun = {
   version: number;
   generation: number | null;
   headSha: string | null;
-  material: LeadMaterial;
+  material: StoredLeadMaterial;
   state: "queued" | "reported" | "applied" | "dropped" | "failed";
   decision: unknown;
   createdAt: number;
@@ -141,7 +142,7 @@ const runRow = z.object({
   version: z.number().int(),
   generation: z.number().int().nullable(),
   head_sha: z.string().nullable(),
-  material: json(leadMaterial),
+  material: json(storedLeadMaterial),
   state: z.enum(["queued", "reported", "applied", "dropped", "failed"]),
   decision: json(z.unknown()).nullable(),
   created_at: z.number().int(),
@@ -324,7 +325,7 @@ export class LeadStore {
 
   /** Queues a run. Null when one is already open for the subject, or the lead is paused, off or out of runs today. */
   queueRun(input: LeadRunInput): string | null {
-    const material = leadMaterial.parse(input.material);
+    const material = storedLeadMaterial.parse(input.material);
     const key = subjectKey(input.subject);
 
     return this.transaction(() => {

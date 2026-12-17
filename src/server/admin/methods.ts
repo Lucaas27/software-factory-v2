@@ -15,6 +15,7 @@ export function methodFor(action: AdminAction): {
     action === "getUsage" ||
     action === "listJobProofs" ||
     action === "getJobProof" ||
+    action === "getDesignPage" ||
     action === "getJobQuestion" ||
     action === "listRepositoryIssues" ||
     action === "listRepositories" ||

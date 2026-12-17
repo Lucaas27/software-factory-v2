@@ -95,6 +95,8 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |
 | `FACTORY_DECISIONS_FILE` | Up to five decisions (title, context, decision, consequences). Written to `.factory/decisions/` in the branch and to the Reference page. |
 | `FACTORY_PLAN_FILE` | Planner jobs only: the JSON plan. |
+| `FACTORY_DESIGN_DIR` | Designing planners only: the design pack (flat `name.html`, `name.md`, `name.json`, and `shots/name.png`). |
+| `FACTORY_DESIGN_VERSIONS` | Designing planners only: earlier versions to start from, read-only, as `v<N>/`. |
 | `FACTORY_DECISION_FILE` | Lead agent runs only: the JSON decision. |
 
 ## Commits and pull requests
@@ -121,6 +123,24 @@ either 1–30 jobs (title, description, change type, acceptance criteria, depend
 lease carries the goal chat (last 40 messages), imported issues, and for new projects an empty local repository with
 no remote (local worker only; the server creates the GitHub repository when the plan is approved).
 
+A product plan with a design (`brief` and `phases`) marks its first phase `"sampleApp": true`: the real app with sample
+data, built from the approved design. `designProblem` refuses a design plan without it, with it on another phase, or,
+for a new product, without a repository. The design rules in the prompt name the pack folder (`FACTORY_DESIGN_DIR`),
+the page rules the factory checks, 5 to 7 screens and at most three questions. `playbook/design.md` holds the house
+style, the hard rules, the checklist and the self-review the designing planner follows.
+
+A designing planner's lease has `plan.design` (`new` or `existing`). It gets the design playbook instead of the job
+playbook (for an existing repository, followed by that repository's own instructions, `.factory/playbook.md` and
+Reference notes), and may ask up to three questions in one message. The lease also carries the newest stored version and, when
+the person's latest message names one (`v2`), that version too, without screenshots; the worker writes them read-only
+under `FACTORY_DESIGN_VERSIONS`. After the run the worker checks the plan with `designProblem` and the pack with the
+same checks as the server (`src/goals/design-pack.ts`), and sends the planner back once with every problem it found,
+the plan's and each file's, within the plan's one extra try. A new product needs a pack; an existing repository without one is planned as a plain product. The
+worker then sends each file to `POST /workers/design` before the plan; a refused file fails the job, so the person is
+never shown half a design. The folders are removed afterwards. The server keeps the files staged and makes them version
+N when the plan arrives; if the pack still fails there, the plan is kept, no version is made and the job's activity says
+"The design pack was refused."
+
 ## Lead agent runs
 
 A decision of the lead agent is a job row of its own kind (`jobs.lead`), linked from `lead_runs`. The worker claims these
@@ -131,6 +151,15 @@ The lease carries the kind (`review`, `plan`, `question`, `failure`), the materi
 review, the commit to check out. It carries no secrets, connections or publishing token, and nothing is verified,
 delivered or kept. The agent's only output is the JSON file named in `FACTORY_DECISION_FILE`, checked against
 `src/lead/decision.ts`; an invalid one gets one more try, and both tries share 20 minutes.
+
+A review's material also names the attempt's screenshot proofs: at most 8, `after-<screen>.png` shots first, each at
+most 1 MB, and only names that are plain file names. The run keeps only which proofs they are; the server reads their
+bytes into the lease when a worker claims it, and names a proof that is gone as a picture not shown. The worker writes
+them to `images/` in the folder the lead starts in and removes them however the run ends; if it cannot write them, it
+says so and the lead reviews without them. The prompt tells the lead to compare each `after-<screen>.png` (or
+`<screen>.png`) with `design/shots/<screen>.png` as the default branch has it (`git show origin/HEAD:…` into its own
+folder, since the pull request could change its own copy), where that exists, and to send the job back for a visible
+difference the goal did not ask for, or for a change under `design/` the goal did not ask for.
 
 ## Agents
 

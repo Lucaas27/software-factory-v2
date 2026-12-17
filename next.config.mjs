@@ -20,6 +20,12 @@ export default {
           { key: "Strict-Transport-Security", value: "max-age=31536000" },
         ],
       },
+      {
+        // An agent's design page has no forms, and must not tell any site which goal it came from. A later rule
+        // replaces the header of an earlier one, and these headers replace the ones a route sets.
+        source: "/design/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
     ];
   },
 };

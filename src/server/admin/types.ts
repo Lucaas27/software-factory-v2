@@ -2,7 +2,6 @@ import type { z } from "zod";
 import type { AgentSignIns } from "../../agents/sign-in.ts";
 import type { DeliveryMode } from "../../delivery/policy.ts";
 import type { StoredDelivery } from "../../delivery/report.ts";
-import type { ProjectRepository } from "../../goals/new-project.ts";
 import type { GoalIssue } from "../../goals/plan.ts";
 import type { agentChoice, Job, JobInput, JobPage, JobWaitsFor, listJobsInput } from "../../jobs/model.ts";
 import type { PlaybookDocument } from "../../playbook/files.ts";
@@ -16,6 +15,7 @@ import type { AgentModelStore } from "../../storage/agent-models.ts";
 import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
 import type { ConnectionStore, ToolInfo } from "../../storage/connections.ts";
 import type { Decision, personEntry } from "../../storage/decisions.ts";
+import type { DesignStore } from "../../storage/designs.ts";
 import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
 import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
 import type { LeadStore } from "../../storage/lead.ts";
@@ -25,6 +25,7 @@ import type { SettingsStore } from "../../storage/settings.ts";
 import type { SignInStore } from "../../storage/sign-ins.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
+import type { ProductProjects } from "../product-approval.ts";
 
 type AdminAuth = {
   authenticate(request: Request): unknown | null;
@@ -232,8 +233,11 @@ export type Dependencies = {
   >;
   // Signs Codex and Copilot in on this machine. Absent where jobs do not run here.
   agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
-  // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
-  projects?: { create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }> };
+  // Creates a repository for a new project on the signed-in person's account, and adds an approved design to one.
+  // Absent where that is not possible.
+  projects?: ProductProjects;
+  // Goals' design versions, shown to the owner until approval. Absent in tests that do not need them.
+  designs?: Pick<DesignStore, "file" | "latest" | "files" | "remove">;
   // Decisions and notes for the Reference page. Absent in tests that do not need them.
   decisions?: AdminDecisions;
   // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
@@ -263,6 +267,7 @@ export type AdminAction =
   | "getUsage"
   | "listJobProofs"
   | "getJobProof"
+  | "getDesignPage"
   | "getJobQuestion"
   | "answerJobQuestion"
   | "setJobEnvironment"
@@ -346,6 +351,8 @@ export type Params = {
   owner?: string;
   name?: string;
   secret?: string;
+  version?: string;
+  path?: string;
 };
 
 /** What every group of handlers is given: the stores, plus the two helpers the whole API shares. */

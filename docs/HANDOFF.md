@@ -40,6 +40,7 @@ title check. Never run `npm audit`.
 | Goals and planner | `src/goals/plan.ts`, `src/storage/goals.ts`, `src/server/events/goal-runtime.ts` |
 | Lead agent | `src/lead/` (decision shape, fixed rules, prompts), `src/server/lead-round.ts` (the loop), `src/storage/lead*.ts`, `src/server/admin/lead.ts`, `src/components/lead/`. Design: `docs/superpowers/specs/2026-12-16-lead-agent-design.md` |
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md` |
+| Design stage | `src/goals/design-pack.ts` (pack checks), `playbook/design.md`, `src/storage/designs.ts` (versions, migration 065), worker upload in `src/workers/execution.ts` and `src/server/workers/api.ts`, pages in `src/server/admin/designs.ts` and `src/app/design/`, `src/server/product-approval.ts`, `src/scm/github-commit.ts`, Slack in `src/slack/` and `src/server/slack-chat.ts`, lead screenshots in `src/server/lead-material.ts`. Design: `docs/superpowers/specs/2026-12-17-design-stage-design.md` |
 
 ### Common changes
 
@@ -67,7 +68,8 @@ releases (manual and automatic); dependencies waiting for merges; archiving and 
 
 **Tested with fakes or stand-in models only:** Codex and Copilot on a real account (sign-in flow, usage-limit
 messages), agent questions and session resume, decisions written by agents, screenshot proofs, Bitbucket anything,
-quality gates running a real project's tests, the lead agent (end to end with stand-in agents and a fake GitHub; not yet run on a real repository), OIDC sign-in, the MCP gateway against a server other than Supabase, starting from a restored backup. A planner choosing to split a large goal has not been seen on real code.
+quality gates running a real project's tests, the lead agent (end to end with stand-in agents and a fake GitHub; not yet run on a real repository), OIDC sign-in, the MCP gateway against a server other than Supabase, starting from a restored backup, the design stage on a real product (`product new:` to Looks right), `factory-screenshot`
+of a single page inside the image. A planner choosing to split a large goal has not been seen on real code.
 
 ## Next steps
 
