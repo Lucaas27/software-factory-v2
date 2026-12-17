@@ -38,6 +38,7 @@ import {
   maxGoalIssues,
   plannerPrompt,
   planProblem,
+  productProblem,
   unknownIssues,
 } from "../goals/plan.ts";
 import type { Job } from "../jobs/model.ts";
@@ -2034,7 +2035,13 @@ export async function executeOneJob(
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
               const unknown = parsed.success ? unknownIssues(parsed.data, lease.plan.issues) : [];
-              const missing = parsed.success && lease.plan.newProject ? newProjectProblem(parsed.data) : null;
+              const missing = !parsed.success
+                ? null
+                : lease.plan.newProject
+                  ? newProjectProblem(parsed.data)
+                  : lease.plan.product
+                    ? productProblem(parsed.data)
+                    : null;
               if (parsed.success && !unknown.length && !missing) {
                 plan = parsed.data;
                 break;

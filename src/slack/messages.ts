@@ -1,4 +1,4 @@
-import { goalPlan } from "../goals/plan.ts";
+import { goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackPending } from "../storage/slack.ts";
 
@@ -105,30 +105,42 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
 export function briefMessage(pending: SlackPending, origin?: string): SlackText {
   const plan = goalPlan.parse(JSON.parse(pending.question));
   const headline = "A product brief is ready for you.";
-  const steps = plan.phases ?? plan.jobs;
   const brief = plan.brief ?? plan.summary;
-  const list = steps.map((step, index) => `${index + 1}. ${step.title}`).join("\n");
+  const steps = plan.phases ?? plan.jobs;
   const blocks: Block[] = [section(`${headline}\n${pending.title}`)];
+
+  if (pending.recommendation) {
+    blocks.push(section(`The planner says:\n${pending.recommendation}`));
+  }
 
   for (let at = 0; at < brief.length; at += sectionMax) {
     blocks.push(section(brief.slice(at, at + sectionMax)));
   }
 
-  const heading = plan.phases ? "The goals, in the order they are built:" : "The jobs:";
-  blocks.push(section(`${heading}\n${list}`));
-  const whole = heading.length + list.length + 1 <= sectionMax;
+  blocks.push(section(plan.phases ? "The goals, in the order they are built:" : "The jobs:"));
+  // Each with what it tells its planner to do: that is part of what an Approve lets through.
+  const shown = steps.map((step, index) => `${index + 1}. ${step.title}\n${step.description}`);
+
+  for (const step of shown.slice(0, 30)) {
+    blocks.push(section(step));
+  }
+
+  const complete = productProblem(plan) === null;
+  const whole = shown.every((step) => step.length <= sectionMax) && shown.length <= 30;
   blocks.push({
     type: "context",
     elements: [
       plain(
-        whole
-          ? "Approve to start, or reply in this thread to change it."
-          : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
+        !complete
+          ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
+          : whole
+            ? "Approve to start, or reply in this thread to change it."
+            : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
       ),
     ],
   });
 
-  if (whole) {
+  if (complete && whole) {
     blocks.push({
       type: "actions",
       elements: [
@@ -140,7 +152,7 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
           value: pending.ref,
           confirm: {
             title: plain("Approve this?"),
-            text: plain(plan.phases ? "The first goal is planned right away." : "Its jobs are queued right away."),
+            text: plain("The first goal is planned right away."),
             confirm: plain("Approve"),
             deny: plain("Cancel"),
           },

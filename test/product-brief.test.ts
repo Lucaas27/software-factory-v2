@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { goalPlan, plannerPrompt } from "../src/goals/plan.ts";
+import { goalPlan, plannerPrompt, productProblem } from "../src/goals/plan.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import { briefMessage } from "../src/slack/messages.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
@@ -261,4 +261,71 @@ test("product without a description explains how to write it", async () => {
   await f.message("product shop");
   expect(f.goals.list()).toEqual([]);
   expect(f.said[0]).toContain("product <repository>:");
+});
+
+test("the message shows what each goal tells its planner to do", () => {
+  const f = open();
+  f.product();
+  const text = JSON.stringify(briefMessage(f.slack.unposted()[0]).blocks);
+  expect(text).toContain("A page listing what is baked today.");
+  expect(text).toContain("A button that holds a loaf until noon.");
+});
+
+test("there is no Approve button when a goal's description does not fit", () => {
+  const f = open();
+  f.product({ ...plan, phases: [plan.phases[0], { title: "Reserve a loaf", description: "x".repeat(3_500) }] });
+  const text = JSON.stringify(briefMessage(f.slack.unposted()[0]).blocks);
+  expect(text).not.toContain('"action_id":"approve_brief"');
+  expect(text).toContain("dashboard");
+});
+
+test("a plan without a brief has no Approve button, and a click on it does nothing", async () => {
+  const f = open();
+  const goal = f.product({ summary: "One job.", jobs: [{ title: "Tidy", description: "Delete the old checkout." }] });
+  const [pending] = f.slack.unposted();
+  expect(JSON.stringify(briefMessage(pending).blocks)).not.toContain('"action_id":"approve_brief"');
+  await f.click(pending.ref);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+  expect(f.goals.jobsOf(goal.id)).toEqual([]);
+});
+
+test("a second reply while the planner is working on the first is passed on too", async () => {
+  const f = open();
+  const goal = f.product();
+  f.slack.posted({ kind: "brief", ref: f.slack.unposted()[0].ref, channel: "D1", ts: "1.1" });
+  await f.message("Add rolls", { thread_ts: "1.1" });
+  await f.message("and make it green", { thread_ts: "1.1" });
+  expect(f.goals.messages(goal.id).map((message) => message.text)).toEqual(["Add rolls", "and make it green"]);
+});
+
+test("a question the planner answers without rewriting brings the brief back, with the answer", async () => {
+  const f = open();
+  const goal = f.product();
+  f.slack.posted({ kind: "brief", ref: f.slack.unposted()[0].ref, channel: "D1", ts: "1.1" });
+  await f.message("What does reserve mean?", { thread_ts: "1.1" });
+  expect(f.slack.unposted()).toEqual([]);
+  f.db
+    .prepare("INSERT INTO goal_messages (goal_id, author, text, created_at) VALUES (?, 'planner', ?, ?)")
+    .run(goal.id, "A loaf is held until noon.", f.clock.now);
+  f.db.prepare("UPDATE jobs SET state = 'done', version = version + 1 WHERE id = ?").run(goal.plannerJobId);
+  const again = f.slack.unposted();
+  expect(again).toMatchObject([{ kind: "brief", goalId: goal.id }]);
+  expect(JSON.stringify(briefMessage(again[0]).blocks)).toContain("A loaf is held until noon.");
+  await f.click(again[0].ref);
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("the planner of a product with issues is not told to write jobs", () => {
+  const issues = [{ number: 4, title: "Reserve", url: "https://github.com/acme/shop/issues/4", body: "" }];
+  const asked = plannerPrompt({ title: "Shop", description: "" }, "", issues, false, false, "", true);
+  expect(asked).toContain("#4");
+  expect(asked).not.toContain("clear jobs");
+});
+
+test.each([
+  ["jobs instead of goals", { summary: "s", jobs: [{ title: "Tidy" }] }, true],
+  ["goals without a brief", { summary: "s", phases: plan.phases }, true],
+  ["a brief and goals", plan, false],
+])("a product planner that wrote %s is asked again: %s", (_name, written, again) => {
+  expect(productProblem(goalPlan.parse(written)) !== null).toBe(again);
 });

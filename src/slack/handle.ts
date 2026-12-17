@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { productProblem } from "../goals/plan.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
@@ -14,7 +15,7 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "answer" | "question">;
-  goals: Pick<GoalStore, "approve" | "approvePhases" | "create" | "latestPlan" | "say">;
+  goals: Pick<GoalStore, "approvePhases" | "create" | "latestPlan" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
   log(entry: AuditRecord): void;
@@ -187,21 +188,20 @@ function allow(deps: SlackDeps, id: string): string {
 }
 
 function approveBrief(deps: SlackDeps, ref: string): string {
-  const goalId = deps.slack.briefGoal(ref);
+  const goalId = deps.slack.briefGoal(ref, true);
   const stored = goalId ? deps.goals.latestPlan(goalId) : null;
 
-  if (!goalId || !stored || String(stored.id) !== ref) {
+  if (!goalId || !stored || stored.id !== Number.parseInt(ref, 10)) {
     return already;
   }
+  if (productProblem(stored.plan)) {
+    return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
+  }
 
-  const made = stored.plan.phases
-    ? deps.goals.approvePhases(goalId, stored.plan)
-    : deps.goals.approve(goalId, stored.plan);
+  const made = deps.goals.approvePhases(goalId, stored.plan);
   deps.log({ action: "goal.approved", summary: "Approved a product brief from Slack" });
 
-  return stored.plan.phases
-    ? `Approved. ${made.length} goals, and the first one is being planned now.`
-    : `Approved. ${made.length} job${made.length === 1 ? " is" : "s are"} queued.`;
+  return `Approved. ${made.length} goals, and the first one is being planned now.`;
 }
 
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
@@ -216,7 +216,7 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
   const words = text.slice(0, 4_000);
 
   if (about.kind === "brief") {
-    const goalId = deps.slack.briefGoal(about.ref);
+    const goalId = deps.slack.briefGoal(about.ref, false);
 
     if (!goalId) {
       return already;

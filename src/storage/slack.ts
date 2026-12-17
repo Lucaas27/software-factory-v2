@@ -117,7 +117,12 @@ export class SlackStore {
           -- A brief has a message of its own, whether or not there is a lead.
           AND NOT (i.kind = 'plan' AND COALESCE(sg.product, 0) = 1)
         UNION ALL
-        SELECT 'brief', CAST(gp.id AS TEXT), NULL, g.id, NULL, g.title, gp.plan, NULL, '', '[]', '[]', 0, gp.created_at
+        -- One message per finished run of the planner: a question it answers without rewriting brings the brief back.
+        SELECT 'brief', gp.id || ':' || p.version, NULL, g.id, NULL, g.title, gp.plan, (
+          SELECT text FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'planner'
+            AND m.id > (SELECT MAX(id) FROM goal_messages WHERE goal_id = g.id AND author = 'you')
+          ORDER BY m.id DESC LIMIT 1
+        ), '', '[]', '[]', 0, gp.created_at
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
         WHERE g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
           AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
@@ -200,15 +205,19 @@ export class SlackStore {
     );
   }
 
-  /** The goal whose brief this plan still is: the latest one, finished and waiting for the owner. Or null. */
-  briefGoal(ref: string): string | null {
+  /**
+   * The draft goal whose latest plan this message showed, or null. `ready` also needs its planner to have finished,
+   * which an approval does and a reply does not.
+   */
+  briefGoal(ref: string, ready: boolean): string | null {
     const row = this.db
       .prepare(`
       SELECT g.id FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
-      WHERE gp.id = ? AND g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
+      WHERE gp.id = ? AND g.product = 1 AND g.state = 'draft' AND g.archived = 0
+        ${ready ? "AND p.state IN ('ready', 'done')" : ""}
         AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
     `)
-      .get(Number(ref));
+      .get(Number.parseInt(ref, 10));
 
     return row ? z.object({ id: z.string() }).parse(row).id : null;
   }
@@ -236,6 +245,7 @@ export class SlackStore {
       WHERE m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
           OR gp.id <> (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
+          OR p.version <> CAST(substr(m.ref, instr(m.ref, ':') + 1) AS INTEGER)
         WHEN 'item' THEN COALESCE(i.state, 'gone') <> 'open'
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)

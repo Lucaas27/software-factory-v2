@@ -83,7 +83,7 @@ export function PhaseEditor({
             value={plan.brief}
             rows={16}
             maxLength={6_000}
-            onChange={(event) => onChange({ ...plan, brief: event.target.value || undefined })}
+            onChange={(event) => onChange({ ...plan, brief: event.target.value })}
           />
         ))}
       <p className="m-0 text-sm text-muted-foreground">
