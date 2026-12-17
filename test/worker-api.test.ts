@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { openDatabase } from "../src/storage/database.ts";
 import { DesignStore } from "../src/storage/designs.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
@@ -235,6 +236,7 @@ async function openDesignFactory(path: string) {
   };
 
   return {
+    path,
     jobs,
     goals,
     designs,
@@ -301,6 +303,30 @@ test("a designing planner's report makes its staged pack the next version", () =
     // The run is finished, so nothing more can be added to it.
     const late = await send("design", { ...planner, path: "more.html", data: encode("<p>More</p>") });
     expect(late.status).toBe(409);
+  }));
+
+test("a planner is never ready with a plan whose design is not sealed: the report is one step", () =>
+  designFactory(async ({ path, jobs, goals, designs, repository, claim, send, finish }) => {
+    const goal = goals.create({
+      repositoryId: repository.id,
+      title: "Plants",
+      provider: "claude",
+      product: true,
+      design: "existing",
+    });
+    const planner = await claim();
+    for (const [file, text] of Object.entries(designPack)) {
+      await send("design", { ...planner, path: file, data: encode(text) });
+    }
+    // Sealing fails, so nothing of the report may stay: no plan, no version, and the planner not ready.
+    const db = openDatabase(path);
+    db.exec(`CREATE TRIGGER no_seal BEFORE UPDATE OF design_version ON goal_plans
+      BEGIN SELECT RAISE(ABORT, 'no seal'); END`);
+    db.close();
+    expect((await finish(planner)).status).toBe(500);
+    expect(goals.latestPlan(goal.id)).toBeNull();
+    expect(designs.latest(goal.id)).toBeNull();
+    expect(jobs.get(goal.plannerJobId!)?.state).not.toMatch(/ready|done/);
   }));
 
 test("a broken pack is refused at the report, and the plan is still kept", () =>

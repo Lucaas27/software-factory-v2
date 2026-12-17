@@ -127,8 +127,12 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
   }
 
   if (version !== null) {
-    // The whole brief is in the design; the message only says what it is about.
-    blocks.push(section(brief.length > designBriefMax ? `${brief.slice(0, designBriefMax)}…` : brief));
+    // The whole brief is in the design; the message only says what it is about. Cut by characters, not UTF-16
+    // units, so an emoji is never split in half.
+    const characters = Array.from(brief);
+    blocks.push(
+      section(characters.length > designBriefMax ? `${characters.slice(0, designBriefMax).join("")}…` : brief),
+    );
   } else {
     for (let at = 0; at < brief.length; at += sectionMax) {
       blocks.push(section(brief.slice(at, at + sectionMax)));

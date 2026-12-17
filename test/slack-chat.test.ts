@@ -471,24 +471,23 @@ function designed(f: ReturnType<typeof open>) {
   });
   const designs = new DesignStore(f.path);
   stores.push(designs);
-  const version = (plan: object = designPlan) => {
-    f.writePlan(goal.id, plan);
+  const screens = ["today.html", "log.html", "week.html", "streak.html", "settings.html"];
+  /** Seals a design with five screens for the latest plan, as the planner's report does with its plan. */
+  const seal = () => {
     const stored = f.goals.latestPlan(goal.id)!;
-    for (const path of [
-      ...requiredDesignFiles,
-      "today.html",
-      "log.html",
-      "week.html",
-      "streak.html",
-      "settings.html",
-    ]) {
+    for (const path of [...requiredDesignFiles, ...screens]) {
       designs.stage(goal.id, stored.jobId, stored.generation, path, page(path === "tokens.json" ? "{}" : "<p>Run</p>"));
     }
     designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+    return stored;
+  };
+  const version = (plan: object = designPlan) => {
+    f.writePlan(goal.id, plan);
+    seal();
     return f.slack.unposted();
   };
 
-  return { goal, version };
+  return { goal, version, seal };
 }
 
 test("product new: starts a product with no repository, to be designed", async () => {
@@ -581,7 +580,7 @@ test("a plan with no design keeps the brief message", () => {
 
 test("replies while the planner works post nothing, then one message for the newest version", async () => {
   const f = open();
-  const { goal, version } = designed(f);
+  const { goal, version, seal } = designed(f);
   const [first] = version();
   f.slack.posted({ kind: "brief", ref: first.ref, channel: "D1", ts: "1.1" });
   await f.message("Make the timer bigger", { thread_ts: "1.1" });
@@ -590,13 +589,43 @@ test("replies while the planner works post nothing, then one message for the new
     "Make the timer bigger",
     "and the streak green",
   ]);
+  const planner = goal.plannerJobId!;
+  // The planner is still at work when version 2 and its plan are stored.
+  f.db.prepare("UPDATE jobs SET state = 'working' WHERE id = ?").run(planner);
+  f.db
+    .prepare("INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at) VALUES (?, ?, 99, ?, ?)")
+    .run(goal.id, planner, JSON.stringify({ ...designPlan, summary: "Bigger." }), f.clock.now);
+  const stored = seal();
   expect(f.slack.unposted()).toEqual([]);
-  const after = version({ ...designPlan, summary: "Bigger timer." });
-  expect(after).toHaveLength(1);
-  expect(after[0]).toMatchObject({ designVersion: 2 });
-  // Keyed on the newest plan, so the message for version 1 is never sent again.
-  expect(after[0].ref.startsWith(`${f.goals.latestPlan(goal.id)!.id}:`)).toBe(true);
+  const jobVersion = f.jobs.get(planner)!.version;
+  await f.click(`${stored.id}:${jobVersion}`, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe("This was already dealt with, so nothing was changed.");
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+
+  f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(planner);
+  expect(f.slack.unposted()).toMatchObject([{ kind: "brief", ref: `${stored.id}:${jobVersion}`, designVersion: 2 }]);
   expect(f.slack.settled()).toMatchObject([{ ref: first.ref }]);
+});
+
+test("Slack markup in a design's title and brief stays plain text", () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  f.db.prepare("UPDATE goals SET title = 'Add <!channel>' WHERE id = ?").run(goal.id);
+  const [pending] = version({ ...designPlan, brief: `Runners <https://evil.example|x> ${"🏃".repeat(700)}` });
+  const sent = briefMessage(pending, "https://factory.example");
+  expect(sent.text).not.toContain("<");
+  for (const block of sent.blocks) {
+    if (block.type === "section" && block.text.type === "mrkdwn") {
+      expect(block.text.text).not.toMatch(/channel|evil/);
+    }
+  }
+  expect(sent.blocks[0]).toMatchObject({ text: { type: "plain_text", text: expect.stringContaining("<!channel>") } });
+  const brief = sent.blocks.find((block) => block.type === "section" && block.text.text.startsWith("Runners"));
+  const text = brief?.type === "section" ? brief.text.text : "";
+  expect(text).toContain("<https://evil.example|x>");
+  // Cut between characters, so no emoji is split in half.
+  expect(text).toMatch(/🏃…$/u);
+  expect(Array.from(text)).toHaveLength(601);
 });
 
 test("Approve on an older version does nothing", async () => {
