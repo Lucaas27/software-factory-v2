@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
-import { itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
+import { doneMessage, itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -376,4 +376,34 @@ test("a message about something that is gone is replaced by the outcome alone", 
   const f = open();
   expect(f.slack.shown("item", "nothing")).toBeNull();
   expect(settledMessage("This no longer waits for you.", null).blocks).toHaveLength(1);
+});
+
+test("once its job is done a message is down to one line, also when it was settled before", () => {
+  const f = open();
+  const { id, jobId } = f.item();
+  expect(f.slack.finished()).toEqual([]);
+  f.lead.reply(id, "Merge it");
+  f.slack.closed("D1", "1.1");
+  expect(f.slack.finished()).toEqual([]);
+  f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(jobId);
+  expect(f.slack.finished()).toEqual([{ kind: "item", ref: id, channel: "D1", ts: "1.1" }]);
+  const shown = f.slack.shown("item", id)!;
+  const sent = doneMessage(shown, "https://factory.example");
+  const text = JSON.stringify(sent.blocks);
+  expect(sent.text).toBe(`Job #${shown.number} needed an answer. It is done now.`);
+  expect(text).toContain("Add a basket");
+  expect(text).toContain("https://factory.example/work#job-");
+  expect(text).not.toContain("May I?");
+  f.slack.shortened("D1", "1.1");
+  expect(f.slack.finished()).toEqual([]);
+  expect(f.slack.settled()).toEqual([]);
+});
+
+test("a planner being done does not shorten what was asked about its goal", () => {
+  const f = open();
+  const planner = f.goals.get(f.planned().id)!.plannerJobId!;
+  const id = f.lead.ask({ subject: { jobId: planner }, kind: "question", question: "Which?", reason: "r" });
+  f.slack.posted({ kind: "item", ref: id, channel: "D1", ts: "2.2" });
+  f.lead.closeItemsFor({ jobId: planner });
+  expect(f.slack.finished()).toEqual([]);
 });

@@ -17,7 +17,7 @@ a tunnel or a login page unchanged.
 
 - Each thing that waits for you arrives as a direct message from the app: what the lead agent asks, and what an agent
   asks where there is no lead or the lead is paused. When it has been dealt with, here or in the dashboard, the message
-  says so.
+  says so. Once the job is done, the message shrinks to one line.
 - **Reply in the message's thread** to answer. A reply to an agent's question goes to that agent; a reply to the lead
   guides the lead.
 - Something that touches a release, spending, an account or secret, deleting data or what the product is has an
