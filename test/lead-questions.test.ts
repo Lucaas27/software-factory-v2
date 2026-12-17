@@ -139,7 +139,9 @@ test("when the owner allows a parked question's answer, the lead answers it", as
   const run = f.db.prepare("SELECT id, kind FROM lead_runs WHERE state = 'queued'").get() as { id: string };
   expect(run).toMatchObject({ kind: "question" });
   f.lead.report(run.id, { action: "answer", reason: "Allowed.", text: "Yes.", stops: { ...stops, spending: true } });
-  expect(applyDecision(f.db, run.id, { headSha: null, matches: [], checks: "none", failed: [] }, f.clock.now)).toBe("applied");
+  expect(applyDecision(f.db, run.id, { headSha: null, matches: [], checks: "none", failed: [] }, f.clock.now)).toBe(
+    "applied",
+  );
   expect(f.jobs.question(id)).toMatchObject({ answer: "Yes.", byLead: true });
   expect(f.jobs.get(id)?.state).toBe("queued");
 });
