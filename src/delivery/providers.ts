@@ -107,6 +107,8 @@ export type CheckResults = {
   failed: { name: string; summary: string }[];
   // Something neither passed nor failed, or there are more checks than one answer holds. Counts as failed.
   unclear?: true;
+  // At least one failed, and others are still running.
+  unfinished?: true;
 };
 
 /** A pull request as it is right now. */
@@ -331,7 +333,7 @@ export class PullRequestClient {
       return { waiting: "No checks have reported yet" };
     }
 
-    if (checks.state === "running") {
+    if (checks.state === "running" || checks.unfinished) {
       return { waiting: "Checks were still running" };
     }
 
@@ -395,18 +397,20 @@ export class PullRequestClient {
         .map((status) => ({ name: status.context, summary: (status.description ?? status.state).slice(0, 2_000) })),
     ];
 
+    const unfinished =
+      runs.check_runs.some((run) => run.status !== "completed") ||
+      (combined.total_count > 0 && combined.state === "pending") ||
+      (combined.statuses ?? []).some((status) => status.state === "pending");
+
     if (failed.length || (["failure", "error"].includes(combined.state) && combined.total_count > 0)) {
-      return { state: "failed", failed };
+      return { state: "failed", failed, ...(unfinished ? { unfinished } : {}) };
     }
 
     if (runs.total_count + combined.total_count === 0) {
       return { state: "none", failed };
     }
 
-    if (
-      runs.check_runs.some((run) => run.status !== "completed") ||
-      (combined.total_count > 0 && combined.state === "pending")
-    ) {
+    if (unfinished) {
       return { state: "running", failed };
     }
 

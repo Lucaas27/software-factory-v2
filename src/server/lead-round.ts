@@ -137,7 +137,8 @@ export function createLeadRound(
       // The owner was asked about the checks and answered in words: the lead goes on with those.
       const answered = lead.replied(need.subject, need.version);
 
-      if (checks.state === "running" && !answered) {
+      // One that failed while others run is looked at with them, so the owner is asked about all of it at once.
+      if ((checks.state === "running" || checks.unfinished) && !answered) {
         if (waited >= leadLimits.checksWaitMs) {
           askAboutChecks(need, "The checks of this pull request have not finished for an hour.");
         }

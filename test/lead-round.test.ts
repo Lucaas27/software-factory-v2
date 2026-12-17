@@ -48,6 +48,13 @@ test("a review is queued only once the checks have finished", async () => {
   client.checks.mockResolvedValue({ state: "running", failed: [] });
   await round.run();
   expect(runs()).toEqual([]);
+  client.checks.mockResolvedValue({
+    state: "failed",
+    failed: [{ name: "e2e", summary: "2 failed" }],
+    unfinished: true,
+  });
+  await next();
+  expect(runs()).toEqual([]);
   client.checks.mockResolvedValue({ state: "failed", failed: [{ name: "e2e", summary: "2 failed" }] });
   await next();
   expect(runs()).toMatchObject([{ kind: "review", state: "queued" }]);
