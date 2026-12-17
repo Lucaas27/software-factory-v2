@@ -99,13 +99,17 @@ test("the second try waits a minute, so the first one's work is saved before it 
     f.advance(30_000);
     expect(f.claim()).toBeNull();
     f.advance(31_000);
-    expect(f.claim()?.generation).toBe(2);
+    expect(f.claim()).toMatchObject({ generation: 2, moreTime: true });
   } finally {
     f.close();
   }
 });
 
-test("the worker says the agent ran out of time instead of only failing the job", async () => {
+test.each([
+  ["an ordinary try has the usual time", {}, 60_000],
+  ["the try after one that ran out of time has twice as long", { moreTime: true }, 120_000],
+])("the worker says the agent ran out of time instead of only failing the job: %s", async (_name, extra, timeoutMs) => {
+  const limits: number[] = [];
   const root = mkdtempSync(join(tmpdir(), "factory-timeout-worker-"));
   const jobId = randomUUID();
   const job = {
@@ -133,7 +137,7 @@ test("the worker says the agent ran out of time instead of only failing the job"
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       if (action === "claim") {
         return Response.json({
-          lease: { attemptId: randomUUID(), generation: 1, expiresAt: Date.now() + 3_000, job },
+          lease: { attemptId: randomUUID(), generation: 1, expiresAt: Date.now() + 3_000, job, ...extra },
           serverNow: Date.now(),
         });
       }
@@ -142,7 +146,10 @@ test("the worker says the agent ran out of time instead of only failing the job"
       reports.push(body);
       return Response.json({ job: { id: jobId, state: body.timedOut ? "queued" : body.state } });
     }) as typeof fetch,
-    start: async () => ({ completion: Promise.reject(new AgentTimeoutError()), stop: async () => {} }),
+    start: async (config) => {
+      limits.push(config.timeoutMs);
+      return { completion: Promise.reject(new AgentTimeoutError()), stop: async () => {} };
+    },
     createWorkspace: async () => {
       mkdirSync(join(root, "job"), { recursive: true });
       return { path: join(root, "job"), branch: "feat/x", commit: "a".repeat(40) };
@@ -156,6 +163,7 @@ test("the worker says the agent ran out of time instead of only failing the job"
   try {
     await expect(executeOneJob(options)).resolves.toMatchObject({ status: "failed", jobId });
     expect(reports.at(-1)).toMatchObject({ state: "failed", timedOut: true });
+    expect(limits).toEqual([timeoutMs]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

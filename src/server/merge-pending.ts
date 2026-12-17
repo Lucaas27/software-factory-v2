@@ -58,6 +58,7 @@ export async function mergePendingPullRequests(
           number: item.number,
           headSha: item.headSha,
           title: pullRequestTitle(item),
+          ...(item.unchecked ? { allowNoChecks: true, allowFailedChecks: true } : {}),
           // The person approved it, so a repository without checks is not held for ones that will never come.
           ...(item.approved && now() - item.deliveredAt >= checksAppearMs ? { allowNoChecks: true } : {}),
         },

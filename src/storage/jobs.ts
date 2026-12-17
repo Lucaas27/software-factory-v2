@@ -326,6 +326,8 @@ export type PendingMerge = {
   until: number;
   // A person asked for this merge, and when the work was delivered.
   approved: boolean;
+  // They said to merge it although its checks did not pass.
+  unchecked: boolean;
   deliveredAt: number;
   repositoryId: string;
   title: string;
@@ -899,7 +901,7 @@ export class JobStore {
    * This is their own decision, so it applies whatever the delivery mode. The lead agent's decision is not marked as
    * approved by a person, so a pull request without checks is not merged on it.
    */
-  approveMerge(id: string, expectedVersion: number, options: { by?: "lead" } = {}): Job {
+  approveMerge(id: string, expectedVersion: number, options: { by?: "lead"; unchecked?: boolean } = {}): Job {
     z.number().int().min(1).parse(expectedVersion);
 
     return this.transaction(() => {
@@ -921,14 +923,18 @@ export class JobStore {
 
       this.db
         .prepare(`
-        UPDATE job_deliveries SET status = 'pull_request_open', approved = ?, lead_merge = ?, merge_until = ?, detail = ?
+        UPDATE job_deliveries SET status = 'pull_request_open', approved = ?, lead_merge = ?, unchecked = ?,
+          merge_until = ?, detail = ?
         WHERE job_id = ? AND generation = ?
       `)
         .run(
           options.by ? 0 : 1,
           options.by ? 1 : 0,
+          options.unchecked ? 1 : 0,
           Date.now() + mergeWaitMs,
-          "Approved. It merges once its checks pass.",
+          options.unchecked
+            ? "Approved although its checks did not pass, as you said."
+            : "Approved. It merges once its checks pass.",
           id,
           generation,
         );
@@ -962,7 +968,7 @@ export class JobStore {
       .prepare(`
       SELECT j.id AS jobId, delivery.generation, repository.owner, repository.name,
         delivery.pull_request_number AS number, delivery.head_sha AS headSha, delivery.merge_until AS until,
-        delivery.approved, delivery.created_at AS deliveredAt
+        delivery.approved, delivery.unchecked, delivery.created_at AS deliveredAt
       FROM job_deliveries delivery
       JOIN jobs j ON j.id = delivery.job_id
       JOIN repositories repository ON repository.id = j.repository_id AND repository.provider = 'github'
@@ -984,6 +990,7 @@ export class JobStore {
           headSha: z.string(),
           until: z.number().int(),
           approved: z.number().int().transform(Boolean),
+          unchecked: z.number().int().transform(Boolean),
           deliveredAt: z.number().int(),
         })
         .parse(row);
@@ -1800,6 +1807,16 @@ export class JobStore {
       .parse(this.db.prepare("SELECT COUNT(*) AS count FROM job_attempts WHERE job_id = ?").get(id));
 
     return Math.max(0, readSettings(this.db).maxAttempts - count);
+  }
+
+  /** Whether the latest attempt ran out of time, and so had an earlier one: it already had twice as long. */
+  needsMoreThanTime(id: string): boolean {
+    const [latest, ...earlier] = this.db
+      .prepare("SELECT timed_out FROM job_attempts WHERE job_id = ? ORDER BY generation DESC")
+      .all(id)
+      .map((row) => row.timed_out === 1);
+
+    return Boolean(latest) && earlier.includes(true);
   }
 
   /** Finishes a job in Review whose pull request a person merged themselves: merging was the review. */

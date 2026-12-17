@@ -73,7 +73,7 @@ five seconds. There are no remote workers: one server, one worker, as many jobs 
    The job goes to Review. If the lease expires first, the attempt is `interrupted` and is never retried
    automatically; confirm the old worker has stopped before retrying.
    An agent that runs longer than 30 minutes is stopped. The job then goes back to the queue by itself and carries on
-   from the saved work, after a minute so that work is saved first. If the attempt before it was cut short too, the job
+   from the saved work, after a minute so that work is saved first, and from then on it has 60 minutes. If the attempt before it was cut short too, the job
    fails instead.
 
 **Sent-back jobs.** While the earlier attempt's pull request is neither merged nor closed, the next attempt starts from

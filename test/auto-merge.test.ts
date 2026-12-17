@@ -241,3 +241,17 @@ test("an approved pull request with no checks merges; one with a failed check st
     merged: false,
   });
 });
+
+test("with the owner's word a failed check does not stop the merge, but a running one or a branch rule does", async () => {
+  const anyway = { ...pull, allowFailedChecks: true };
+  const runs = [{ status: "completed", conclusion: "failure" }];
+  await expect(
+    github({ runs, pull: { mergeable_state: "unstable" } }).client.tryMerge(target, anyway),
+  ).resolves.toEqual({ merged: true });
+  await expect(
+    github({ runs, pull: { mergeable_state: "blocked" } }).client.tryMerge(target, anyway),
+  ).resolves.toMatchObject({ merged: false });
+  await expect(
+    github({ runs: [...runs, { status: "in_progress", conclusion: null } as never] }).client.tryMerge(target, anyway),
+  ).resolves.not.toHaveProperty("merged", true);
+});

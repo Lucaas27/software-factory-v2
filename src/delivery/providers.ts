@@ -285,7 +285,7 @@ export class PullRequestClient {
    */
   async tryMerge(
     target: PublishTarget,
-    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean },
+    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean; allowFailedChecks?: boolean },
     stillWanted: () => boolean = () => true,
   ): Promise<MergeStep> {
     if (target.provider !== "github") {
@@ -318,7 +318,7 @@ export class PullRequestClient {
 
     const checks = await this.checks(target, pull.headSha);
 
-    if (checks.state === "failed") {
+    if (checks.state === "failed" && !pull.allowFailedChecks) {
       return {
         merged: false,
         reason: checks.unclear
@@ -339,12 +339,15 @@ export class PullRequestClient {
       return { waiting: "GitHub was still working out whether the branch can merge" };
     }
 
+    // With a failed check it stays unstable, and there is nothing to wait for.
+    const failedAnyway = checks.state === "failed" && state.mergeable_state === "unstable";
+
     // GitHub updates this a moment after the last check finishes, so it can still read unstable.
-    if (state.mergeable_state === "unstable") {
+    if (state.mergeable_state === "unstable" && !failedAnyway) {
       return { waiting: "GitHub was still updating the branch's status", unstable: true };
     }
 
-    if (state.mergeable_state !== "clean" && state.mergeable_state !== "has_hooks") {
+    if (state.mergeable_state !== "clean" && state.mergeable_state !== "has_hooks" && !failedAnyway) {
       return {
         merged: false,
         reason:

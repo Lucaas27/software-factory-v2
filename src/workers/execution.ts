@@ -283,6 +283,8 @@ const claimSchema = z.object({
         .array(z.object({ number: z.number().int().positive(), closes: z.boolean() }))
         .max(maxGoalIssues)
         .default([]),
+      // An earlier attempt ran out of time.
+      moreTime: z.boolean().default(false),
       // Present when this is the lead agent, which judges what it is given instead of changing code.
       lead: z
         .object({
@@ -1709,6 +1711,7 @@ export async function executeOneJob(
       }
       const config: RunnerConfiguration = {
         ...selectedRunner,
+        timeoutMs: selectedRunner.timeoutMs * (lease.moreTime ? 2 : 1),
         ...(writableDirectories ? { writableDirectories } : {}),
         env: {
           ...selectedRunner.env,

@@ -56,7 +56,8 @@ How each is held:
 - **By fixed rules in code**, checked before its decision is carried out. These go to the owner whatever it says:
   - an agent asking for a secret, and a new-project goal (it creates a repository);
   - a workflow file that uses a `secrets.` name the default branch does not use;
-  - a changed line in a workflow or deploy setting that mentions production, since merging must not become a release;
+  - a changed line in a workflow or deploy setting that mentions production, since merging must not become a release
+    (since 2026-12-17 not in `wrangler` files: a setting there waits for the next deploy, which a workflow starts);
   - outside test files, an added `DROP TABLE`, `DROP COLUMN`, `DROP SCHEMA`, `DROP DATABASE`, `TRUNCATE` or `DELETE` with no
     `WHERE`, and in a database migration any `DELETE`. Dropping an index or policy, `ON DELETE` clauses and an app's ordinary
     `DELETE ... WHERE` are left to the lead's judgement.

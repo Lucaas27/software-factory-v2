@@ -74,10 +74,12 @@ export function createLeadRound(
     console.log(`[lead] ${step.replace("_", " ")}: job ${jobId}`);
   };
 
-  const askAboutChecks = (need: LeadNeed, question: string) =>
+  const askAboutChecks = (need: LeadNeed, question: string, unchecked = false) =>
     lead.ask({
       subject: need.subject,
       kind: "review",
+      about: lead.aboutOf(need.subject, "review", need.headSha),
+      unchecked,
       question,
       reason: "The lead agent reviews work once its checks have finished.",
     });
@@ -144,7 +146,11 @@ export function createLeadRound(
 
       if (checks.state === "none" && !answered) {
         if (waited >= checksAppearMs) {
-          askAboutChecks(need, "No checks ran on this pull request, so nothing shows that the work is sound.");
+          askAboutChecks(
+            need,
+            "No checks ran on this pull request, so nothing shows that the work is sound. Merge it anyway?",
+            true,
+          );
         }
         return null;
       }
@@ -215,7 +221,12 @@ export function createLeadRound(
       : [tooManyFiles(run.headSha)];
 
     // A check that started again has not passed. The merge waits for it, as it does for any other.
-    return { headSha: pull.headSha, matches, checks: checks.state === "running" ? "passed" : checks.state };
+    return {
+      headSha: pull.headSha,
+      matches,
+      checks: checks.state === "running" ? "passed" : checks.state,
+      failed: checks.failed.map((check) => check.name),
+    };
   };
 
   const carryOut = async (run: LeadRun) => {

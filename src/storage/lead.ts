@@ -64,6 +64,8 @@ export type LeadQuestion = {
   // The stops the lead raised itself, and what they were raised about. An Allow covers them there and nowhere else.
   judged?: StopMatch["stop"][];
   about?: string;
+  // It asks whether to merge although the checks did not pass. The owner's answer then counts for that commit.
+  unchecked?: boolean;
   question: string;
   recommendation?: string;
   reason: string;
@@ -609,8 +611,8 @@ export class LeadStore {
       this.db
         .prepare(`
         INSERT INTO lead_items (id, subject, subject_job_id, subject_goal_id, kind, stops, matches, judged, about,
-          question, recommendation, reason, version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          question, recommendation, reason, version, created_at, unchecked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -628,6 +630,7 @@ export class LeadStore {
           input.reason.slice(0, 1_000),
           this.versioned(input.subject)?.version ?? 0,
           this.now(),
+          Number(input.unchecked ?? false),
         );
       // A planner's question is about its goal's plan.
       const goalId = "goalId" in input.subject ? input.subject.goalId : this.plannedBy(input.subject.jobId);
@@ -975,6 +978,15 @@ export class LeadStore {
           AND closed_at > COALESCE((SELECT MAX(created_at) FROM job_attempts WHERE job_id = ?), 0)
       `)
         .get(jobId, jobId),
+    );
+  }
+
+  /** Whether the owner was asked about merging this commit without passing checks, and answered. */
+  answeredUnchecked(subject: LeadSubject, headSha: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM lead_items WHERE subject = ? AND state = 'replied' AND unchecked = 1 AND about = ?")
+        .get(subjectKey(subject), `commit:${headSha}`),
     );
   }
 

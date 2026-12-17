@@ -10,7 +10,9 @@ const stops = (path: string, patch: string | null, known: string[] = []) =>
 test.each([
   ["a secret nobody used before", workflow, added(`key: ${"$"}{{ secrets.NEW_KEY }}`), ["access"]],
   ["production in a workflow", workflow, added("environment: production"), ["release"]],
-  ["production in a deploy setting", "backend/wrangler.toml", added("[env.production]"), ["release"]],
+  ["production in a deploy setting", "fly.toml", added("app = 'shop-production'"), ["release"]],
+  ["a production setting a later deploy uses", "backend/wrangler.toml", added("[[env.production.ratelimits]]"), []],
+  ["a Worker's settings that could not be read", "backend/wrangler.toml", null, ["release"]],
   ["production in ordinary code", "src/a.ts", added("if (production) {}"), []],
   ["a dropped table", "src/a.ts", added("DROP TABLE users;"), ["data_deletion"]],
   ["a dropped column", migration, added("ALTER TABLE users DROP COLUMN name;"), ["data_deletion"]],

@@ -23,6 +23,8 @@ export type LeadFacts = {
   // What the fixed rules found in the change as it is right now.
   matches: StopMatch[];
   checks: "passed" | "failed" | "none";
+  // The names of the checks that failed.
+  failed?: string[];
 };
 
 export type LeadOutcome = "applied" | "asked" | "dropped";
@@ -135,7 +137,7 @@ function carryOut(
   // The rules look at what would ship, so they hold back a merge. Work that is sent back ships nothing.
   const matches = decision.action === "merge" ? unallowed(facts.matches, allowed.matches) : [];
   const stops = [...new Set([...raised, ...matches.map((match) => match.stop)])];
-  const ask = (question: string, recommendation = decision.recommendation): LeadOutcome => {
+  const ask = (question: string, recommendation = decision.recommendation, unchecked = false): LeadOutcome => {
     lead.ask({
       subject,
       kind,
@@ -143,6 +145,7 @@ function carryOut(
       matches,
       judged: raised,
       about,
+      unchecked,
       question,
       recommendation,
       reason: decision.reason,
@@ -170,10 +173,17 @@ function carryOut(
       if (run.headSha === null) {
         return instead("there is no pull request to merge");
       }
-      if (facts.checks !== "passed") {
-        return instead(facts.checks === "failed" ? "a check failed" : "no checks ran on it");
+      // The lead read the owner's answer about this very commit, and still wants to merge.
+      if (facts.checks !== "passed" && !lead.answeredUnchecked(subject, run.headSha)) {
+        const names = facts.failed?.length ? ` (${facts.failed.slice(0, 5).join(", ")})` : "";
+        const why = facts.checks === "failed" ? `a check failed${names}` : "no checks ran on it";
+        return ask(
+          `The lead wanted to merge this work, but ${why}. Reply "merge it anyway" to merge this commit as it is.`,
+          decision.text,
+          true,
+        );
       }
-      jobs.approveMerge(jobOf(run), run.version, by);
+      jobs.approveMerge(jobOf(run), run.version, { ...by, unchecked: facts.checks !== "passed" });
       break;
     case "accept":
       if (run.headSha !== null) {
@@ -214,6 +224,12 @@ function carryOut(
         if (jobs.attemptsLeft(subject.jobId) === 0 && !granted) {
           return ask(
             "This job has used all its attempts, and the lead would try it once more. Reply if you want that.",
+            decision.text,
+          );
+        }
+        if (jobs.needsMoreThanTime(subject.jobId) && !granted) {
+          return ask(
+            "This job ran out of time even with twice as long, and the lead would try it once more as it is. Reply if you want that.",
             decision.text,
           );
         }
