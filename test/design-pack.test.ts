@@ -3,6 +3,7 @@ import {
   designFileProblem,
   designLimits,
   designPackProblem,
+  designPackProblems,
   designPath,
   requiredDesignFiles,
   screenCount,
@@ -121,4 +122,18 @@ test("a bad page in a pack is named", () => {
 
 test("counts screens: pages other than the index", () => {
   expect(screenCount(pack({ "log.html": "" }))).toBe(2);
+});
+
+test("every problem of a pack is listed, so it can be fixed in one go; the first is designPackProblem's", () => {
+  const files = pack({ "home.html": "<script>x</script>", "list.html": '<p onclick="x">Hi</p>' }).filter(
+    (file) => file.path !== "flow.md",
+  );
+  const problems = designPackProblems(files);
+
+  expect(problems).toHaveLength(3);
+  expect(problems[0]).toContain("home.html has a script");
+  expect(problems[1]).toContain("list.html has an event attribute");
+  expect(problems[2]).toBe("The design is missing flow.md.");
+  expect(designPackProblem(files)).toBe(problems[0]);
+  expect(designPackProblems(pack())).toEqual([]);
 });

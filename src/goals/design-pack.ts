@@ -74,23 +74,33 @@ export function designFileProblem(path: string, bytes: Uint8Array): string | nul
   return null;
 }
 
+/** The first thing wrong with a pack, or null. */
 export function designPackProblem(files: readonly DesignFile[]): string | null {
+  return designPackProblems(files)[0] ?? null;
+}
+
+/** Everything wrong with a pack, in the order designPackProblem checks it, so an agent can fix it all at once. */
+export function designPackProblems(files: readonly DesignFile[]): string[] {
+  const problems: string[] = [];
   if (files.length > designLimits.files) {
-    return `The design has ${files.length} files; the limit is ${designLimits.files}.`;
+    problems.push(`The design has ${files.length} files; the limit is ${designLimits.files}.`);
   }
   const seen = new Set<string>();
   let total = 0;
   for (const file of files) {
-    if (seen.has(file.path)) return `${file.path} appears twice in the design.`;
+    if (seen.has(file.path)) {
+      problems.push(`${file.path} appears twice in the design.`);
+      continue;
+    }
     seen.add(file.path);
     const problem = designFileProblem(file.path, file.bytes);
-    if (problem) return problem;
+    if (problem) problems.push(problem);
     total += file.bytes.byteLength;
   }
-  if (total > designLimits.totalBytes) return "The design is larger than 4 MB in all.";
+  if (total > designLimits.totalBytes) problems.push("The design is larger than 4 MB in all.");
   const missing = requiredDesignFiles.filter((path) => !seen.has(path));
-  if (missing.length > 0) return `The design is missing ${missing.join(", ")}.`;
-  return null;
+  if (missing.length > 0) problems.push(`The design is missing ${missing.join(", ")}.`);
+  return problems;
 }
 
 export function screenCount(files: readonly { path: string }[]): number {

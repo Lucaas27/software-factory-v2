@@ -218,6 +218,8 @@ test("a designer run again gets the newest version and the one the person names,
         expect(designs.seal(goal.id, goal.plannerJobId!, generation, planId)).toBe(generation);
       }
       goals.say(goal.id, "Go back to V1 and make the timer bigger.");
+      // The lead never speaks for the owner about the design.
+      goals.say(goal.id, "Compare with v2.", Date.now(), { by: "lead" });
 
       const plan = claims.claimForCredential(credential, randomUUID())?.plan;
       expect(plan?.designVersions?.map((entry) => entry.version)).toEqual([3, 1]);

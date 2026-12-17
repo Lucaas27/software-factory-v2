@@ -44,6 +44,11 @@ test("the design playbook holds the house style, the hard rules, the checklist a
   ]) {
     expect(design).toContain(rule);
   }
+  expect(design).toContain(
+    'factory-screenshot "$FACTORY_DESIGN_DIR/home.html" "$FACTORY_DESIGN_DIR/shots/home.png" --size 390x844 --scale 1',
+  );
+  expect(design).toContain("--size 375x667 --scale 1");
+  expect(design).toContain("512 KB");
   expect(await readDesignPlaybook(join(tmpdir(), "missing-playbooks"))).toBe("");
 });
 

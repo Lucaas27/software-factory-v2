@@ -259,6 +259,7 @@ test("a design file is taken only from a designing planner, and checked as it ar
     const coder = await claim();
     const refused = await send("design", { ...coder, path: "index.html", data: encode("<p>Hi</p>") });
     expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toMatchObject({ code: "not_designing" });
 
     const goal = goals.create({
       repositoryId: repository.id,

@@ -46,7 +46,16 @@ Check every screen against this list:
 Before you send the pack:
 
 1. Take a screenshot of every page at two phone sizes: 390×844 and 375×667 (and at 1280 wide if the product has a web
-   app).
+   app). Shoot each page on its own, at 1x, with `factory-screenshot`. For home.html:
+
+   ```sh
+   factory-screenshot "$FACTORY_DESIGN_DIR/home.html" "$FACTORY_DESIGN_DIR/shots/home.png" --size 390x844 --scale 1
+   factory-screenshot "$FACTORY_DESIGN_DIR/home.html" "${TMPDIR:-/tmp}/home-375.png" --size 375x667 --scale 1
+   ```
+
+   At 1280 wide use `--size 1280x800`. Only the 390×844 shots go in shots/; write the others outside the design
+   folder. Each shot must stay under 512 KB, or the factory refuses the pack: if one is larger, make the page simpler
+   (fewer large pictures or gradients).
 2. Look at each screenshot and list what is off against the checklist and the hard rules.
 3. Fix everything on the list.
 4. Repeat until the list is empty or three rounds have passed. Say in your last progress line what is still off.

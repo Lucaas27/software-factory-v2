@@ -81,7 +81,7 @@ RUN if [ -n "$FLUTTER_VERSION" ]; then \
    && chown -R root:root /opt/flutter; \
     fi
 
-# A browser, so agents can screenshot what they change: `factory-screenshot <url or folder> <file.png>`.
+# A browser, so agents can screenshot what they change: `factory-screenshot <url, folder or page.html> <file.png>`.
 ARG PLAYWRIGHT_VERSION=1.66.0
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 RUN npm install -g --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \

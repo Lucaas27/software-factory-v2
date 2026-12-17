@@ -153,11 +153,11 @@ copy it with `scripts/backup.mjs`, never by copying the one file.
 The built-in worker talks to the server over the same API, with a credential it created for itself. There is no
 worker list, enrolment or revoke in the dashboard.
 
-Worker side, with `Authorization: Bearer <credential>`: `POST /workers/claim`, `heartbeat`, `report`, `proof`,
-`design`, `usage`, `limits`. `design` takes one file of a designing planner's pack,
-`{ attemptId, generation, path, data }` with `data` in base64; it answers 400 `invalid_design` for a file the checks
-refuse, 409 `design_limit` past 40 files or 4 MB or once the run's pack is finished, and 409 `not_designing` for an
-attempt that is not designing a product. Claims are leases with a generation number; a stale report is rejected. Heartbeats and claims return
-`serverNow` so the worker needs no synchronised clock. A report that says the agent hit a usage limit ends the attempt
-as interrupted and pauses that provider until its reset time. Attempts that miss their lease become `interrupted`
-(swept every 30 seconds) and are never retried automatically. `docs/worker.md` covers the worker's behaviour.
+Worker side, with `Authorization: Bearer <credential>`: `POST /workers/claim`, `heartbeat`, `report`, `proof`, `design`,
+`usage`, `limits`. `design` takes one file of a designing planner's pack, `{ attemptId, generation, path, data }` with
+`data` in base64; it answers 400 `invalid_design` for a file the checks refuse, 409 `design_limit` past 40 files or 4 MB
+or once the run's pack is finished, and 409 `not_designing` for an attempt that is not designing a product. Claims are
+leases with a generation number; a stale report is rejected. Heartbeats and claims return `serverNow` so the worker
+needs no synchronised clock. A report that says the agent hit a usage limit ends the attempt as interrupted and pauses
+that provider until its reset time. Attempts that miss their lease become `interrupted` (swept every 30 seconds) and are
+never retried automatically. `docs/worker.md` covers the worker's behaviour.

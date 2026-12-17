@@ -31,7 +31,7 @@ import { deliveryMode as deliveryModeSchema } from "../delivery/policy.ts";
 import { deliverWork } from "../delivery/publish.ts";
 import type { DeliveryReport } from "../delivery/report.ts";
 import type { Screenshot } from "../delivery/screenshots.ts";
-import { designLimits, designPackProblem, designPath } from "../goals/design-pack.ts";
+import { designLimits, designPackProblems, designPath } from "../goals/design-pack.ts";
 import { discussionPrompt, maxReply, newProjectProblem } from "../goals/new-project.ts";
 import {
   designProblem,
@@ -366,6 +366,7 @@ const maxQuestionLength = 2_000;
 const maxReviewLength = 4_000;
 const maxPlanBytes = 256 * 1024;
 const maxPlanFixRounds = 1;
+const minDesignUploadMs = 30_000;
 const maxDecisionBytes = 64 * 1024;
 // How many times the agent may try to fix failing quality gates before the job fails.
 const maxCheckFixRounds = 2;
@@ -398,10 +399,8 @@ async function readLimited(path: string): Promise<string> {
 
 type DesignFile = { path: string; bytes: Buffer };
 
-/** The pack the planner wrote, read with the agent's rights, and the first thing wrong with it. */
-async function readDesignPack(
-  directory: string,
-): Promise<{ found: number; files: DesignFile[]; problem: string | null }> {
+/** The pack the planner wrote, read with the agent's rights, and everything wrong with it. */
+async function readDesignPack(directory: string): Promise<{ found: number; files: DesignFile[]; problems: string[] }> {
   const paths = [
     ...(await listAgentFiles(directory)),
     ...(await listAgentFiles(join(directory, "shots"))).map((name) => `shots/${name}`),
@@ -412,23 +411,24 @@ async function readDesignPack(
     return {
       found: paths.length,
       files: [],
-      problem: `The design has ${paths.length} files; the limit is ${designLimits.files}.`,
+      problems: [`The design has ${paths.length} files; the limit is ${designLimits.files}.`],
     };
   }
 
   const files: DesignFile[] = [];
+  const unread: string[] = [];
 
   for (const path of paths) {
     const bytes = await readAgentBytes(join(directory, path), designLimits.fileBytes);
 
-    if (!bytes) {
-      return { found: paths.length, files: [], problem: `${path} could not be read or is larger than 512 KB.` };
+    if (bytes) {
+      files.push({ path, bytes });
+    } else {
+      unread.push(`${path} could not be read or is larger than 512 KB.`);
     }
-
-    files.push({ path, bytes });
   }
 
-  return { found: paths.length, files, problem: designPackProblem(files) };
+  return { found: paths.length, files, problems: [...unread, ...designPackProblems(files)] };
 }
 
 /** Writes earlier versions of the design as v<N>/ folders the planner can read but not change. */
@@ -550,13 +550,41 @@ async function loadPlaybook(
   const base = await readLimited(defaultPlaybookPath);
   const vendored = type ? vendoredPlaybooks[type] : undefined;
   const reference = vendored ? await readLimited(join(playbookDirectory, "vendor", "pstack", vendored.file)) : "";
+
+  return [
+    base,
+    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
+    await repositoryPlaybook(workspacePath, fromDashboard, knowledge),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * The design playbook, then for an existing repository what the repository adds to every playbook. The factory
+ * playbook is left out: it is about changing code.
+ */
+async function loadDesignPlaybook(
+  design: "new" | "existing",
+  workspacePath: string,
+  fromDashboard = "",
+  knowledge = "",
+): Promise<string> {
+  return [
+    await readDesignPlaybook(playbookDirectory),
+    design === "existing" && (await repositoryPlaybook(workspacePath, fromDashboard, knowledge)),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The instructions from the Playbooks page, the repository's own `.factory/playbook.md` and the Reference notes. */
+async function repositoryPlaybook(workspacePath: string, fromDashboard: string, knowledge: string): Promise<string> {
   // The repository's own file is read with the agent's rights: a link in it must not reach the factory's files.
   const own = await readAgentBytes(join(workspacePath, ".factory", "playbook.md"), maxPlaybookBytes);
   const extra = own ? own.toString("utf8").trim() : "";
 
   return [
-    base,
-    reference && vendored && `## ${vendored.title}\n\n${vendoredNote}\n\n${reference}`,
     fromDashboard.trim() && `## Instructions for this repository\n\n${fromDashboard.trim()}`,
     extra && `## This repository's additions\n\n${extra}`,
     knowledge.trim() && knowledgeSection(knowledge),
@@ -1858,8 +1886,16 @@ export async function executeOneJob(
       const playbook = await guard(
         loadPlaybook(workspace.path, lease.job.changeType, lease.repository?.playbook, lease.repository?.knowledge),
       );
-      // Designing has rules of its own; the job playbook is about changing code.
-      const plannerPlaybook = designDir ? await guard(readDesignPlaybook(playbookDirectory)) : playbook;
+      const plannerPlaybook = lease.plan?.design
+        ? await guard(
+            loadDesignPlaybook(
+              lease.plan.design,
+              workspace.path,
+              lease.repository?.playbook,
+              lease.repository?.knowledge,
+            ),
+          )
+        : playbook;
 
       async function runAgent(
         prompt: string,
@@ -2135,7 +2171,6 @@ export async function executeOneJob(
         // A planner only reads. Its result is the plan file: checked here, retried once, never delivered.
         let plan: GoalPlan | undefined;
         let pack: DesignFile[] = [];
-        // A good plan sent back only for its design is kept, so fixing the pages does not mean writing it again.
         let kept: string | undefined;
         for (let round = 0; ; round++) {
           const text = (await guard(readAgentFile(planFile, maxPlanBytes))) ?? kept;
@@ -2150,8 +2185,9 @@ export async function executeOneJob(
           const written = designDir ? await guard(readDesignPack(designDir)) : undefined;
           // An existing repository without screens gets no design, and then a plain product plan is the answer.
           const designed = lease.plan.design === "new" || Boolean(written?.found);
-          let problem = "The plan file is missing or empty.";
-          let fix = "Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON shape, and finish.";
+          const packProblems = designed ? (written?.problems ?? []) : [];
+          let planIssue: string | null = "The plan file is missing or empty.";
+          let parsedPlan: GoalPlan | undefined;
           if (text) {
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
@@ -2165,33 +2201,46 @@ export async function executeOneJob(
                     : lease.plan.product
                       ? productProblem(parsed.data)
                       : null;
-              if (parsed.success && !unknown.length && !missing) {
-                if (!designed || !written?.problem) {
-                  plan = parsed.data;
-                  pack = designed ? (written?.files ?? []) : [];
-                  break;
-                }
-                kept = text;
-                problem = `The design is not ready: ${written.problem}`;
-                fix =
-                  "Fix the files in FACTORY_DESIGN_DIR and finish. The plan is fine: write it again only to change it.";
-              } else {
-                problem = !parsed.success
-                  ? `The plan is not valid: ${planProblem(parsed.error)}.`
-                  : missing
-                    ? `The plan is not valid: ${missing}.`
-                    : `The plan names issue #${unknown.join(", #")}, which this goal was not given.`;
-              }
+              planIssue = !parsed.success
+                ? `The plan is not valid: ${planProblem(parsed.error)}.`
+                : missing
+                  ? `The plan is not valid: ${missing}.`
+                  : unknown.length
+                    ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
+                    : null;
+              parsedPlan = parsed.success ? parsed.data : undefined;
             } catch {
-              problem = "The plan file is not valid JSON.";
+              planIssue = "The plan file is not valid JSON.";
             }
           }
+          if (!planIssue && parsedPlan && !packProblems.length) {
+            plan = parsedPlan;
+            pack = designed ? (written?.files ?? []) : [];
+            break;
+          }
+          // A good plan sent back only for its design is kept, so fixing the pages does not mean writing it again.
+          kept = planIssue ? undefined : text;
+          // Everything at once: the planner gets one more try, so a problem left unsaid could not be fixed.
+          const problem = [
+            planIssue,
+            packProblems.length && `The design is not ready:\n${packProblems.map((line) => `- ${line}`).join("\n")}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+          const fix = [
+            planIssue && "Write the whole plan to FACTORY_PLAN_FILE again, in the same JSON shape.",
+            packProblems.length && "Fix the files in FACTORY_DESIGN_DIR.",
+            !planIssue && "The plan is fine: write it again only to change it.",
+            "Then finish.",
+          ]
+            .filter(Boolean)
+            .join(" ");
           if (round >= maxPlanFixRounds) {
             say(`${problem} The planner could not write a valid plan.`);
             break;
           }
-          say(`${problem} Asking the planner to fix it.`);
-          outcome = await runAgent(`${problem} ${fix}`, outcome.sessionId);
+          say(`${problem}\n\nAsking the planner to fix it.`);
+          outcome = await runAgent(`${problem}\n\n${fix}`, outcome.sessionId);
         }
         await clearDesign();
         await report("verifying");
@@ -2203,7 +2252,8 @@ export async function executeOneJob(
               await post(
                 "design",
                 { ...reference, path: file.path, data: file.bytes.toString("base64") },
-                deadline - clock.now(),
+                // Never a near-zero wait: the server refuses a file sent after the lease ends, so waiting is safe.
+                Math.max(deadline - clock.now(), minDesignUploadMs),
               );
             } catch (error) {
               throw new WorkerExecutionError(`The factory did not take the design file ${file.path}`, {

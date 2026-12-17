@@ -715,7 +715,9 @@ export class ClaimStore {
     }
 
     const message = this.db
-      .prepare("SELECT text FROM goal_messages WHERE goal_id = ? AND author = 'you' ORDER BY id DESC LIMIT 1")
+      .prepare(
+        "SELECT text FROM goal_messages WHERE goal_id = ? AND author = 'you' AND by_lead = 0 ORDER BY id DESC LIMIT 1",
+      )
       .get(goalId);
     const named = Number(
       (message ? z.object({ text: z.string() }).parse(message).text : "").match(/\bv(\d{1,6})\b/i)?.[1] ?? 0,

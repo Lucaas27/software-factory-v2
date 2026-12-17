@@ -1235,3 +1235,86 @@ test("a design file the factory refuses fails the job instead of showing half a 
     d.cleanup();
   }
 });
+
+test("a draft with a plan problem and two bad pages is sent back once with all three, and the fix is taken", async () => {
+  const { sampleApp: _, ...first } = designPlan.phases[0]!;
+  const d = designer("new", [
+    writePlanAndPack(
+      { ...designPlan, phases: [first, designPlan.phases[1]] },
+      { ...designPack, "home.html": "<script>x</script>", "list.html": '<p onclick="x">Plants</p>' },
+    ),
+    writePlanAndPack(designPlan, { ...designPack, "list.html": "<p>Plants</p>" }),
+  ]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts).toHaveLength(2);
+    expect(d.prompts[1]).toContain("phases.0: the first goal is the real app with sample data");
+    expect(d.prompts[1]).toContain("home.html has a script");
+    expect(d.prompts[1]).toContain("list.html has an event attribute");
+    expect(d.prompts[1]).toContain("FACTORY_PLAN_FILE");
+    expect(d.prompts[1]).toContain("FACTORY_DESIGN_DIR");
+    expect(d.designPosts().map((post) => post.path)).toContain("list.html");
+    expect(d.finalReport()).toMatchObject({ state: "ready", plan: { phases: [{ sampleApp: true }, {}] } });
+  } finally {
+    d.cleanup();
+  }
+});
+
+const repositoryWithRules = {
+  provider: "github",
+  owner: "owner",
+  name: "repo",
+  defaultBranch: "main",
+  playbook: "Always use tabs in this repository.",
+  knowledge: "We store plants in Postgres.",
+};
+
+test("a designer for an existing repository also gets the repository's own rules, but not the job playbook", async () => {
+  const jobPlaybook = readFileSync(join(import.meta.dirname, "..", "playbook", "default.md"), "utf8");
+  const designPlaybook = readFileSync(join(import.meta.dirname, "..", "playbook", "design.md"), "utf8");
+  const { repository: _, ...plan } = designPlan;
+  const d = designer("existing", [writePlanAndPack(plan)]);
+  const claim = d.options.fetch!;
+  d.options.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await claim(input, init);
+    if (!String(input).endsWith("/claim")) return response;
+    const body = (await response.json()) as { lease: Record<string, unknown> };
+    return Response.json({ ...body, lease: { ...body.lease, repository: repositoryWithRules } });
+  }) as typeof fetch;
+  mkdirSync(join(d.dir, "job", ".factory"), { recursive: true });
+  writeFileSync(join(d.dir, "job", ".factory", "playbook.md"), "Screens live in app/screens.");
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[0]).toContain(designPlaybook.trim().split("\n")[0]);
+    expect(d.prompts[0]).toContain("Always use tabs in this repository.");
+    expect(d.prompts[0]).toContain("Screens live in app/screens.");
+    expect(d.prompts[0]).toContain("We store plants in Postgres.");
+    expect(d.prompts[0]).not.toContain(jobPlaybook.trim().split("\n")[0]);
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a designer for a new product gets the design playbook only", async () => {
+  const d = designer("new", [writePlanAndPack()]);
+  const claim = d.options.fetch!;
+  d.options.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await claim(input, init);
+    if (!String(input).endsWith("/claim")) return response;
+    const body = (await response.json()) as { lease: Record<string, unknown> };
+    return Response.json({ ...body, lease: { ...body.lease, repository: repositoryWithRules } });
+  }) as typeof fetch;
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[0]).not.toContain("Always use tabs in this repository.");
+    expect(d.prompts[0]).not.toContain("We store plants in Postgres.");
+  } finally {
+    d.cleanup();
+  }
+});

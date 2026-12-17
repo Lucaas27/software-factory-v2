@@ -130,11 +130,12 @@ the page rules the factory checks, 5 to 7 screens and at most three questions. `
 style, the hard rules, the checklist and the self-review the designing planner follows.
 
 A designing planner's lease has `plan.design` (`new` or `existing`). It gets the design playbook instead of the job
-playbook, and may ask up to three questions in one message. The lease also carries the newest stored version and, when
+playbook (for an existing repository, followed by that repository's own instructions, `.factory/playbook.md` and
+Reference notes), and may ask up to three questions in one message. The lease also carries the newest stored version and, when
 the person's latest message names one (`v2`), that version too, without screenshots; the worker writes them read-only
 under `FACTORY_DESIGN_VERSIONS`. After the run the worker checks the plan with `designProblem` and the pack with the
-same checks as the server (`src/goals/design-pack.ts`), and sends the planner back with the first problem, within the
-plan's one extra try. A new product needs a pack; an existing repository without one is planned as a plain product. The
+same checks as the server (`src/goals/design-pack.ts`), and sends the planner back once with every problem it found,
+the plan's and each file's, within the plan's one extra try. A new product needs a pack; an existing repository without one is planned as a plain product. The
 worker then sends each file to `POST /workers/design` before the plan; a refused file fails the job, so the person is
 never shown half a design. The folders are removed afterwards. The server keeps the files staged and makes them version
 N when the plan arrives; if the pack still fails there, the plan is kept, no version is made and the job's activity says
