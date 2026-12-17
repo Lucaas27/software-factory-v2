@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { designPagePolicy } from "./server/admin/designs.ts";
 import { readServerAuthConfig } from "./server/auth/config.ts";
 
 export function proxy(request: NextRequest) {
+  // An agent's design page must keep its sandbox whichever policy header the browser ends up seeing.
+  if (request.nextUrl.pathname.startsWith("/design/")) {
+    const response = NextResponse.next();
+    response.headers.set("Content-Security-Policy", designPagePolicy);
+    return response;
+  }
+
   const nonce = randomBytes(16).toString("base64");
   const isDevelopment = process.env.NODE_ENV === "development";
   const origins = new Set(["https://github.com"]);

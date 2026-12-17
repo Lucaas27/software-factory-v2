@@ -83,6 +83,16 @@ a draft goal per phase; the first is planned at once, each later one waits until
 **New projects.** The plan carries `repository: { name, description, private }`. Approving creates that GitHub
 repository with a first commit, then the jobs. A taken name is 409 `repository_not_created`.
 
+**Design pages.** Outside `/api/v1`, for the owner's browser: `GET /design/{goalId}/v{N}/{path}` serves one file of
+version N of a goal's design (`index.html`, `name.html`, `name.md`, `name.json`, `shots/name.png`), and
+`GET /design/{goalId}/v{N}` sends the browser on to its `index.html` (Next.js drops a trailing slash, and relative
+links between pages need the folder in the address). Pages are served with
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`, `nosniff`,
+`Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`: nothing in them runs, and they cannot act as the
+signed-in owner. `.md` is `text/plain`. Signed out, a page answers 302 to `/` (the sign-in page), not 401. Any other
+miss (a bad version, an unknown goal, a path that is not a design file, a design removed after approval) is the same
+404 `not_found`.
+
 ## Lead agent
 
 | Call | What it does |

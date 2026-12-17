@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AuditRecord } from "../../storage/audit.ts";
 import { errorResponse, RequestError } from "../http.ts";
 import { connectionHandlers } from "./connections.ts";
+import { designHandlers } from "./designs.ts";
 import { errorFor } from "./errors.ts";
 import { goalHandlers } from "./goals.ts";
 import { jobHandlers } from "./jobs.ts";
@@ -48,6 +49,7 @@ export function createAdminApi(dependencies: Dependencies) {
   const handlers = [
     jobHandlers(context),
     goalHandlers(context),
+    designHandlers(context),
     leadHandlers(context),
     slackHandlers(context),
     repositoryHandlers(context),
@@ -61,6 +63,11 @@ export function createAdminApi(dependencies: Dependencies) {
 
     try {
       if (!auth.authenticate(request)) {
+        // A design link is opened from Slack on a phone: a signed-out owner needs the sign-in page, not JSON.
+        if (action === "getDesignPage") {
+          return new Response(null, { status: 302, headers: { location: "/", "cache-control": "no-store" } });
+        }
+
         return errorResponse(401, "unauthorized", "Authentication required", requestId);
       }
 

@@ -12,6 +12,7 @@ import { AgentModelStore } from "../../storage/agent-models.ts";
 import { AuditStore } from "../../storage/audit.ts";
 import { ConnectionStore } from "../../storage/connections.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
+import { DesignStore } from "../../storage/designs.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { LeadStore } from "../../storage/lead.ts";
@@ -119,6 +120,7 @@ function adminApi(): AdminApi {
       },
       audit,
       goals,
+      designs: new DesignStore(databasePath),
       decisions,
       releases,
       agentModels: new AgentModelStore(databasePath),

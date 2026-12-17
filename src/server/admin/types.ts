@@ -16,6 +16,7 @@ import type { AgentModelStore } from "../../storage/agent-models.ts";
 import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
 import type { ConnectionStore, ToolInfo } from "../../storage/connections.ts";
 import type { Decision, personEntry } from "../../storage/decisions.ts";
+import type { DesignStore } from "../../storage/designs.ts";
 import type { Goal, GoalJob, GoalMessage, GoalStore, GoalSummary, goalInput, StoredPlan } from "../../storage/goals.ts";
 import type { JobStore, LatestJobAttempt, ReviewNote, StoredQuestion, UsageSummary } from "../../storage/jobs.ts";
 import type { LeadStore } from "../../storage/lead.ts";
@@ -234,6 +235,8 @@ export type Dependencies = {
   agents?: Pick<AgentSignIns, "status" | "start" | "cancel" | "signOut">;
   // Creates a repository for a new project, on the signed-in person's account. Absent where that is not possible.
   projects?: { create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }> };
+  // Goals' design versions, shown to the owner until approval. Absent in tests that do not need them.
+  designs?: Pick<DesignStore, "file">;
   // Decisions and notes for the Reference page. Absent in tests that do not need them.
   decisions?: AdminDecisions;
   // Read-only file browser over the local worker's checkouts. Absent where no worker shares this machine.
@@ -263,6 +266,7 @@ export type AdminAction =
   | "getUsage"
   | "listJobProofs"
   | "getJobProof"
+  | "getDesignPage"
   | "getJobQuestion"
   | "answerJobQuestion"
   | "setJobEnvironment"
@@ -346,6 +350,8 @@ export type Params = {
   owner?: string;
   name?: string;
   secret?: string;
+  version?: string;
+  path?: string;
 };
 
 /** What every group of handlers is given: the stores, plus the two helpers the whole API shares. */
