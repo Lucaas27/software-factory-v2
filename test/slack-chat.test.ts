@@ -345,3 +345,35 @@ test("what the app answers is plain text, whatever a title says", () => {
     { type: "section", text: { type: "plain_text", text: expect.stringContaining("evil.example"), emoji: false } },
   ]);
 });
+
+test("a settled message keeps what it said, without its button, with the outcome at the end", () => {
+  const f = open();
+  const { id } = f.item(["spending"]);
+  f.lead.allow(id);
+  const shown = f.slack.shown("item", id);
+  expect(shown).toMatchObject({ kind: "item", ref: id, question: "May I?" });
+  const sent = settledMessage("You allowed this.", shown);
+  const text = JSON.stringify(sent.blocks);
+  expect(text).toContain("May I?");
+  expect(text).toContain("You allowed this.");
+  expect(text).not.toContain('"action_id"');
+  expect(text).not.toContain("Press Allow");
+});
+
+test("an agent's question is kept when it has been answered", () => {
+  const f = open();
+  f.lead.setSettings({ paused: true });
+  const job = f.job();
+  f.asking(job.id, "Which colour?");
+  const [pending] = f.slack.unposted();
+  f.jobs.answer(job.id, "Green");
+  const text = JSON.stringify(settledMessage("This was answered.", f.slack.shown("question", pending.ref)).blocks);
+  expect(text).toContain("Which colour?");
+  expect(text).not.toContain("Reply in this thread");
+});
+
+test("a message about something that is gone is replaced by the outcome alone", () => {
+  const f = open();
+  expect(f.slack.shown("item", "nothing")).toBeNull();
+  expect(settledMessage("This no longer waits for you.", null).blocks).toHaveLength(1);
+});
