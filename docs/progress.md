@@ -143,6 +143,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Looks right: once goal 1 of a new product is built, Slack asks the owner to check it against the design with its pull
   requests and a **Looks right** button that releases goal 2; a reply in the thread sets a fix goal, and the question
   is asked again once the fix is done.
-- The lead sees screenshots: a review's material carries up to 8 screenshot proofs of the newest attempt (1 MB each),
-  which the worker writes to `images/` beside the lead and removes after the run; the lead compares each with
-  `design/shots/<same name>` and sends back a visible difference the goal did not ask for.
+- The lead sees screenshots: a review's material names up to 8 screenshot proofs of the newest attempt (1 MB each,
+  `after-<screen>.png` first), read into the lease at claim time so no copy outlives the proof; the worker writes them
+  to `images/` beside the lead and removes them after the run; the lead compares each with `design/shots/<screen>.png`
+  and sends back a visible difference the goal did not ask for.

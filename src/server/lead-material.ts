@@ -1,6 +1,6 @@
 import { type ChangedFiles, type CheckResults, failedNames } from "../delivery/providers.ts";
 import type { GoalPlan } from "../goals/plan.ts";
-import { type LeadMaterial, leadLimits, maxLeadImageData, maxLeadImages } from "../lead/decision.ts";
+import { givenImage, leadLimits, maxLeadImages, notShown, type StoredLeadMaterial } from "../lead/decision.ts";
 import { maxImageBytes, proofName } from "../proofs/model.ts";
 import type { GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
@@ -13,8 +13,8 @@ import type { LeadNeed } from "../storage/lead-needs.ts";
 export type MaterialStores = { jobs: JobStore; goals: GoalStore; lead: LeadStore };
 export type ReviewFacts = { checks: CheckResults; changed: ChangedFiles };
 
-type Section = LeadMaterial["sections"][number];
-type Image = LeadMaterial["images"][number];
+type Section = StoredLeadMaterial["sections"][number];
+type Image = StoredLeadMaterial["images"][number];
 
 const smallTypes = new Set(["docs", "test", "ci", "chore"]);
 const maxSection = 24_000;
@@ -25,7 +25,7 @@ const cut = (text: string, max = maxSection) => (text.length > max ? `${text.sli
 const tail = (text: string, max = maxSection) =>
   text.length > max ? `(cut off before here)\n${text.slice(-max)}` : text;
 
-export function leadMaterialFor(stores: MaterialStores, need: LeadNeed, facts: ReviewFacts | null): LeadMaterial {
+export function leadMaterialFor(stores: MaterialStores, need: LeadNeed, facts: ReviewFacts | null): StoredLeadMaterial {
   const { title, small, sections, images } =
     "jobId" in need.subject
       ? aboutJob(stores, need, need.subject.jobId, facts)
@@ -207,24 +207,32 @@ function describePlan(plan: GoalPlan): string {
   return [plan.summary, ...items].join("\n\n");
 }
 
-/** The attempt's proofs in words, and its screenshots for the lead to open. */
+/** The attempt's proofs in words, and the screenshots the lead is given to open. */
 function proofs(jobs: JobStore, id: string, generation: number | null): { text: string; images: Image[] } {
-  const images: Image[] = [];
-  const text = jobs
+  const kept = jobs
     .proofs(id)
     .filter((proof) => proof.generation === generation)
-    .slice(0, 10)
+    .slice(0, 10);
+  const images: Image[] = [];
+
+  // The after-<screen>.png shots are the ones to compare with the design, so they go first.
+  for (const proof of [...kept].sort((a, b) => Number(isAfter(b)) - Number(isAfter(a)))) {
+    if (
+      images.length < maxLeadImages &&
+      proof.kind === "image" &&
+      proof.size <= maxImageBytes &&
+      // The name becomes a file name in the lead's folder.
+      proofName.safeParse(proof.name).success &&
+      !images.some((image) => image.name === proof.name)
+    ) {
+      images.push({ name: proof.name, proofId: proof.id });
+    }
+  }
+
+  const text = kept
     .map((proof) => {
       if (proof.kind === "image") {
-        const image = images.length < maxLeadImages ? leadImage(jobs, id, proof, images) : null;
-
-        if (!image) {
-          return `${proof.name}: a picture, which is not shown here`;
-        }
-
-        images.push(image);
-
-        return `${proof.name}: a picture, in images/${proof.name}`;
+        return images.some((image) => image.proofId === proof.id) ? givenImage(proof.name) : notShown(proof.name);
       }
 
       const found = jobs.proof(id, proof.id);
@@ -237,27 +245,7 @@ function proofs(jobs: JobStore, id: string, generation: number | null): { text: 
   return { text, images };
 }
 
-/** A screenshot the lead can be given, or null when it is too large or its name would not make a plain file name. */
-function leadImage(
-  jobs: JobStore,
-  id: string,
-  proof: { id: string; name: string },
-  taken: readonly Image[],
-): Image | null {
-  if (!proofName.safeParse(proof.name).success || taken.some((image) => image.name === proof.name)) {
-    return null;
-  }
-
-  const found = jobs.proof(id, proof.id);
-
-  if (!found || found.bytes.byteLength > maxImageBytes) {
-    return null;
-  }
-
-  const data = Buffer.from(found.bytes).toString("base64");
-
-  return data.length <= maxLeadImageData ? { name: proof.name, data } : null;
-}
+const isAfter = (proof: { name: string }) => proof.name.startsWith("after-");
 
 function limitsLeft({ lead, jobs, goals }: MaterialStores, need: LeadNeed): Section {
   const counts = lead.counts(need.subject);

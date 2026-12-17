@@ -21,7 +21,7 @@ These are the factory's working rules. Follow them on every job. A repository ca
 ## Building to a design
 
 - When the repository has `design/`, build screens to it: same screens, names, states, tokens and copy. Name
-  screenshot proofs after the screen (`home.png`).
+  screenshot proofs after the screen (`after-home.png`), so they can be set beside `design/shots/home.png`.
 
 ## Prove each change
 

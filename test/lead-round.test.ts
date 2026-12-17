@@ -390,14 +390,15 @@ function withProofs() {
   const f = setup();
   const { id } = f.job();
   let at = Date.now();
-  const proof = (generation: number, name: string, kind: "image" | "text", content: Buffer) =>
+  const proof = (generation: number, name: string, kind: "image" | "text", content: Buffer) => {
+    const proofId = randomUUID();
     f.db
       .prepare(`
       INSERT INTO job_proofs (id, job_id, generation, name, kind, type, size, content, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
       .run(
-        randomUUID(),
+        proofId,
         id,
         generation,
         name,
@@ -407,13 +408,18 @@ function withProofs() {
         content,
         at++,
       );
+    return proofId;
+  };
   const older = f.delivered(id);
   f.jobs.sendBack(id, older, "Show the basket");
   const generation = f.delivered(id);
   const material = async () => {
     await f.round.run();
-    return JSON.parse(f.runs()[0].material) as {
-      images: { name: string; data: string }[];
+    const stored = f.runs()[0].material;
+    // The bytes stay with the proof, which is deleted after a week; the run keeps only which proof it was.
+    expect(stored).not.toContain(png(20).toString("base64").slice(0, 12));
+    return JSON.parse(stored) as {
+      images: { name: string; proofId: string }[];
       sections: { heading: string; text: string }[];
     };
   };
@@ -426,33 +432,42 @@ function withProofs() {
 const png = (size: number) =>
   Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(size - 8, 1)]);
 
-test("the pull request's screenshots go to the lead as images: the newest attempt's, at most 8", async () => {
+test("the pull request's screenshots go to the lead: the newest attempt's, at most 8, after- shots first", async () => {
   const { older, generation, proof, material, proofsText } = withProofs();
-  proof(older, "old.png", "image", png(20));
-  for (let index = 0; index < 10; index++) {
-    proof(generation, `screen-${index}.png`, "image", png(20 + index));
+  proof(older, "after-old.png", "image", png(20));
+  const ids: Record<string, string> = {};
+  for (const name of ["before-home.png", "after-home.png", "before-cart.png", "after-cart.png", "a.png", "b.png"]) {
+    ids[name] = proof(generation, name, "image", png(20));
+  }
+  for (const name of ["c.png", "d.png", "e.png", "f.png"]) {
+    ids[name] = proof(generation, name, "image", png(20));
   }
   const given = await material();
-  const names = given.images.map((image) => image.name);
 
-  expect(names).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((index) => `screen-${index}.png`));
-  expect(Buffer.from(given.images[0].data, "base64").equals(png(29))).toBe(true);
-  for (const name of names) {
+  // Newest first within each group.
+  expect(given.images).toEqual(
+    ["after-cart.png", "after-home.png", "f.png", "e.png", "d.png", "c.png", "b.png", "a.png"].map((name) => ({
+      name,
+      proofId: ids[name],
+    })),
+  );
+  for (const { name } of given.images) {
     expect(proofsText(given)).toContain(`${name}: a picture, in images/${name}`);
   }
-  expect(proofsText(given)).toContain("screen-1.png: a picture, which is not shown here");
-  expect(proofsText(given)).not.toContain("old.png");
+  expect(proofsText(given)).toContain("before-home.png: a picture, which is not shown here");
+  expect(proofsText(given)).toContain("before-cart.png: a picture, which is not shown here");
+  expect(proofsText(given)).not.toContain("after-old.png");
 });
 
 test("a screenshot too large, or with a name that is not a plain file name, is only named", async () => {
   const { generation, proof, material, proofsText } = withProofs();
-  proof(generation, "home.png", "image", png(20));
+  proof(generation, "after-home.png", "image", png(20));
   proof(generation, "huge.png", "image", png(1_048_577));
   proof(generation, "../escape.png", "image", png(20));
   proof(generation, "tests.txt", "text", Buffer.from("all passed"));
   const given = await material();
 
-  expect(given.images.map((image) => image.name)).toEqual(["home.png"]);
+  expect(given.images.map((image) => image.name)).toEqual(["after-home.png"]);
   expect(proofsText(given)).toContain("all passed");
   expect(proofsText(given)).toContain("huge.png: a picture, which is not shown here");
   expect(proofsText(given)).toContain("../escape.png: a picture, which is not shown here");

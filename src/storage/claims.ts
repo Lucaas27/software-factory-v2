@@ -11,9 +11,24 @@ import { maxReply, NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalIssue, goalIssue, goalPlan } from "../goals/plan.ts";
 import { canTransition, InvalidJobTransitionError, type Job, type JobState } from "../jobs/model.ts";
 import { agentDecisions } from "../knowledge/decisions.ts";
-import { type LeadKind, type LeadMaterial, leadKinds, leadMaterial } from "../lead/decision.ts";
+import {
+  type LeadKind,
+  type LeadMaterial,
+  leadKinds,
+  maxLeadImageData,
+  type StoredLeadMaterial,
+  storedLeadMaterial,
+  withoutImages,
+} from "../lead/decision.ts";
 import { maskNote, maxNotesPerJob, progressNotes } from "../progress/notes.ts";
-import { checkProof, maxProofsPerAttempt, maxProofsPerJob, type ProofKind, proofRetentionMs } from "../proofs/model.ts";
+import {
+  checkProof,
+  maxImageBytes,
+  maxProofsPerAttempt,
+  maxProofsPerJob,
+  type ProofKind,
+  proofRetentionMs,
+} from "../proofs/model.ts";
 import { repositoryChecks } from "../repositories/model.ts";
 import { environmentName, maxSecretRequest } from "../secrets/env.ts";
 import { canBeKept, usesModelHost } from "../secrets/protect.ts";
@@ -464,22 +479,44 @@ export class ClaimStore {
   }
 
   private leadRunOf(jobId: string): (NonNullable<Lease["lead"]> & { id: string }) | null {
-    const row = this.db.prepare("SELECT id, kind, material, head_sha FROM lead_runs WHERE job_id = ?").get(jobId);
+    const row = this.db
+      .prepare("SELECT id, kind, material, head_sha, subject_job_id FROM lead_runs WHERE job_id = ?")
+      .get(jobId);
 
     if (!row) {
       return null;
     }
 
     const run = z
-      .object({ id: z.string(), kind: z.enum(leadKinds), material: z.string(), head_sha: z.string().nullable() })
+      .object({
+        id: z.string(),
+        kind: z.enum(leadKinds),
+        material: z.string(),
+        head_sha: z.string().nullable(),
+        subject_job_id: z.string().nullable(),
+      })
       .parse(row);
 
     return {
       id: run.id,
       kind: run.kind,
-      material: leadMaterial.parse(JSON.parse(run.material)),
+      material: withImages(storedLeadMaterial.parse(JSON.parse(run.material)), (proofId) =>
+        run.subject_job_id ? this.leadImageBytes(run.subject_job_id, proofId) : null,
+      ),
       headSha: run.head_sha,
     };
+  }
+
+  /** A screenshot of the reviewed job, while it is kept and small enough to give the lead. */
+  private leadImageBytes(jobId: string, proofId: string): Uint8Array | null {
+    const row = this.db
+      .prepare("SELECT content, created_at FROM job_proofs WHERE job_id = ? AND id = ? AND kind = 'image'")
+      .get(jobId, proofId);
+    const proof = row && z.object({ content: z.instanceof(Uint8Array), created_at: z.number() }).parse(row);
+
+    return proof && proof.created_at >= Date.now() - proofRetentionMs && proof.content.byteLength <= maxImageBytes
+      ? proof.content
+      : null;
   }
 
   private extrasFor(
@@ -1567,4 +1604,26 @@ export class ClaimStore {
       throw error;
     }
   }
+}
+
+/**
+ * The stored material with each screenshot's bytes in base64, for the lease. One whose proof is gone, or no longer an
+ * image the lead may be given, is named as not shown instead.
+ */
+function withImages(stored: StoredLeadMaterial, read: (proofId: string) => Uint8Array | null): LeadMaterial {
+  const images: LeadMaterial["images"] = [];
+
+  for (const image of stored.images) {
+    const bytes = read(image.proofId);
+    const data = bytes ? Buffer.from(bytes).toString("base64") : "";
+
+    if (data && data.length <= maxLeadImageData) {
+      images.push({ name: image.name, data });
+    }
+  }
+
+  return withoutImages(
+    { ...stored, images },
+    stored.images.filter((image) => !images.some((given) => given.name === image.name)).map((image) => image.name),
+  );
 }

@@ -55,7 +55,7 @@ test("the design playbook holds the house style, the hard rules, the checklist a
 test("the factory playbook tells jobs to build to the approved design", async () => {
   const [factory] = await readBuiltInPlaybooks(join(process.cwd(), "playbook"));
   expect(factory.content).toContain("When the repository has `design/`, build screens to it");
-  expect(factory.content).toContain("(`home.png`)");
+  expect(factory.content).toContain("(`after-home.png`), so they can be set beside `design/shots/home.png`");
 });
 
 test("no built-in playbook names a model, an editor or a tool only one agent has", async () => {

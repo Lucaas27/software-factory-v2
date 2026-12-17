@@ -53,11 +53,20 @@ test("the repository's own instructions and decisions are given to judge by", ()
 });
 
 test("a review with screenshots is told to compare them with the design's, and one without is not", () => {
-  const withImages = leadPrompt("review", { ...material(), images: [{ name: "home.png", data: "iVBO" }] }, "/w");
+  const shots = { ...material(), images: [{ name: "after-home.png", data: "iVBO" }] };
+  const withImages = leadPrompt("review", shots, "/w");
   expect(withImages).toContain(
-    "The pull request's screenshots are in images/. When the checkout has design/shots/<same name>, open both and " +
-      "compare them. A visible difference the goal did not ask for is a reason to send the job back.",
+    "The pull request's screenshots are in images/. Compare each after-<screen>.png (or <screen>.png) there with " +
+      "design/shots/<screen>.png in the checkout, where that exists: open both. A visible difference the goal did not " +
+      "ask for is a reason to send the job back.",
   );
-  expect(leadPrompt("review", material(), "/w")).not.toContain("images/");
-  expect(leadPrompt("review", { ...material(), images: [] }, "/w")).toBe(leadPrompt("review", material(), "/w"));
+  expect(withImages).toContain("You start in a folder of its own beside it");
+  expect(withImages).not.toContain("empty folder");
+
+  const without = leadPrompt("review", material(), "/w");
+  expect(without).not.toContain("images/");
+  expect(without).toContain("You start in an empty folder beside it, so run git and other commands there.");
+  expect(leadPrompt("review", { ...material(), images: [] }, "/w")).toBe(without);
+  // Only a review is given screenshots.
+  expect(leadPrompt("plan", shots, "/w")).toBe(leadPrompt("plan", material(), "/w"));
 });

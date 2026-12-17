@@ -60,6 +60,7 @@ import {
   leadKinds,
   leadLimits,
   leadMaterial,
+  withoutImages,
 } from "../lead/decision.ts";
 import { leadPrompt } from "../lead/prompt.ts";
 import { maxRepositoryPlaybookLength, vendoredNote, vendoredPlaybooks } from "../playbook/catalog.ts";
@@ -976,6 +977,8 @@ export async function executeOneJob(
   let heartbeat: Promise<void> | undefined;
   let terminal = false;
   let lostError: Error | undefined;
+  // The lead's copies of the screenshots, removed however the run ends.
+  let leadImages: string | undefined;
   let resolvedRepository: Repository | undefined;
   let activeRun: AgentRun | undefined;
   let stopPromise: Promise<void> | undefined;
@@ -1755,10 +1758,26 @@ export async function executeOneJob(
       const leadDirectory = join(factoryDirectory, "lead");
       // The pull request's screenshots, kept outside the checkout so the work under review cannot change them.
       const imagesDirectory = join(leadDirectory, "images");
+      let leadMaterial = lead?.material;
       if (lead) {
         await guard(makeAgentDirectories(leadDirectory).catch(() => {}));
         if (lead.material.images.length) {
-          await guard(writeLeadImages(imagesDirectory, lead.material.images));
+          leadImages = imagesDirectory;
+          // Without them the lead still reviews the code, so this does not end the run.
+          const written = await guard(
+            writeLeadImages(imagesDirectory, lead.material.images).then(
+              () => true,
+              () => false,
+            ),
+          );
+          if (!written) {
+            say("The screenshots could not be given to the lead, so it reviews without them.");
+            await guard(removeAgentPath(imagesDirectory));
+            leadMaterial = withoutImages(
+              lead.material,
+              lead.material.images.map((image) => image.name),
+            );
+          }
         }
       }
       if (!lead) {
@@ -2002,37 +2021,33 @@ export async function executeOneJob(
         // Its result is the decision file: checked here, asked for once more, and carried out by the factory.
         const ends = clock.now() + leadLimits.runMs;
         const schema = leadDecision(lead.kind);
-        let prompt = leadPrompt(lead.kind, lead.material, workspace.path, lease.repository ?? {});
+        let prompt = leadPrompt(lead.kind, leadMaterial ?? lead.material, workspace.path, lease.repository ?? {});
         let sessionId: string | undefined;
         let decision: LeadDecision | undefined;
-        try {
-          for (let round = 0; ; round++) {
-            config.timeoutMs = Math.max(1, Math.min(selectedRunner.timeoutMs, Math.ceil(ends - clock.now())));
-            sessionId = (await runAgent(prompt, sessionId)).sessionId;
-            const text = await guard(readAgentFile(leadFile, maxDecisionBytes));
-            let problem = "The decision file is missing, empty or too large.";
-            if (text) {
-              try {
-                const parsed = schema.safeParse(JSON.parse(text));
-                if (parsed.success) {
-                  decision = parsed.data;
-                  break;
-                }
-                problem = `The decision is not valid: ${decisionProblem(parsed.error)}.`;
-              } catch {
-                problem = "The decision file is not valid JSON.";
+        for (let round = 0; ; round++) {
+          config.timeoutMs = Math.max(1, Math.min(selectedRunner.timeoutMs, Math.ceil(ends - clock.now())));
+          sessionId = (await runAgent(prompt, sessionId)).sessionId;
+          const text = await guard(readAgentFile(leadFile, maxDecisionBytes));
+          let problem = "The decision file is missing, empty or too large.";
+          if (text) {
+            try {
+              const parsed = schema.safeParse(JSON.parse(text));
+              if (parsed.success) {
+                decision = parsed.data;
+                break;
               }
+              problem = `The decision is not valid: ${decisionProblem(parsed.error)}.`;
+            } catch {
+              problem = "The decision file is not valid JSON.";
             }
-            say(problem);
-            if (round >= maxPlanFixRounds) {
-              break;
-            }
-            prompt =
-              `${problem} Write the whole decision to FACTORY_DECISION_FILE again, in the same JSON shape, and ` +
-              "finish.";
           }
-        } finally {
-          await removeAgentPath(imagesDirectory);
+          say(problem);
+          if (round >= maxPlanFixRounds) {
+            break;
+          }
+          prompt =
+            `${problem} Write the whole decision to FACTORY_DECISION_FILE again, in the same JSON shape, and ` +
+            "finish.";
         }
         await report("verifying");
         const state = decision ? "ready" : "failed";
@@ -2445,6 +2460,9 @@ export async function executeOneJob(
       throw lostError ?? error;
     }
   } finally {
+    if (leadImages) {
+      await removeAgentPath(leadImages);
+    }
     options.signal?.removeEventListener("abort", shutdown);
     if (deadlineTimer) {
       clock.clearTimeout(deadlineTimer);
