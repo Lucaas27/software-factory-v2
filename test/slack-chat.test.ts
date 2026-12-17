@@ -290,6 +290,7 @@ test("agent text is only ever plain text, and only a stop has the button", () =>
     designVersion: null,
     screens: 0,
     design: null,
+    draft: false,
   };
   const stop = itemMessage({ ...base, stops: ["data_deletion"] }, "https://factory.example");
   const text = JSON.stringify(stop.blocks);
@@ -331,6 +332,7 @@ const shownBase = {
   designVersion: null,
   screens: 0,
   design: null,
+  draft: false,
 };
 
 test.each([
@@ -861,6 +863,35 @@ test("a design's settled message keeps no link to the deleted design and no scre
   expect(text).toContain(`/goals/${goal.id}`);
   expect(text).not.toContain("actions");
   expect(text).toContain("You approved this.");
+});
+
+test("a superseded design keeps its link while the goal is a draft, and loses it once the goal is cancelled", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [first] = version();
+  f.slack.posted({ kind: "brief", ref: first.ref, channel: "D1", ts: "1.1" });
+  // A reply brings version 2; version 1 can still be opened.
+  await f.message("Make the timer bigger", { thread_ts: "1.1" });
+  f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(goal.plannerJobId);
+  version();
+  const [settled] = f.slack.settled();
+  expect(settled).toMatchObject({ ref: first.ref });
+  const superseded = settledMessage(settled!.outcome, f.slack.shown("brief", settled!.ref), "https://factory.example");
+  expect(JSON.stringify(superseded.blocks)).toContain(
+    `<https://factory.example/design/${goal.id}/v1/index.html|Open the design>`,
+  );
+  expect(JSON.stringify(superseded.blocks)).not.toContain("actions");
+  // Changed with its link kept: it is looked at again once the goal is no longer a draft.
+  f.slack.closed("D1", "1.1", true);
+  expect(f.slack.settled()).toEqual([]);
+
+  f.goals.cancel(goal.id);
+  const [again] = f.slack.settled();
+  expect(again).toMatchObject({ ref: first.ref, outcome: "This no longer waits for you." });
+  const cancelled = settledMessage(again!.outcome, f.slack.shown("brief", again!.ref), "https://factory.example");
+  expect(JSON.stringify(cancelled.blocks)).not.toContain("/design/");
+  f.slack.closed("D1", "1.1");
+  expect(f.slack.settled()).toEqual([]);
 });
 
 /** A product goal for the repository the factory has, with a sealed design. */

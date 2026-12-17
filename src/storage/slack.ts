@@ -40,6 +40,8 @@ export type SlackPending = {
   screens: number;
   // For a brief: whether its goal is a design, for a new product or a repository the factory has.
   design: "new" | "existing" | null;
+  // For a brief that was shown: its goal is still a draft, so its design versions are still kept.
+  draft: boolean;
 };
 
 export type SlackPosted = { kind: SlackKind; ref: string; channel: string; ts: string };
@@ -65,6 +67,7 @@ const pendingRow = z.object({
   design_version: z.number().int().nullable(),
   design_paths: json(z.array(z.string())),
   design: z.enum(["new", "existing"]).nullable().default(null),
+  draft: z.number().default(0),
 });
 // The paths of a plan's design version, from which its screens are counted.
 const designPaths = `(SELECT json_group_array(df.path) FROM design_files df
@@ -115,6 +118,7 @@ function toPending(value: unknown): SlackPending {
     designVersion: row.design_version,
     screens: screenCount(row.design_paths.map((path) => ({ path }))),
     design: row.design,
+    draft: row.draft === 1,
   };
 }
 
@@ -261,7 +265,8 @@ export class SlackStore {
       brief: `
         SELECT 'brief' AS kind, CAST(gp.id AS TEXT) AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
           gp.plan AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets,
-          gp.design_version, ${designPaths} AS design_paths, g.design
+          gp.design_version, ${designPaths} AS design_paths, g.design,
+          g.state = 'draft' AND g.archived = 0 AS draft
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
         WHERE gp.id = CAST(? AS INTEGER)`,
       design_failed: `
@@ -412,7 +417,8 @@ export class SlackStore {
       LEFT JOIN goals lg ON m.kind = 'look' AND lg.id = substr(m.ref, 1, instr(m.ref, ':') - 1)
       LEFT JOIN goals fg ON m.kind = 'design_failed' AND fg.planner_job_id = ${failedJob("m.ref")}
       LEFT JOIN jobs fp ON fp.id = fg.planner_job_id
-      WHERE m.open = 1 AND CASE m.kind
+      -- open = 3: a brief changed while its goal was a draft keeps its design link until the goal is approved or ended.
+      WHERE (m.open = 3 AND (g.id IS NULL OR g.state <> 'draft' OR g.archived = 1)) OR (m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
           OR gp.id <> (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
           OR p.version <> CAST(substr(m.ref, instr(m.ref, ':') + 1) AS INTEGER)
@@ -424,7 +430,7 @@ export class SlackStore {
           OR fp.version <> ${failedVersion("m.ref")}
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
-      END
+      END)
       LIMIT 10
     `)
       .all()
@@ -441,8 +447,9 @@ export class SlackStore {
       );
   }
 
-  closed(channel: string, ts: string): void {
-    this.db.prepare("UPDATE slack_messages SET open = 0 WHERE channel = ? AND ts = ?").run(channel, ts);
+  /** The message shows how it ended. `linked`: it still links to a design, to be changed again when that goes. */
+  closed(channel: string, ts: string, linked = false): void {
+    this.db.prepare("UPDATE slack_messages SET open = ? WHERE channel = ? AND ts = ?").run(linked ? 3 : 0, channel, ts);
   }
 
   /** Messages about a job that is done since, and that still show all they asked. */

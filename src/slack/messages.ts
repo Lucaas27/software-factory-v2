@@ -105,7 +105,8 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
 
 /**
  * A product's brief and its goals, to approve. `question` holds the plan as it was stored. Once `settled`, a design is
- * named without its link or screens: approving deletes the stored design.
+ * named without its screens, and without its link unless the goal is still a draft: approving or cancelling deletes
+ * the stored design, while an older version of a draft can still be opened.
  */
 export function briefMessage(pending: SlackPending, origin?: string, settled = false): SlackText {
   const plan = goalPlan.parse(JSON.parse(pending.question));
@@ -130,7 +131,7 @@ export function briefMessage(pending: SlackPending, origin?: string, settled = f
 
   // The address above is plain text, which a phone may not open with a tap. This link is built only from the trusted
   // origin, an encoded id and a number, so nothing in it can break Slack's link syntax.
-  if (version !== null && !settled && origin && pending.goalId) {
+  if (version !== null && (!settled || pending.draft) && origin && pending.goalId) {
     blocks.push({
       type: "section",
       text: {

@@ -217,8 +217,14 @@ export function createSlackChat(
       }
 
       for (const message of slack.settled()) {
-        await change(message, settledMessage(message.outcome, slack.shown(message.kind, message.ref), origin));
-        slack.closed(message.channel, message.ts);
+        const shown = slack.shown(message.kind, message.ref);
+        await change(message, settledMessage(message.outcome, shown, origin));
+        // A superseded design of a draft still links to its pages, so it is changed again when the goal ends.
+        slack.closed(
+          message.channel,
+          message.ts,
+          shown?.kind === "brief" && shown.draft && shown.designVersion !== null,
+        );
       }
 
       report("sending", null);
