@@ -1,7 +1,15 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
-import { briefMessage, itemMessage, noticeMessage, replyMessage, settledMessage } from "../slack/messages.ts";
+import {
+  briefMessage,
+  doneMessage,
+  itemMessage,
+  noticeMessage,
+  replyMessage,
+  type SlackText,
+  settledMessage,
+} from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { GoalStore } from "../storage/goals.ts";
@@ -9,7 +17,7 @@ import { JobStore } from "../storage/jobs.ts";
 import { LeadStore } from "../storage/lead.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SettingsStore } from "../storage/settings.ts";
-import { SlackStore } from "../storage/slack.ts";
+import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
@@ -156,21 +164,25 @@ export function createSlackChat(
         }
       }
 
-      for (const message of slack.settled()) {
+      const change = async (message: SlackPosted, text: SlackText) => {
         try {
-          await updateMessage(
-            botToken,
-            message,
-            settledMessage(message.outcome, slack.shown(message.kind, message.ref), origin),
-            fetcher,
-          );
+          await updateMessage(botToken, message, text, fetcher);
         } catch (error) {
-          // A message that was deleted, or sent by an app since replaced, can never be marked.
+          // A message that was deleted, or sent by an app since replaced, can never be changed.
           if (!refused(error, neverChanged)) {
             throw error;
           }
         }
+      };
 
+      // Before the settled ones, so a message whose job is done is changed once.
+      for (const message of slack.finished()) {
+        await change(message, doneMessage(slack.shown(message.kind, message.ref)!, origin));
+        slack.shortened(message.channel, message.ts);
+      }
+
+      for (const message of slack.settled()) {
+        await change(message, settledMessage(message.outcome, slack.shown(message.kind, message.ref), origin));
         slack.closed(message.channel, message.ts);
       }
 

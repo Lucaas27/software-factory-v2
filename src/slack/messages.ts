@@ -208,6 +208,16 @@ export function replyMessage(words: string): SlackText {
   return message(words.split("\n")[0] ?? "", [section(words)]);
 }
 
+/** One line in place of a message about a job that is done: what it asked no longer matters. */
+export function doneMessage(shown: SlackPending, origin?: string): SlackText {
+  const words = `Job${shown.number === null ? "" : ` #${shown.number}`} needed an answer. It is done now.`;
+  const link = itemMessage(shown, origin).blocks.filter(
+    (block) => block.type === "section" && block.text.type === "mrkdwn",
+  );
+
+  return message(words, [section(`${words}\n${shown.title}`), ...link]);
+}
+
 /** The message as it was, without its button or what to do about it, and with how it ended. */
 export function settledMessage(outcome: string, shown: SlackPending | null = null, origin?: string): SlackText {
   if (!shown) {

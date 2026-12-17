@@ -347,6 +347,29 @@ export class SlackStore {
     this.db.prepare("UPDATE slack_messages SET open = 0 WHERE channel = ? AND ts = ?").run(channel, ts);
   }
 
+  /** Messages about a job that is done since, and that still show all they asked. */
+  finished(): SlackPosted[] {
+    return this.db
+      .prepare(`
+      SELECT m.kind, m.ref, m.channel, m.ts
+      FROM slack_messages m
+      LEFT JOIN lead_items i ON m.kind = 'item' AND i.id = m.ref
+      LEFT JOIN job_questions q ON m.kind = 'question' AND q.id = CAST(m.ref AS INTEGER)
+      JOIN jobs j ON j.id = COALESCE(i.subject_job_id, q.job_id) AND j.state = 'done'
+      WHERE m.open IN (0, 1) AND m.channel <> 'unsent' AND COALESCE(i.state, '') <> 'open'
+        -- A planner is done once its plan is written, which is when the goal starts.
+        AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.planner_job_id = j.id)
+      ORDER BY m.posted_at LIMIT 10
+    `)
+      .all()
+      .map((row) => z.object({ kind: slackKind, ref: z.string(), channel: z.string(), ts: z.string() }).parse(row));
+  }
+
+  /** The message is down to one line, which is the last that happens to it. */
+  shortened(channel: string, ts: string): void {
+    this.db.prepare("UPDATE slack_messages SET open = 2 WHERE channel = ? AND ts = ?").run(channel, ts);
+  }
+
   close(): void {
     this.db.close();
   }
