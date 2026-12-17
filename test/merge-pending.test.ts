@@ -515,9 +515,9 @@ test("a merge the owner wanted despite the checks says so to GitHub's side, and 
     const id = deliver();
     const github = merger({ waiting: "Checks were still running" });
     await mergePendingPullRequests(jobs, github);
-    expect(github.tryMerge.mock.calls[0]![2]).not.toHaveProperty("allowFailedChecks");
+    expect(github.tryMerge.mock.calls[0]![2]).not.toHaveProperty("allowedFailures");
     jobs.giveUpMerge(id, jobs.latestAttempt(id)!.generation, "A check failed.");
-    jobs.approveMerge(id, jobs.get(id)!.version, { by: "lead", unchecked: true });
+    jobs.approveMerge(id, jobs.get(id)!.version, { by: "lead", unchecked: ["e2e"] });
     await mergePendingPullRequests(jobs, github);
-    expect(github.tryMerge.mock.calls[1]![2]).toMatchObject({ allowFailedChecks: true, allowNoChecks: true });
+    expect(github.tryMerge.mock.calls[1]![2]).toMatchObject({ allowedFailures: ["e2e"], allowNoChecks: true });
   }));

@@ -326,8 +326,8 @@ export type PendingMerge = {
   until: number;
   // A person asked for this merge, and when the work was delivered.
   approved: boolean;
-  // They said to merge it although its checks did not pass.
-  unchecked: boolean;
+  // They said to merge it although these checks failed, or none ran. Null otherwise.
+  unchecked: string[] | null;
   deliveredAt: number;
   repositoryId: string;
   title: string;
@@ -901,7 +901,7 @@ export class JobStore {
    * This is their own decision, so it applies whatever the delivery mode. The lead agent's decision is not marked as
    * approved by a person, so a pull request without checks is not merged on it.
    */
-  approveMerge(id: string, expectedVersion: number, options: { by?: "lead"; unchecked?: boolean } = {}): Job {
+  approveMerge(id: string, expectedVersion: number, options: { by?: "lead"; unchecked?: string[] } = {}): Job {
     z.number().int().min(1).parse(expectedVersion);
 
     return this.transaction(() => {
@@ -930,7 +930,7 @@ export class JobStore {
         .run(
           options.by ? 0 : 1,
           options.by ? 1 : 0,
-          options.unchecked ? 1 : 0,
+          options.unchecked ? JSON.stringify(options.unchecked) : null,
           Date.now() + mergeWaitMs,
           options.unchecked
             ? "Approved although its checks did not pass, as you said."
@@ -990,7 +990,10 @@ export class JobStore {
           headSha: z.string(),
           until: z.number().int(),
           approved: z.number().int().transform(Boolean),
-          unchecked: z.number().int().transform(Boolean),
+          unchecked: z
+            .string()
+            .nullable()
+            .transform((text) => (text === null ? null : z.array(z.string()).parse(JSON.parse(text)))),
           deliveredAt: z.number().int(),
         })
         .parse(row);
@@ -1809,14 +1812,13 @@ export class JobStore {
     return Math.max(0, readSettings(this.db).maxAttempts - count);
   }
 
-  /** Whether the latest attempt ran out of time, and so had an earlier one: it already had twice as long. */
+  /** Whether the latest attempt ran out of time although it had twice as long. */
   needsMoreThanTime(id: string): boolean {
-    const [latest, ...earlier] = this.db
-      .prepare("SELECT timed_out FROM job_attempts WHERE job_id = ? ORDER BY generation DESC")
-      .all(id)
-      .map((row) => row.timed_out === 1);
+    const latest = this.db
+      .prepare("SELECT timed_out, more_time FROM job_attempts WHERE job_id = ? ORDER BY generation DESC LIMIT 1")
+      .get(id);
 
-    return Boolean(latest) && earlier.includes(true);
+    return latest?.timed_out === 1 && latest.more_time === 1;
   }
 
   /** Finishes a job in Review whose pull request a person merged themselves: merging was the review. */

@@ -368,3 +368,18 @@ test("a question about work that has since been merged is closed, and the job fi
   expect(lead.items()).toEqual([]);
   expect(jobs.get(id)?.state).toBe("done");
 });
+
+test("an answer about missing checks is not asked for again when the merge is then given up", async () => {
+  const { job, delivered, client, lead, jobs, runs, round, next } = setup();
+  const { id } = job();
+  delivered(id);
+  client.checks.mockResolvedValue({ state: "none", failed: [] });
+  await round.run();
+  await next(6 * 60_000);
+  lead.reply(lead.items()[0].id, "merge it anyway");
+  jobs.approveMerge(id, jobs.get(id)!.version, { by: "lead", unchecked: [] });
+  jobs.giveUpMerge(id, 1, "A branch rule still blocks the merge.");
+  await next();
+  expect(lead.items()).toEqual([]);
+  expect(runs()).toMatchObject([{ kind: "review", state: "queued" }]);
+});

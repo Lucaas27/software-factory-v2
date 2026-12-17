@@ -111,6 +111,13 @@ export type CheckResults = {
   unfinished?: true;
 };
 
+/** The names of the checks that did not pass, with one for those GitHub gives no name for. */
+export function failedNames({ state, failed, unclear }: CheckResults): string[] {
+  const names = failed.map(({ name }) => name);
+
+  return state === "failed" && (unclear || !names.length) ? [...names, "a check without a name"] : names;
+}
+
 /** A pull request as it is right now. */
 export type PullLook = { state: "open" | "closed" | "merged"; headSha: string; conflicting: boolean };
 
@@ -287,7 +294,7 @@ export class PullRequestClient {
    */
   async tryMerge(
     target: PublishTarget,
-    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean; allowFailedChecks?: boolean },
+    pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean; allowedFailures?: string[] },
     stillWanted: () => boolean = () => true,
   ): Promise<MergeStep> {
     if (target.provider !== "github") {
@@ -320,7 +327,9 @@ export class PullRequestClient {
 
     const checks = await this.checks(target, pull.headSha);
 
-    if (checks.state === "failed" && !pull.allowFailedChecks) {
+    const allowed = failedNames(checks).every((name) => pull.allowedFailures?.includes(name));
+
+    if (checks.state === "failed" && !allowed) {
       return {
         merged: false,
         reason: checks.unclear
@@ -354,7 +363,7 @@ export class PullRequestClient {
         merged: false,
         reason:
           state.mergeable_state === "blocked"
-            ? "Checks passed, but a branch rule (such as a required review) still blocks the merge."
+            ? `${checks.state === "passed" ? "Checks passed, but a" : "A"} branch rule (such as a required review or check) still blocks the merge.`
             : `Checks passed, but GitHub says the branch is not ready to merge (${state.mergeable_state}).`,
       };
     }

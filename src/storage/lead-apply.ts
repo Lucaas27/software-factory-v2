@@ -24,7 +24,7 @@ export type LeadFacts = {
   matches: StopMatch[];
   checks: "passed" | "failed" | "none";
   // The names of the checks that failed.
-  failed?: string[];
+  failed: string[];
 };
 
 export type LeadOutcome = "applied" | "asked" | "dropped";
@@ -137,7 +137,7 @@ function carryOut(
   // The rules look at what would ship, so they hold back a merge. Work that is sent back ships nothing.
   const matches = decision.action === "merge" ? unallowed(facts.matches, allowed.matches) : [];
   const stops = [...new Set([...raised, ...matches.map((match) => match.stop)])];
-  const ask = (question: string, recommendation = decision.recommendation, unchecked = false): LeadOutcome => {
+  const ask = (question: string, recommendation = decision.recommendation, unchecked?: string[]): LeadOutcome => {
     lead.ask({
       subject,
       kind,
@@ -174,16 +174,18 @@ function carryOut(
         return instead("there is no pull request to merge");
       }
       // The lead read the owner's answer about this very commit, and still wants to merge.
-      if (facts.checks !== "passed" && !lead.answeredUnchecked(subject, run.headSha)) {
-        const names = facts.failed?.length ? ` (${facts.failed.slice(0, 5).join(", ")})` : "";
-        const why = facts.checks === "failed" ? `a check failed${names}` : "no checks ran on it";
+      if (facts.checks !== "passed" && !lead.answeredUnchecked(subject, run.headSha, facts.failed)) {
+        const why = facts.checks === "failed" ? `a check failed (${facts.failed.join(", ")})` : "no checks ran on it";
         return ask(
           `The lead wanted to merge this work, but ${why}. Reply "merge it anyway" to merge this commit as it is.`,
           decision.text,
-          true,
+          facts.failed,
         );
       }
-      jobs.approveMerge(jobOf(run), run.version, { ...by, unchecked: facts.checks !== "passed" });
+      jobs.approveMerge(jobOf(run), run.version, {
+        ...by,
+        ...(facts.checks === "passed" ? {} : { unchecked: facts.failed }),
+      });
       break;
     case "accept":
       if (run.headSha !== null) {

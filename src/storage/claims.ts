@@ -388,6 +388,12 @@ export class ClaimStore {
     `)
       .run(attemptId, job.id);
 
+    const contents = this.contentsFor(job, attemptId, generation, mode);
+
+    if (contents.moreTime) {
+      this.db.prepare("UPDATE job_attempts SET more_time = 1 WHERE id = ?").run(attemptId);
+    }
+
     return {
       kind: "claimed",
       lease: {
@@ -396,7 +402,7 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.withDefaults(this.moveJob(job, "claimed")),
-        ...this.contentsFor(job, attemptId, generation, mode),
+        ...contents,
       },
     };
   }

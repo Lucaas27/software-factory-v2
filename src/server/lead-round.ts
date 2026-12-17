@@ -1,4 +1,10 @@
-import type { ChangedFiles, CheckResults, PublishTarget, PullRequestClient } from "../delivery/providers.ts";
+import {
+  type ChangedFiles,
+  type CheckResults,
+  failedNames,
+  type PublishTarget,
+  type PullRequestClient,
+} from "../delivery/providers.ts";
 import { leadLimits } from "../lead/decision.ts";
 import { stopMatches, tooManyFiles } from "../lead/stops.ts";
 import { openDatabase } from "../storage/database.ts";
@@ -74,7 +80,7 @@ export function createLeadRound(
     console.log(`[lead] ${step.replace("_", " ")}: job ${jobId}`);
   };
 
-  const askAboutChecks = (need: LeadNeed, question: string, unchecked = false) =>
+  const askAboutChecks = (need: LeadNeed, question: string, unchecked?: string[]) =>
     lead.ask({
       subject: need.subject,
       kind: "review",
@@ -135,7 +141,9 @@ export function createLeadRound(
       }
 
       // The owner was asked about the checks and answered in words: the lead goes on with those.
-      const answered = lead.replied(need.subject, need.version);
+      const answered =
+        lead.replied(need.subject, need.version) ||
+        (checks.state === "none" && lead.answeredUnchecked(need.subject, need.headSha, []));
 
       // One that failed while others run is looked at with them, so the owner is asked about all of it at once.
       if ((checks.state === "running" || checks.unfinished) && !answered) {
@@ -150,7 +158,7 @@ export function createLeadRound(
           askAboutChecks(
             need,
             "No checks ran on this pull request, so nothing shows that the work is sound. Merge it anyway?",
-            true,
+            [],
           );
         }
         return null;
@@ -196,7 +204,7 @@ export function createLeadRound(
   /** Read again just before acting: the review may have taken a while, and the rules look at what would ship. */
   const factsFor = async (run: LeadRun): Promise<LeadFacts> => {
     if (run.headSha === null || !("jobId" in run.subject)) {
-      return { headSha: null, matches: [], checks: "none" };
+      return { headSha: null, matches: [], checks: "none", failed: [] };
     }
 
     const client = options.client();
@@ -211,7 +219,7 @@ export function createLeadRound(
     const pull = await client.look(target, number);
 
     if (pull.state !== "open" || pull.headSha !== run.headSha) {
-      return { headSha: pull.state === "open" ? pull.headSha : null, matches: [], checks: "none" };
+      return { headSha: pull.state === "open" ? pull.headSha : null, matches: [], checks: "none", failed: [] };
     }
 
     const checks: CheckResults = await client.checks(target, run.headSha);
@@ -226,7 +234,7 @@ export function createLeadRound(
       headSha: pull.headSha,
       matches,
       checks: checks.state === "running" ? "passed" : checks.state,
-      failed: checks.failed.map((check) => check.name),
+      failed: failedNames(checks),
     };
   };
 

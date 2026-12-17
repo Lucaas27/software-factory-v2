@@ -8,13 +8,16 @@ export const migration: Migration = {
     const missing = (table: string, column: string) =>
       !db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
 
-    // The question was whether to merge work whose checks did not pass.
+    // Set when the question was whether to merge work whose checks did not pass: the names of those that failed, as JSON.
     if (missing("lead_items", "unchecked")) {
-      db.exec("ALTER TABLE lead_items ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0");
+      db.exec("ALTER TABLE lead_items ADD COLUMN unchecked TEXT");
     }
-    // The owner said to merge this commit although its checks did not pass.
+    // Set when the owner said to merge this commit although these checks failed, or none ran.
     if (missing("job_deliveries", "unchecked")) {
-      db.exec("ALTER TABLE job_deliveries ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0");
+      db.exec("ALTER TABLE job_deliveries ADD COLUMN unchecked TEXT");
+    }
+    if (missing("job_attempts", "more_time")) {
+      db.exec("ALTER TABLE job_attempts ADD COLUMN more_time INTEGER NOT NULL DEFAULT 0");
     }
     if (missing("job_attempts", "timed_out")) {
       db.exec(`

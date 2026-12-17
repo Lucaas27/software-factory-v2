@@ -1,4 +1,4 @@
-import type { ChangedFiles, CheckResults } from "../delivery/providers.ts";
+import { type ChangedFiles, type CheckResults, failedNames } from "../delivery/providers.ts";
 import type { GoalPlan } from "../goals/plan.ts";
 import { type LeadMaterial, leadLimits } from "../lead/decision.ts";
 import type { GoalStore } from "../storage/goals.ts";
@@ -72,7 +72,10 @@ function aboutJob(
       },
       {
         heading: "Results of the checks",
-        text: describeChecks(facts.checks, need.headSha !== null && lead.answeredUnchecked(need.subject, need.headSha)),
+        text: describeChecks(
+          facts.checks,
+          need.headSha !== null && lead.answeredUnchecked(need.subject, need.headSha, failedNames(facts.checks)),
+        ),
       },
     );
   }
