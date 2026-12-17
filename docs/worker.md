@@ -121,6 +121,12 @@ either 1–30 jobs (title, description, change type, acceptance criteria, depend
 lease carries the goal chat (last 40 messages), imported issues, and for new projects an empty local repository with
 no remote (local worker only; the server creates the GitHub repository when the plan is approved).
 
+A product plan with a design (`brief` and `phases`) marks its first phase `"sampleApp": true`: the real app with sample
+data, built from the approved design. `designProblem` refuses a design plan without it, with it on another phase, or,
+for a new product, without a repository. The design rules in the prompt name the pack folder (`FACTORY_DESIGN_DIR`),
+the page rules the factory checks, 5 to 7 screens and at most three questions. `playbook/design.md` holds the house
+style, the hard rules, the checklist and the self-review the designing planner follows.
+
 ## Lead agent runs
 
 A decision of the lead agent is a job row of its own kind (`jobs.lead`), linked from `lead_runs`. The worker claims these

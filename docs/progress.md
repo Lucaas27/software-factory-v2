@@ -128,3 +128,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".
 - `scripts/deploy.sh` does the whole deploy: backup first, then the update, then checks of the worker, the gateway and
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
+- Design plans: a product's first goal is the sample-data app, the planner gets design rules and a design playbook,
+  and jobs build to `design/` when a repository has one.

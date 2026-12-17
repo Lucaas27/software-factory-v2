@@ -98,7 +98,8 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 
 - `GET /decisions`, `POST /decisions`, `POST /decisions/{id}/archive`: decisions and notes. Agents read the newest
   (up to 24 KB) on every job; archived entries are left out.
-- `GET /playbooks`: the built-in playbooks.
+- `GET /playbooks`: the built-in playbooks: the factory's, the design playbook the planner follows when it designs a
+  product, and the pinned references for `feat` and `fix` jobs.
 - `GET /source/{repositoryId}?branch=&path=`: read-only view of the local worker's clone.
 - `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `lead`, `worker`, `factory`).
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`

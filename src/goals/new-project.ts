@@ -38,7 +38,7 @@ export function newProjectProblem(plan: {
     : null;
 }
 
-const noRepository =
+export const noRepository =
   "There is no repository yet and your working folder is empty: it only holds your notes to the " +
   "factory. Do not create files for the project, and do not try to create a repository.";
 

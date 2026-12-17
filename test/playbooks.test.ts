@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AgentRun } from "../src/agents/runner.ts";
-import { readBuiltInPlaybooks } from "../src/playbook/files.ts";
+import { readBuiltInPlaybooks, readDesignPlaybook } from "../src/playbook/files.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { JobStore } from "../src/storage/jobs.ts";
@@ -15,10 +15,42 @@ import { executeOneJob } from "../src/workers/execution.ts";
 
 test("the built-in playbooks are read from the playbook folder", async () => {
   const playbooks = await readBuiltInPlaybooks(join(process.cwd(), "playbook"));
-  expect(playbooks.map((entry) => entry.id)).toEqual(["factory", "pstack-feat", "pstack-fix"]);
+  expect(playbooks.map((entry) => entry.id)).toEqual(["factory", "design", "pstack-feat", "pstack-fix"]);
+  expect(playbooks[1]).toMatchObject({
+    title: "Design playbook",
+    appliesTo: "the planner, when it designs a product",
+    source: null,
+  });
   expect(playbooks.every((entry) => entry.content.length > 100)).toBe(true);
-  expect(playbooks[1].source).toContain("pstack");
+  expect(playbooks[2].source).toContain("pstack");
   expect((await readBuiltInPlaybooks(join(tmpdir(), "missing-playbooks")))[0].content).toBe("");
+});
+
+test("the design playbook holds the house style, the hard rules, the checklist and the self-review", async () => {
+  const design = await readDesignPlaybook(join(process.cwd(), "playbook"));
+  for (const rule of [
+    "44-point",
+    "safe area",
+    "dynamic type",
+    "dark mode",
+    "Material",
+    "5 to 7 screens",
+    "390×844",
+    "375×667",
+    "three rounds",
+    "thumb",
+    "one primary action",
+    "contrast",
+  ]) {
+    expect(design).toContain(rule);
+  }
+  expect(await readDesignPlaybook(join(tmpdir(), "missing-playbooks"))).toBe("");
+});
+
+test("the factory playbook tells jobs to build to the approved design", async () => {
+  const [factory] = await readBuiltInPlaybooks(join(process.cwd(), "playbook"));
+  expect(factory.content).toContain("When the repository has `design/`, build screens to it");
+  expect(factory.content).toContain("(`home.png`)");
 });
 
 test("no built-in playbook names a model, an editor or a tool only one agent has", async () => {
