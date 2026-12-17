@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
+import { designProblem, type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
 import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 import { recordAgentDecisions } from "./decisions.ts";
+import { DesignStore } from "./designs.ts";
 import { archivableStates, deleteHeldJob, isParked, JobNotArchivableError } from "./jobs.ts";
 import { assertNotRemoved } from "./repositories.ts";
 import { literals } from "./sql.ts";
@@ -23,6 +24,8 @@ export const goalInput = z
     planner: agentChoice.optional(),
     // Start with a product brief: the planner writes one page and the goals that build it, for the owner to approve.
     product: z.boolean().optional(),
+    // A product shown first as a design the owner approves: for a new repository, or one that has screens already.
+    design: z.enum(["new", "existing"]).optional(),
   })
   .strict();
 
@@ -46,6 +49,13 @@ export type Goal = {
   discussing?: boolean;
   // Starts with a product brief, which only the owner approves.
   product?: true;
+  // Starts with a design for the owner to approve.
+  design?: "new" | "existing";
+  // Builds the sample-data app: the next phase waits until the owner says it looks right, which is `lookedAt`.
+  lookCheck?: true;
+  lookedAt?: number;
+  // Made from the owner's words on how a look-check goal differs from its design.
+  fixesGoalId?: string;
   // The goal this is a phase of, and its place among the phases.
   parentId?: string;
   phase?: number;
@@ -182,6 +192,10 @@ const goalRow = z.object({
   parent_goal_id: z.string().nullable().default(null),
   phase: z.number().int().nullable().default(null),
   product: z.number().int().default(0),
+  design: z.enum(["new", "existing"]).nullable().default(null),
+  look_check: z.number().int().default(0),
+  looked_at: z.number().int().nullable().default(null),
+  fixes_goal_id: z.string().nullable().default(null),
 });
 
 const messageAgent = z
@@ -217,6 +231,10 @@ function toGoal(value: unknown): Goal {
     ...(row.new_project ? { newProject: true } : {}),
     ...(row.discussing ? { discussing: true } : {}),
     ...(row.product ? { product: true } : {}),
+    ...(row.design ? { design: row.design } : {}),
+    ...(row.look_check ? { lookCheck: true } : {}),
+    ...(row.looked_at === null ? {} : { lookedAt: row.looked_at }),
+    ...(row.fixes_goal_id ? { fixesGoalId: row.fixes_goal_id } : {}),
     ...(row.parent_goal_id ? { parentId: row.parent_goal_id, phase: row.phase ?? 1 } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -242,8 +260,8 @@ export class GoalStore {
       this.db
         .prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
-          model, effort, planner_provider, planner_model, planner_effort, product)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          model, effort, planner_provider, planner_model, planner_effort, product, design)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -259,11 +277,15 @@ export class GoalStore {
           data.planner?.provider ?? null,
           data.planner?.model ?? null,
           data.planner?.effort ?? null,
-          data.product && data.repositoryId !== NEW_PROJECT_ID ? 1 : 0,
+          data.product && (data.repositoryId !== NEW_PROJECT_ID || data.design === "new") ? 1 : 0,
+          data.design ?? null,
         );
 
+      // A designed product has no chat first: its planner asks its questions itself.
       if (data.repositoryId === NEW_PROJECT_ID) {
-        this.db.prepare("UPDATE goals SET new_project = 1, discussing = 1 WHERE id = ?").run(id);
+        this.db
+          .prepare("UPDATE goals SET new_project = 1, discussing = ? WHERE id = ?")
+          .run(data.design === "new" ? 0 : 1, id);
       }
 
       for (const issue of issues) {
@@ -904,7 +926,15 @@ export class GoalStore {
       }
 
       if (goal.repositoryId === NEW_PROJECT_ID) {
-        throw new GoalStateError("A new project cannot be split into phases");
+        throw new GoalStateError("This project's repository has not been created yet");
+      }
+
+      const designed =
+        goal.design === "new" || (goal.design === "existing" && new DesignStore(this.db).latest(goalId) !== null);
+      const problem = designed ? designProblem(plan, goal.newProject === true) : null;
+
+      if (problem) {
+        throw new GoalStateError(problem);
       }
 
       const outline = phases.map((phase, index) => `${index + 1}. ${phase.title}`).join("\n");
@@ -912,6 +942,7 @@ export class GoalStore {
         const id = randomUUID();
         const description = [
           phase.description,
+          designed && index === 0 && "Build to the approved design in `design/`.",
           plan.brief && `The product brief the owner approved:\n\n${plan.brief}`,
           `This is phase ${index + 1} of ${phases.length} of the goal "${goal.title}". Plan only this phase; the others ` +
             "are planned after it is finished.",
@@ -937,8 +968,8 @@ export class GoalStore {
         this.db
           .prepare(`
           INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at,
-            updated_at, model, effort, planner_provider, planner_model, planner_effort, parent_goal_id, phase)
-          VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            updated_at, model, effort, planner_provider, planner_model, planner_effort, parent_goal_id, phase, look_check)
+          VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
           .run(
             id,
@@ -956,6 +987,7 @@ export class GoalStore {
             goal.planner?.effort ?? null,
             goalId,
             index + 1,
+            designed && phase.sampleApp ? 1 : 0,
           );
         return id;
       });
@@ -1091,11 +1123,15 @@ export class GoalStore {
     const started: string[] = [];
 
     for (const phase of waiting) {
-      const before = this.db
-        .prepare("SELECT id FROM goals WHERE parent_goal_id = ? AND phase = ?")
+      const row = this.db
+        .prepare("SELECT id, look_check, looked_at FROM goals WHERE parent_goal_id = ? AND phase = ?")
         .get(phase.parent_goal_id, phase.phase - 1);
+      const before =
+        row && z.object({ id: z.string(), look_check: z.number(), looked_at: z.number().nullable() }).parse(row);
+      // The owner looks at the sample-data app before anything is built on it.
+      const looked = before && (!before.look_check || before.looked_at !== null);
 
-      if (before && this.isFinished(z.object({ id: z.string() }).parse(before).id)) {
+      if (before && looked && this.isFinished(before.id)) {
         this.db.prepare("UPDATE jobs SET held = 0 WHERE id = ?").run(phase.planner_job_id);
         this.touch(phase.id, now);
         started.push(phase.id);
@@ -1126,6 +1162,68 @@ export class GoalStore {
       }
 
       this.touch(goalId, now);
+    });
+  }
+
+  /** Records the owner's Looks right on a look-check goal. False when it is not one, or was already looked at. */
+  lookedRight(goalId: string, now = Date.now()): boolean {
+    return (
+      this.db
+        .prepare("UPDATE goals SET looked_at = ?, updated_at = ? WHERE id = ? AND look_check = 1 AND looked_at IS NULL")
+        .run(now, now, goalId).changes > 0
+    );
+  }
+
+  /** A goal that fixes what the owner says differs from the design, while the look-check goal waits for their look. */
+  addFix(goalId: string, words: string, now = Date.now()): Goal {
+    const body = z.string().trim().min(1).max(4_000).parse(words);
+
+    return this.transaction(() => {
+      const goal = this.get(goalId);
+
+      if (!goal) {
+        throw new GoalNotFoundError();
+      }
+
+      if (!goal.lookCheck || goal.lookedAt !== undefined) {
+        throw new GoalStateError("This goal is not waiting for you to look at it");
+      }
+
+      const fix = {
+        repositoryId: goal.repositoryId,
+        title: `Fix: ${goal.title}`.slice(0, 300),
+        description: `${body}\n\nCompare with \`design/\`.`,
+        provider: goal.provider,
+        model: goal.model,
+        effort: goal.effort,
+        planner: goal.planner,
+      };
+      const id = randomUUID();
+      const plannerJobId = this.insertPlannerJob(fix, now);
+      this.db
+        .prepare(`
+        INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
+          model, effort, planner_provider, planner_model, planner_effort, fixes_goal_id)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+        .run(
+          id,
+          fix.repositoryId,
+          fix.title,
+          fix.description,
+          fix.provider,
+          plannerJobId,
+          now,
+          now,
+          fix.model ?? null,
+          fix.effort ?? null,
+          fix.planner?.provider ?? null,
+          fix.planner?.model ?? null,
+          fix.planner?.effort ?? null,
+          goalId,
+        );
+
+      return this.get(id)!;
     });
   }
 
@@ -1268,6 +1366,11 @@ export class GoalStore {
       }
 
       this.db.prepare("UPDATE goals SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now, goalId);
+
+      if (goal.design) {
+        new DesignStore(this.db).remove(goalId);
+      }
+
       return this.get(goalId)!;
     });
   }

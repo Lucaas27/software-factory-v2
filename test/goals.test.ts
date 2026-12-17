@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
+import { NEW_PROJECT_ID } from "../src/goals/new-project.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
 import { AuditStore } from "../src/storage/audit.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
-import { GoalStore } from "../src/storage/goals.ts";
+import { openDatabase } from "../src/storage/database.ts";
+import { GoalStateError, GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
@@ -302,5 +304,126 @@ test("a first plan cannot be answered with words alone", async () => {
     expect(body.messages).toEqual([]);
   } finally {
     close();
+  }
+});
+
+const designed = {
+  summary: "A shop.",
+  brief: "People reserve bread.",
+  phases: [
+    { title: "Sample app", description: "The app with sample data.", sampleApp: true },
+    { title: "Real data", description: "Orders are saved." },
+  ],
+  repository: { name: "shop" },
+};
+const oneJob = { summary: "s", jobs: [{ title: "Do it" }] };
+
+function designSetup() {
+  const dir = mkdtempSync(join(tmpdir(), "factory-design-goals-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const goals = new GoalStore(path);
+  const db = openDatabase(path);
+  const repository = repositories.ensure({ provider: "github", owner: "acme", name: "shop", defaultBranch: "main" });
+  const plannerDone = (goalId: string) =>
+    db.prepare("UPDATE jobs SET state = 'done' WHERE id = (SELECT planner_job_id FROM goals WHERE id = ?)").run(goalId);
+  const product = () => {
+    const goal = goals.create({
+      repositoryId: NEW_PROJECT_ID,
+      title: "Shop",
+      description: "People reserve bread.",
+      provider: "claude",
+      product: true,
+      design: "new",
+    });
+    plannerDone(goal.id);
+    return goal;
+  };
+  const finish = (goalId: string) => {
+    plannerDone(goalId);
+    const [job] = goals.approve(goalId, oneJob);
+    db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(job);
+  };
+
+  return {
+    goals,
+    repository,
+    product,
+    finish,
+    close: () => {
+      db.close();
+      goals.close();
+      repositories.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a designed new product is a product from the start, with no chat first", () => {
+  const f = designSetup();
+
+  try {
+    const goal = f.product();
+    expect(goal).toMatchObject({ newProject: true, product: true, design: "new" });
+    expect(goal.discussing).toBeUndefined();
+  } finally {
+    f.close();
+  }
+});
+
+test("a designed new product is split once its repository exists, and phase 1 waits for the owner's look", () => {
+  const f = designSetup();
+
+  try {
+    const goal = f.product();
+    expect(() => f.goals.approvePhases(goal.id, designed)).toThrow(GoalStateError);
+    f.goals.assignRepository(goal.id, f.repository.id);
+    const { sampleApp: _, ...plain } = designed.phases[0];
+    expect(() => f.goals.approvePhases(goal.id, { ...designed, phases: [plain, designed.phases[1]] })).toThrow(
+      /sampleApp/,
+    );
+
+    const [one, two] = f.goals.approvePhases(goal.id, designed);
+    expect(f.goals.get(one)).toMatchObject({ lookCheck: true, repositoryId: f.repository.id });
+    expect(f.goals.get(one)?.description).toContain("Build to the approved design in `design/`.");
+    expect(f.goals.get(two)?.lookCheck).toBeUndefined();
+
+    f.finish(one);
+    expect(f.goals.startReadyPhases()).toEqual([]);
+    expect(f.goals.lookedRight(two)).toBe(false);
+    expect(f.goals.lookedRight(one, 5)).toBe(true);
+    expect(f.goals.get(one)?.lookedAt).toBe(5);
+    expect(f.goals.startReadyPhases()).toEqual([two]);
+    expect(f.goals.lookedRight(one)).toBe(false);
+  } finally {
+    f.close();
+  }
+});
+
+test("a reply instead of Looks right makes a fix goal, and only before the look", () => {
+  const f = designSetup();
+
+  try {
+    const goal = f.product();
+    f.goals.assignRepository(goal.id, f.repository.id);
+    const [one, two] = f.goals.approvePhases(goal.id, designed);
+    f.finish(one);
+
+    const fix = f.goals.addFix(one, "The buttons are too small.");
+    expect(fix).toMatchObject({
+      title: "Fix: Sample app",
+      repositoryId: f.repository.id,
+      provider: "claude",
+      fixesGoalId: one,
+      state: "draft",
+    });
+    expect(fix.description).toBe("The buttons are too small.\n\nCompare with `design/`.");
+    expect(f.goals.startReadyPhases()).toEqual([]);
+    expect(() => f.goals.addFix(two, "No.")).toThrow(GoalStateError);
+
+    f.goals.lookedRight(one);
+    expect(() => f.goals.addFix(one, "Again.")).toThrow(GoalStateError);
+  } finally {
+    f.close();
   }
 });
