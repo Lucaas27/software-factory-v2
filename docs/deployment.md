@@ -13,10 +13,21 @@ Setting `FACTORY_PUBLIC_ORIGIN` in `.env` turns sign-in on (see below). There ar
 `factory` (the dashboard and API) and `worker` (runs the jobs). They share two named volumes: `factory-data`
 (database, keys, clones, agent homes) and `factory-home` (CLI caches). The port is published on `127.0.0.1` only.
 
-**Update with `scripts/deploy.sh`.** It pulls, rebuilds and restarts the dashboard. The worker restarts only when the
-change touches code it runs, and then it is drained first: it stops taking jobs, finishes the running one and exits
-(`--force` skips the wait and interrupts the job, which can be retried). A dashboard-only update leaves the worker and
-its job alone; a heartbeat that cannot reach the dashboard for a few seconds is retried, and the lease survives. A job
+**Update with `scripts/deploy.sh`**, as root in the install folder. It does the whole deploy:
+
+1. **Backs up**, by starting the systemd service `factory-backup.service`. A failed backup stops the deploy before
+   anything changes. A host without that service is told that no backup was taken; see [Back up](#back-up).
+2. **Updates**: pulls, rebuilds and restarts, as below.
+3. **Checks**, half a minute later, what the worker and the gateway logged since, that neither keeps restarting, and
+   that agents are still kept apart from the factory's files (`scripts/check-isolation.mjs`). The dashboard answering
+   is not enough: it does so even when no job can run.
+
+The last line says `DEPLOY OK`, or `DEPLOY FAILED` with the reason, and then it exits with an error. It does not go back
+to the version before. A change to the script itself takes effect from the next deploy.
+
+The worker restarts only when the change touches code it runs, and then it is drained first: it stops taking jobs,
+finishes the running one and exits (`--force` skips the wait and interrupts the job, which can be retried). A
+dashboard-only update leaves the worker and its job alone; a heartbeat that cannot reach the dashboard for a few seconds is retried, and the lease survives. A job
 that finishes in the same few seconds can have its final report refused; it is then interrupted and can be retried.
 The dashboard is unavailable for about 15 seconds while it restarts.
 

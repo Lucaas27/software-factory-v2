@@ -54,10 +54,10 @@ title check. Never run `npm audit`.
 
 ## Deploying
 
-Back up first (`scripts/backup.mjs`), then run `scripts/deploy.sh`: it rebuilds, restarts the dashboard and restarts
-the worker only when its code changed, draining it first so no running job is cut off. Then read the worker's log
-(`docker compose logs worker`): an HTTP 200 from the dashboard can hide a worker that crashes and restarts. The only
-expected note is an agent that is not signed in.
+Run `scripts/deploy.sh` and read its last line, `DEPLOY OK` or `DEPLOY FAILED`. It backs up where the host has a
+`factory-backup.service` (elsewhere, run `scripts/backup.mjs` first), rebuilds, restarts the dashboard, restarts the
+worker only when its code changed, draining it first so no running job is cut off, and checks the result. See
+[deployment](deployment.md#compose).
 
 ## Proven and unproven
 
