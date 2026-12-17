@@ -72,9 +72,24 @@ export function PhaseEditor({
 
   return (
     <div className="flex flex-col gap-3">
+      {plan.brief !== undefined &&
+        (readOnly ? (
+          <div className="rounded-lg border border-border bg-card p-4">
+            <Markdown className="text-sm">{plan.brief}</Markdown>
+          </div>
+        ) : (
+          <Textarea
+            aria-label="Product brief"
+            value={plan.brief}
+            rows={16}
+            maxLength={6_000}
+            onChange={(event) => onChange({ ...plan, brief: event.target.value })}
+          />
+        ))}
       <p className="m-0 text-sm text-muted-foreground">
-        This goal is split into phases. Each becomes a goal of its own, planned in detail after the one before it is
-        finished.
+        {plan.brief !== undefined
+          ? "These are the goals that build it, in order. Each is planned in detail after the one before it is finished."
+          : "This goal is split into phases. Each becomes a goal of its own, planned in detail after the one before it is finished."}
       </p>
       <ol className="m-0 flex list-none flex-col gap-3 p-0">
         {phases.map((phase, index) => (

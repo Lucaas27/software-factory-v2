@@ -1,3 +1,4 @@
+import { goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackPending } from "../storage/slack.ts";
 
@@ -94,6 +95,80 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
     blocks.push({
       type: "section",
       text: { type: "mrkdwn", text: `<${origin}${path}|Open in Factory>`, verbatim: true },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
+/** A product's brief and its goals, to approve. `question` holds the plan as it was stored. */
+export function briefMessage(pending: SlackPending, origin?: string): SlackText {
+  const plan = goalPlan.parse(JSON.parse(pending.question));
+  const headline = "A product brief is ready for you.";
+  const brief = plan.brief ?? plan.summary;
+  const steps = plan.phases ?? plan.jobs;
+  const blocks: Block[] = [section(`${headline}\n${pending.title}`)];
+
+  if (pending.recommendation) {
+    blocks.push(section(`The planner says:\n${pending.recommendation}`));
+  }
+
+  for (let at = 0; at < brief.length; at += sectionMax) {
+    blocks.push(section(brief.slice(at, at + sectionMax)));
+  }
+
+  blocks.push(section(plan.phases ? "The goals, in the order they are built:" : "The jobs:"));
+  // Each with what it tells its planner to do: that is part of what an Approve lets through.
+  const shown = steps.map((step, index) => `${index + 1}. ${step.title}\n${step.description}`);
+
+  for (const step of shown.slice(0, 30)) {
+    blocks.push(section(step));
+  }
+
+  const complete = productProblem(plan) === null;
+  const whole = shown.every((step) => step.length <= sectionMax) && shown.length <= 30;
+  blocks.push({
+    type: "context",
+    elements: [
+      plain(
+        !complete
+          ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
+          : whole
+            ? "Approve to start, or reply in this thread to change it."
+            : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
+      ),
+    ],
+  });
+
+  if (complete && whole) {
+    blocks.push({
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "approve_brief",
+          style: "primary",
+          text: plain("Approve"),
+          value: pending.ref,
+          confirm: {
+            title: plain("Approve this?"),
+            text: plain("The first goal is planned right away."),
+            confirm: plain("Approve"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    });
+  }
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
     });
   }
 

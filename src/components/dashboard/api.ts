@@ -922,6 +922,8 @@ export async function createGoal(
     planner?: { provider: "claude" | "codex" | "copilot"; model?: string; effort?: string };
     // Open GitHub issues for the planner to refine into jobs.
     issues?: number[];
+    // The planner writes a product brief and the goals that build it, instead of a list of jobs.
+    product?: true;
   },
 ): Promise<GoalSummary> {
   const response = await request("/api/v1/goals", {

@@ -151,6 +151,8 @@ export type Lease = {
     discussing: boolean;
     // One phase of a larger goal: plan its jobs, never split it again.
     phase: boolean;
+    // A product to work out: plan a brief and the goals that build it.
+    product: boolean;
   } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
@@ -616,7 +618,7 @@ export class ClaimStore {
   private planFor(jobId: string): Lease["plan"] {
     const row = this.db
       .prepare(
-        "SELECT id, title, description, new_project, discussing, parent_goal_id FROM goals WHERE planner_job_id = ?",
+        "SELECT id, title, description, new_project, discussing, parent_goal_id, product FROM goals WHERE planner_job_id = ?",
       )
       .get(jobId);
 
@@ -632,6 +634,7 @@ export class ClaimStore {
         new_project: z.number(),
         discussing: z.number(),
         parent_goal_id: z.string().nullable(),
+        product: z.number(),
       })
       .parse(row);
     const conversation = this.db
@@ -667,6 +670,7 @@ export class ClaimStore {
       newProject: goal.new_project === 1,
       discussing: goal.discussing === 1,
       phase: goal.parent_goal_id !== null,
+      product: goal.product === 1,
     };
   }
 

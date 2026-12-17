@@ -38,6 +38,7 @@ import {
   maxGoalIssues,
   plannerPrompt,
   planProblem,
+  productProblem,
   unknownIssues,
 } from "../goals/plan.ts";
 import type { Job } from "../jobs/model.ts";
@@ -274,6 +275,7 @@ const claimSchema = z.object({
           newProject: z.boolean().default(false),
           discussing: z.boolean().default(false),
           phase: z.boolean().default(false),
+          product: z.boolean().default(false),
         })
         .nullable()
         .default(null),
@@ -1913,6 +1915,7 @@ export async function executeOneJob(
                     lease.plan.newProject,
                     lease.plan.phase,
                     lease.plan.currentPlan,
+                    lease.plan.product,
                   ),
                   // The answer to a question it asked in an attempt that has ended.
                   lease.feedback,
@@ -2032,7 +2035,13 @@ export async function executeOneJob(
             try {
               const parsed = goalPlan.safeParse(JSON.parse(text));
               const unknown = parsed.success ? unknownIssues(parsed.data, lease.plan.issues) : [];
-              const missing = parsed.success && lease.plan.newProject ? newProjectProblem(parsed.data) : null;
+              const missing = !parsed.success
+                ? null
+                : lease.plan.newProject
+                  ? newProjectProblem(parsed.data)
+                  : lease.plan.product
+                    ? productProblem(parsed.data)
+                    : null;
               if (parsed.success && !unknown.length && !missing) {
                 plan = parsed.data;
                 break;
