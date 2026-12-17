@@ -24,6 +24,8 @@ a tunnel or a login page unchanged.
   **Allow** button, which asks you to confirm. Only the button lets it through. A reply never does, whatever it says.
 - A product brief arrives with an **Approve** button. Reply in its thread to have it written again. To start one,
   write `product <repository>: what it should do and look like`.
+- You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
+  day and when its agent has reached a usage limit.
 - Outside a thread, `status` lists what waits for you, `pause` stops the lead agent and `resume` starts it again.
 - Secret values are never taken from Slack. A request for one links you to the dashboard.
 

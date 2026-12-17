@@ -1,6 +1,6 @@
 import { goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
-import type { SlackPending } from "../storage/slack.ts";
+import type { SlackNotice, SlackPending } from "../storage/slack.ts";
 
 // What the owner reads in Slack. Anything an agent or a ticket wrote sits in a plain_text field, which Slack does not
 // read for mentions, links or formatting. `text` is what a phone shows and Slack reads it as markup, so it holds only
@@ -169,6 +169,34 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
         text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
         verbatim: true,
       },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
+const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
+  goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
+  lead_paused: {
+    headline: "The lead agent has stopped for today.",
+    more: "It has used up its runs for today and starts again at midnight UTC. You can raise the number in Settings.",
+  },
+  lead_limit: {
+    headline: "The lead agent is waiting for its usage limit.",
+    more: "Its agent has reached a usage limit. It carries on by itself once the limit resets.",
+  },
+};
+
+/** Something the owner is only told. */
+export function noticeMessage(notice: SlackNotice, origin?: string): SlackText {
+  const { headline, more } = notices[notice.status];
+  const blocks: Block[] = [section(notice.title ? `${headline}\n${notice.title}` : headline), section(more)];
+
+  if (origin) {
+    const path = notice.goalId ? `/goals/${encodeURIComponent(notice.goalId)}` : "/settings";
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `<${origin}${path}|Open in Factory>`, verbatim: true },
     });
   }
 

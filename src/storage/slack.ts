@@ -5,8 +5,19 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question" | "brief";
-const slackKind = z.enum(["item", "question", "brief"]);
+export type SlackKind = "item" | "question" | "brief" | "notice";
+const slackKind = z.enum(["item", "question", "brief", "notice"]);
+const noticeStatus = z.enum(["goal_finished", "lead_paused", "lead_limit"]);
+
+/** Something the owner is told and has nothing to do about. */
+export type SlackNotice = {
+  ref: string;
+  status: z.infer<typeof noticeStatus>;
+  goalId: string | null;
+  title: string | null;
+};
+// Older than this it is no longer news, such as when the chat is first set up.
+const newsMs = 2 * 60 * 60_000;
 
 /** Something that waits for the owner, with what its message shows. */
 export type SlackPending = {
@@ -157,6 +168,40 @@ export class SlackStore {
           secrets: row.secrets === 1,
         };
       });
+  }
+
+  /** What the owner should be told and has not been, oldest first. */
+  notices(): SlackNotice[] {
+    return this.db
+      .prepare(`
+      SELECT o.event_id, o.status, g.id AS goal_id, g.title
+      FROM notification_outbox o LEFT JOIN goals g ON g.id = o.job_id
+      WHERE o.status IN ('goal_finished', 'lead_paused', 'lead_limit') AND o.occurred_at >= ?
+        AND NOT EXISTS (SELECT 1 FROM slack_messages m WHERE m.kind = 'notice' AND m.ref = o.event_id)
+      ORDER BY o.occurred_at, o.rowid LIMIT 10
+    `)
+      .all(new Date(this.now() - newsMs).toISOString())
+      .map((value) => {
+        const row = z
+          .object({
+            event_id: z.string(),
+            status: noticeStatus,
+            goal_id: z.string().nullable(),
+            title: z.string().nullable(),
+          })
+          .parse(value);
+
+        return { ref: row.event_id, status: row.status, goalId: row.goal_id, title: row.title };
+      });
+  }
+
+  /** A notice was sent. Nothing about it can change later, so its message is never looked at again. */
+  told(ref: string, at: { channel: string; ts: string }): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO slack_messages (channel, ts, kind, ref, open, posted_at) VALUES (?, ?, 'notice', ?, 0, ?)",
+      )
+      .run(at.channel, at.ts, ref, this.now());
   }
 
   posted(message: SlackPosted): void {
