@@ -124,6 +124,20 @@ test("counts screens: pages other than the index", () => {
   expect(screenCount(pack({ "log.html": "" }))).toBe(2);
 });
 
+test("counts screens without their empty, loading and error pages or their shots", () => {
+  const screens = ["today", "log", "week", "streak", "settings"];
+  const files = [
+    ...["index.html", "brief.md", "flow.md", "style.md", "tokens.json"],
+    ...screens.map((screen) => `${screen}.html`),
+    ...["today", "log", "week", "streak"].flatMap((screen) =>
+      ["empty", "loading", "error"].map((state) => `${screen}-${state}.html`),
+    ),
+    ...screens.map((screen) => `shots/${screen}.png`),
+  ].map((path) => ({ path }));
+
+  expect(screenCount(files)).toBe(5);
+});
+
 test("every problem of a pack is listed, so it can be fixed in one go; the first is designPackProblem's", () => {
   const files = pack({ "home.html": "<script>x</script>", "list.html": '<p onclick="x">Hi</p>' }).filter(
     (file) => file.path !== "flow.md",

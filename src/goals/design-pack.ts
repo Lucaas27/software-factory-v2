@@ -103,6 +103,10 @@ export function designPackProblems(files: readonly DesignFile[]): string[] {
   return problems;
 }
 
+/** Screens the owner is shown: pages other than the index and each screen's empty, loading and error pages. */
 export function screenCount(files: readonly { path: string }[]): number {
-  return files.filter((file) => file.path.endsWith(".html") && file.path !== "index.html").length;
+  return files.filter(
+    (file) =>
+      file.path.endsWith(".html") && file.path !== "index.html" && !/-(?:empty|loading|error)\.html$/.test(file.path),
+  ).length;
 }
