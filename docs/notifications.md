@@ -26,7 +26,7 @@ a tunnel or a login page unchanged.
   write `product <repository>: what it should do and look like`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.
-- Outside a thread, `status` lists what waits for you, `pause` stops the lead agent and `resume` starts it again.
+- Outside a thread, `status` lists what waits for you and what is running, `pause` stops the lead agent and `resume` starts it again.
 - Secret values are never taken from Slack. A request for one links you to the dashboard.
 
 Only the saved member ID is obeyed, and only in the direct message with the app. Anyone who can use that Slack account
