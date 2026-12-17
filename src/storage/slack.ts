@@ -45,6 +45,10 @@ const pendingRow = z.object({
   matches: json(z.array(z.object({ path: z.string(), line: z.string() }))),
   secrets: z.number(),
 });
+// An agent can be answered while it waits, or after it gave its place back. One whose worker died cannot.
+const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_extract((
+  SELECT data FROM job_events WHERE job_id = j.id ORDER BY sequence DESC LIMIT 1
+), '$.step') = 'park_question'))`;
 const keepSeenMs = 7 * 24 * 60 * 60_000;
 
 export class SlackStore {
@@ -63,6 +67,11 @@ export class SlackStore {
   }
 
   setOwner(owner: string | null): void {
+    // What was sent to someone else has not been sent to this one.
+    if (owner !== null && owner !== this.owner()) {
+      this.db.prepare("DELETE FROM slack_messages WHERE open = 1").run();
+    }
+
     this.db.prepare("UPDATE slack_settings SET owner = ? WHERE id = 1").run(owner);
   }
 
@@ -109,7 +118,7 @@ export class SlackStore {
           q.secrets IS NOT NULL, q.asked_at
         FROM job_questions q JOIN jobs j ON j.id = q.job_id LEFT JOIN repositories r ON r.id = j.repository_id
         WHERE q.answer IS NULL AND q.id = (SELECT MAX(id) FROM job_questions WHERE job_id = j.id)
-          AND j.lead = 0 AND j.archived = 0 AND j.state IN ('waiting', 'interrupted')
+          AND j.lead = 0 AND j.archived = 0 AND ${answerable}
           AND (COALESCE(r.lead_enabled, 0) = 0 OR EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1))
           AND NOT EXISTS (SELECT 1 FROM lead_items i WHERE i.state = 'open' AND i.subject_job_id = j.id)
       ) w
@@ -174,6 +183,19 @@ export class SlackStore {
     return { jobId: found.job_id, secrets: found.secrets === 1 };
   }
 
+  /** Whether the question this item of the lead's is about is still the one its agent waits on. */
+  stillAsks(itemId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(`
+        SELECT 1 FROM lead_items i JOIN job_questions q
+          ON q.id = (SELECT MAX(id) FROM job_questions WHERE job_id = i.subject_job_id)
+        WHERE i.id = ? AND (i.subject_goal_id IS NOT NULL OR (q.answer IS NULL AND i.about = 'question:' || q.id))
+      `)
+        .get(itemId),
+    );
+  }
+
   /** Messages that still look open although what they are about has been dealt with. */
   settled(): (SlackPosted & { outcome: string })[] {
     return this.db
@@ -188,7 +210,7 @@ export class SlackStore {
       LEFT JOIN jobs j ON j.id = q.job_id
       WHERE m.open = 1 AND CASE m.kind
         WHEN 'item' THEN COALESCE(i.state, 'gone') <> 'open'
-        ELSE q.id IS NULL OR q.answer IS NOT NULL OR j.state NOT IN ('waiting', 'interrupted')
+        ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END
       LIMIT 10

@@ -1,7 +1,7 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
-import { itemMessage, settledMessage } from "../slack/messages.ts";
+import { itemMessage, replyMessage, settledMessage } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { JobStore } from "../storage/jobs.ts";
@@ -11,6 +11,17 @@ import { TokenStore } from "../storage/tokens.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
+
+// Slack's words for a message it will not take, however often it is sent.
+const neverSent = new Set(["invalid_blocks", "invalid_blocks_format", "msg_too_long", "invalid_arguments"]);
+const neverChanged = new Set([
+  ...neverSent,
+  "message_not_found",
+  "cant_update_message",
+  "channel_not_found",
+  "edit_window_closed",
+]);
+const refused = (error: unknown, codes: Set<string>) => error instanceof SlackApiError && codes.has(error.code);
 
 export type SlackChat = { run: () => Promise<void>; close: () => void };
 
@@ -30,11 +41,16 @@ export function createSlackChat(
   let running = false;
   let closed = false;
   let said: string | null = null;
+  // Kept apart: messages can go out while nothing can come back, and the other way round.
+  const problems: { connection: string | null; sending: string | null } = { connection: null, sending: null };
 
-  const report = (problem: string | null) => {
+  const report = (part: keyof typeof problems, found: string | null) => {
     if (closed) {
       return;
     }
+
+    problems[part] = found;
+    const problem = problems.connection ?? problems.sending;
 
     slack.setProblem(problem);
 
@@ -57,7 +73,12 @@ export function createSlackChat(
       }
     },
     say: async (channel, text, thread) => {
-      await postMessage(botToken, channel, { text, ...(thread ? { thread_ts: thread } : {}) }, fetcher);
+      await postMessage(
+        botToken,
+        channel,
+        { ...replyMessage(text), ...(thread ? { thread_ts: thread } : {}) },
+        fetcher,
+      );
     },
   });
 
@@ -90,32 +111,44 @@ export function createSlackChat(
       appToken,
       url: (token) => socketUrl(token, fetcher),
       onEnvelope,
-      onProblem: report,
+      onProblem: (problem) => report("connection", problem),
       ...(options.open ? { open: options.open } : {}),
     });
     await socket.ensure();
 
     try {
       for (const pending of slack.unposted()) {
-        const sent = await postMessage(botToken, owner, itemMessage(pending, origin), fetcher);
-        slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
-        report(null);
+        try {
+          const sent = await postMessage(botToken, owner, itemMessage(pending, origin), fetcher);
+          slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
+        } catch (error) {
+          if (!refused(error, neverSent)) {
+            throw error;
+          }
+
+          // It still waits in the dashboard. Noted as dealt with here, so the ones behind it are sent.
+          console.error(`[slack] Slack would not take a message: ${(error as SlackApiError).code}`);
+          slack.posted({ kind: pending.kind, ref: pending.ref, channel: "unsent", ts: pending.ref });
+          slack.closed("unsent", pending.ref);
+        }
       }
 
       for (const message of slack.settled()) {
         try {
           await updateMessage(botToken, message, settledMessage(message.outcome), fetcher);
         } catch (error) {
-          // A message the owner deleted has nothing left to mark.
-          if (!(error instanceof SlackApiError) || error.code !== "message_not_found") {
+          // A message that was deleted, or sent by an app since replaced, can never be marked.
+          if (!refused(error, neverChanged)) {
             throw error;
           }
         }
 
         slack.closed(message.channel, message.ts);
       }
+
+      report("sending", null);
     } catch (error) {
-      report(error instanceof SlackApiError ? error.code : "unexpected_error");
+      report("sending", error instanceof SlackApiError ? error.code : "unexpected_error");
     }
   };
 

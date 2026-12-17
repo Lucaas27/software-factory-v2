@@ -14,6 +14,9 @@ type Block =
 export type SlackText = { text: string; blocks: Block[]; unfurl_links: false; unfurl_media: false };
 
 const plain = (text: string, max = 2_900): Plain => ({ type: "plain_text", text: text.slice(0, max), emoji: false });
+// What one section holds. An Allow is only offered when everything it lets through fits, whole.
+const sectionMax = 2_900;
+const shownMatches = 8;
 const section = (text: string): Block => ({ type: "section", text: plain(text) });
 const message = (text: string, blocks: Block[]): SlackText => ({
   text,
@@ -39,15 +42,13 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
   if (item.stops.length) {
     blocks.push(section(`This touches ${item.stops.map((stop) => stopWords[stop]).join(" and ")}.`));
   }
-  if (item.matches.length) {
-    blocks.push(
-      section(
-        item.matches
-          .slice(0, 8)
-          .map((match) => `${match.path}\n  ${match.line}`)
-          .join("\n"),
-      ),
-    );
+  const lines = item.matches.map((match) => `${match.path}\n  ${match.line}`);
+  const flagged = lines.slice(0, shownMatches).join("\n");
+  const whole = lines.length <= shownMatches && flagged.length <= sectionMax && item.question.length <= sectionMax;
+  const allowable = item.kind === "item" && item.stops.length > 0 && !item.secrets;
+
+  if (lines.length) {
+    blocks.push(section(flagged));
   }
   if (item.reason) {
     blocks.push({ type: "context", elements: [plain(item.reason, 1_500)] });
@@ -59,14 +60,16 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
       plain(
         item.secrets
           ? "It asks for a secret. Open the dashboard to give it: secrets are not taken from Slack."
-          : item.stops.length
-            ? "Press Allow to let it through, or reply in this thread. A reply never allows it."
-            : "Reply in this thread.",
+          : allowable && !whole
+            ? "There is more here than fits in Slack. Open the dashboard to read all of it and allow it in the dashboard, or reply in this thread. A reply never allows it."
+            : item.stops.length
+              ? "Press Allow to let it through, or reply in this thread. A reply never allows it."
+              : "Reply in this thread.",
       ),
     ],
   });
 
-  if (item.kind === "item" && item.stops.length) {
+  if (allowable && whole) {
     blocks.push({
       type: "actions",
       elements: [
@@ -95,6 +98,11 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
   }
 
   return message(headline, blocks);
+}
+
+/** What the app says back. It can hold a title someone else wrote, so it is plain text too. */
+export function replyMessage(words: string): SlackText {
+  return message(words.split("\n")[0] ?? "", [section(words)]);
 }
 
 export function settledMessage(outcome: string): SlackText {

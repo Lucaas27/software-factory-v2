@@ -186,3 +186,81 @@ test("what Slack refuses is kept for Settings to show, and sent again later", as
   await f.running.run();
   expect(f.slack.unposted()).toEqual([]);
 });
+
+test("a connection that has gone quiet for good is replaced after half an hour", async () => {
+  let now = 1_000_000;
+  let opened = 0;
+  const socket = new SlackSocket({
+    appToken: "xapp-test",
+    url: async () => "wss://example.test/link",
+    onEnvelope: async () => {},
+    onProblem: () => {},
+    open: () => {
+      opened++;
+      return fakeSocket().socket;
+    },
+    now: () => now,
+  });
+  await socket.ensure();
+  now += 29 * 60_000;
+  await socket.ensure();
+  expect(opened).toBe(1);
+  now += 2 * 60_000;
+  await socket.ensure();
+  expect(opened).toBe(2);
+});
+
+function twoItems(f: ReturnType<typeof chat>) {
+  f.tokens.set("slack_bot", "xoxb-test-value");
+  f.tokens.set("slack_app", "xapp-test-value");
+  f.slack.setOwner("U0OWNER");
+
+  return ["First?", "Second?"].map((question) => {
+    f.clock.now += 1_000;
+    const job = f.job();
+    f.delivered(job.id);
+    return f.lead.ask({ subject: { jobId: job.id }, kind: "review", question, reason: "r" });
+  });
+}
+
+test("a message Slack will never take does not hold up the others", async () => {
+  const f = chat((method, body) =>
+    method === "chat.postMessage" && JSON.stringify(body).includes("First?")
+      ? { ok: false, error: "invalid_blocks" }
+      : working(method),
+  );
+  twoItems(f);
+  await f.running.run();
+  expect(f.calls.filter((call) => JSON.stringify(call.body).includes("Second?"))).toHaveLength(1);
+  await f.running.run();
+  expect(f.calls.filter((call) => JSON.stringify(call.body).includes("First?"))).toHaveLength(1);
+});
+
+test("a message Slack will not let us change does not hold up the others", async () => {
+  let posted = 0;
+  const f = chat((method, body) => {
+    if (method === "chat.postMessage") {
+      return { ok: true, channel: "D1", ts: `${++posted}.1` };
+    }
+    if (method === "chat.update" && body.ts === "1.1") {
+      return { ok: false, error: "cant_update_message" };
+    }
+    return working(method);
+  });
+  const ids = twoItems(f);
+  await f.running.run();
+  for (const id of ids) {
+    f.lead.reply(id, "ok");
+  }
+  await f.running.run();
+  expect(f.slack.settled()).toEqual([]);
+});
+
+test("sending that works does not hide a connection that does not", async () => {
+  const f = chat((method) =>
+    method === "apps.connections.open" ? { ok: false, error: "invalid_auth" } : working(method),
+  );
+  twoItems(f);
+  await f.running.run();
+  expect(f.slack.problem()).toBe("invalid_auth");
+});

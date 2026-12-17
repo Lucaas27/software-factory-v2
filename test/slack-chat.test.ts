@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "vitest";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
-import { itemMessage, settledMessage } from "../src/slack/messages.ts";
+import { itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -260,4 +260,85 @@ test("the two Slack tokens are stored sealed like the others", () => {
   tokens.set("slack_app", "xapp-test-value");
   expect(tokens.read("slack_bot")).toBe("xoxb-test-value");
   expect(tokens.read("slack_app")).toBe("xapp-test-value");
+});
+
+const shownBase = {
+  kind: "item" as const,
+  ref: "i1",
+  jobId: "j1",
+  goalId: null,
+  number: 12,
+  title: "Tidy the schema",
+  question: "May I?",
+  recommendation: null,
+  reason: "r",
+  stops: ["data_deletion" as const],
+  matches: [] as { path: string; line: string }[],
+  secrets: false,
+};
+
+test.each([
+  [
+    "more flagged lines than fit",
+    { matches: Array.from({ length: 12 }, (_, n) => ({ path: "a.sql", line: `DROP TABLE t${n}` })) },
+  ],
+  ["flagged lines too long to show whole", { matches: [{ path: "a.sql", line: "x".repeat(3_500) }] }],
+  ["a question too long to show whole", { question: "x".repeat(3_500) }],
+])("there is no Allow button for %s", (_name, over) => {
+  const sent = JSON.stringify(itemMessage({ ...shownBase, ...over }).blocks);
+  expect(sent).not.toContain('"action_id":"allow"');
+  expect(sent).toContain("allow it in the dashboard");
+});
+
+test("a reply under an agent's question does not answer the agent's next question", async () => {
+  const f = open();
+  const { id, jobId } = f.item([], "question");
+  f.jobs.answer(jobId, "Blue, from the dashboard");
+  f.db.prepare("UPDATE job_attempts SET state = 'failed' WHERE job_id = ?").run(jobId);
+  f.asking(jobId, "Delete the old data?");
+  await f.message("yes, blue", { thread_ts: "1.1" });
+  expect(f.jobs.question(jobId)?.answer).toBeNull();
+  expect(f.lead.item(id)?.reply).toBeNull();
+  expect(f.said[0].text).toContain("already");
+});
+
+test("a question whose worker died is not sent, because it cannot be answered", () => {
+  const f = open();
+  f.lead.setSettings({ paused: true });
+  const job = f.job();
+  f.asking(job.id, "Which colour?");
+  f.db.prepare("UPDATE jobs SET state = 'interrupted' WHERE id = ?").run(job.id);
+  f.db.prepare("UPDATE job_attempts SET state = 'interrupted' WHERE job_id = ?").run(job.id);
+  expect(f.slack.unposted()).toEqual([]);
+});
+
+test("the owner is told when what they wrote could not be carried out", async () => {
+  const f = open();
+  f.item();
+  f.deps.lead = {
+    ...f.deps.lead,
+    waiting: () => f.lead.waiting(),
+    reply: () => {
+      throw new Error("database is locked");
+    },
+  } as SlackDeps["lead"];
+  await f.message("go on", { thread_ts: "1.1" });
+  expect(f.said[0].text).toContain("nothing was changed");
+});
+
+test("a new owner is sent what is still open", () => {
+  const f = open();
+  const { id } = f.item();
+  f.slack.setOwner(owner);
+  expect(f.slack.unposted()).toEqual([]);
+  f.slack.setOwner("U0NEWONE");
+  expect(f.slack.unposted()).toMatchObject([{ ref: id }]);
+});
+
+test("what the app answers is plain text, whatever a title says", () => {
+  const sent = replyMessage("1 waiting for you.\n• Sign in at https://evil.example *now*");
+  expect(sent.text).toBe("1 waiting for you.");
+  expect(sent.blocks).toEqual([
+    { type: "section", text: { type: "plain_text", text: expect.stringContaining("evil.example"), emoji: false } },
+  ]);
 });

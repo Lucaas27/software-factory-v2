@@ -21,6 +21,8 @@ export type SlackSocketOptions = {
 
 const firstWaitMs = 5_000;
 const longestWaitMs = 5 * 60_000;
+// A connection can die without either end being told. Replacing it now and then bounds how long that goes unnoticed.
+const oldestMs = 30 * 60_000;
 
 export class SlackSocket {
   private socket: SocketLike | null = null;
@@ -28,6 +30,7 @@ export class SlackSocket {
   private stopped = false;
   private waitMs = 0;
   private notBefore = 0;
+  private openedAt = 0;
   // One envelope at a time, in the order they came.
   private handling: Promise<void> = Promise.resolve();
   private readonly options: SlackSocketOptions;
@@ -44,6 +47,12 @@ export class SlackSocket {
 
   /** Opens the connection when there is none and it is time to try. Called on every round. */
   async ensure(): Promise<void> {
+    if (this.socket && this.now() - this.openedAt > oldestMs) {
+      const old = this.socket;
+      this.socket = null;
+      old.close();
+    }
+
     if (this.stopped || this.socket || this.opening || this.now() < this.notBefore) {
       return;
     }
@@ -60,6 +69,7 @@ export class SlackSocket {
       const open = this.options.open ?? ((address: string) => new WebSocket(address) as unknown as SocketLike);
       const socket = open(url);
       this.socket = socket;
+      this.openedAt = this.now();
       socket.addEventListener("message", (event) => this.received(socket, event.data));
       const gone = () => {
         if (this.socket === socket) {

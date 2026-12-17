@@ -74,7 +74,11 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
     const [{ value, action_ts }] = actions;
 
     if (user.id === owner && deps.slack.first(`click:${value}:${action_ts}`)) {
-      await deps.say(channel.id, allow(deps, value), message.ts);
+      await deps.say(
+        channel.id,
+        attempt(() => allow(deps, value)),
+        message.ts,
+      );
     }
 
     return;
@@ -94,11 +98,28 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
   }
 
   if (event.thread_ts) {
-    await deps.say(event.channel, answer(deps, event.channel, event.thread_ts, text), event.thread_ts);
+    const thread = event.thread_ts;
+    await deps.say(
+      event.channel,
+      attempt(() => answer(deps, event.channel, thread, text)),
+      thread,
+    );
     return;
   }
 
-  await deps.say(event.channel, command(deps, text));
+  await deps.say(
+    event.channel,
+    attempt(() => command(deps, text)),
+  );
+}
+
+/** An event is handled once, so what goes wrong with it is said rather than tried again. */
+function attempt(act: () => string): string {
+  try {
+    return act();
+  } catch {
+    return "That didn't work, so nothing was changed. Open the dashboard and try it there.";
+  }
 }
 
 function allow(deps: SlackDeps, id: string): string {
@@ -153,6 +174,10 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
   }
   if (item.secrets) {
     return inDashboard;
+  }
+  // A reply to an agent's question is that agent's answer, so it must still be the question the message showed.
+  if (item.kind === "question" && !deps.slack.stillAsks(item.id)) {
+    return already;
   }
 
   deps.lead.reply(item.id, words);
