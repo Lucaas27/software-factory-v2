@@ -38,6 +38,15 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 - A different agent, model and effort can plan (schema 42). A goal too large for one plan splits into phases planned one
   after another on the real code (schema 43).
 - Reference page: decisions and notes agents write and read; playbooks (built-in, per repository, in-repo).
+- The design stage (schema 65): `product new: …` in Slack has the planner design the product first, with a design
+  playbook, 5 to 7 mockup screens and at most three questions. The worker checks the pack (plain HTML and CSS, 40 files,
+  4 MB) and uploads it file by file; the server keeps it as version N of the goal's design, opened at
+  `/design/<goal>/v<N>/` behind sign-in with a sandbox policy. Each reply in the thread brings the next version. One
+  approval, for Slack and the dashboard, creates a new product's public repository (lead on, `auto_merge`), commits the
+  design to `design/` (a pull request for a repository the factory has), makes the phase goals and deletes the stored
+  versions; a retry carries on from the saved repository. Goal 1 is the real app with sample data; goal 2 waits for the
+  owner's **Looks right**, and a reply instead sets a fix goal. The lead is given the job's screenshots and compares
+  them with `design/shots/`. Not yet run on a real product.
 
 ## Dashboard
 
@@ -128,22 +137,3 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".
 - `scripts/deploy.sh` does the whole deploy: backup first, then the update, then checks of the worker, the gateway and
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
-- Design plans: a product's first goal is the sample-data app, the planner gets design rules and a design playbook,
-  and jobs build to `design/` when a repository has one.
-- Design packs: the designing planner writes its pack to a folder, the worker checks it and sends it file by file, and
-  the server makes it version N of the goal's design when the plan arrives.
-- Design pages: the owner opens version N of a goal's design at `/design/<goal>/v<N>/` behind sign-in, served with a
-  sandbox policy so the agent's pages cannot run anything or act as the owner; signed out, it goes to sign-in.
-- Designs in Slack: `product new: …` starts a new product's design, the design message links to version N with the
-  brief's start, the goals and Approve, and each reply in its thread brings the next version.
-- Approving a product: one approval for Slack and the dashboard creates a new product's public repository with the
-  lead on and `auto_merge`, commits the design to `design/` (or opens a pull request for a repository the factory has),
-  makes the phase goals and deletes the stored design; a retry carries on from the saved repository. Committing now
-  refuses duplicate paths and unreadable GitHub answers.
-- Looks right: once goal 1 of a new product is built, Slack asks the owner to check it against the design with its pull
-  requests and a **Looks right** button that releases goal 2; a reply in the thread sets a fix goal, and the question
-  is asked again once the fix is done.
-- The lead sees screenshots: a review's material names up to 8 screenshot proofs of the newest attempt (1 MB each,
-  `after-<screen>.png` first), read into the lease at claim time so no copy outlives the proof; the worker writes them
-  to `images/` beside the lead and removes them after the run; the lead compares each with `design/shots/<screen>.png`
-  and sends back a visible difference the goal did not ask for.
