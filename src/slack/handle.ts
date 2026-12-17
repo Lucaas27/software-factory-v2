@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { AuditRecord } from "../storage/audit.ts";
+import type { GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
 import type { LeadStore } from "../storage/lead.ts";
+import type { RepositoryStore } from "../storage/repositories.ts";
+import type { SettingsStore } from "../storage/settings.ts";
 import type { SlackStore } from "../storage/slack.ts";
 
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
@@ -11,6 +14,9 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "answer" | "question">;
+  goals: Pick<GoalStore, "approve" | "approvePhases" | "create" | "latestPlan" | "say">;
+  repositories: Pick<RepositoryStore, "list">;
+  settings: Pick<SettingsStore, "get">;
   log(entry: AuditRecord): void;
   /** Writes to the owner, in the thread of `thread` when given. */
   say(channel: string, text: string, thread?: string): Promise<void>;
@@ -40,7 +46,9 @@ const clickEvent = z.object({
     user: z.object({ id: z.string() }),
     channel: z.object({ id: z.string() }),
     message: z.object({ ts: z.string() }),
-    actions: z.tuple([z.object({ action_id: z.literal("allow"), value: z.string(), action_ts: z.string() })]),
+    actions: z.tuple([
+      z.object({ action_id: z.enum(["allow", "approve_brief"]), value: z.string(), action_ts: z.string() }),
+    ]),
   }),
 });
 
@@ -55,9 +63,47 @@ export function typed(text: string): string {
 }
 
 const already = "This was already dealt with, so nothing was changed.";
+const howToProduct =
+  "Write: product <repository>: what it should do and look like\nI'll send you a brief and the goals to approve.";
 const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
-  "• status: what waits for you\n• pause: stop the lead agent\n• resume: start it again";
+  "• status: what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
+  "• product <repository>: what you want: I write a brief and the goals, for you to approve";
+
+function product(deps: SlackDeps, text: string): string {
+  const asked = /^product\s+([^\s:]+)\s*:\s*([\s\S]+)$/i.exec(text);
+
+  if (!asked) {
+    return howToProduct;
+  }
+
+  const [, name, description] = asked;
+  const named = name.toLowerCase();
+  const all = deps.repositories.list();
+  const matching = all.filter(
+    (repository) =>
+      repository.name.toLowerCase() === named || `${repository.owner}/${repository.name}`.toLowerCase() === named,
+  );
+
+  if (matching.length !== 1) {
+    const names = all.map((repository) => `• ${repository.owner}/${repository.name}`).join("\n");
+
+    return `I ${matching.length ? "know more than one" : "don't know a"} repository called that. Use one of these:\n${names}`;
+  }
+
+  const [repository] = matching;
+  const provider = deps.settings.get().enabledProviders[0];
+
+  if (!provider) {
+    return "No agent is switched on. Switch one on in the dashboard's Settings first.";
+  }
+
+  const title = description.split("\n")[0].trim().slice(0, 120);
+  deps.goals.create({ repositoryId: repository.id, title, description: description.trim(), provider, product: true });
+  deps.log({ action: "goal.created", summary: `Set a product goal from Slack: ${title}`, repositoryId: repository.id });
+
+  return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;
+}
 
 /** One envelope from Slack's socket. Anything that is not the owner talking to the app is ignored. */
 export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<void> {
@@ -71,12 +117,12 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
 
   if (click.success) {
     const { user, channel, message, actions } = click.data.payload;
-    const [{ value, action_ts }] = actions;
+    const [{ action_id, value, action_ts }] = actions;
 
     if (user.id === owner && deps.slack.first(`click:${value}:${action_ts}`)) {
       await deps.say(
         channel.id,
-        attempt(() => allow(deps, value)),
+        attempt(() => (action_id === "allow" ? allow(deps, value) : approveBrief(deps, value))),
         message.ts,
       );
     }
@@ -140,6 +186,24 @@ function allow(deps: SlackDeps, id: string): string {
   return "Allowed. It carries on from here.";
 }
 
+function approveBrief(deps: SlackDeps, ref: string): string {
+  const goalId = deps.slack.briefGoal(ref);
+  const stored = goalId ? deps.goals.latestPlan(goalId) : null;
+
+  if (!goalId || !stored || String(stored.id) !== ref) {
+    return already;
+  }
+
+  const made = stored.plan.phases
+    ? deps.goals.approvePhases(goalId, stored.plan)
+    : deps.goals.approve(goalId, stored.plan);
+  deps.log({ action: "goal.approved", summary: "Approved a product brief from Slack" });
+
+  return stored.plan.phases
+    ? `Approved. ${made.length} goals, and the first one is being planned now.`
+    : `Approved. ${made.length} job${made.length === 1 ? " is" : "s are"} queued.`;
+}
+
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
 
 function answer(deps: SlackDeps, channel: string, thread: string, text: string): string {
@@ -150,6 +214,19 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
   }
 
   const words = text.slice(0, 4_000);
+
+  if (about.kind === "brief") {
+    const goalId = deps.slack.briefGoal(about.ref);
+
+    if (!goalId) {
+      return already;
+    }
+
+    deps.goals.say(goalId, words);
+    deps.log({ action: "goal.message", summary: "Replied to a product brief from Slack" });
+
+    return "Sent to the planner. The new brief will arrive here.";
+  }
 
   if (about.kind === "question") {
     const open = deps.slack.questionJob(about.ref);
@@ -193,6 +270,10 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
 function command(deps: SlackDeps, text: string): string {
   const word = text.toLowerCase();
+
+  if (/^product\b/.test(word)) {
+    return product(deps, text);
+  }
 
   if (word === "pause" || word === "resume") {
     const paused = word === "pause";

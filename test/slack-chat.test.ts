@@ -25,6 +25,9 @@ function open() {
     slack,
     lead: f.lead,
     jobs: f.jobs,
+    goals: f.goals,
+    repositories: f.repositories,
+    settings: f.settings,
     log: () => {},
     say: async (channel, text, thread) => {
       said.push({ channel, text, ...(thread ? { thread } : {}) });

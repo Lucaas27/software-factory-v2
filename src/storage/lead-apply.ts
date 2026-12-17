@@ -191,6 +191,9 @@ function carryOut(
       jobs.sendBack(jobOf(run), run.version, decision.text!, by);
       break;
     case "approve":
+      if (goals.get(goalOf(run))?.product) {
+        return instead("a product brief is yours to approve");
+      }
       approvePlan(goals, goalOf(run), now);
       break;
     case "change":

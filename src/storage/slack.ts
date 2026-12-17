@@ -5,7 +5,8 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question";
+export type SlackKind = "item" | "question" | "brief";
+const slackKind = z.enum(["item", "question", "brief"]);
 
 /** Something that waits for the owner, with what its message shows. */
 export type SlackPending = {
@@ -32,7 +33,7 @@ const json = <T extends z.ZodType>(schema: T) =>
     .transform((text) => JSON.parse(text) as unknown)
     .pipe(schema);
 const pendingRow = z.object({
-  kind: z.enum(["item", "question"]),
+  kind: slackKind,
   ref: z.string(),
   job_id: z.string().nullable(),
   goal_id: z.string().nullable(),
@@ -113,6 +114,13 @@ export class SlackStore {
         LEFT JOIN goals g ON g.planner_job_id = j.id
         LEFT JOIN goals sg ON sg.id = i.subject_goal_id
         WHERE i.state = 'open'
+          -- A brief has a message of its own, whether or not there is a lead.
+          AND NOT (i.kind = 'plan' AND COALESCE(sg.product, 0) = 1)
+        UNION ALL
+        SELECT 'brief', CAST(gp.id AS TEXT), NULL, g.id, NULL, g.title, gp.plan, NULL, '', '[]', '[]', 0, gp.created_at
+        FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
+        WHERE g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
+          AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
         UNION ALL
         SELECT 'question', CAST(q.id AS TEXT), j.id, NULL, j.number, j.title, q.question, NULL, '', '[]', '[]',
           q.secrets IS NOT NULL, q.asked_at
@@ -158,11 +166,7 @@ export class SlackStore {
       .prepare("SELECT kind, ref, channel, ts FROM slack_messages WHERE channel = ? AND ts = ?")
       .get(channel, ts);
 
-    return row
-      ? z
-          .object({ kind: z.enum(["item", "question"]), ref: z.string(), channel: z.string(), ts: z.string() })
-          .parse(row)
-      : null;
+    return row ? z.object({ kind: slackKind, ref: z.string(), channel: z.string(), ts: z.string() }).parse(row) : null;
   }
 
   /** The job whose agent still waits for an answer to this very question, or null. */
@@ -196,19 +200,42 @@ export class SlackStore {
     );
   }
 
+  /** The goal whose brief this plan still is: the latest one, finished and waiting for the owner. Or null. */
+  briefGoal(ref: string): string | null {
+    const row = this.db
+      .prepare(`
+      SELECT g.id FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
+      WHERE gp.id = ? AND g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
+        AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
+    `)
+      .get(Number(ref));
+
+    return row ? z.object({ id: z.string() }).parse(row).id : null;
+  }
+
   /** Messages that still look open although what they are about has been dealt with. */
   settled(): (SlackPosted & { outcome: string })[] {
     return this.db
       .prepare(`
       SELECT m.kind, m.ref, m.channel, m.ts,
         CASE COALESCE(i.state, '') WHEN 'allowed' THEN 'You allowed this.' WHEN 'replied' THEN 'You replied.'
-          ELSE CASE WHEN q.answer IS NOT NULL THEN 'This was answered.' ELSE 'This no longer waits for you.' END
+          ELSE CASE
+            WHEN q.answer IS NOT NULL THEN 'This was answered.'
+            WHEN g.state = 'approved' THEN 'You approved this.'
+            WHEN g.state = 'draft' THEN 'The planner is writing this again.'
+            ELSE 'This no longer waits for you.'
+          END
         END AS outcome
       FROM slack_messages m
       LEFT JOIN lead_items i ON m.kind = 'item' AND i.id = m.ref
       LEFT JOIN job_questions q ON m.kind = 'question' AND q.id = CAST(m.ref AS INTEGER)
       LEFT JOIN jobs j ON j.id = q.job_id
+      LEFT JOIN goal_plans gp ON m.kind = 'brief' AND gp.id = CAST(m.ref AS INTEGER)
+      LEFT JOIN goals g ON g.id = gp.goal_id
+      LEFT JOIN jobs p ON p.id = g.planner_job_id
       WHERE m.open = 1 AND CASE m.kind
+        WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
+          OR gp.id <> (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
         WHEN 'item' THEN COALESCE(i.state, 'gone') <> 'open'
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
@@ -219,7 +246,7 @@ export class SlackStore {
       .map((row) =>
         z
           .object({
-            kind: z.enum(["item", "question"]),
+            kind: slackKind,
             ref: z.string(),
             channel: z.string(),
             ts: z.string(),

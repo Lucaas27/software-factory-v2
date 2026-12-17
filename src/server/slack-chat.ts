@@ -1,11 +1,14 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
-import { itemMessage, replyMessage, settledMessage } from "../slack/messages.ts";
+import { briefMessage, itemMessage, replyMessage, settledMessage } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AuditStore } from "../storage/audit.ts";
+import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { LeadStore } from "../storage/lead.ts";
+import { RepositoryStore } from "../storage/repositories.ts";
+import { SettingsStore } from "../storage/settings.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 
@@ -36,6 +39,9 @@ export function createSlackChat(
   const tokens = new TokenStore(databasePath, { secretKey: options.secretKey });
   const jobs = new JobStore(databasePath);
   const lead = new LeadStore(databasePath, { secretKey: options.secretKey });
+  const goals = new GoalStore(databasePath);
+  const repositories = new RepositoryStore(databasePath);
+  const settings = new SettingsStore(databasePath);
   const audit = new AuditStore(databasePath);
   let socket: SlackSocket | null = null;
   let running = false;
@@ -65,6 +71,9 @@ export function createSlackChat(
     slack,
     lead,
     jobs,
+    goals,
+    repositories,
+    settings,
     log: (entry) => {
       try {
         audit.record(entry);
@@ -119,7 +128,8 @@ export function createSlackChat(
     try {
       for (const pending of slack.unposted()) {
         try {
-          const sent = await postMessage(botToken, owner, itemMessage(pending, origin), fetcher);
+          const message = pending.kind === "brief" ? briefMessage(pending, origin) : itemMessage(pending, origin);
+          const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {
           if (!refused(error, neverSent)) {
@@ -169,7 +179,7 @@ export function createSlackChat(
     close: () => {
       closed = true;
       socket?.stop();
-      for (const store of [slack, tokens, jobs, lead, audit]) {
+      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit]) {
         store.close();
       }
     },

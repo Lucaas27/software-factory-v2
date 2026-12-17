@@ -1,3 +1,4 @@
+import { goalPlan } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackPending } from "../storage/slack.ts";
 
@@ -94,6 +95,68 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
     blocks.push({
       type: "section",
       text: { type: "mrkdwn", text: `<${origin}${path}|Open in Factory>`, verbatim: true },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
+/** A product's brief and its goals, to approve. `question` holds the plan as it was stored. */
+export function briefMessage(pending: SlackPending, origin?: string): SlackText {
+  const plan = goalPlan.parse(JSON.parse(pending.question));
+  const headline = "A product brief is ready for you.";
+  const steps = plan.phases ?? plan.jobs;
+  const brief = plan.brief ?? plan.summary;
+  const list = steps.map((step, index) => `${index + 1}. ${step.title}`).join("\n");
+  const blocks: Block[] = [section(`${headline}\n${pending.title}`)];
+
+  for (let at = 0; at < brief.length; at += sectionMax) {
+    blocks.push(section(brief.slice(at, at + sectionMax)));
+  }
+
+  const heading = plan.phases ? "The goals, in the order they are built:" : "The jobs:";
+  blocks.push(section(`${heading}\n${list}`));
+  const whole = heading.length + list.length + 1 <= sectionMax;
+  blocks.push({
+    type: "context",
+    elements: [
+      plain(
+        whole
+          ? "Approve to start, or reply in this thread to change it."
+          : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
+      ),
+    ],
+  });
+
+  if (whole) {
+    blocks.push({
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "approve_brief",
+          style: "primary",
+          text: plain("Approve"),
+          value: pending.ref,
+          confirm: {
+            title: plain("Approve this?"),
+            text: plain(plan.phases ? "The first goal is planned right away." : "Its jobs are queued right away."),
+            confirm: plain("Approve"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    });
+  }
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
     });
   }
 

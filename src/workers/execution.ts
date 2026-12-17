@@ -274,6 +274,7 @@ const claimSchema = z.object({
           newProject: z.boolean().default(false),
           discussing: z.boolean().default(false),
           phase: z.boolean().default(false),
+          product: z.boolean().default(false),
         })
         .nullable()
         .default(null),
@@ -1913,6 +1914,7 @@ export async function executeOneJob(
                     lease.plan.newProject,
                     lease.plan.phase,
                     lease.plan.currentPlan,
+                    lease.plan.product,
                   ),
                   // The answer to a question it asked in an attempt that has ended.
                   lease.feedback,

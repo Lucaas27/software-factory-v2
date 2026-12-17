@@ -21,6 +21,8 @@ export const goalInput = z
     effort: jobInput.shape.effort,
     // A different agent to plan with. Left out, the planner is the agent above.
     planner: agentChoice.optional(),
+    // Start with a product brief: the planner writes one page and the goals that build it, for the owner to approve.
+    product: z.boolean().optional(),
   })
   .strict();
 
@@ -42,6 +44,8 @@ export type Goal = {
   newProject?: boolean;
   // Still being talked through: no plan is written until the person asks for one.
   discussing?: boolean;
+  // Starts with a product brief, which only the owner approves.
+  product?: true;
   // The goal this is a phase of, and its place among the phases.
   parentId?: string;
   phase?: number;
@@ -177,6 +181,7 @@ const goalRow = z.object({
   discussing: z.number().int().default(0),
   parent_goal_id: z.string().nullable().default(null),
   phase: z.number().int().nullable().default(null),
+  product: z.number().int().default(0),
 });
 
 const messageAgent = z
@@ -211,6 +216,7 @@ function toGoal(value: unknown): Goal {
     ...(row.archived ? { archived: true } : {}),
     ...(row.new_project ? { newProject: true } : {}),
     ...(row.discussing ? { discussing: true } : {}),
+    ...(row.product ? { product: true } : {}),
     ...(row.parent_goal_id ? { parentId: row.parent_goal_id, phase: row.phase ?? 1 } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -236,8 +242,8 @@ export class GoalStore {
       this.db
         .prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
-          model, effort, planner_provider, planner_model, planner_effort)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)
+          model, effort, planner_provider, planner_model, planner_effort, product)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -253,6 +259,7 @@ export class GoalStore {
           data.planner?.provider ?? null,
           data.planner?.model ?? null,
           data.planner?.effort ?? null,
+          data.product && data.repositoryId !== NEW_PROJECT_ID ? 1 : 0,
         );
 
       if (data.repositoryId === NEW_PROJECT_ID) {
@@ -905,6 +912,7 @@ export class GoalStore {
         const id = randomUUID();
         const description = [
           phase.description,
+          plan.brief && `The product brief the owner approved:\n\n${plan.brief}`,
           `This is phase ${index + 1} of ${phases.length} of the goal "${goal.title}". Plan only this phase; the others ` +
             "are planned after it is finished.",
           `The phases:\n${outline}`,

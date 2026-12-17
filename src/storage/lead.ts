@@ -663,7 +663,7 @@ export class LeadStore {
         i.kind = 'question' AND (
           SELECT secrets FROM job_questions WHERE job_id = j.id ORDER BY id DESC LIMIT 1
         ) IS NOT NULL AS secrets,
-        i.kind = 'plan' AND i.stops = '[]' AND g.new_project = 0 AND g.discussing = 0 AND EXISTS (
+        i.kind = 'plan' AND i.stops = '[]' AND g.new_project = 0 AND g.discussing = 0 AND g.product = 0 AND EXISTS (
           SELECT 1 FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'you' AND m.by_lead = 0
             AND m.id > g.handed_over_after
         ) AS can_hand_over
@@ -794,11 +794,11 @@ export class LeadStore {
 
   private replyAboutPlan(goalId: string, words: string): void {
     const goal = z
-      .object({ new_project: z.number(), discussing: z.number() })
-      .parse(this.db.prepare("SELECT new_project, discussing FROM goals WHERE id = ?").get(goalId));
+      .object({ new_project: z.number(), discussing: z.number(), product: z.number() })
+      .parse(this.db.prepare("SELECT new_project, discussing, product FROM goals WHERE id = ?").get(goalId));
 
     // The lead may not decide on these, so the words are for the planner.
-    if (goal.new_project || goal.discussing) {
+    if (goal.new_project || goal.discussing || goal.product) {
       new GoalStore(this.db).say(goalId, words, this.now());
     } else {
       this.markHandedOver(goalId);

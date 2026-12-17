@@ -57,6 +57,8 @@ const plannedPhase = z
 export const goalPlan = z
   .object({
     summary: z.string().trim().min(1).max(2_000),
+    // Only for a goal that starts with a product brief: the page the person approves.
+    brief: z.string().trim().min(1).max(6_000).optional(),
     // Either the jobs to build, or (for a goal too large for one plan) the phases to plan one after another.
     jobs: z.array(plannedJob).max(maxPlanJobs).default([]),
     phases: z.array(plannedPhase).min(2).max(maxPlanPhases).optional(),
@@ -147,6 +149,16 @@ const splitRules =
   "Each description must stand alone: what the phase delivers and what it relies on from earlier phases, in a few " +
   "sentences. Name the GitHub issues a phase covers as #number in its description.";
 
+const productRules =
+  "This goal is a product to work out. Do not list jobs. Write two things for the person to approve: a brief, and the " +
+  `goals that build the product. Write the plan file as {"summary": "...", "brief": "...", "phases": [{"title": "...", ` +
+  `"description": "..."}]}, with 2 to ${maxPlanPhases} phases. ` +
+  "The brief is one page of Markdown, at most 4,000 characters, in everyday words and with no file or code names, under " +
+  "these headings: Who it is for, What they can do, How it looks and feels, Left out, Decided for you. Under the last " +
+  "one, list what you filled in that they did not say, so they can change it. " +
+  "Each phase is one goal: something a person can see or use once it is merged, in the order to build them. Its " +
+  "description stands alone in a few sentences: what it delivers and what it relies on from the goals before it.";
+
 const briefRules =
   "Be brief. The summary is at most 3 sentences and 500 characters, with no lists of every issue or file. " +
   "An outcome is at most 500 characters and notes at most 6,000. " +
@@ -161,6 +173,7 @@ export function plannerPrompt(
   newProject = false,
   phase = false,
   currentPlan = "",
+  product = false,
 ): string {
   return [
     "You are planning, not building. " +
@@ -169,42 +182,50 @@ export function plannerPrompt(
         : currentPlan
           ? "Read the goal, your plan and the conversation below"
           : "Read this repository and the goal below") +
-      ", then split the goal into a short list " +
-      `of jobs (1 to ${maxPlanJobs}) that other agents will build one at a time, each as its own pull request.`,
+      (product
+        ? ", then work out the product it describes."
+        : ", then split the goal into a short list " +
+          `of jobs (1 to ${maxPlanJobs}) that other agents will build one at a time, each as its own pull request.`),
     newProject
       ? newProjectPlanRules
       : "Do not change, commit or push anything. Only read the code and write the plan file.",
     "Write the plan as JSON to the file named in the FACTORY_PLAN_FILE environment variable, in this shape:",
-    JSON.stringify(
-      {
-        summary: "Two or three short sentences in plain words: what will be built and in what order.",
-        notes: "For your next turn: which files hold what, and facts from the code the plan rests on.",
-        jobs: [
-          {
-            title: "Short plain title, without file or code names",
-            outcome:
-              "One or two everyday sentences: what the person gets or can do once this is done. No file or code names.",
-            description: "1. First thing to change and where.\n2. Next step.",
-            changeType: "feat",
-            acceptanceCriteria: ["A check a person can verify, in everyday words"],
-            dependsOn: [],
-            ...(issues.length ? { issues: [issues[0].number] } : {}),
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-    briefRules,
-    plainWriting,
-    "changeType is one of feat, fix, perf, refactor, docs, test, build, ci, chore, style. dependsOn lists the " +
-      "positions (0 is the first job) of jobs that must be done first. Keep each job small enough for one review. " +
-      "No loops between jobs.",
-    phase
-      ? "This goal is one phase of a larger goal. Plan only this phase, as jobs. Do not split it into phases."
-      : newProject
-        ? ""
-        : splitRules,
+    product && productRules,
+    product && plainWriting,
+    !product &&
+      JSON.stringify(
+        {
+          summary: "Two or three short sentences in plain words: what will be built and in what order.",
+          notes: "For your next turn: which files hold what, and facts from the code the plan rests on.",
+          jobs: [
+            {
+              title: "Short plain title, without file or code names",
+              outcome:
+                "One or two everyday sentences: what the person gets or can do once this is done. No file or code names.",
+              description: "1. First thing to change and where.\n2. Next step.",
+              changeType: "feat",
+              acceptanceCriteria: ["A check a person can verify, in everyday words"],
+              dependsOn: [],
+              ...(issues.length ? { issues: [issues[0].number] } : {}),
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    !product && briefRules,
+    !product && plainWriting,
+    !product &&
+      "changeType is one of feat, fix, perf, refactor, docs, test, build, ci, chore, style. dependsOn lists the " +
+        "positions (0 is the first job) of jobs that must be done first. Keep each job small enough for one review. " +
+        "No loops between jobs.",
+    product
+      ? ""
+      : phase
+        ? "This goal is one phase of a larger goal. Plan only this phase, as jobs. Do not split it into phases."
+        : newProject
+          ? ""
+          : splitRules,
     `# Goal: ${goal.title}`,
     goal.description,
     issues.length && issueSection(issues),

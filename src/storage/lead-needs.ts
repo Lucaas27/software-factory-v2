@@ -55,6 +55,7 @@ const planRow = z.object({
   version: z.number().int(),
   generation: z.number().int(),
   new_project: z.number().int(),
+  product: z.number().int(),
   // The owner wrote to the planner and has not handed the plan over since.
   owner_wrote: z.number().int(),
 });
@@ -128,7 +129,7 @@ export function leadWork(db: DatabaseSync, now: number, mergeGiveUps: (subject: 
   const jobs = db
     .prepare(`
     SELECT j.id, j.state, j.version, r.owner, r.name, d.status, d.head_sha, d.pull_request_number, d.merge_until,
-      d.conflicting, d.closed, g.id AS goal_id, g.state AS goal_state, g.discussing, g.archived AS goal_archived,
+      d.conflicting, d.closed, g.id AS goal_id, g.state AS goal_state, MAX(g.discussing, g.product) AS discussing, g.archived AS goal_archived,
       (SELECT MAX(generation) FROM job_attempts WHERE job_id = j.id) AS generation
     FROM jobs j
     JOIN repositories r ON r.id = j.repository_id AND r.lead_enabled = 1 AND r.removed = 0
@@ -148,7 +149,7 @@ export function leadWork(db: DatabaseSync, now: number, mergeGiveUps: (subject: 
 
   const plans = db
     .prepare(`
-    SELECT g.id, p.version, g.new_project,
+    SELECT g.id, p.version, g.new_project, g.product,
       (SELECT generation FROM goal_plans WHERE goal_id = g.id ORDER BY id DESC LIMIT 1) AS generation,
       EXISTS (
         SELECT 1 FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'you' AND m.by_lead = 0
@@ -168,7 +169,15 @@ export function leadWork(db: DatabaseSync, now: number, mergeGiveUps: (subject: 
   for (const plan of plans) {
     const subject = { goalId: plan.id };
 
-    if (plan.new_project) {
+    if (plan.product) {
+      work.questions.push({
+        subject,
+        kind: "plan",
+        question:
+          "This is the brief for a product and the goals that build it. Approve it on the goal's page, or reply to change it.",
+        reason: "What the product is, is yours to decide.",
+      });
+    } else if (plan.new_project) {
       work.questions.push({
         subject,
         kind: "plan",

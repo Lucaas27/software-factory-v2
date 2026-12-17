@@ -369,6 +369,7 @@ export function NewGoalDialog({
   const [message, setMessage] = useState<string | null>(null);
   const [provider, setProvider, providerOptions] = useProviderChoice("claude");
   const [ownPlanner, setOwnPlanner] = useState(false);
+  const [product, setProduct] = useState(false);
   const [plannerProvider, setPlannerProvider] = useState("claude");
   const [repositoryId, setRepositoryId] = useState(defaultRepositoryId ?? "");
   const [issues, setIssues] = useState<RepositoryIssue[] | null>(null);
@@ -384,6 +385,7 @@ export function NewGoalDialog({
       setChosen([]);
       setMessage(null);
       setOwnPlanner(false);
+      setProduct(false);
     }
   }, [open, defaultRepositoryId]);
 
@@ -431,6 +433,7 @@ export function NewGoalDialog({
             }
           : {}),
         ...(chosen.length ? { issues: chosen } : {}),
+        ...(product && !newProject ? { product: true as const } : {}),
       });
       onOpenChange(false);
       onCreated(goal);
@@ -515,6 +518,24 @@ export function NewGoalDialog({
           <Field label="Details" hint="What it should do, for whom, and anything the planner must know.">
             <Textarea name="description" maxLength={20_000} rows={6} disabled={pending} />
           </Field>
+          {!newProject && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={product}
+                disabled={pending}
+                onChange={(event) => setProduct(event.target.checked)}
+              />
+              <span>
+                Start with a product brief
+                <span className="block text-xs text-muted-foreground">
+                  Describe what the product should do and look like. You get a one-page brief and the goals that build
+                  it, to approve before anything is planned.
+                </span>
+              </span>
+            </label>
+          )}
           <Field label="Agent" hint="Builds the jobs, and plans them too unless you choose a separate planner below.">
             <Select
               name="provider"
