@@ -152,6 +152,12 @@ review, the commit to check out. It carries no secrets, connections or publishin
 delivered or kept. The agent's only output is the JSON file named in `FACTORY_DECISION_FILE`, checked against
 `src/lead/decision.ts`; an invalid one gets one more try, and both tries share 20 minutes.
 
+A review's material also carries the attempt's screenshot proofs as images: at most 8, each at most 1 MB, and only
+names that are plain file names. The worker writes them to `images/` in the folder the lead starts in and removes them
+after the run. The prompt tells the lead to compare each with `design/shots/<same name>` in the checkout, where that
+exists, and to send the job back for a visible difference the goal did not ask for. Screenshots left out are still
+named in the material, as pictures that are not shown.
+
 ## Agents
 
 - **Claude** runs with `--permission-mode auto` and `CLAUDE_CONFIG_DIR=<agent HOME>/.claude`. Sign in with

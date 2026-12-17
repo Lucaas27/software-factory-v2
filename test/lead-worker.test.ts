@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -38,7 +38,7 @@ function open(options: { secretKey?: Buffer } = {}) {
   });
   const claim = (lane?: "lead") => claims.claimForCredential(credential, randomUUID(), undefined, lane);
   /** Queues a lead run that reviews a delivered job. */
-  const review = (small = false) => {
+  const review = (small = false, images: { name: string; data: string }[] = []) => {
     const job = f.job();
     const generation = f.delivered(job.id, { headSha: head });
     const id = f.lead.queueRun({
@@ -47,7 +47,7 @@ function open(options: { secretKey?: Buffer } = {}) {
       version: f.jobs.get(job.id)!.version,
       generation,
       headSha: head,
-      material: { title: job.title, small, sections: [{ heading: "Ticket", text: "Add a basket" }] },
+      material: { title: job.title, small, sections: [{ heading: "Ticket", text: "Add a basket" }], images },
     })!;
 
     return { id, job, runJob: f.lead.run(id)!.jobId };
@@ -101,7 +101,12 @@ test("a lead run is given its material and the commit, and no secret or delivery
   expect(lease.lead).toEqual({
     kind: "review",
     headSha: head,
-    material: { title: "Add a basket", small: false, sections: [{ heading: "Ticket", text: "Add a basket" }] },
+    material: {
+      title: "Add a basket",
+      small: false,
+      sections: [{ heading: "Ticket", text: "Add a basket" }],
+      images: [],
+    },
   });
   expect(lease).toMatchObject({ environment: {}, secretNames: [], feedback: null, plan: null, deliveryMode: "manual" });
   for (const name of ["mcp", "proxy", "withheld", "continues", "conflict"]) {
@@ -114,7 +119,11 @@ test("a lead run is given its material and the commit, and no secret or delivery
 });
 
 /** Runs the lead's lane once, with an agent that writes these files, one per run. */
-async function execute(f: ReturnType<typeof open>, answers: (string | Error | null)[]) {
+async function execute(
+  f: ReturnType<typeof open>,
+  answers: (string | Error | null)[],
+  during: (config: RunnerConfiguration) => void = () => {},
+) {
   const api = createWorkerApi({ claims: f.claims, now: () => f.clock.now });
   const dir = mkdtempSync(join(tmpdir(), "factory-lead-run-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -155,6 +164,7 @@ async function execute(f: ReturnType<typeof open>, answers: (string | Error | nu
       const answer = answers[configs.length];
       configs.push(config);
       prompts.push(prompt);
+      during(config);
       if (typeof answer === "string") {
         writeFileSync(config.env!.FACTORY_DECISION_FILE!, answer);
       }
@@ -202,6 +212,39 @@ test("the agent does not start inside the work it reviews, whose own settings an
   expect(checkout.startsWith(`${config.cwd}/`)).toBe(false);
   expect(config.outsideRepository).toBe(true);
   expect(run.prompts[0]).toContain(checkout);
+});
+
+test("the screenshots are in images/ beside the lead while it runs, and gone after", async () => {
+  const f = open();
+  const home = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const cart = Buffer.from([0xff, 0xd8, 0xff, 4, 5]);
+  f.review(false, [
+    { name: "home.png", data: home.toString("base64") },
+    { name: "cart.jpg", data: cart.toString("base64") },
+  ]);
+  const seen: Record<string, Buffer> = {};
+  const run = await execute(f, [JSON.stringify(merge)], (config) => {
+    for (const name of readdirSync(join(config.cwd, "images"))) {
+      seen[name] = readFileSync(join(config.cwd, "images", name));
+    }
+  });
+
+  await expect(run.result).resolves.toMatchObject({ status: "ready" });
+  expect(seen).toEqual({ "home.png": home, "cart.jpg": cart });
+  expect(run.prompts[0]).toContain("The pull request's screenshots are in images/.");
+  expect(existsSync(join(run.configs[0].cwd, "images"))).toBe(false);
+});
+
+test("a review without screenshots gets no images folder", async () => {
+  const f = open();
+  f.review();
+  let made = true;
+  const run = await execute(f, [JSON.stringify(merge)], (config) => {
+    made = existsSync(join(config.cwd, "images"));
+  });
+  await run.result;
+  expect(made).toBe(false);
+  expect(run.prompts[0]).not.toContain("images/");
 });
 
 test("a small change is reviewed with low effort", async () => {

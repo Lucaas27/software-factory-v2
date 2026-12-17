@@ -7,6 +7,7 @@ import {
   type LeadAction,
   type LeadKind,
   type LeadMaterial,
+  type LeadMaterialInput,
   leadDecision,
   leadKinds,
   leadLimits,
@@ -38,7 +39,7 @@ export type LeadRunInput = {
   version: number;
   generation?: number;
   headSha?: string;
-  material: LeadMaterial;
+  material: LeadMaterialInput;
 };
 
 export type LeadRun = {

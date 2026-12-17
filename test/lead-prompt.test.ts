@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { type LeadMaterial, leadKinds, leadLimits, stopNames } from "../src/lead/decision.ts";
+import { type LeadMaterialInput, leadKinds, leadLimits, stopNames } from "../src/lead/decision.ts";
 import { leadPrompt } from "../src/lead/prompt.ts";
 
-const material = (small = false): LeadMaterial => ({
+const material = (small = false): LeadMaterialInput => ({
   title: "Add a basket",
   small,
   sections: [
@@ -50,4 +50,14 @@ test("the repository's own instructions and decisions are given to judge by", ()
 
   expect(prompt).toContain("Prices are in cents.");
   expect(prompt).toContain("We use one currency.");
+});
+
+test("a review with screenshots is told to compare them with the design's, and one without is not", () => {
+  const withImages = leadPrompt("review", { ...material(), images: [{ name: "home.png", data: "iVBO" }] }, "/w");
+  expect(withImages).toContain(
+    "The pull request's screenshots are in images/. When the checkout has design/shots/<same name>, open both and " +
+      "compare them. A visible difference the goal did not ask for is a reason to send the job back.",
+  );
+  expect(leadPrompt("review", material(), "/w")).not.toContain("images/");
+  expect(leadPrompt("review", { ...material(), images: [] }, "/w")).toBe(leadPrompt("review", material(), "/w"));
 });

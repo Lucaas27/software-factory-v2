@@ -431,6 +431,16 @@ async function readDesignPack(directory: string): Promise<{ found: number; files
   return { found: paths.length, files, problems: [...unread, ...designPackProblems(files)] };
 }
 
+/** Writes the pull request's screenshots for the lead, from base64. */
+async function writeLeadImages(directory: string, images: readonly { name: string; data: string }[]): Promise<void> {
+  await makeAgentDirectories(directory);
+
+  for (const image of images) {
+    // The names were checked as plain file names, so none of them leads out of the folder.
+    await writeAgentFile(join(directory, image.name), Buffer.from(image.data, "base64"), { exclusive: true });
+  }
+}
+
 /** Writes earlier versions of the design as v<N>/ folders the planner can read but not change. */
 async function writeDesignVersions(
   directory: string,
@@ -1743,8 +1753,13 @@ export async function executeOneJob(
       // An agent loads settings, hooks and instructions from the folder it starts in. The lead judges what is in the
       // checkout, so it must not start there: a pull request could otherwise write the lead's decision itself.
       const leadDirectory = join(factoryDirectory, "lead");
+      // The pull request's screenshots, kept outside the checkout so the work under review cannot change them.
+      const imagesDirectory = join(leadDirectory, "images");
       if (lead) {
         await guard(makeAgentDirectories(leadDirectory).catch(() => {}));
+        if (lead.material.images.length) {
+          await guard(writeLeadImages(imagesDirectory, lead.material.images));
+        }
       }
       if (!lead) {
         say(`Started work on branch ${workspace.branch}.`);
@@ -1990,30 +2005,34 @@ export async function executeOneJob(
         let prompt = leadPrompt(lead.kind, lead.material, workspace.path, lease.repository ?? {});
         let sessionId: string | undefined;
         let decision: LeadDecision | undefined;
-        for (let round = 0; ; round++) {
-          config.timeoutMs = Math.max(1, Math.min(selectedRunner.timeoutMs, Math.ceil(ends - clock.now())));
-          sessionId = (await runAgent(prompt, sessionId)).sessionId;
-          const text = await guard(readAgentFile(leadFile, maxDecisionBytes));
-          let problem = "The decision file is missing, empty or too large.";
-          if (text) {
-            try {
-              const parsed = schema.safeParse(JSON.parse(text));
-              if (parsed.success) {
-                decision = parsed.data;
-                break;
+        try {
+          for (let round = 0; ; round++) {
+            config.timeoutMs = Math.max(1, Math.min(selectedRunner.timeoutMs, Math.ceil(ends - clock.now())));
+            sessionId = (await runAgent(prompt, sessionId)).sessionId;
+            const text = await guard(readAgentFile(leadFile, maxDecisionBytes));
+            let problem = "The decision file is missing, empty or too large.";
+            if (text) {
+              try {
+                const parsed = schema.safeParse(JSON.parse(text));
+                if (parsed.success) {
+                  decision = parsed.data;
+                  break;
+                }
+                problem = `The decision is not valid: ${decisionProblem(parsed.error)}.`;
+              } catch {
+                problem = "The decision file is not valid JSON.";
               }
-              problem = `The decision is not valid: ${decisionProblem(parsed.error)}.`;
-            } catch {
-              problem = "The decision file is not valid JSON.";
             }
+            say(problem);
+            if (round >= maxPlanFixRounds) {
+              break;
+            }
+            prompt =
+              `${problem} Write the whole decision to FACTORY_DECISION_FILE again, in the same JSON shape, and ` +
+              "finish.";
           }
-          say(problem);
-          if (round >= maxPlanFixRounds) {
-            break;
-          }
-          prompt =
-            `${problem} Write the whole decision to FACTORY_DECISION_FILE again, in the same JSON shape, and ` +
-            "finish.";
+        } finally {
+          await removeAgentPath(imagesDirectory);
         }
         await report("verifying");
         const state = decision ? "ready" : "failed";

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, expect, test, vi } from "vitest";
 import { ProviderError } from "../src/delivery/providers.ts";
 import type { LeadDecision } from "../src/lead/decision.ts";
@@ -382,4 +383,84 @@ test("an answer about missing checks is not asked for again when the merge is th
   await next();
   expect(lead.items()).toEqual([]);
   expect(runs()).toMatchObject([{ kind: "review", state: "queued" }]);
+});
+
+/** A job delivered twice, and a way to keep proofs for an attempt of it. */
+function withProofs() {
+  const f = setup();
+  const { id } = f.job();
+  let at = Date.now();
+  const proof = (generation: number, name: string, kind: "image" | "text", content: Buffer) =>
+    f.db
+      .prepare(`
+      INSERT INTO job_proofs (id, job_id, generation, name, kind, type, size, content, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+      .run(
+        randomUUID(),
+        id,
+        generation,
+        name,
+        kind,
+        kind === "image" ? "image/png" : "text/plain",
+        content.byteLength,
+        content,
+        at++,
+      );
+  const older = f.delivered(id);
+  f.jobs.sendBack(id, older, "Show the basket");
+  const generation = f.delivered(id);
+  const material = async () => {
+    await f.round.run();
+    return JSON.parse(f.runs()[0].material) as {
+      images: { name: string; data: string }[];
+      sections: { heading: string; text: string }[];
+    };
+  };
+  const proofsText = (given: Awaited<ReturnType<typeof material>>) =>
+    given.sections.find((section) => section.heading === "Proofs the agent kept")?.text ?? "";
+
+  return { older, generation, proof, material, proofsText };
+}
+
+const png = (size: number) =>
+  Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(size - 8, 1)]);
+
+test("the pull request's screenshots go to the lead as images: the newest attempt's, at most 8", async () => {
+  const { older, generation, proof, material, proofsText } = withProofs();
+  proof(older, "old.png", "image", png(20));
+  for (let index = 0; index < 10; index++) {
+    proof(generation, `screen-${index}.png`, "image", png(20 + index));
+  }
+  const given = await material();
+  const names = given.images.map((image) => image.name);
+
+  expect(names).toEqual([9, 8, 7, 6, 5, 4, 3, 2].map((index) => `screen-${index}.png`));
+  expect(Buffer.from(given.images[0].data, "base64").equals(png(29))).toBe(true);
+  for (const name of names) {
+    expect(proofsText(given)).toContain(`${name}: a picture, in images/${name}`);
+  }
+  expect(proofsText(given)).toContain("screen-1.png: a picture, which is not shown here");
+  expect(proofsText(given)).not.toContain("old.png");
+});
+
+test("a screenshot too large, or with a name that is not a plain file name, is only named", async () => {
+  const { generation, proof, material, proofsText } = withProofs();
+  proof(generation, "home.png", "image", png(20));
+  proof(generation, "huge.png", "image", png(1_048_577));
+  proof(generation, "../escape.png", "image", png(20));
+  proof(generation, "tests.txt", "text", Buffer.from("all passed"));
+  const given = await material();
+
+  expect(given.images.map((image) => image.name)).toEqual(["home.png"]);
+  expect(proofsText(given)).toContain("all passed");
+  expect(proofsText(given)).toContain("huge.png: a picture, which is not shown here");
+  expect(proofsText(given)).toContain("../escape.png: a picture, which is not shown here");
+});
+
+test("a job without screenshots gives the lead no images", async () => {
+  const { job, delivered, round, runs } = setup();
+  delivered(job().id);
+  await round.run();
+  expect(JSON.parse(runs()[0].material).images).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { hasCycle, plannedJob } from "../goals/plan.ts";
+import { proofName } from "../proofs/model.ts";
 
 // What the lead agent may decide. Its answer is a file in this shape and nothing else, so what is not listed here it
 // cannot do. Loaded by the worker, so keep it type-strip safe.
@@ -111,6 +112,10 @@ export function decisionProblem(error: z.ZodError): string {
   return issue ? `${issue.path.join(".") || "decision"}: ${issue.message}` : "The decision is not valid";
 }
 
+export const maxLeadImages = 8;
+// A 1 MB picture in base64.
+export const maxLeadImageData = 1_400_000;
+
 /** What a run is given to judge. The server collects it, so the agent needs no access of its own. */
 export const leadMaterial = z
   .object({
@@ -118,6 +123,12 @@ export const leadMaterial = z
     // A small change gets the short review.
     small: z.boolean(),
     sections: z.array(z.object({ heading: z.string().max(200), text: z.string().max(60_000) }).strict()).max(30),
+    // The pull request's screenshots, base64. Each name becomes a file name in the lead's folder, so it is a plain one.
+    images: z
+      .array(z.object({ name: proofName, data: z.string().max(maxLeadImageData) }).strict())
+      .max(maxLeadImages)
+      .default([]),
   })
   .strict();
 export type LeadMaterial = z.output<typeof leadMaterial>;
+export type LeadMaterialInput = z.input<typeof leadMaterial>;

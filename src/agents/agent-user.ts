@@ -130,7 +130,11 @@ export async function readAgentBytes(path: string, maxBytes: number): Promise<Bu
 }
 
 /** `exclusive` fails when the file is already there, and leaves it readable like any file of a checkout. */
-export async function writeAgentFile(path: string, content: string, { exclusive = false } = {}): Promise<void> {
+export async function writeAgentFile(
+  path: string,
+  content: string | Buffer,
+  { exclusive = false } = {},
+): Promise<void> {
   if (inAgentDirectory(path)) {
     const script = exclusive ? 'umask 022; set -C; cat > "$1"' : 'umask 077; cat > "$1"';
     await runAgentCommand(path, "/bin/sh", ["-c", script, "sh", path], content);

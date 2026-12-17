@@ -1,6 +1,7 @@
 import { type ChangedFiles, type CheckResults, failedNames } from "../delivery/providers.ts";
 import type { GoalPlan } from "../goals/plan.ts";
-import { type LeadMaterial, leadLimits } from "../lead/decision.ts";
+import { type LeadMaterial, leadLimits, maxLeadImageData, maxLeadImages } from "../lead/decision.ts";
+import { maxImageBytes, proofName } from "../proofs/model.ts";
 import type { GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
 import type { LeadStore } from "../storage/lead.ts";
@@ -13,6 +14,7 @@ export type MaterialStores = { jobs: JobStore; goals: GoalStore; lead: LeadStore
 export type ReviewFacts = { checks: CheckResults; changed: ChangedFiles };
 
 type Section = LeadMaterial["sections"][number];
+type Image = LeadMaterial["images"][number];
 
 const smallTypes = new Set(["docs", "test", "ci", "chore"]);
 const maxSection = 24_000;
@@ -24,7 +26,7 @@ const tail = (text: string, max = maxSection) =>
   text.length > max ? `(cut off before here)\n${text.slice(-max)}` : text;
 
 export function leadMaterialFor(stores: MaterialStores, need: LeadNeed, facts: ReviewFacts | null): LeadMaterial {
-  const { title, small, sections } =
+  const { title, small, sections, images } =
     "jobId" in need.subject
       ? aboutJob(stores, need, need.subject.jobId, facts)
       : aboutGoal(stores, need, need.subject.goalId);
@@ -35,6 +37,7 @@ export function leadMaterialFor(stores: MaterialStores, need: LeadNeed, facts: R
     sections: [...sections, limitsLeft(stores, need), ownerSaid(stores, need)].filter(
       (section) => section.text.trim() !== "",
     ),
+    images,
   };
 }
 
@@ -43,7 +46,7 @@ function aboutJob(
   need: LeadNeed,
   id: string,
   facts: ReviewFacts | null,
-): { title: string; small: boolean; sections: Section[] } {
+): { title: string; small: boolean; sections: Section[]; images: Image[] } {
   const job = jobs.get(id)!;
   // A planner's job belongs to the goal it plans.
   const goal = goals.ofJob(id) ?? goals.forPlannerJob(id);
@@ -55,6 +58,7 @@ function aboutJob(
   const said = jobs.reviewNotes(id);
   const question = jobs.question(id);
   const deliveries = jobs.deliveries(id);
+  const kept = need.kind === "review" ? proofs(jobs, id, need.generation) : { text: "", images: [] };
   const sections: Section[] = [
     { heading: "Ticket", text: cut(`#${job.number} ${job.title} (${job.changeType})\n\n${job.description}`) },
     { heading: "The goal it is part of", text: goal ? cut(`${goal.title}\n\n${goal.description}`) : "" },
@@ -104,7 +108,7 @@ function aboutJob(
       ),
     },
     { heading: "Notes of the attempts", text: tail(notes) },
-    { heading: "Proofs the agent kept", text: need.kind === "review" ? proofs(jobs, id, need.generation) : "" },
+    { heading: "Proofs the agent kept", text: kept.text },
     {
       heading: "What happened to its work",
       text: deliveries
@@ -121,6 +125,7 @@ function aboutJob(
       facts?.changed.files != null &&
       facts.changed.changedLines < leadLimits.smallChangeLines,
     sections,
+    images: kept.images,
   };
 }
 
@@ -128,7 +133,7 @@ function aboutGoal(
   { goals, jobs }: MaterialStores,
   need: LeadNeed,
   id: string,
-): { title: string; small: boolean; sections: Section[] } {
+): { title: string; small: boolean; sections: Section[]; images: Image[] } {
   const goal = goals.summary(id)!;
   const parent = goal.parentId ? goals.get(goal.parentId) : null;
   const plan = goals.latestPlan(id);
@@ -158,7 +163,7 @@ function aboutGoal(
     sections.push({ heading: "Notes of the planner's runs", text: tail(notes.join("\n")) });
   }
 
-  return { title: goal.title, small: false, sections };
+  return { title: goal.title, small: false, sections, images: [] };
 }
 
 function describeChecks(checks: CheckResults, answered: boolean): string {
@@ -202,14 +207,24 @@ function describePlan(plan: GoalPlan): string {
   return [plan.summary, ...items].join("\n\n");
 }
 
-function proofs(jobs: JobStore, id: string, generation: number | null): string {
-  return jobs
+/** The attempt's proofs in words, and its screenshots for the lead to open. */
+function proofs(jobs: JobStore, id: string, generation: number | null): { text: string; images: Image[] } {
+  const images: Image[] = [];
+  const text = jobs
     .proofs(id)
     .filter((proof) => proof.generation === generation)
     .slice(0, 10)
     .map((proof) => {
       if (proof.kind === "image") {
-        return `${proof.name}: a picture, which is not shown here`;
+        const image = images.length < maxLeadImages ? leadImage(jobs, id, proof, images) : null;
+
+        if (!image) {
+          return `${proof.name}: a picture, which is not shown here`;
+        }
+
+        images.push(image);
+
+        return `${proof.name}: a picture, in images/${proof.name}`;
       }
 
       const found = jobs.proof(id, proof.id);
@@ -218,6 +233,30 @@ function proofs(jobs: JobStore, id: string, generation: number | null): string {
     })
     .join("\n\n")
     .slice(0, 50_000);
+
+  return { text, images };
+}
+
+/** A screenshot the lead can be given, or null when it is too large or its name would not make a plain file name. */
+function leadImage(
+  jobs: JobStore,
+  id: string,
+  proof: { id: string; name: string },
+  taken: readonly Image[],
+): Image | null {
+  if (!proofName.safeParse(proof.name).success || taken.some((image) => image.name === proof.name)) {
+    return null;
+  }
+
+  const found = jobs.proof(id, proof.id);
+
+  if (!found || found.bytes.byteLength > maxImageBytes) {
+    return null;
+  }
+
+  const data = Buffer.from(found.bytes).toString("base64");
+
+  return data.length <= maxLeadImageData ? { name: proof.name, data } : null;
 }
 
 function limitsLeft({ lead, jobs, goals }: MaterialStores, need: LeadNeed): Section {
