@@ -22,7 +22,7 @@ export const leadLimits = {
   planChanges: 2,
   retries: 2,
   mergeGiveUps: 2,
-  runsPerDay: 60,
+  runsPerDay: 120,
   runMs: 20 * 60_000,
   // Tries of one run before the owner is asked.
   tries: 2,

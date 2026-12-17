@@ -106,8 +106,8 @@ test("the list shows what waits for the owner, with the job it is about", async 
   const { status, body } = await f.call("getLead", "GET");
 
   expect(status).toBe(200);
-  expect(body.settings).toEqual({ paused: false, runsPerDay: 60 });
-  expect(body.runsLeftToday).toBe(60);
+  expect(body.settings).toEqual({ paused: false, runsPerDay: 120 });
+  expect(body.runsLeftToday).toBe(120);
   expect(body.items).toMatchObject([
     {
       id: item,
