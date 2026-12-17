@@ -1,5 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import { plainWriting } from "../src/agents/plain-writing.ts";
+import { designPackProblem } from "../src/goals/design-pack.ts";
 import { discussionPrompt } from "../src/goals/new-project.ts";
 import { designProblem, goalPlan, plannerPrompt, planProblem } from "../src/goals/plan.ts";
 
@@ -114,6 +115,45 @@ describe("design plans", () => {
     for (const rule of ["<style>", "inline SVG", "&amp;", "shots/", "390", "1280", "-empty.html", "backslash"]) {
       expect(prompt).toContain(rule);
     }
+  });
+
+  it("tells a new product's planner that the pack is expected, and what the checker refuses anywhere", () => {
+    const prompt = plannerPrompt(goal, "", [], true, false, "", true, "new");
+    expect(prompt).toContain("not project files: it is expected");
+    expect(prompt).toContain("javascript: or data:text/html anywhere");
+    expect(prompt).toContain("in any attribute");
+    expect(prompt).toContain("leave xmlns off <svg>");
+  });
+
+  it("describes pages the pack checker accepts", () => {
+    const page = (body: string) =>
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Habits</title>` +
+      `<style>body { font: 17px system-ui; margin: 0 } .card { border-radius: 16px }</style></head>` +
+      `<body>${body}</body></html>`;
+    const icon =
+      '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" stroke="currentColor"/></svg>';
+    const files = [
+      { path: "index.html", text: page('<a href="home.html">Home</a>') },
+      {
+        path: "home.html",
+        text: page(
+          `<nav>${icon} Walks &amp; runs</nav><div class="card">5 km&nbsp;today</div>` +
+            '<p><a href="home-empty.html">Empty</a> <a href="home-loading.html">Loading</a> ' +
+            '<a href="home-error.html">Error</a> <a href="index.html">Back</a></p>',
+        ),
+      },
+      { path: "brief.md", text: "# Brief\n" },
+      { path: "flow.md", text: "```mermaid\nflowchart LR\n  index --> home\n```\n" },
+      { path: "style.md", text: "# Style\n" },
+      { path: "tokens.json", text: '{"color": {"accent": "#ff385c"}}' },
+    ].map((file) => ({ path: file.path, bytes: new TextEncoder().encode(file.text) }));
+
+    expect(designPackProblem(files)).toBeNull();
+    // The usual way to write an icon is refused, which is why the prompt asks to leave xmlns off.
+    const withNamespace = page('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(
+      designPackProblem([...files.slice(1), { path: "index.html", bytes: new TextEncoder().encode(withNamespace) }]),
+    ).toMatch(/outside address/);
   });
 
   it("asks an existing repository's planner for a pack only when it has screens", () => {

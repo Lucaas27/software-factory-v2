@@ -208,9 +208,10 @@ const designPackRules = [
     "radius and icons. index.html opens the design and links to every screen.",
   "Design 5 to 7 screens. Fill them with realistic sample data, never real people's data or secrets.",
   "Pages are plain HTML and CSS, each one self-contained: put the CSS in a <style> element in the page, and draw " +
-    "icons as inline SVG. The factory refuses a pack whose pages have scripts, event attributes such as onclick, " +
-    "forms, frames, objects or embeds, a <base> or <meta http-equiv> tag, @import, or any outside address (http:, " +
-    "https: or // in href, src or url()). Link only to the pack's own pages, with relative links such as " +
+    "icons as inline SVG; leave xmlns off <svg>, HTML does not need it. The factory refuses a pack whose pages have " +
+    "scripts, event attributes such as onclick, forms, frames, objects or embeds, a <base> or <meta http-equiv> tag, " +
+    "@import, javascript: or data:text/html anywhere, or any outside address (http:, https: or // in any attribute " +
+    "or in url()). Link only to the pack's own pages, with relative links such as " +
     'href="home.html". Do not link to or show the screenshots in shots/: they are for the factory\'s reviewer. ' +
     "Write & as &amp;. Use no other character references than &amp; &lt; &gt; &quot; &apos; &nbsp;: type other " +
     "characters as they are. Use no backslash anywhere in a page, not even in CSS.",
@@ -261,7 +262,7 @@ export function plannerPrompt(
     newProject
       ? // A designed product has phases, not jobs, so the new-project rules about a setup job do not apply.
         design === "new"
-        ? noRepository
+        ? `${noRepository} The design pack you write to FACTORY_DESIGN_DIR is not project files: it is expected.`
         : newProjectPlanRules
       : "Do not change, commit or push anything. Only read the code and write the plan file.",
     "Write the plan as JSON to the file named in the FACTORY_PLAN_FILE environment variable, in this shape:",
