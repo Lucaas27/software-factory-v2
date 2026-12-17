@@ -13,7 +13,10 @@ import { leadMaterialFor, type ReviewFacts } from "./lead-material.ts";
 // The lead agent's loop on the server: finds what waits for a decision, starts the agent on it with what it needs to
 // know, and carries out what it decided. No tokens are spent here.
 
-export type LeadClient = Pick<PullRequestClient, "look" | "checks" | "changedFiles" | "workflowSecrets" | "close">;
+export type LeadClient = Pick<
+  PullRequestClient,
+  "look" | "checks" | "changedFiles" | "workflowSecrets" | "close" | "retryFailedChecks"
+>;
 
 // How long a pull request without any checks is given for them to appear.
 const checksAppearMs = 5 * 60_000;
@@ -120,6 +123,15 @@ export function createLeadRound(
       }
 
       const checks = await client.checks(target, need.headSha);
+
+      // Before anyone spends time on a red check, or is asked about it, it gets a second try. Where that cannot be
+      // done, such as without the permission for it, the failure stands.
+      if (checks.state === "failed" || checks.state === "running") {
+        if (await client.retryFailedChecks(target, need.headSha!, at).catch(() => false)) {
+          return null;
+        }
+      }
+
       // The owner was asked about the checks and answered in words: the lead goes on with those.
       const answered = lead.replied(need.subject, need.version);
 

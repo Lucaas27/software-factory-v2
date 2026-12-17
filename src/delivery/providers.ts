@@ -75,6 +75,22 @@ const githubContent = z.object({ encoding: z.string(), content: z.string() });
 const maxFilesResponseBytes = 8 * 1024 * 1024;
 const filesPerPage = 50;
 const maxChangedFiles = 300;
+const githubWorkflowRuns = z.object({
+  workflow_runs: z.array(
+    z.object({
+      id: z.number().int(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+      run_attempt: z.number().int(),
+      run_started_at: z.string(),
+    }),
+  ),
+});
+// Ways a run can fail that trying again may fix. One a person cancelled, or that waits for a person, is not.
+const retryableConclusions = new Set(["failure", "timed_out", "startup_failure"]);
+// A second try that takes longer than this is no longer waited for.
+const retryWaitMs = 60 * 60_000;
+
 const failedConclusions = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 const passedConclusions = new Set(["success", "neutral", "skipped"]);
 
@@ -395,6 +411,29 @@ export class PullRequestClient {
       runs.check_runs.length === runs.total_count
       ? { state: "passed", failed }
       : { state: "failed", failed, unclear: true };
+  }
+
+  /**
+   * GitHub only. A check can fail for reasons that have nothing to do with the work, such as a broken download, so a
+   * failed workflow run of this commit is started once more. True while there is a second try to wait for.
+   */
+  async retryFailedChecks(target: PublishTarget, headSha: string, now: number): Promise<boolean> {
+    const actions = `${repositoryPath(target)}/actions/runs`;
+    const { workflow_runs: runs } = githubWorkflowRuns.parse(
+      (await this.call("github", "GET", `${actions}?head_sha=${headSha}&per_page=50`)).json,
+    );
+    let waiting = runs.some(
+      (run) => run.run_attempt > 1 && run.status !== "completed" && now - Date.parse(run.run_started_at) < retryWaitMs,
+    );
+
+    for (const run of runs) {
+      if (run.run_attempt === 1 && run.status === "completed" && retryableConclusions.has(run.conclusion ?? "")) {
+        await this.call("github", "POST", `${actions}/${run.id}/rerun-failed-jobs`);
+        waiting = true;
+      }
+    }
+
+    return waiting;
   }
 
   /** GitHub only. */

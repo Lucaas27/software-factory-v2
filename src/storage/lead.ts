@@ -848,6 +848,9 @@ export class LeadStore {
         EXISTS (
           SELECT 1 FROM jobs j JOIN repositories r ON r.id = j.repository_id WHERE j.id = subject_job_id AND (
             j.version <> lead_items.version OR j.archived = 1 OR r.lead_enabled = 0
+            OR (lead_items.kind = 'review' AND (
+              SELECT status FROM job_deliveries WHERE job_id = j.id ORDER BY generation DESC LIMIT 1
+            ) = 'merged')
             OR (lead_items.kind = 'question' AND (
               SELECT answer FROM job_questions WHERE job_id = j.id ORDER BY id DESC LIMIT 1
             ) IS NOT NULL)

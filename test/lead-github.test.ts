@@ -104,3 +104,44 @@ test("a look at a pull request says whether it is open, its commit and whether i
     conflicting: true,
   });
 });
+
+const now = Date.parse("2026-12-17T06:00:00Z");
+const run = (over: object) => ({
+  id: 5,
+  status: "completed",
+  conclusion: "failure",
+  run_attempt: 1,
+  run_started_at: "2026-12-17T05:50:00Z",
+  ...over,
+});
+const runsOf = (...workflowRuns: object[]) =>
+  github({
+    [`actions/runs?head_sha=${sha}&per_page=50`]: { workflow_runs: workflowRuns },
+    "actions/runs/5/rerun-failed-jobs": {},
+  });
+
+test.each([
+  ["failed on its first try is started again", [run({})], true, true],
+  ["failed twice is left alone", [run({ run_attempt: 2 })], false, false],
+  [
+    "is on its second try is waited for",
+    [run({ run_attempt: 2, status: "in_progress", conclusion: null })],
+    true,
+    false,
+  ],
+  [
+    "has been on its second try for over an hour is not waited for",
+    [run({ run_attempt: 2, status: "queued", conclusion: null, run_started_at: "2026-12-17T04:00:00Z" })],
+    false,
+    false,
+  ],
+  ["is on its first try is nothing to do with this", [run({ status: "in_progress", conclusion: null })], false, false],
+  ["passed is left alone", [run({ conclusion: "success" })], false, false],
+  ["was cancelled by a person is left alone", [run({ conclusion: "cancelled" })], false, false],
+] as const)("a workflow that %s", async (_name, workflowRuns, wait, posts) => {
+  const { client, requests } = runsOf(...workflowRuns);
+  expect(await client.retryFailedChecks(target, sha, now)).toBe(wait);
+  expect(requests.filter((request) => request.startsWith("POST"))).toEqual(
+    posts ? ["POST actions/runs/5/rerun-failed-jobs"] : [],
+  );
+});

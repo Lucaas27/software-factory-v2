@@ -52,6 +52,7 @@ function factory(options: { plans: object[]; decide: Decide; patch?: string }) {
       files: [{ path: "db/7.sql", patch: options.patch ?? "+CREATE TABLE baskets (id TEXT);" }],
       changedLines: 1,
     }),
+    retryFailedChecks: async () => false,
     workflowSecrets: async () => new Set<string>(),
     close: async () => {},
   };
