@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -969,4 +969,269 @@ test("saved work the pull request has moved away from stops the job instead of b
 
   await expect(executeOneJob(f.options)).rejects.toThrow("has changed");
   expect(f.start).not.toHaveBeenCalled();
+});
+
+const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1]);
+const designPack: Record<string, string | Buffer> = {
+  "index.html": '<a href="home.html">Home</a>',
+  "home.html": "<p>Hi</p>",
+  "brief.md": "# Brief",
+  "flow.md": "# Flow",
+  "style.md": "# Style",
+  "tokens.json": "{}",
+  "shots/home.png": png,
+};
+const designPlan = {
+  summary: "A shop for plants.",
+  brief: "# Plants",
+  phases: [
+    { title: "The app with sample data", description: "Every screen, with sample plants.", sampleApp: true },
+    { title: "Accounts", description: "People sign in." },
+  ],
+  repository: { name: "plants", description: "A shop for plants", private: false },
+};
+
+function writeDesign(env: NodeJS.ProcessEnv, files: Record<string, string | Buffer> = designPack) {
+  mkdirSync(join(env.FACTORY_DESIGN_DIR!, "shots"), { recursive: true });
+  for (const [path, content] of Object.entries(files)) {
+    writeFileSync(join(env.FACTORY_DESIGN_DIR!, path), content);
+  }
+}
+
+/** A planner that designs, doing one of `rounds` each time it runs or is resumed. */
+function designer(
+  design: "new" | "existing",
+  rounds: ((env: NodeJS.ProcessEnv) => void)[],
+  extra: Record<string, unknown> = {},
+) {
+  const dir = mkdtempSync(join(tmpdir(), "factory-designer-"));
+  const f = fixture({
+    plan: {
+      goalId: randomUUID(),
+      title: "Plants",
+      description: "A shop for plants.",
+      product: true,
+      newProject: design === "new",
+      design,
+      ...extra,
+    },
+  });
+  const prompts: string[] = [];
+  const environments: NodeJS.ProcessEnv[] = [];
+  f.options.createWorkspace = async () => ({ path: join(dir, "job"), branch: "chore/plan", commit: "a".repeat(40) });
+  f.options.start = async (config: RunnerConfiguration, prompt: string): Promise<AgentRun> => {
+    prompts.push(prompt);
+    environments.push(config.env);
+    rounds[prompts.length - 1]?.(config.env);
+    return {
+      completion: Promise.resolve({ sessionId: "11111111-1111-4111-8111-111111111111", stdout: "", stderr: "" }),
+      stop: async () => {},
+    };
+  };
+  const designPosts = () => f.calls.filter((call) => call.action === "design").map((call) => call.body);
+  const finalReport = () => f.calls.filter((call) => call.action === "report").at(-1)!.body;
+
+  return {
+    ...f,
+    dir,
+    prompts,
+    environments,
+    designPosts,
+    finalReport,
+    cleanup: () => rmSync(dir, { recursive: true }),
+  };
+}
+
+const writePlanAndPack =
+  (plan: unknown = designPlan, files?: Record<string, string | Buffer>) =>
+  (env: NodeJS.ProcessEnv) => {
+    writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(plan));
+    writeDesign(env, files);
+  };
+
+test("a designing planner's pack is sent file by file before its plan, then its folder is removed", async () => {
+  const d = designer("new", [writePlanAndPack()]);
+
+  try {
+    await executeOneJob(d.options);
+    const posts = d.designPosts();
+
+    expect(posts.map((post) => post.path).sort()).toEqual(Object.keys(designPack).sort());
+    for (const post of posts) {
+      expect(post).toMatchObject({ attemptId, generation: 3 });
+      expect(Buffer.from(String(post.data), "base64")).toEqual(Buffer.from(designPack[String(post.path)]!));
+    }
+    const actions = d.calls.map((call) => call.action);
+    expect(actions.lastIndexOf("design")).toBeLessThan(actions.lastIndexOf("report"));
+    expect(d.finalReport()).toMatchObject({ state: "ready", plan: { phases: [{ sampleApp: true }, {}] } });
+    expect(existsSync(d.environments[0]!.FACTORY_DESIGN_DIR!)).toBe(false);
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a designing planner gets the design playbook and may ask up to three questions at once", async () => {
+  const d = designer("new", [writePlanAndPack()]);
+  const designPlaybook = readFileSync(join(import.meta.dirname, "..", "playbook", "design.md"), "utf8");
+  const jobPlaybook = readFileSync(join(import.meta.dirname, "..", "playbook", "default.md"), "utf8");
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[0]).toContain(`# Playbook\n\n${designPlaybook.trim().split("\n")[0]}`);
+    expect(d.prompts[0]).not.toContain(jobPlaybook.trim().split("\n")[0]);
+    expect(d.prompts[0]).toContain("at most three questions, together in one message");
+    expect(d.prompts[0]).not.toContain("write ONE clear question");
+    expect(d.prompts[0]).toContain("FACTORY_DESIGN_DIR");
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a page with a script sends the planner back to fix it, and only the fixed pack is sent", async () => {
+  const d = designer("new", [
+    writePlanAndPack(designPlan, { ...designPack, "home.html": "<p>Hi</p><SCRIPT>alert(1)</SCRIPT>" }),
+    (env) => writeFileSync(join(env.FACTORY_DESIGN_DIR!, "home.html"), "<p>Fixed</p>"),
+  ]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts).toHaveLength(2);
+    expect(d.prompts[1]).toContain("home.html");
+    expect(d.prompts[1]).toContain("script");
+    expect(d.prompts[1]).toContain("FACTORY_DESIGN_DIR");
+    const home = d.designPosts().find((post) => post.path === "home.html")!;
+    expect(Buffer.from(String(home.data), "base64").toString()).toBe("<p>Fixed</p>");
+    expect(d.finalReport()).toMatchObject({ state: "ready" });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a design plan without the sample-data app first is sent back with the reason", async () => {
+  const { sampleApp: _, ...first } = designPlan.phases[0]!;
+  const d = designer("new", [
+    writePlanAndPack({ ...designPlan, phases: [first, designPlan.phases[1]] }),
+    (env) => writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(designPlan)),
+  ]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[1]).toContain(
+      'phases.0: the first goal is the real app with sample data, from the approved design, with "sampleApp": true',
+    );
+    expect(d.finalReport()).toMatchObject({ state: "ready" });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a new product whose pack is still missing after the fix fails, and sends no design files", async () => {
+  const d = designer("new", [(env) => writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(designPlan))]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts).toHaveLength(2);
+    expect(d.prompts[1]).toContain("The design is missing");
+    expect(d.designPosts()).toEqual([]);
+    expect(d.finalReport()).toMatchObject({ state: "failed" });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("an existing repository without screens gets a plain product plan, with nothing to send", async () => {
+  const { repository: _, ...plan } = designPlan;
+  const d = designer("existing", [
+    (env) =>
+      writeFileSync(
+        env.FACTORY_PLAN_FILE!,
+        JSON.stringify({ ...plan, phases: plan.phases.map(({ title, description }) => ({ title, description })) }),
+      ),
+  ]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts).toHaveLength(1);
+    expect(d.designPosts()).toEqual([]);
+    expect(d.finalReport()).toMatchObject({ state: "ready", plan: { summary: designPlan.summary } });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("an existing repository that does get a pack must also mark the sample-data app", async () => {
+  const { repository: _, ...plan } = designPlan;
+  const plain = { ...plan, phases: plan.phases.map(({ title, description }) => ({ title, description })) };
+  const d = designer("existing", [writePlanAndPack(plain), writePlanAndPack(plain)]);
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[1]).toContain('"sampleApp": true');
+    expect(d.designPosts()).toEqual([]);
+    expect(d.finalReport()).toMatchObject({ state: "failed" });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("earlier versions are written read-only for the planner to start from", async () => {
+  let seen: { text: string; mode: number }[] = [];
+  const d = designer(
+    "existing",
+    [
+      (env) => {
+        const root = env.FACTORY_DESIGN_VERSIONS!;
+        seen = ["v3/index.html", "v1/home.html"].map((path) => ({
+          text: readFileSync(join(root, path), "utf8"),
+          mode: statSync(join(root, path)).mode & 0o222,
+        }));
+        writePlanAndPack(designPlan)(env);
+      },
+    ],
+    {
+      designVersions: [
+        { version: 3, files: [{ path: "index.html", text: "<p>Three</p>" }] },
+        { version: 1, files: [{ path: "home.html", text: "<p>One</p>" }] },
+      ],
+    },
+  );
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(seen).toEqual([
+      { text: "<p>Three</p>", mode: 0 },
+      { text: "<p>One</p>", mode: 0 },
+    ]);
+    expect(existsSync(d.environments[0]!.FACTORY_DESIGN_VERSIONS!)).toBe(false);
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a design file the factory refuses fails the job instead of showing half a design", async () => {
+  const d = designer("new", [writePlanAndPack()]);
+  const handler = d.options.fetch!;
+  d.options.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).endsWith("/design")) {
+      await handler(input, init);
+      return Response.json({ error: { code: "design_limit", message: "Too large" } }, { status: 409 });
+    }
+    return handler(input, init);
+  }) as typeof fetch;
+
+  try {
+    await expect(executeOneJob(d.options)).rejects.toThrow("The factory did not take the design file");
+
+    expect(d.designPosts()).toHaveLength(1);
+    expect(d.finalReport()).toMatchObject({ state: "failed" });
+  } finally {
+    d.cleanup();
+  }
 });

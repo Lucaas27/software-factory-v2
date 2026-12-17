@@ -95,6 +95,8 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | `FACTORY_PROOF_DIR` | Evidence files (png, jpg, txt, log, md; ≤10 per attempt; images ≤1 MB). |
 | `FACTORY_DECISIONS_FILE` | Up to five decisions (title, context, decision, consequences). Written to `.factory/decisions/` in the branch and to the Reference page. |
 | `FACTORY_PLAN_FILE` | Planner jobs only: the JSON plan. |
+| `FACTORY_DESIGN_DIR` | Designing planners only: the design pack (flat `name.html`, `name.md`, `name.json`, and `shots/name.png`). |
+| `FACTORY_DESIGN_VERSIONS` | Designing planners only: earlier versions to start from, read-only, as `v<N>/`. |
 | `FACTORY_DECISION_FILE` | Lead agent runs only: the JSON decision. |
 
 ## Commits and pull requests
@@ -126,6 +128,17 @@ data, built from the approved design. `designProblem` refuses a design plan with
 for a new product, without a repository. The design rules in the prompt name the pack folder (`FACTORY_DESIGN_DIR`),
 the page rules the factory checks, 5 to 7 screens and at most three questions. `playbook/design.md` holds the house
 style, the hard rules, the checklist and the self-review the designing planner follows.
+
+A designing planner's lease has `plan.design` (`new` or `existing`). It gets the design playbook instead of the job
+playbook, and may ask up to three questions in one message. The lease also carries the newest stored version and, when
+the person's latest message names one (`v2`), that version too, without screenshots; the worker writes them read-only
+under `FACTORY_DESIGN_VERSIONS`. After the run the worker checks the plan with `designProblem` and the pack with the
+same checks as the server (`src/goals/design-pack.ts`), and sends the planner back with the first problem, within the
+plan's one extra try. A new product needs a pack; an existing repository without one is planned as a plain product. The
+worker then sends each file to `POST /workers/design` before the plan; a refused file fails the job, so the person is
+never shown half a design. The folders are removed afterwards. The server keeps the files staged and makes them version
+N when the plan arrives; if the pack still fails there, the plan is kept, no version is made and the job's activity says
+"The design pack was refused."
 
 ## Lead agent runs
 

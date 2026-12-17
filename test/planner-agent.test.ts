@@ -6,15 +6,20 @@ import { expect, test } from "vitest";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { AuditStore } from "../src/storage/audit.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
+import { openDatabase } from "../src/storage/database.ts";
+import { DesignStore } from "../src/storage/designs.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
-async function withFactory(run: (factory: ReturnType<typeof open>) => Promise<void> | void): Promise<void> {
+async function withFactory(
+  run: (factory: ReturnType<typeof open> & { path: string }) => Promise<void> | void,
+): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "factory-planner-agent-"));
-  const factory = open(join(dir, "factory.sqlite"));
+  const path = join(dir, "factory.sqlite");
+  const factory = { ...open(path), path };
 
   try {
     await run(factory);
@@ -167,4 +172,66 @@ test("a goal is created with its own planner through the API", () =>
 
     expect(goal.planner).toEqual({ provider: "codex", model: "gpt-x" });
     expect(jobs.get(goals.get(goal.id)!.plannerJobId!)).toMatchObject({ provider: "codex", model: "gpt-x" });
+  }));
+
+test("a designer run again gets the newest version and the one the person names, without screenshots", () =>
+  withFactory(({ goals, repository, claims, workers, path }) => {
+    const design = {
+      repositoryId: repository.id,
+      provider: "claude" as const,
+      product: true,
+      design: "existing" as const,
+    };
+    const first = goals.create({ ...design, title: "Shop" });
+    const goal = goals.create({ ...design, title: "Plants" });
+    const db = openDatabase(path);
+    const designs = new DesignStore(db);
+    const { credential } = workers.redeemEnrollment(
+      workers.issueEnrollment({ name: "w", providers: ["claude"] }).token,
+    );
+
+    try {
+      expect(claims.claimForCredential(credential, randomUUID())?.plan).toMatchObject({
+        goalId: first.id,
+        design: "existing",
+        designVersions: [],
+      });
+
+      // Three earlier runs, each sealed as a version.
+      for (const generation of [1, 2, 3]) {
+        const planId = Number(
+          db
+            .prepare("INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at) VALUES (?, ?, ?, '{}', 1)")
+            .run(goal.id, goal.plannerJobId, generation).lastInsertRowid,
+        );
+        const pack: Record<string, Uint8Array> = {
+          "index.html": new TextEncoder().encode(`<p>Version ${generation}</p>`),
+          "brief.md": new TextEncoder().encode("#"),
+          "flow.md": new TextEncoder().encode("#"),
+          "style.md": new TextEncoder().encode("#"),
+          "tokens.json": new TextEncoder().encode("{}"),
+          "shots/index.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        };
+        for (const [file, bytes] of Object.entries(pack)) {
+          designs.stage(goal.id, goal.plannerJobId!, generation, file, bytes, 1);
+        }
+        expect(designs.seal(goal.id, goal.plannerJobId!, generation, planId)).toBe(generation);
+      }
+      goals.say(goal.id, "Go back to V1 and make the timer bigger.");
+
+      const plan = claims.claimForCredential(credential, randomUUID())?.plan;
+      expect(plan?.designVersions?.map((entry) => entry.version)).toEqual([3, 1]);
+      expect(plan?.designVersions?.[1]?.files.map((file) => file.path)).toEqual([
+        "brief.md",
+        "flow.md",
+        "index.html",
+        "style.md",
+        "tokens.json",
+      ]);
+      expect(plan?.designVersions?.[1]?.files.find((file) => file.path === "index.html")?.text).toBe(
+        "<p>Version 1</p>",
+      );
+    } finally {
+      db.close();
+    }
   }));

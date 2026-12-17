@@ -130,3 +130,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
 - Design plans: a product's first goal is the sample-data app, the planner gets design rules and a design playbook,
   and jobs build to `design/` when a repository has one.
+- Design packs: the designing planner writes its pack to a folder, the worker checks it and sends it file by file, and
+  the server makes it version N of the goal's design when the plan arrives.

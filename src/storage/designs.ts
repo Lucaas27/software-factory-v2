@@ -10,6 +10,14 @@ export class InvalidDesignError extends Error {
   }
 }
 
+/** The run already holds as much as a pack may, or its pack was already finished. */
+export class DesignLimitError extends InvalidDesignError {
+  constructor(message: string) {
+    super(message);
+    this.name = "DesignLimitError";
+  }
+}
+
 const fileRow = z.object({ path: z.string(), bytes: z.instanceof(Uint8Array) });
 
 /**
@@ -44,15 +52,15 @@ export class DesignStore {
       );
 
       if (run.sealed) {
-        throw new InvalidDesignError("This run's design was already finished.");
+        throw new DesignLimitError("This run's design was already finished.");
       }
 
       if (run.files >= designLimits.files) {
-        throw new InvalidDesignError(`The design has more than ${designLimits.files} files.`);
+        throw new DesignLimitError(`The design has more than ${designLimits.files} files.`);
       }
 
       if ((run.bytes ?? 0) + bytes.byteLength > designLimits.totalBytes) {
-        throw new InvalidDesignError("The design is larger than 4 MB in all.");
+        throw new DesignLimitError("The design is larger than 4 MB in all.");
       }
 
       this.db

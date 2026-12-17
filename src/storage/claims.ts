@@ -24,6 +24,7 @@ import { authenticateWorker, WorkerAuthenticationError } from "../workers/creden
 import { openDatabase } from "./database.ts";
 import { recordAgentDecisions, repositoryKnowledge } from "./decisions.ts";
 import { dependencyUnmet } from "./dependencies.ts";
+import { DesignStore } from "./designs.ts";
 import { openEnvironment } from "./environment.ts";
 import { toJob } from "./jobs.ts";
 import { LeadStore } from "./lead.ts";
@@ -76,6 +77,14 @@ const repositoryRow = z.object({
   checks: z.string(),
   playbook: z.string(),
 });
+/** A design file sent by an attempt that is not designing a product. */
+export class NotDesigningError extends Error {
+  constructor() {
+    super("This attempt is not designing a product");
+    this.name = "NotDesigningError";
+  }
+}
+
 export class ProofLimitError extends Error {
   constructor() {
     super("Too many proof files for this attempt");
@@ -153,6 +162,10 @@ export type Lease = {
     phase: boolean;
     // A product to work out: plan a brief and the goals that build it.
     product: boolean;
+    // Set when the planner designs the product too, and writes a pack of mockups next to the plan.
+    design?: "new" | "existing";
+    // The newest version of the design and the one the person's latest message names, without screenshots.
+    designVersions?: { version: number; files: { path: string; text: string }[] }[];
   } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
@@ -510,7 +523,7 @@ export class ClaimStore {
 
   /** The pass for the connections switched on for the job's repository. Never for planning. */
   private connectionsFor(job: Job, attemptId: string): Pick<Lease, "mcp"> {
-    if (!this.secretKey || this.planFor(job.id)) {
+    if (!this.secretKey || this.db.prepare("SELECT 1 FROM goals WHERE planner_job_id = ?").get(job.id)) {
       return {};
     }
 
@@ -631,7 +644,7 @@ export class ClaimStore {
   private planFor(jobId: string): Lease["plan"] {
     const row = this.db
       .prepare(
-        "SELECT id, title, description, new_project, discussing, parent_goal_id, product FROM goals WHERE planner_job_id = ?",
+        "SELECT id, title, description, new_project, discussing, parent_goal_id, product, design FROM goals WHERE planner_job_id = ?",
       )
       .get(jobId);
 
@@ -648,6 +661,7 @@ export class ClaimStore {
         discussing: z.number(),
         parent_goal_id: z.string().nullable(),
         product: z.number(),
+        design: z.enum(["new", "existing"]).nullable(),
       })
       .parse(row);
     const conversation = this.db
@@ -684,7 +698,37 @@ export class ClaimStore {
       discussing: goal.discussing === 1,
       phase: goal.parent_goal_id !== null,
       product: goal.product === 1,
+      ...(goal.design ? { design: goal.design, designVersions: this.designVersionsFor(goal.id) } : {}),
     };
+  }
+
+  /**
+   * The newest version of a goal's design, and the one the person's latest message names ("go back to v2"). The
+   * screenshots are left out: the planner takes new ones of whatever it writes.
+   */
+  private designVersionsFor(goalId: string): NonNullable<NonNullable<Lease["plan"]>["designVersions"]> {
+    const designs = new DesignStore(this.db);
+    const newest = designs.latest(goalId);
+
+    if (newest === null) {
+      return [];
+    }
+
+    const message = this.db
+      .prepare("SELECT text FROM goal_messages WHERE goal_id = ? AND author = 'you' ORDER BY id DESC LIMIT 1")
+      .get(goalId);
+    const named = Number(
+      (message ? z.object({ text: z.string() }).parse(message).text : "").match(/\bv(\d{1,6})\b/i)?.[1] ?? 0,
+    );
+    const versions = named > 0 && named < newest ? [newest, named] : [newest];
+
+    return versions.map((version) => ({
+      version,
+      files: designs
+        .files(goalId, version)
+        .filter((file) => !file.path.startsWith("shots/"))
+        .map((file) => ({ path: file.path, text: new TextDecoder().decode(file.bytes) })),
+    }));
   }
 
   private issuesFor(jobId: string): Lease["issues"] {
@@ -1001,20 +1045,22 @@ export class ClaimStore {
       let decisionsKept = false;
 
       if (parsedPlan || reply !== undefined) {
-        const row = this.db.prepare("SELECT id, new_project FROM goals WHERE planner_job_id = ?").get(job.id);
+        const row = this.db.prepare("SELECT id, new_project, design FROM goals WHERE planner_job_id = ?").get(job.id);
 
         if (!row) {
           throw new z.ZodError([{ code: "custom", path: ["plan"], message: "This job does not plan a goal", input }]);
         }
 
-        const goal = z.object({ id: z.string(), new_project: z.number() }).parse(row);
+        const goal = z
+          .object({ id: z.string(), new_project: z.number(), design: z.enum(["new", "existing"]).nullable() })
+          .parse(row);
         const secrets = this.valuesFor(job.id);
         const unanswered = this.hasUnreadMessage(goal.id, lease.attemptId);
 
         if (parsedPlan) {
           // A new project has no repository to record decisions against yet, so they are kept with its plan.
           decisionsKept = goal.new_project === 1 && job.repositoryId === NEW_PROJECT_ID;
-          this.db
+          const planId = this.db
             .prepare(`
             INSERT INTO goal_plans (goal_id, job_id, generation, plan, created_at, decisions) VALUES (?, ?, ?, ?, ?, ?)
           `)
@@ -1025,7 +1071,8 @@ export class ClaimStore {
               JSON.stringify(parsedPlan),
               this.clock(),
               decisionsKept && parsedDecisions?.length ? JSON.stringify(parsedDecisions) : null,
-            );
+            ).lastInsertRowid;
+          this.sealDesignInside(goal, job.id, lease.generation, Number(planId));
         }
 
         this.db
@@ -1069,6 +1116,68 @@ export class ClaimStore {
       }
 
       return job;
+    });
+  }
+
+  /**
+   * Makes the run's staged design the goal's next version. A pack that fails the checks is thrown away and noted in
+   * the job's activity, but the plan stays: the person is simply not shown a design for it.
+   */
+  private sealDesignInside(
+    goal: { id: string; design: "new" | "existing" | null },
+    jobId: string,
+    generation: number,
+    planId: number,
+  ): void {
+    if (!goal.design) {
+      return;
+    }
+
+    const staged = this.db
+      .prepare("SELECT 1 FROM design_files WHERE job_id = ? AND generation = ? AND version IS NULL")
+      .get(jobId, generation);
+
+    // An existing repository without screens is planned without a design.
+    if (!staged && goal.design === "existing") {
+      return;
+    }
+
+    if (new DesignStore(this.db).seal(goal.id, jobId, generation, planId) === null) {
+      this.db
+        .prepare("INSERT INTO job_notes (job_id, generation, source, text, created_at) VALUES (?, ?, 'worker', ?, ?)")
+        .run(jobId, generation, "The design pack was refused.", this.clock());
+    }
+  }
+
+  /** Keeps one file of a designing planner's pack until its report makes the pack a version. */
+  addDesignFileForCredential(
+    credential: string,
+    input: z.input<typeof workerLeaseInput>,
+    path: string,
+    bytes: Uint8Array,
+  ): void {
+    const lease = workerLeaseInput.parse(input);
+
+    this.transaction(() => {
+      const worker = this.authenticatedWorker(credential);
+      const now = this.clock();
+      const attempt = this.activeAttempt({ ...lease, workerId: worker.id }, now);
+      const row = this.db
+        .prepare("SELECT id FROM goals WHERE planner_job_id = ? AND design IS NOT NULL AND discussing = 0")
+        .get(attempt.job_id);
+
+      if (!row) {
+        throw new NotDesigningError();
+      }
+
+      new DesignStore(this.db).stage(
+        z.object({ id: z.string() }).parse(row).id,
+        attempt.job_id,
+        attempt.generation,
+        path,
+        bytes,
+        now,
+      );
     });
   }
 
