@@ -19,7 +19,7 @@ const contentTypes: Record<string, string> = {
 // One answer for every miss, so a page never tells whether a goal or a version exists.
 const notFound = () => new RequestError(404, "not_found", "Not found");
 
-export function designHandlers({ designs }: Context): Handler {
+export function designHandlers({ designs, goals }: Context): Handler {
   return async (action, _request, params) => {
     if (action !== "getDesignPage") {
       return undefined;
@@ -28,7 +28,15 @@ export function designHandlers({ designs }: Context): Handler {
     const goalId = z.string().uuid().safeParse(params.id);
     const version = /^v([1-9]\d{0,8})$/.exec(params.version ?? "");
 
-    if (!designs || !goalId.success || !version) {
+    if (!designs || !goals || !goalId.success || !version) {
+      throw notFound();
+    }
+
+    const goal = goals.get(goalId.data);
+
+    // Only a draft's design is the owner's to look at. Approving or cancelling removes it; should that removal have
+    // failed, it is still not served.
+    if (goal?.state !== "draft" || goal.archived) {
       throw notFound();
     }
 

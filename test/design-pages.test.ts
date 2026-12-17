@@ -75,6 +75,7 @@ function setup() {
     repositories,
     workers,
     settings,
+    goals,
     designs,
     isIdempotencyConflict: (error) => error instanceof IdempotencyConflictError,
   });
@@ -89,7 +90,9 @@ function setup() {
     );
 
   return {
+    db,
     goal,
+    goals,
     designs,
     open,
     close: () => {
@@ -185,6 +188,30 @@ test("bad versions, unknown goals, odd paths and removed designs are all the sam
       expect((await f.open({ id: f.goal.id, version: "v1", path })).status, path).toBe(404);
     }
     expect((await f.open({ id: f.goal.id, version: "v1" })).status).toBe(404);
+  } finally {
+    f.close();
+  }
+});
+
+test("a design is served only while its goal is a draft, even if removing it failed", async () => {
+  const f = setup();
+
+  try {
+    expect((await f.open({ id: f.goal.id, version: "v1", path: "index.html" })).status).toBe(200);
+    // Still stored, as when the removal after an approval or a cancel did not happen.
+    for (const state of ["approved", "cancelled"]) {
+      f.db.prepare("UPDATE goals SET state = ? WHERE id = ?").run(state, f.goal.id);
+      expect(f.designs.latest(f.goal.id)).toBe(1);
+
+      for (const params of [
+        { id: f.goal.id, version: "v1", path: "index.html" },
+        { id: f.goal.id, version: "v1" },
+      ]) {
+        const response = await f.open(params);
+        expect(response.status, state).toBe(404);
+        expect(((await response.json()) as { error: { code: string } }).error.code).toBe("not_found");
+      }
+    }
   } finally {
     f.close();
   }
