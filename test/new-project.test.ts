@@ -54,9 +54,6 @@ async function setup(options: { create?: (input: typeof repository_) => Promise<
       commit: async () => {
         throw new Error("Nothing is committed for a new project");
       },
-      openPullRequest: async () => {
-        throw new Error("No pull request is opened for a new project");
-      },
     },
   });
   const workerApi = createWorkerApi({ claims: stores.claims });

@@ -9,19 +9,10 @@ export class CommitError extends Error {
   }
 }
 
-/** The branch for a pull request is there already, which a retry after a later failure meets. */
-export class BranchExistsError extends CommitError {
-  constructor(branch: string) {
-    super(`The branch "${branch}" already exists. Try again with another branch.`);
-    this.name = "BranchExistsError";
-  }
-}
-
 export type CommitInput = {
   owner: string;
   name: string;
   branch: string;
-  base?: string;
   files: { path: string; bytes: Uint8Array }[];
   message: string;
 };
@@ -30,10 +21,7 @@ const withSha = z.object({ sha: z.string() });
 const reference = z.object({ object: withSha });
 const commit = z.object({ tree: withSha });
 
-/**
- * Commits files to a branch in one commit. With `base`, the branch is created from `base`;
- * without it, the branch moves forward and must not have moved since it was read.
- */
+/** Commits files to a branch in one commit. The branch moves forward and must not have moved since it was read. */
 export async function commitFiles(
   input: CommitInput,
   token: string,
@@ -84,9 +72,10 @@ export async function commitFiles(
         : `GitHub could not ${what} (${response.status}). Try again.`,
     );
 
-  const from = input.base ?? input.branch;
-  const read = await call("GET", `git/ref/${branchPath(from)}`);
-  if (read.status === 404) throw new CommitError(`GitHub has no branch "${from}" in ${input.owner}/${input.name}.`);
+  const read = await call("GET", `git/ref/${branchPath(input.branch)}`);
+  if (read.status === 404) {
+    throw new CommitError(`GitHub has no branch "${input.branch}" in ${input.owner}/${input.name}.`);
+  }
   if (!read.ok) throw refused(read, "read the branch");
   const parent = (await answer(read, reference)).object.sha;
 
@@ -112,14 +101,16 @@ export async function commitFiles(
   if (!newCommit.ok) throw refused(newCommit, "make the commit");
   const sha = (await answer(newCommit, withSha)).sha;
 
-  const moved =
-    input.base === undefined
-      ? await call("PATCH", `git/refs/${branchPath(input.branch)}`, { sha, force: false })
-      : await call("POST", "git/refs", { ref: `refs/heads/${input.branch}`, sha });
-  if (moved.status === 409 || moved.status === 422) {
-    throw input.base === undefined
-      ? new CommitError(`The branch "${input.branch}" changed while the files were being committed. Try again.`)
-      : new BranchExistsError(input.branch);
+  const moved = await call("PATCH", `git/refs/${branchPath(input.branch)}`, { sha, force: false });
+  if (moved.status === 409) {
+    throw new CommitError(`The branch "${input.branch}" changed while the files were being committed. Try again.`);
+  }
+  // GitHub answers 422 both to a branch that moved meanwhile and to one whose protection refuses the push.
+  if (moved.status === 422) {
+    throw new CommitError(
+      `GitHub would not move "${input.branch}" (422): it changed meanwhile, or it is protected and takes changes ` +
+        "only through a pull request. Try again, or let the factory push to it first.",
+    );
   }
   if (!moved.ok) throw refused(moved, "update the branch");
 

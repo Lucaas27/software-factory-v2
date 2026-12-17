@@ -86,11 +86,11 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 **Products.** A product's plan (`brief` and `phases`) is approved by the same code as Slack's **Approve**. For a new
 product it creates the repository public whatever `private` says, sets its delivery to `auto_merge`, switches the lead
 on, commits the design version of the plan being approved to `design/` on the default branch (`docs: add the approved design`), makes the
-phase goals and then deletes every stored version. For a repository the factory has, a design goes on the branch
-`design/approved-<first 8 of the goal id>` with a pull request of that title. A retry after a failure carries on from
-the repository already created. 409 `product_not_approved` when the newest plan of a new product has no design ("The
-design is missing. Reply in this thread to have it designed again."), 409 `design_not_committed` when GitHub refused
-the commit or the pull request, 409 `projects_unavailable` where this server cannot approve products.
+phase goals and then deletes every stored version. For a repository the factory has, a design is committed the same
+way to `design/` on its default branch. A retry after a failure carries on from the repository already created. 409
+`product_not_approved` when the newest plan of a new product has no design ("The design is missing. Reply in this
+thread to have it designed again."), or when GitHub refused the commit ("GitHub refused the commit to <branch>, so nothing was approved." and
+GitHub's reason; nothing else changes), 409 `projects_unavailable` where this server cannot approve products.
 
 **Design pages.** Outside `/api/v1`, for the owner's browser: `GET /design/{goalId}/v{N}/{path}` serves one file of
 version N of a goal's design (`index.html`, `name.html`, `name.md`, `name.json`, `shots/name.png`), and

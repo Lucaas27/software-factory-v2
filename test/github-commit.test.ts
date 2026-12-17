@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { BranchExistsError, CommitError, commitFiles } from "../src/scm/github-commit.ts";
+import { CommitError, commitFiles } from "../src/scm/github-commit.ts";
 
 type Call = { method: string; url: string; authorization: string | null; body: unknown };
 
@@ -86,26 +86,6 @@ test("moves a branch forward with one blob per file, a tree, a commit and a ref 
   expect(JSON.stringify(github.calls.map((call) => [call.url, call.body]))).not.toContain(token);
 });
 
-test("creates a new branch from the base for a pull request", async () => {
-  const github = fakeGitHub();
-
-  await commitFiles(
-    { owner: "acme", name: "side-quest", branch: "design/v2 pack", base: "main", files, message: "docs: design" },
-    token,
-    github.fetcher,
-  );
-
-  expect(github.calls[0]).toMatchObject({ method: "GET", url: `${api}/git/ref/heads/main` });
-  expect(github.calls.at(-1)).toMatchObject({
-    method: "POST",
-    url: `${api}/git/refs`,
-    body: { ref: "refs/heads/design/v2 pack", sha: "commit-1" },
-  });
-  expect(github.calls.find((call) => call.url.endsWith("/git/commits"))?.body).toMatchObject({
-    parents: ["commit-0"],
-  });
-});
-
 test("encodes the owner, name and each branch segment in addresses", async () => {
   const github = fakeGitHub();
 
@@ -115,19 +95,23 @@ test("encodes the owner, name and each branch segment in addresses", async () =>
   expect(github.calls.at(-1)!.url).toBe("https://api.github.com/repos/a%20b/x%3Fy/git/refs/heads/feat/de%23sign");
 });
 
-test.each([409, 422])("a %i on the branch is a commit error without the token", async (status) => {
-  for (const base of [undefined, "main"]) {
-    const github = fakeGitHub({ refStatus: status });
-    const error = await commitFiles(
-      { owner: "acme", name: "side-quest", branch: "design", base, files, message: "m" },
-      token,
-      github.fetcher,
-    ).catch((caught: unknown) => caught);
+test.each([
+  [409, 'The branch "main" changed while the files were being committed. Try again.'],
+  [
+    422,
+    'GitHub would not move "main" (422): it changed meanwhile, or it is protected and takes changes only ' +
+      "through a pull request. Try again, or let the factory push to it first.",
+  ],
+])("a %i on the branch is a plain-word commit error without the token", async (status, message) => {
+  const github = fakeGitHub({ refStatus: status });
+  const error = await commitFiles(
+    { owner: "acme", name: "side-quest", branch: "main", files, message: "m" },
+    token,
+    github.fetcher,
+  ).catch((caught: unknown) => caught);
 
-    expect(error).toBeInstanceOf(CommitError);
-    expect((error as Error).message).not.toContain(token);
-    expect((error as Error).message).not.toContain("refused");
-  }
+  expect(error).toBeInstanceOf(CommitError);
+  expect((error as Error).message).toBe(message);
 });
 
 test("other failures are plain-word commit errors that never carry the token", async () => {
@@ -167,18 +151,6 @@ test("refuses an empty set of files before calling GitHub", async () => {
     commitFiles({ owner: "acme", name: "side-quest", branch: "main", files: [], message: "m" }, token, github.fetcher),
   ).rejects.toBeInstanceOf(CommitError);
   expect(github.calls).toEqual([]);
-});
-
-test("an existing branch for a pull request is told apart, so a retry can carry on", async () => {
-  const github = fakeGitHub({ refStatus: 422 });
-  const error = await commitFiles(
-    { owner: "acme", name: "side-quest", branch: "design", base: "main", files, message: "m" },
-    token,
-    github.fetcher,
-  ).catch((caught: unknown) => caught);
-
-  expect(error).toBeInstanceOf(BranchExistsError);
-  expect(error).toBeInstanceOf(CommitError);
 });
 
 test.each([

@@ -26,7 +26,7 @@ export type SlackDeps = {
   approveProduct(
     goalId: string,
     plan: GoalPlan,
-  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; pullRequest?: { url: string } }>;
+  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string }>;
   log(entry: AuditRecord): void;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
@@ -268,13 +268,13 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
     if (productProblem(stored.plan)) {
       return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
     }
-    const { goalIds, repository, pullRequest } = await deps.approveProduct(goalId, stored.plan);
+    const { goalIds, repository, designBranch } = await deps.approveProduct(goalId, stored.plan);
     const goals = `${goalIds.length} goals; the first is being planned now.`;
 
     return repository
       ? `Approved. Created ${repository.owner}/${repository.name} with the design in design/. ${goals}`
-      : pullRequest
-        ? `Approved. The design is in a pull request: ${pullRequest.url}\n${goals}`
+      : designBranch
+        ? `Approved. The design is in design/ on ${designBranch}, the default branch. ${goals}`
         : `Approved. ${goals}`;
   } catch (error) {
     // These already say what to do next, such as replying to have the design made again.

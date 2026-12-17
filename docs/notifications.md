@@ -40,7 +40,10 @@ a tunnel or a login page unchanged.
   sets a goal to fix what you wrote instead ("I've set a goal to fix that. I'll ask again when it's done."), and once
   that fix is done a new message asks again. Looks right on an older message of the same goal still counts, once.
 - For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
-  gets a design as above, and approving it opens a pull request that adds the design to `design/` and replies with its link; any other gets a
+  gets a design as above, and approving it commits the design to `design/` on the default branch ("Approved. The
+  design is in design/ on main, the default branch. 4 goals; the first is being planned now."). If GitHub refuses the
+  commit, for example to a protected branch, the reply says "GitHub refused the commit to main, so nothing was
+  approved." with GitHub's reason, and nothing changes. Any other repository gets a
   text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.

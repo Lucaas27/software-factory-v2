@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, test } from "vitest";
 import { requiredDesignFiles } from "../src/goals/design-pack.ts";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../src/goals/new-project.ts";
-import { designMissing, goalPlan } from "../src/goals/plan.ts";
-import { BranchExistsError, CommitError, type CommitInput } from "../src/scm/github-commit.ts";
+import { designMissing, goalPlan, ProductApprovalError } from "../src/goals/plan.ts";
+import { CommitError, type CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { approveProduct, type ProductApprovalDeps } from "../src/server/product-approval.ts";
@@ -43,8 +43,7 @@ function open() {
   const calls: string[] = [];
   const created: ProjectRepository[] = [];
   const commits: CommitInput[] = [];
-  const pulls: { target: object; input: { branch: string; base: string; title: string; description: string } }[] = [];
-  const fail: { create?: Error; commit?: Error; pull?: Error } = {};
+  const fail: { create?: Error; commit?: Error } = {};
   const logged: string[] = [];
   const deps: ProductApprovalDeps = {
     goals: f.goals,
@@ -63,12 +62,6 @@ function open() {
       if (fail.commit) throw fail.commit;
       commits.push(input);
       return { sha: "c1" };
-    },
-    openPullRequest: async (target, input) => {
-      calls.push("pull");
-      if (fail.pull) throw fail.pull;
-      pulls.push({ target, input });
-      return { url: "https://github.com/acme/shop/pull/7" };
     },
   };
 
@@ -99,7 +92,7 @@ function open() {
     return goal;
   };
 
-  return { ...f, designs, deps, calls, created, commits, pulls, fail, logged, product };
+  return { ...f, designs, deps, calls, created, commits, fail, logged, product };
 }
 
 test("a new product: a public repository with the lead on, the design committed, then its goals", async () => {
@@ -128,11 +121,9 @@ test("a new product: a public repository with the lead on, the design committed,
     branch: "main",
     message: "docs: add the approved design",
   });
-  expect(f.commits[0]!.base).toBeUndefined();
   expect(f.commits[0]!.files.map((file) => file.path)).toEqual(
     [...requiredDesignFiles, ...screens].map((path) => `design/${path}`).sort(),
   );
-  expect(f.pulls).toEqual([]);
   expect(result).toEqual({ goalIds: expect.any(Array), repository: { owner: "acme", name: "streaks" } });
   expect(result.goalIds).toHaveLength(4);
   expect(f.goals.get(goal.id)).toMatchObject({ state: "approved", repositoryId: repository.id });
@@ -146,7 +137,11 @@ test("a retry after the commit failed carries on from the saved repository", asy
   const goal = f.product("new");
   f.fail.commit = new CommitError("GitHub could not save the files (500). Try again.");
 
-  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toBeInstanceOf(CommitError);
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toThrow(
+    new ProductApprovalError(
+      "GitHub refused the commit to main, so nothing was approved. GitHub could not save the files (500). Try again.",
+    ),
+  );
   expect(f.goals.get(goal.id)?.state).toBe("draft");
   expect(f.goals.get(goal.id)?.repositoryId).not.toBe(NEW_PROJECT_ID);
   expect(f.designs.latest(goal.id)).toBe(1);
@@ -192,45 +187,42 @@ test("a plan the goals would refuse is refused before anything is created", asyn
   expect(f.calls).toEqual([]);
 });
 
-test("an existing repository gets the design in a pull request, then the goals", async () => {
+test("an existing repository gets the design on its default branch, then the goals", async () => {
   const f = open();
   const goal = f.product("existing");
-  const branch = `design/approved-${goal.id.slice(0, 8)}`;
 
   const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
 
-  expect(f.calls).toEqual(["commit", "pull"]);
+  expect(f.calls).toEqual(["commit"]);
+  // On the default branch itself: a pull request nothing merges would leave goal 1 without design/.
   expect(f.commits[0]).toMatchObject({
     owner: "acme",
     name: "shop",
-    branch,
-    base: "main",
+    branch: "main",
     message: "docs: add the approved design",
   });
   expect(f.commits[0]!.files).toHaveLength(requiredDesignFiles.length + screens.length);
-  expect(f.pulls).toEqual([
-    {
-      target: { provider: "github", owner: "acme", name: "shop" },
-      input: { branch, base: "main", title: "docs: add the approved design", description: expect.any(String) },
-    },
-  ]);
-  expect(result.repository).toBeUndefined();
-  expect(result.pullRequest).toEqual({ url: "https://github.com/acme/shop/pull/7" });
+  expect(result).toEqual({ goalIds: expect.any(Array), designBranch: "main" });
   expect(result.goalIds).toHaveLength(4);
-  // The design was still there when the goals were made, so the first one checks the look.
-  expect(f.goals.get(result.goalIds[0]!)?.lookCheck).toBe(true);
+  expect(f.goals.get(result.goalIds[0]!)?.description).toContain("design/");
   expect(f.designs.latest(goal.id)).toBeNull();
 });
 
-test("a retry for an existing repository whose branch was made opens the pull request", async () => {
+test("GitHub refusing the commit to an existing repository's default branch approves nothing", async () => {
   const f = open();
   const goal = f.product("existing");
-  f.fail.commit = new BranchExistsError(`design/approved-${goal.id.slice(0, 8)}`);
+  // What a protected branch answers to a ref update that skips a pull request.
+  f.fail.commit = new CommitError('GitHub would not update "main" (422). A protected branch refuses this.');
 
-  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+  const refused = approveProduct(f.deps, goal.id, goalPlan.parse(plan));
 
-  expect(f.calls).toEqual(["commit", "pull"]);
-  expect(f.goals.get(goal.id)?.state).toBe("approved");
+  await expect(refused).rejects.toBeInstanceOf(ProductApprovalError);
+  await expect(refused).rejects.toThrow("GitHub refused the commit to main, so nothing was approved.");
+  expect(f.calls).toEqual(["commit"]);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+  expect(f.goals.childrenOf(goal.id)).toEqual([]);
+  expect(f.designs.latest(goal.id)).toBe(1);
+  expect(f.logged).toEqual([]);
 });
 
 test("an existing repository whose newest plan came without a design commits nothing and checks no look", async () => {
@@ -308,7 +300,6 @@ function dashboard(f: ReturnType<typeof open>) {
     projects: {
       create: f.deps.createRepository,
       commit: f.deps.commit,
-      openPullRequest: f.deps.openPullRequest,
     },
   });
 

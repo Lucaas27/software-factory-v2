@@ -111,7 +111,6 @@ export function createSlackChat(
           log,
           createRepository: projects.create,
           commit: projects.commit,
-          openPullRequest: projects.openPullRequest,
         },
         goalId,
         plan,

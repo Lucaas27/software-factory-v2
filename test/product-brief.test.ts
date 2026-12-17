@@ -57,7 +57,6 @@ function open(options: { on?: boolean } = {}) {
           log: () => {},
           createRepository: offline,
           commit: offline,
-          openPullRequest: offline,
         },
         goalId,
         approved,

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "vitest";
 import { requiredDesignFiles } from "../src/goals/design-pack.ts";
 import { NEW_PROJECT_ID } from "../src/goals/new-project.ts";
 import { designMissing } from "../src/goals/plan.ts";
-import type { CommitInput } from "../src/scm/github-commit.ts";
+import { CommitError, type CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
 import { approveProduct } from "../src/server/product-approval.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
@@ -38,7 +38,12 @@ function open() {
   const designs = new DesignStore(f.path);
   stores.push(designs);
   // What approving does on GitHub, answered here.
-  const github = { created: [] as string[], commits: [] as CommitInput[], fail: null as Error | null };
+  const github = {
+    created: [] as string[],
+    commits: [] as CommitInput[],
+    fail: null as Error | null,
+    refuse: null as Error | null,
+  };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -60,10 +65,10 @@ function open() {
             return { owner: "acme", name: repository.name, defaultBranch: "main" };
           },
           commit: async (input) => {
+            if (github.refuse) throw github.refuse;
             github.commits.push(input);
             return { sha: "c1" };
           },
-          openPullRequest: async () => ({ url: "https://github.com/acme/shop/pull/1" }),
         },
         goalId,
         plan,
@@ -765,8 +770,8 @@ test("a design's settled message keeps no link to the deleted design and no scre
   expect(text).toContain("You approved this.");
 });
 
-test("Approve on a design for a repository the factory has says where the pull request is", async () => {
-  const f = open();
+/** A product goal for the repository the factory has, with a sealed design. */
+function designedExisting(f: ReturnType<typeof open>) {
   const goal = f.goals.create({
     repositoryId: f.repository.id,
     title: "Bakery shop",
@@ -787,12 +792,31 @@ test("Approve on a design for a repository the factory has says where the pull r
     );
   }
   f.designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+  return goal;
+}
+
+test("Approve on a design for a repository the factory has says the design is on the default branch", async () => {
+  const f = open();
+  designedExisting(f);
   const [pending] = f.slack.unposted();
   await f.click(pending.ref, owner, "approve_brief");
   expect(f.said.at(-1)?.text).toBe(
-    "Approved. The design is in a pull request: https://github.com/acme/shop/pull/1\n4 goals; the first is being planned now.",
+    "Approved. The design is in design/ on main, the default branch. 4 goals; the first is being planned now.",
   );
-  expect(f.github.commits[0]?.branch).toBe(`design/approved-${goal.id.slice(0, 8)}`);
+  expect(f.github.commits[0]?.branch).toBe("main");
+});
+
+test("Approve says so in plain words when GitHub refuses the commit to the default branch", async () => {
+  const f = open();
+  const goal = designedExisting(f);
+  f.github.refuse = new CommitError('GitHub would not update "main" (422). A protected branch refuses this.');
+  const [pending] = f.slack.unposted();
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe(
+    'GitHub refused the commit to main, so nothing was approved. GitHub would not update "main" (422). ' +
+      "A protected branch refuses this.",
+  );
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
 });
 
 /** A new product whose design was approved, and its goal 1 built with one merged pull request. */

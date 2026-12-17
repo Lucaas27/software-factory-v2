@@ -1,7 +1,6 @@
-import { type PublishTarget, PullRequestClient } from "../delivery/providers.ts";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../goals/new-project.ts";
 import { designMissing, designProblem, type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
-import { BranchExistsError, CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
+import { CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { DesignStore } from "../storage/designs.ts";
@@ -13,16 +12,10 @@ import type { TokenStore } from "../storage/tokens.ts";
 // The one way a product is approved, from Slack or the dashboard. Only the owner reaches it: the lead's decisions
 // never call it.
 
-export type OpenedPullRequest = { url: string };
-
 /** What an approval makes on GitHub, with the tokens read when it is made. */
 export type ProductProjects = {
   create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }>;
   commit(input: CommitInput): Promise<{ sha: string }>;
-  openPullRequest(
-    target: PublishTarget,
-    input: { branch: string; base: string; title: string; description: string },
-  ): Promise<OpenedPullRequest>;
 };
 
 export type ProductApprovalDeps = {
@@ -33,21 +26,21 @@ export type ProductApprovalDeps = {
   log(entry: AuditRecord): void;
   createRepository: ProductProjects["create"];
   commit: ProductProjects["commit"];
-  openPullRequest: ProductProjects["openPullRequest"];
 };
 
 const message = "docs: add the approved design";
 
 /**
  * Approves a product's brief and goals. A new product gets its repository, public with the lead on, and the design
- * committed to `design/`; an existing repository gets the design in a pull request. The stored design is deleted
- * last, once the goals exist. A retry after a failure carries on from the repository already created.
+ * committed to `design/`; an existing repository gets the design committed to `design/` on its default branch too.
+ * The stored design is deleted last, once the goals exist. A retry after a failure carries on from the repository
+ * already created.
  */
 export async function approveProduct(
   deps: ProductApprovalDeps,
   goalId: string,
   plan: GoalPlan,
-): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; pullRequest?: OpenedPullRequest }> {
+): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string }> {
   const goal = deps.goals.get(goalId);
 
   if (!goal) {
@@ -71,7 +64,7 @@ export async function approveProduct(
   }
 
   let repositoryId = goal.repositoryId;
-  let pullRequest: OpenedPullRequest | undefined;
+  let designBranch: string | undefined;
 
   if (repositoryId === NEW_PROJECT_ID) {
     // A new product is public, whatever the plan says (owner, 2026-12-17).
@@ -103,32 +96,22 @@ export async function approveProduct(
     const files = deps.designs
       .files(goalId, version)
       .map((file) => ({ path: `design/${file.path}`, bytes: file.bytes }));
-    const target = { owner: repository.owner, name: repository.name };
+    const branch = repository.defaultBranch;
 
-    if (goal.design === "new") {
-      await deps.commit({ ...target, branch: repository.defaultBranch, files, message });
-    } else {
-      const branch = `design/approved-${goalId.slice(0, 8)}`;
-
-      try {
-        await deps.commit({ ...target, branch, base: repository.defaultBranch, files, message });
-      } catch (error) {
-        // Made by an approval that failed after it: the files are there, so it carries on.
-        if (!(error instanceof BranchExistsError)) {
-          throw error;
-        }
+    try {
+      // Straight onto the default branch: goal 1 is built from it, and a pull request nobody merges would leave
+      // it without the design.
+      await deps.commit({ owner: repository.owner, name: repository.name, branch, files, message });
+    } catch (error) {
+      if (error instanceof CommitError) {
+        throw new ProductApprovalError(
+          `GitHub refused the commit to ${branch}, so nothing was approved. ${error.message}`,
+        );
       }
-
-      pullRequest = await deps.openPullRequest(
-        { provider: "github", ...target },
-        {
-          branch,
-          base: repository.defaultBranch,
-          title: message,
-          description: `The design approved in the factory for "${goal.title}". Its goals build to it.`,
-        },
-      );
+      throw error;
     }
+
+    designBranch = branch;
   }
 
   const goalIds = deps.goals.approvePhases(goalId, plan);
@@ -145,8 +128,11 @@ export async function approveProduct(
 
   return {
     goalIds,
-    ...(goal.design === "new" ? { repository: { owner: repository.owner, name: repository.name } } : {}),
-    ...(pullRequest ? { pullRequest } : {}),
+    ...(goal.design === "new"
+      ? { repository: { owner: repository.owner, name: repository.name } }
+      : designBranch
+        ? { designBranch }
+        : {}),
   };
 }
 
@@ -174,8 +160,5 @@ export function githubProjects(tokens: Pick<TokenStore, "read">, fetcher: typeof
       return createGitHubRepository(repository, token, fetcher);
     },
     commit: async (input) => commitFiles(input, publishing(), fetcher),
-    openPullRequest: async (target, input) => ({
-      url: (await new PullRequestClient(publishing(), fetcher).open(target, input)).url,
-    }),
   };
 }

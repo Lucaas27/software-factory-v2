@@ -142,7 +142,6 @@ export function goalHandlers(context: Context): Handler {
                   log,
                   createRepository: projects.create,
                   commit: projects.commit,
-                  openPullRequest: projects.openPullRequest,
                 },
                 id,
                 checked.data,
