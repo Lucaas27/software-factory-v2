@@ -58,6 +58,7 @@ export async function mergePendingPullRequests(
           number: item.number,
           headSha: item.headSha,
           title: pullRequestTitle(item),
+          ...(item.unchecked ? { allowNoChecks: true, allowedFailures: item.unchecked } : {}),
           // The person approved it, so a repository without checks is not held for ones that will never come.
           ...(item.approved && now() - item.deliveredAt >= checksAppearMs ? { allowNoChecks: true } : {}),
         },
@@ -80,7 +81,13 @@ export async function mergePendingPullRequests(
         }
       } else if (step.merged) {
         unstable.delete(key);
-        store.markMerged(item.jobId, item.generation, "Checks passed and the pull request was merged.");
+        store.markMerged(
+          item.jobId,
+          item.generation,
+          item.unchecked
+            ? "The pull request was merged without passing checks, as you said."
+            : "Checks passed and the pull request was merged.",
+        );
         options.onOutcome?.(item, { merged: true });
         // Tidying up: a branch left behind does not change what happened to the job.
         await merger.deleteMergedBranch?.(item.owner, item.name, item.number).catch(() => {

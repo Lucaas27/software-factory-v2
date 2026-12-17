@@ -64,6 +64,8 @@ export type LeadQuestion = {
   // The stops the lead raised itself, and what they were raised about. An Allow covers them there and nowhere else.
   judged?: StopMatch["stop"][];
   about?: string;
+  // It asks whether to merge although these checks failed, or none ran. The answer then counts for that on that commit.
+  unchecked?: string[];
   question: string;
   recommendation?: string;
   reason: string;
@@ -609,8 +611,8 @@ export class LeadStore {
       this.db
         .prepare(`
         INSERT INTO lead_items (id, subject, subject_job_id, subject_goal_id, kind, stops, matches, judged, about,
-          question, recommendation, reason, version, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          question, recommendation, reason, version, created_at, unchecked)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -628,6 +630,7 @@ export class LeadStore {
           input.reason.slice(0, 1_000),
           this.versioned(input.subject)?.version ?? 0,
           this.now(),
+          input.unchecked ? JSON.stringify(input.unchecked) : null,
         );
       // A planner's question is about its goal's plan.
       const goalId = "goalId" in input.subject ? input.subject.goalId : this.plannedBy(input.subject.jobId);
@@ -976,6 +979,21 @@ export class LeadStore {
       `)
         .get(jobId, jobId),
     );
+  }
+
+  /**
+   * Whether the owner answered about merging this commit although these checks failed, or none ran. One that failed
+   * since is a new question.
+   */
+  answeredUnchecked(subject: LeadSubject, headSha: string, failed: readonly string[]): boolean {
+    const answered = this.db
+      .prepare(
+        "SELECT unchecked FROM lead_items WHERE subject = ? AND state = 'replied' AND unchecked IS NOT NULL AND about = ?",
+      )
+      .all(subjectKey(subject), `commit:${headSha}`)
+      .map((row) => json(z.array(z.string())).parse(row.unchecked));
+
+    return answered.length > 0 && failed.every((name) => answered.some((names) => names.includes(name)));
   }
 
   private transaction<T>(operation: () => T): T {

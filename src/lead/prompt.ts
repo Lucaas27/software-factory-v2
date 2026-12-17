@@ -70,7 +70,9 @@ const meanings: Record<LeadAction, string> = {
 };
 
 const stopQuestions: Record<StopName, string> = {
-  release: "would it release to production, or change how or when that happens?",
+  release:
+    "would it release to production, or change how or when that happens? Merging is not a release where it only updates " +
+    "a test or staging copy, nor is a production setting that waits for someone to deploy production by hand.",
   spending: "would it cost money, or commit the owner to paying, such as a paid plan or a paid service?",
   access: "does it need a new account, secret, key or permission, or change who can reach what?",
   data_deletion: "could it delete or overwrite data that people or the product rely on?",

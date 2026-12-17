@@ -1,4 +1,4 @@
-import type { ChangedFiles, CheckResults } from "../delivery/providers.ts";
+import { type ChangedFiles, type CheckResults, failedNames } from "../delivery/providers.ts";
 import type { GoalPlan } from "../goals/plan.ts";
 import { type LeadMaterial, leadLimits } from "../lead/decision.ts";
 import type { GoalStore } from "../storage/goals.ts";
@@ -39,7 +39,7 @@ export function leadMaterialFor(stores: MaterialStores, need: LeadNeed, facts: R
 }
 
 function aboutJob(
-  { jobs, goals }: MaterialStores,
+  { jobs, goals, lead }: MaterialStores,
   need: LeadNeed,
   id: string,
   facts: ReviewFacts | null,
@@ -70,7 +70,13 @@ function aboutJob(
             )
           : `${facts.changed.changedLines} changed lines, in more than 300 files`,
       },
-      { heading: "Results of the checks", text: describeChecks(facts.checks) },
+      {
+        heading: "Results of the checks",
+        text: describeChecks(
+          facts.checks,
+          need.headSha !== null && lead.answeredUnchecked(need.subject, need.headSha, failedNames(facts.checks)),
+        ),
+      },
     );
   }
 
@@ -155,17 +161,25 @@ function aboutGoal(
   return { title: goal.title, small: false, sections };
 }
 
-function describeChecks(checks: CheckResults): string {
+function describeChecks(checks: CheckResults, answered: boolean): string {
   if (checks.state === "passed") {
     return "All passed.";
   }
 
-  if (checks.state === "none" || checks.state === "running") {
-    return checks.state === "none" ? "No checks ran, so it cannot be merged by you." : "They have not finished.";
+  if (checks.state === "running") {
+    return "They have not finished.";
+  }
+
+  const rule = answered
+    ? "The owner was asked about merging this commit anyway, and their answer is below. Merge it if they said so, and do not ask again."
+    : "If the work is right and that is not its fault, choose merge: the factory then asks the owner whether to merge it anyway.";
+
+  if (checks.state === "none") {
+    return `No checks ran. ${rule}`;
   }
 
   return [
-    checks.unclear ? "They did not all pass." : "At least one failed. Work with a failed check cannot be merged.",
+    `${checks.unclear ? "They did not all pass." : "At least one failed, on a second try too where that was possible."} ${rule}`,
     ...checks.failed.map((check) => `- ${check.name}: ${check.summary}`),
   ].join("\n");
 }
@@ -223,6 +237,13 @@ function limitsLeft({ lead, jobs, goals }: MaterialStores, need: LeadNeed): Sect
     lines.push(left(counts.retries, leadLimits.retries, "try this again"));
     const problem = "jobId" in need.subject ? goals.splitProblem(need.subject.jobId) : "a plan cannot be split";
     lines.push(problem ? `You cannot split it: ${problem}.` : "You can split it.");
+
+    if ("jobId" in need.subject && jobs.needsMoreThanTime(need.subject.jobId)) {
+      lines.push(
+        "The job ran out of time even with twice as long, so it is too large as it stands: split it if you can. " +
+          "Trying it again as it is asks the owner.",
+      );
+    }
 
     if ("jobId" in need.subject && jobs.attemptsLeft(need.subject.jobId) === 0) {
       lines.push(

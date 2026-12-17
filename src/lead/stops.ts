@@ -16,6 +16,8 @@ export function tooManyFiles(headSha: string): StopMatch {
 const isWorkflow = (path: string) => /^\.github\/(workflows|actions)\/.+\.ya?ml$/i.test(path);
 const isDeploySetting = (path: string) =>
   /(^|\/)(wrangler[^/]*\.(toml|jsonc?)|fly\.toml|vercel\.json|Dockerfile|(docker-)?compose[^/]*\.ya?ml)$/i.test(path);
+// A setting in here waits for the next deploy, and whether a merge starts one is for the workflows to say.
+const isWorkerSetting = (path: string) => /(^|\/)wrangler[^/]*\.(toml|jsonc?)$/i.test(path);
 const isTest = (path: string) =>
   /(^|\/)(tests?|__tests__|integration_test|e2e|fixtures)\//i.test(path) || /[._](test|spec)\.[a-z]+$/i.test(path);
 const isMigration = (path: string) => /(^|\/)migrations?\//i.test(path);
@@ -67,7 +69,7 @@ export function stopMatches(files: readonly ChangedFile[], knownSecrets: Readonl
 
   for (const { path, patch, previousPath, sha } of files) {
     const add = (stop: StopName, line: string) => found.push({ stop, path, line: line.slice(0, 300) });
-    const deploys = isWorkflow(path) || isDeploySetting(path);
+    const deploys = isWorkflow(path) || (isDeploySetting(path) && !isWorkerSetting(path));
     const holdsData = !isTest(path);
     const sql = isSql(path) || isMigration(path);
 

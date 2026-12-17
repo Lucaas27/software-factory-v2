@@ -45,6 +45,7 @@ const jobRow = z.object({
   merge_until: z.number().int().nullable(),
   conflicting: z.number().int().nullable(),
   closed: z.number().int().nullable(),
+  detail: z.string().nullable(),
   goal_id: z.string().nullable(),
   goal_state: z.string().nullable(),
   discussing: z.number().int().nullable(),
@@ -129,7 +130,7 @@ export function leadWork(db: DatabaseSync, now: number, mergeGiveUps: (subject: 
   const jobs = db
     .prepare(`
     SELECT j.id, j.state, j.version, r.owner, r.name, d.status, d.head_sha, d.pull_request_number, d.merge_until,
-      d.conflicting, d.closed, g.id AS goal_id, g.state AS goal_state, MAX(g.discussing, g.product) AS discussing, g.archived AS goal_archived,
+      d.conflicting, d.closed, d.detail, g.id AS goal_id, g.state AS goal_state, MAX(g.discussing, g.product) AS discussing, g.archived AS goal_archived,
       (SELECT MAX(generation) FROM job_attempts WHERE job_id = j.id) AS generation
     FROM jobs j
     JOIN repositories r ON r.id = j.repository_id AND r.lead_enabled = 1 AND r.removed = 0
@@ -319,7 +320,11 @@ function lookAtJob(
       ask("review", "The pull request keeps conflicting with the main branch.", "Fixing it did not last.");
     }
   } else if (mergeGiveUps(subject) >= leadLimits.mergeGiveUps) {
-    ask("review", "The work was approved, but its pull request does not merge.", "Two merges were given up.");
+    ask(
+      "review",
+      "The work was approved, but its pull request does not merge.",
+      `Two merges were given up. ${job.detail ?? ""}`,
+    );
   } else {
     work.needs.push({
       ...need("review"),

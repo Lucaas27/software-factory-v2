@@ -509,3 +509,15 @@ test("a merge that is given up on shows without a reload, and brings back a job 
     expect(latest(done)).toMatchObject({ status: "not_merged" });
     expect(jobs.mergeable(done)).toBe(true);
   }));
+
+test("a merge the owner wanted despite the checks says so to GitHub's side, and any other does not", () =>
+  withFactory(async ({ deliver, jobs }) => {
+    const id = deliver();
+    const github = merger({ waiting: "Checks were still running" });
+    await mergePendingPullRequests(jobs, github);
+    expect(github.tryMerge.mock.calls[0]![2]).not.toHaveProperty("allowedFailures");
+    jobs.giveUpMerge(id, jobs.latestAttempt(id)!.generation, "A check failed.");
+    jobs.approveMerge(id, jobs.get(id)!.version, { by: "lead", unchecked: ["e2e"] });
+    await mergePendingPullRequests(jobs, github);
+    expect(github.tryMerge.mock.calls[1]![2]).toMatchObject({ allowedFailures: ["e2e"], allowNoChecks: true });
+  }));

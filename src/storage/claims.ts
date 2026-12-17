@@ -156,6 +156,8 @@ export type Lease = {
   } | null;
   // GitHub issues this job covers, and whether its pull request closes each one.
   issues: { number: number; closes: boolean }[];
+  // An earlier attempt ran out of time, so this one gets twice as long.
+  moreTime?: boolean;
   // Set when this is a run of the lead agent: it judges what it is given and returns a decision.
   lead: { kind: LeadKind; material: LeadMaterial; headSha: string | null } | null;
 };
@@ -386,6 +388,12 @@ export class ClaimStore {
     `)
       .run(attemptId, job.id);
 
+    const contents = this.contentsFor(job, attemptId, generation, mode);
+
+    if (contents.moreTime) {
+      this.db.prepare("UPDATE job_attempts SET more_time = 1 WHERE id = ?").run(attemptId);
+    }
+
     return {
       kind: "claimed",
       lease: {
@@ -394,7 +402,7 @@ export class ClaimStore {
         workerId: request.workerId,
         expiresAt,
         job: this.withDefaults(this.moveJob(job, "claimed")),
-        ...this.contentsFor(job, attemptId, generation, mode),
+        ...contents,
       },
     };
   }
@@ -432,9 +440,14 @@ export class ClaimStore {
       feedback: this.feedbackFor(job.id, generation),
       plan: this.planFor(job.id),
       issues: this.issuesFor(job.id),
+      ...(this.ranOutOfTime(job.id) ? { moreTime: true } : {}),
       lead: null,
       ...this.extrasFor(job, attemptId, mode),
     };
+  }
+
+  private ranOutOfTime(jobId: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM job_attempts WHERE job_id = ? AND timed_out = 1").get(jobId));
   }
 
   private leadRunOf(jobId: string): (NonNullable<Lease["lead"]> & { id: string }) | null {
@@ -946,6 +959,10 @@ export class ClaimStore {
         ]);
       }
 
+      if (timedOut) {
+        this.db.prepare("UPDATE job_attempts SET timed_out = 1 WHERE id = ?").run(full.attemptId);
+      }
+
       // The lead has its own rule for trying a run again.
       if (timedOut && !run && !this.wasInterruptedBefore(full)) {
         return this.tryAgainInside(full);
@@ -1164,7 +1181,9 @@ export class ClaimStore {
     const now = this.clock();
     const attempt = this.activeAttempt(lease, now);
     this.addNotesInside(lease, {
-      worker: ["The agent ran out of time. The job is back in the queue and carries on by itself, once."],
+      worker: [
+        "The agent ran out of time. The job is back in the queue and carries on by itself, once, with twice as long.",
+      ],
     });
     const job = this.moveJob(this.moveJob(this.job(attempt.job_id), "interrupted"), "queued", true);
     this.db.prepare("UPDATE job_attempts SET state = 'interrupted', updated_at = ? WHERE id = ?").run(now, attempt.id);

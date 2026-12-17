@@ -9,7 +9,7 @@ import { cleanLead, openLead } from "./lead-fixture.ts";
 afterEach(cleanLead);
 
 const head = "a".repeat(40);
-const clean: LeadFacts = { headSha: head, matches: [], checks: "passed" };
+const clean: LeadFacts = { headSha: head, matches: [], checks: "passed", failed: [] };
 const no = { release: false, spending: false, access: false, data_deletion: false, product_change: false };
 const drop: StopMatch = { stop: "data_deletion", path: "db/1.sql", line: "DROP TABLE a;" };
 type Factory = ReturnType<typeof openLead>;
@@ -502,4 +502,97 @@ test("a reply about something else does not give a job more attempts", () => {
     "That is fine",
   );
   expect(retry()).toBe("asked");
+});
+
+const red: LeadFacts = { headSha: head, matches: [], checks: "failed", failed: ["android-build"] };
+
+test.each([
+  ["a failed check", red, /a check failed \(android-build\).*merge it anyway/],
+  ["no checks", { ...red, checks: "none", failed: [] } as LeadFacts, /no checks ran on it.*merge it anyway/],
+])("with %s the owner is asked once, and their answer merges that commit", (_name, facts, question) => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("asked");
+  expect(factory.lead.items()).toMatchObject([{ question: expect.stringMatching(question) }]);
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+  factory.lead.reply(factory.lead.items()[0].id, "merge it anyways");
+  expect(review(factory, id, decision({ action: "merge" }), facts)).toBe("applied");
+  expect(factory.jobs.pendingMerges()).toMatchObject([{ jobId: id, headSha: head, unchecked: facts.failed }]);
+});
+
+test("an answer about a failed check does not cover a later commit, nor does one about something else", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  factory.lead.reply(
+    factory.lead.ask({
+      subject: { jobId: id },
+      kind: "review",
+      about: `commit:${head}`,
+      question: "Blue?",
+      reason: "r",
+    }),
+    "yes",
+  );
+  expect(review(factory, id, decision({ action: "merge" }), red)).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "merge it");
+  const later = "b".repeat(40);
+  factory.delivered(id, { headSha: later });
+  expect(review(factory, id, decision({ action: "merge" }), { ...red, headSha: later })).toBe("asked");
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+});
+
+test.each([
+  ["no checks ran", { ...red, checks: "none", failed: [] } as LeadFacts],
+  ["another check failed", red],
+])("an answer given when %s does not cover a check that fails later on the same commit", (_name, asked) => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  expect(review(factory, id, decision({ action: "merge" }), asked)).toBe("asked");
+  factory.lead.reply(factory.lead.items()[0].id, "merge it");
+  const worse = { ...red, failed: [...asked.failed, "security"] };
+  expect(review(factory, id, decision({ action: "merge" }), worse)).toBe("asked");
+  expect(factory.lead.items()).toMatchObject([{ question: expect.stringContaining("security") }]);
+  expect(factory.jobs.pendingMerges()).toEqual([]);
+});
+
+test("a merge of work whose checks passed is not marked as one without them", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  factory.delivered(id);
+  expect(review(factory, id, decision({ action: "merge" }))).toBe("applied");
+  expect(factory.jobs.pendingMerges()).toMatchObject([{ unchecked: null }]);
+});
+
+test("a job that ran out of time with twice as long is not tried again as it is unless the owner says so, but can be split", () => {
+  const factory = openLead();
+  const { id } = factory.job();
+  const timeOut = (moreTime: 0 | 1) => {
+    const generation = factory.attempt(id, "failed");
+    factory.db
+      .prepare("UPDATE job_attempts SET timed_out = 1, more_time = ? WHERE job_id = ? AND generation = ?")
+      .run(moreTime, id, generation);
+    factory.clock.now += 1_000;
+  };
+  const decideOn = (input: LeadDecision) =>
+    applyDecision(factory.db, decide(factory, "failure", { jobId: id }, input), clean, factory.clock.now);
+  const retry = () => decideOn(decision({ action: "retry", text: "Push after each step." }));
+  timeOut(0);
+  expect(retry()).toBe("applied");
+  timeOut(1);
+  expect(retry()).toBe("asked");
+  expect(factory.jobs.get(id)?.state).toBe("failed");
+  factory.lead.reply(factory.lead.items()[0].id, "Split it");
+  const part = (title: string) => ({
+    title,
+    outcome: "Part of it works.",
+    description: "1. Do it.",
+    changeType: "feat" as const,
+    acceptanceCriteria: ["It works"],
+    issues: [],
+    dependsOn: [],
+  });
+  expect(decideOn(decision({ action: "split", jobs: [part("One"), part("Two")] }))).toBe("applied");
 });

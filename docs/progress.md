@@ -123,7 +123,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Optional Slack alerts when a job is ready for review, waiting for an answer, done or failed: off by default, ids and
   status only, kept in a retried outbox (schema 57). See `docs/notifications.md`. Not yet tried against real Slack.
 - What an agent cannot check where it runs no longer keeps its work from merging by itself; a real doubt still does.
-- A job whose agent runs out of time carries on by itself once, from the saved work.
+- A job whose agent runs out of time carries on by itself once, from the saved work, with twice as long.
+- A reply to the lead's question about a failed check merges that commit; a job that ran out of time twice is split.
 - Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".
 - `scripts/deploy.sh` does the whole deploy: backup first, then the update, then checks of the worker, the gateway and
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
