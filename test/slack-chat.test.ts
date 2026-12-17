@@ -585,6 +585,15 @@ test("a sealed design is sent as the design, with the link to its pages", () => 
         `Open on your phone → https://factory.example/design/${goal.id}/v2/index.html`,
     },
   });
+  // The address in the line is plain text; the link beside it is what a phone opens with a tap.
+  expect(sent.blocks[1]).toEqual({
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: `<https://factory.example/design/${goal.id}/v2/index.html|Open the design>`,
+      verbatim: true,
+    },
+  });
   expect(sent.text).toBe("Design v2 is ready.");
   expect(text).toContain(designBrief.slice(0, 600).trim().slice(-40));
   expect(text).not.toContain(designBrief.slice(0, 601).trim());
@@ -595,10 +604,11 @@ test("a sealed design is sent as the design, with the link to its pages", () => 
 test("without an address the design message says to open the dashboard", () => {
   const f = open();
   const [pending] = designed(f).version();
-  const first = JSON.stringify(briefMessage(pending).blocks[0]);
+  const { blocks } = briefMessage(pending);
+  const first = JSON.stringify(blocks[0]);
   expect(first).toContain("Design v1 for A calm habit tracker for runners is ready: brief, 5 screens, 4 goals.");
   expect(first).toContain("dashboard");
-  expect(first).not.toContain("/design/");
+  expect(JSON.stringify(blocks)).not.toContain("/design/");
 });
 
 test("a plan with no design keeps the brief message", () => {
@@ -823,13 +833,42 @@ test("goal 1 built sends one message to look at it, with its pull requests and a
   const sent = lookMessage(looks[0]!, "https://factory.example");
   const text = JSON.stringify(sent.blocks);
   expect(text).toContain(JSON.stringify(lookWords));
-  expect(text).toContain("https://github.com/acme/streaks/pull/11");
+  expect(sent.blocks).toContainEqual({
+    type: "section",
+    text: { type: "mrkdwn", text: "Pull requests: <https://github.com/acme/streaks/pull/11|#11>", verbatim: true },
+  });
   expect(text).toContain('"action_id":"looks_right"');
   expect(text).toContain(`"value":"${one}:0"`);
   expect(text).not.toContain("/design/");
   expect(text).toContain(`/goals/${one}`);
   f.slack.posted({ kind: "look", ref: looks[0]!.ref, channel: "D1", ts: "5.1" });
   expect(f.slack.unposted().filter((pending) => pending.kind === "look")).toEqual([]);
+});
+
+test("only plain https pull request addresses become links in the look message", () => {
+  const links = [
+    "https://github.com/acme/streaks/pull/3",
+    "https://github.com/acme/streaks/pull/4|<!channel>",
+    "http://github.com/acme/streaks/pull/5",
+    "javascript:alert(1)",
+    "https://bitbucket.example/acme/streaks/pull-requests/6>",
+    "https://bitbucket.example/acme/streaks/pull-requests/7",
+  ];
+  const look = {
+    ...shownBase,
+    kind: "look" as const,
+    ref: "g1:0",
+    goalId: "g1",
+    title: "The app with sample data",
+    question: JSON.stringify({ product: "Streaks", links }),
+  };
+  const mrkdwn = lookMessage(look).blocks.flatMap((block) =>
+    block.type === "section" && block.text.type === "mrkdwn" ? [block.text.text] : [],
+  );
+  expect(mrkdwn).toEqual([
+    "Pull requests: <https://github.com/acme/streaks/pull/3|#3> " +
+      "<https://bitbucket.example/acme/streaks/pull-requests/7|#7>",
+  ]);
 });
 
 test("Slack markup in goal 1's title stays plain text in the look message", async () => {
@@ -895,7 +934,7 @@ test("a reply instead sets a fix goal, and the owner is asked again once it is d
   const [second] = f.slack.unposted().filter((pending) => pending.kind === "look");
   expect(second).toMatchObject({ ref: `${one}:1`, goalId: one });
   const text = JSON.stringify(lookMessage(second!).blocks);
-  expect(text).toContain("https://github.com/acme/streaks/pull/12");
+  expect(text).toContain("<https://github.com/acme/streaks/pull/12|#12>");
   expect(f.goals.startReadyPhases()).toEqual([]);
   f.slack.posted({ kind: "look", ref: second!.ref, channel: "D1", ts: "6.1" });
 

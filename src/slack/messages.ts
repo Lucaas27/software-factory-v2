@@ -128,6 +128,19 @@ export function briefMessage(pending: SlackPending, origin?: string, settled = f
     ),
   ];
 
+  // The address above is plain text, which a phone may not open with a tap. This link is built only from the trusted
+  // origin, an encoded id and a number, so nothing in it can break Slack's link syntax.
+  if (version !== null && !settled && origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/design/${encodeURIComponent(pending.goalId)}/v${version}/index.html|Open the design>`,
+        verbatim: true,
+      },
+    });
+  }
+
   if (pending.recommendation) {
     blocks.push(section(`The planner says:\n${pending.recommendation}`));
   }
@@ -227,9 +240,20 @@ export function lookMessage(pending: SlackPending, origin?: string): SlackText {
     ),
   ];
 
-  if (links.length) {
-    // Plain addresses: Slack makes them links.
-    blocks.push(section(`Its pull requests:\n${links.join("\n")}`));
+  // Addresses come from the database: only a plain https one becomes a link, so none can break Slack's link syntax.
+  const tappable = links
+    .filter((url) => /^https:\/\/[^\s|<>]+$/.test(url))
+    .map((url) => {
+      const number = /\/(\d+)\/?$/.exec(url)?.[1];
+
+      return `<${url}|${number ? `#${number}` : "Pull request"}>`;
+    });
+
+  if (tappable.length) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `Pull requests: ${tappable.join(" ")}`, verbatim: true },
+    });
   }
 
   blocks.push(
