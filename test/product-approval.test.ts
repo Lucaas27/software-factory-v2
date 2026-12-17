@@ -33,6 +33,12 @@ const plan = {
     { title: "Reminders", description: "A daily nudge." },
   ],
 };
+// For a repository the factory has: no repository to create, and no goal 1 waiting for a look.
+const existingPlan = {
+  summary: plan.summary,
+  brief: plan.brief,
+  phases: plan.phases.map(({ sampleApp: _, ...phase }) => phase),
+};
 const screens = ["today.html", "log.html", "week.html", "streak.html", "settings.html"];
 const page = (text: string) => new TextEncoder().encode(text);
 
@@ -75,7 +81,7 @@ function open() {
       product: true,
       design,
     });
-    f.writePlan(goal.id, options.written ?? plan);
+    f.writePlan(goal.id, options.written ?? (design === "new" ? plan : existingPlan));
     if (options.sealed !== false) {
       const stored = f.goals.latestPlan(goal.id)!;
       for (const path of [...requiredDesignFiles, ...screens]) {
@@ -226,7 +232,7 @@ test("an existing repository gets the design on its default branch, then the goa
   const f = open();
   const goal = f.product("existing");
 
-  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(existingPlan));
 
   expect(f.calls).toEqual(["commit"]);
   // On the default branch itself: a pull request nothing merges would leave goal 1 without design/.
@@ -239,8 +245,20 @@ test("an existing repository gets the design on its default branch, then the goa
   expect(f.commits[0]!.files).toHaveLength(requiredDesignFiles.length + screens.length);
   expect(result).toEqual({ goalIds: expect.any(Array), designBranch: "main" });
   expect(result.goalIds).toHaveLength(4);
-  expect(f.goals.get(result.goalIds[0]!)?.description).toContain("design/");
+  expect(f.goals.get(result.goalIds[0]!)?.description).toContain("Build to the approved design in `design/`.");
+  // The look before goal 2 is for new products only.
+  expect(f.goals.get(result.goalIds[0]!)?.lookCheck).toBeUndefined();
   expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("an existing repository's plan that marks a sample-data goal is refused before anything is committed", async () => {
+  const f = open();
+  const goal = f.product("existing");
+  const { repository: _, ...marked } = plan;
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(marked))).rejects.toThrow(/sampleApp/);
+  expect(f.calls).toEqual([]);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
 });
 
 test("GitHub refusing the commit to an existing repository's default branch approves nothing", async () => {
@@ -249,7 +267,7 @@ test("GitHub refusing the commit to an existing repository's default branch appr
   // What a protected branch answers to a ref update that skips a pull request.
   f.fail.commit = new CommitError('GitHub would not update "main" (422). A protected branch refuses this.');
 
-  const refused = approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+  const refused = approveProduct(f.deps, goal.id, goalPlan.parse(existingPlan));
 
   await expect(refused).rejects.toBeInstanceOf(ProductApprovalError);
   await expect(refused).rejects.toThrow("GitHub refused the commit to main, so nothing was approved.");

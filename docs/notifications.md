@@ -37,7 +37,7 @@ a tunnel or a login page unchanged.
 - If the planner cannot finish a design (its job failed, was stopped or was cut off), you get "I couldn't finish the
   design for <name>. Reply here to have it tried again." A reply in its thread sends your words to the planner and
   queues it again; each new failure brings a new message.
-- When goal 1 (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
+- When goal 1 of a new product (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
   built: <title>. Check it matches the design, then tap Looks right to start the next goal. Reply here with what is
   wrong to have it fixed." It lists the newest pull requests of goal 1 (at most 10), not the design, which is gone by
   then. Goal 2 starts only when you tap **Looks right** ("Thanks. The next goal starts now."). A reply in its thread
@@ -47,7 +47,8 @@ a tunnel or a login page unchanged.
   gets a design as above, and approving it commits the design to `design/` on the default branch ("Approved. The
   design is in design/ on main, the default branch. 4 goals; the first is being planned now."). If GitHub refuses the
   commit, for example to a protected branch, the reply says "GitHub refused the commit to main, so nothing was
-  approved." with GitHub's reason, and nothing changes. Any other repository gets a
+  approved." with GitHub's reason, and nothing changes. Its goals build on the repository as it is: there is no
+  sample-data goal 1 and no **Looks right** wait, which are for new products only. Any other repository gets a
   text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.

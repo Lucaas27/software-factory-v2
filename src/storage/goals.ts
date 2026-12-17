@@ -1008,7 +1008,8 @@ export class GoalStore {
             goal.planner?.effort ?? null,
             goalId,
             index + 1,
-            designed && phase.sampleApp ? 1 : 0,
+            // The owner's look before goal 2 is for new products only.
+            goal.design === "new" && phase.sampleApp ? 1 : 0,
           );
         return id;
       });

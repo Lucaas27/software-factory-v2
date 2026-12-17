@@ -174,7 +174,9 @@ test("an existing repository's product is checked as a design only when its newe
   const plan = f.savePlan();
   f.stagePack();
   f.designs.seal(f.goal.id, f.goal.plannerJobId!, f.generation, plan);
-  expect(() => f.goals.approvePhases(f.goal.id, plain)).toThrow(/sampleApp/);
+  const marked = { ...plain, phases: [{ ...plain.phases[0]!, sampleApp: true }, plain.phases[1]!] };
+  // Goal 1 as the sample-data app, and the look it waits for, are for new products only.
+  expect(() => f.goals.approvePhases(f.goal.id, marked)).toThrow(/sampleApp/);
 
   // A newer plan whose pack was refused has no design, even though version 1 is still stored.
   f.savePlan();

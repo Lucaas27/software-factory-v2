@@ -137,13 +137,19 @@ export function designProblem(plan: GoalPlan, newProduct: boolean): string | nul
     return product;
   }
   const phases = plan.phases ?? [];
+  // Goal 1 as the sample-data app, and the owner's look at it, are for new products only.
+  if (!newProduct) {
+    return phases.some((phase) => phase.sampleApp)
+      ? 'phases: an existing repository has no sample-data goal; remove "sampleApp"'
+      : null;
+  }
   if (!phases[0]?.sampleApp) {
     return 'phases.0: the first goal is the real app with sample data, from the approved design, with "sampleApp": true';
   }
   if (phases.slice(1).some((phase) => phase.sampleApp)) {
     return 'phases: only the first goal is the sample-data app; remove "sampleApp" from the others';
   }
-  return newProduct && !plan.repository ? "repository: a new product needs a repository name" : null;
+  return plan.repository ? null : "repository: a new product needs a repository name";
 }
 
 /** Plain words for the first problem with a plan, to tell the agent or the person what to fix. */
@@ -235,19 +241,20 @@ const designPackRules = [
   "Earlier versions of this design, if any, are in the folder named in the FACTORY_DESIGN_VERSIONS environment " +
     "variable, one folder per version. Start from the newest, or from the one the person names, and write the full " +
     "new version: nothing is kept from an earlier one unless you write it again.",
-  "The plan's first phase is the real app with sample data, from the approved design. Mark it, and only it, with " +
-    '"sampleApp": true: {"title": "...", "description": "...", "sampleApp": true}.',
   "If something you need is missing, ask at most three questions, in one message, written to the file named in the " +
     "FACTORY_QUESTION_FILE environment variable. If nothing is missing, ask nothing.",
 ].join("\n\n");
 
 const newDesignRules =
   'Add a "repository" object to the plan: {"name": "short-kebab-case", "description": "one line", "private": false}. ' +
-  "A new product's repository is public.";
+  "A new product's repository is public. The plan's first phase is the real app with sample data, from the " +
+  'approved design. Mark it, and only it, with "sampleApp": true: {"title": "...", "description": "...", ' +
+  '"sampleApp": true}.';
 
 const existingDesignRules =
   "Write a design pack only if this repository has screens (an app or a website). If it has none, write the plan " +
-  'without a design and without "sampleApp", and ignore the design rules below.';
+  'without a design and ignore the design rules below. Mark no phase with "sampleApp": this repository already ' +
+  "exists, so its phases build on it.";
 
 export function plannerPrompt(
   goal: { title: string; description: string },

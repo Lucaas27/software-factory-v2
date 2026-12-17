@@ -54,23 +54,31 @@ describe("design plans", () => {
   ];
   const repository = { name: "habits", description: "Habits", private: false };
 
-  it("needs goal 1 to be the sample-data app", () => {
-    const plan = goalPlan.parse({ summary: "s", brief: "b", phases: phases() });
-    expect(designProblem(plan, false)).toMatch(/first goal/);
+  it("needs a new product's goal 1 to be the sample-data app", () => {
+    const plan = goalPlan.parse({ summary: "s", brief: "b", phases: phases(), repository });
+    expect(designProblem(plan, true)).toMatch(/first goal/);
+  });
+
+  it("needs no sample-data goal for an existing repository, and refuses one on any goal", () => {
+    expect(designProblem(goalPlan.parse({ summary: "s", brief: "b", phases: phases() }), false)).toBeNull();
+    for (const marked of [phases(true), phases(undefined, true)]) {
+      expect(designProblem(goalPlan.parse({ summary: "s", brief: "b", phases: marked }), false)).toMatch(
+        /existing repository.*sampleApp/,
+      );
+    }
   });
 
   it("needs a repository for a new product", () => {
     const plan = goalPlan.parse({ summary: "s", brief: "b", phases: phases(true) });
     expect(designProblem(plan, true)).toMatch(/repository/);
-    expect(designProblem(plan, false)).toBeNull();
     expect(
       designProblem(goalPlan.parse({ summary: "s", brief: "b", phases: phases(true), repository }), true),
     ).toBeNull();
   });
 
   it("allows only one sample-data goal", () => {
-    const plan = goalPlan.parse({ summary: "s", brief: "b", phases: phases(true, true) });
-    expect(designProblem(plan, false)).toMatch(/only the first/);
+    const plan = goalPlan.parse({ summary: "s", brief: "b", phases: phases(true, true), repository });
+    expect(designProblem(plan, true)).toMatch(/only the first/);
   });
 
   it("needs a brief and phases", () => {
@@ -160,6 +168,14 @@ describe("design plans", () => {
     const prompt = plannerPrompt(goal, "", [], false, false, "", true, "existing");
     expect(prompt).toMatch(/only if this repository has screens/);
     expect(prompt).not.toContain('"repository"');
+  });
+
+  it("tells only a new product's planner that goal 1 is the real app with sample data", () => {
+    const existing = plannerPrompt(goal, "", [], false, false, "", true, "existing");
+    expect(existing).not.toContain("real app with sample data");
+    expect(existing).not.toContain('"sampleApp": true');
+    expect(existing).toContain('Mark no phase with "sampleApp"');
+    expect(plannerPrompt(goal, "", [], true, false, "", true, "new")).toContain("real app with sample data");
   });
 
   it("leaves a product without a design as it was", () => {

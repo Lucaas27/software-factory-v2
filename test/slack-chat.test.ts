@@ -502,6 +502,12 @@ const designPlan = {
     { title: "Reminders", description: "A daily nudge." },
   ],
 };
+// For a repository the factory has: no repository to create, and no goal 1 waiting for a look.
+const existingPlan = {
+  summary: designPlan.summary,
+  brief: designPlan.brief,
+  phases: designPlan.phases.map(({ sampleApp: _, ...phase }) => phase),
+};
 const page = (text: string) => new TextEncoder().encode(text);
 
 /** A new product whose planner wrote this plan and sealed a design with five screens. */
@@ -867,7 +873,7 @@ function designedExisting(f: ReturnType<typeof open>) {
     product: true,
     design: "existing",
   });
-  f.writePlan(goal.id, designPlan);
+  f.writePlan(goal.id, existingPlan);
   const stored = f.goals.latestPlan(goal.id)!;
   for (const path of [...requiredDesignFiles, "today.html"]) {
     f.designs.stage(

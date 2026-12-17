@@ -1164,15 +1164,15 @@ test("an existing repository without screens gets a plain product plan, with not
   }
 });
 
-test("an existing repository that does get a pack must also mark the sample-data app", async () => {
-  const { repository: _, ...plan } = designPlan;
-  const plain = { ...plan, phases: plan.phases.map(({ title, description }) => ({ title, description })) };
-  const d = designer("existing", [writePlanAndPack(plain), writePlanAndPack(plain)]);
+test("an existing repository that does get a pack marks no sample-data app", async () => {
+  // Goal 1 as the sample-data app, and the owner's look at it, are for new products only.
+  const { repository: _, ...marked } = designPlan;
+  const d = designer("existing", [writePlanAndPack(marked), writePlanAndPack(marked)]);
 
   try {
     await executeOneJob(d.options);
 
-    expect(d.prompts[1]).toContain('"sampleApp": true');
+    expect(d.prompts[1]).toContain('an existing repository has no sample-data goal; remove "sampleApp"');
     expect(d.designPosts()).toEqual([]);
     expect(d.finalReport()).toMatchObject({ state: "failed" });
   } finally {

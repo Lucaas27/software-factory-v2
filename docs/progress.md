@@ -44,8 +44,8 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
   `/design/<goal>/v<N>/` behind sign-in with a sandbox policy. Each reply in the thread brings the next version. One
   approval, for Slack and the dashboard, creates a new product's public repository (lead on, `auto_merge`), commits the
   design to `design/` on the default branch (for a repository the factory has too), makes the phase goals and deletes the stored
-  versions; a retry carries on from the saved repository. Goal 1 is the real app with sample data; goal 2 waits for the
-  owner's **Looks right**, and a reply instead sets a fix goal. The lead is given the job's screenshots and compares
+  versions; a retry carries on from the saved repository. For a new product, goal 1 is the real app with sample data
+  and goal 2 waits for the owner's **Looks right**, and a reply instead sets a fix goal. The lead is given the job's screenshots and compares
   them with `design/shots/`. Not yet run on a real product.
 
 ## Dashboard
