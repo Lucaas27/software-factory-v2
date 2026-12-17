@@ -5,6 +5,7 @@ import { AgentsCard } from "../settings/agents-card";
 import { ConnectionsCard } from "../settings/connections-card";
 import { GitIdentityCard } from "../settings/git-identity-card";
 import { ModelsCard } from "../settings/models-card";
+import { SlackCard } from "../settings/slack-card";
 import { StorageCard } from "../settings/storage-card";
 import { TokensCard } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
@@ -22,6 +23,7 @@ export function SettingsPage() {
         <GitIdentityCard />
         <ExecutionSettings />
         <LeadCard />
+        <SlackCard />
         <StorageCard />
       </div>
     </>

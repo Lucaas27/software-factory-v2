@@ -1,4 +1,35 @@
-# Job notifications (Slack)
+# Slack
+
+There are two separate things:
+
+- **The Slack chat**, set up in Settings: the factory messages you when something needs you, and you answer from Slack.
+  It is described first.
+- **Job alerts**, set up in the environment: one-way messages to a channel through a webhook. They are described under
+  [Job notifications](#job-notifications-slack).
+
+## Talking to the factory from Slack
+
+Open **Settings → Slack** and follow the four steps there: create the app from the link (its permissions are filled
+in), install it, paste its two tokens, and save your Slack member ID. **Send a test message** tries both tokens.
+
+The factory opens the connection to Slack itself (Socket Mode), so it needs no address Slack can reach. It works behind
+a tunnel or a login page unchanged.
+
+- Each thing that waits for you arrives as a direct message from the app: what the lead agent asks, and what an agent
+  asks where there is no lead or the lead is paused. When it has been dealt with, here or in the dashboard, the message
+  says so.
+- **Reply in the message's thread** to answer. A reply to an agent's question goes to that agent; a reply to the lead
+  guides the lead.
+- Something that touches a release, spending, an account or secret, deleting data or what the product is has an
+  **Allow** button, which asks you to confirm. Only the button lets it through. A reply never does, whatever it says.
+- Outside a thread, `status` lists what waits for you, `pause` stops the lead agent and `resume` starts it again.
+- Secret values are never taken from Slack. A request for one links you to the dashboard.
+
+Only the saved member ID is obeyed, and only in the direct message with the app. Anyone who can use that Slack account
+can answer for you, including pressing Allow. The messages contain the question and, for a stop, the lines of code that
+caused it, so they are as private as that Slack workspace.
+
+## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner
 assistant (or you) does not need to watch the dashboard. It is **off by default** and sends nothing until you set it up.

@@ -1,0 +1,177 @@
+import { readTrustedOrigin } from "../notifications/slack.ts";
+import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
+import { handleSlack, type SlackDeps } from "../slack/handle.ts";
+import { itemMessage, replyMessage, settledMessage } from "../slack/messages.ts";
+import { SlackSocket, type SocketLike } from "../slack/socket.ts";
+import { AuditStore } from "../storage/audit.ts";
+import { JobStore } from "../storage/jobs.ts";
+import { LeadStore } from "../storage/lead.ts";
+import { SlackStore } from "../storage/slack.ts";
+import { TokenStore } from "../storage/tokens.ts";
+
+// The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
+// marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
+
+// Slack's words for a message it will not take, however often it is sent.
+const neverSent = new Set(["invalid_blocks", "invalid_blocks_format", "msg_too_long", "invalid_arguments"]);
+const neverChanged = new Set([
+  ...neverSent,
+  "message_not_found",
+  "cant_update_message",
+  "channel_not_found",
+  "edit_window_closed",
+]);
+const refused = (error: unknown, codes: Set<string>) => error instanceof SlackApiError && codes.has(error.code);
+
+export type SlackChat = { run: () => Promise<void>; close: () => void };
+
+export function createSlackChat(
+  databasePath: string,
+  options: { secretKey?: Buffer; origin?: string; fetcher?: SlackFetch; open?: (url: string) => SocketLike },
+): SlackChat {
+  const fetcher = options.fetcher ?? fetch;
+  const trusted = readTrustedOrigin(options.origin);
+  const origin = "origin" in trusted ? trusted.origin : undefined;
+  const slack = new SlackStore(databasePath);
+  const tokens = new TokenStore(databasePath, { secretKey: options.secretKey });
+  const jobs = new JobStore(databasePath);
+  const lead = new LeadStore(databasePath, { secretKey: options.secretKey });
+  const audit = new AuditStore(databasePath);
+  let socket: SlackSocket | null = null;
+  let running = false;
+  let closed = false;
+  let said: string | null = null;
+  // Kept apart: messages can go out while nothing can come back, and the other way round.
+  const problems: { connection: string | null; sending: string | null } = { connection: null, sending: null };
+
+  const report = (part: keyof typeof problems, found: string | null) => {
+    if (closed) {
+      return;
+    }
+
+    problems[part] = found;
+    const problem = problems.connection ?? problems.sending;
+
+    slack.setProblem(problem);
+
+    // Once per problem, not once per round.
+    if (problem !== said) {
+      console.log(problem ? `[slack] the chat is not working: ${problem}` : "[slack] connected");
+      said = problem;
+    }
+  };
+
+  const depsFor = (botToken: string): SlackDeps => ({
+    slack,
+    lead,
+    jobs,
+    log: (entry) => {
+      try {
+        audit.record(entry);
+      } catch {
+        console.error("[slack] could not write the audit log");
+      }
+    },
+    say: async (channel, text, thread) => {
+      await postMessage(
+        botToken,
+        channel,
+        { ...replyMessage(text), ...(thread ? { thread_ts: thread } : {}) },
+        fetcher,
+      );
+    },
+  });
+
+  const onEnvelope = async (envelope: unknown) => {
+    // Read for each event: the token may have been replaced since the connection opened.
+    const botToken = tokens.read("slack_bot");
+
+    if (!closed && botToken) {
+      await handleSlack(depsFor(botToken), envelope);
+    }
+  };
+
+  const round = async () => {
+    const owner = slack.owner();
+    const botToken = tokens.read("slack_bot");
+    const appToken = tokens.read("slack_app");
+
+    if (!owner || !botToken || !appToken) {
+      socket?.stop();
+      socket = null;
+      return;
+    }
+
+    if (socket && socket.appToken !== appToken) {
+      socket.stop();
+      socket = null;
+    }
+
+    socket ??= new SlackSocket({
+      appToken,
+      url: (token) => socketUrl(token, fetcher),
+      onEnvelope,
+      onProblem: (problem) => report("connection", problem),
+      ...(options.open ? { open: options.open } : {}),
+    });
+    await socket.ensure();
+
+    try {
+      for (const pending of slack.unposted()) {
+        try {
+          const sent = await postMessage(botToken, owner, itemMessage(pending, origin), fetcher);
+          slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
+        } catch (error) {
+          if (!refused(error, neverSent)) {
+            throw error;
+          }
+
+          // It still waits in the dashboard. Noted as dealt with here, so the ones behind it are sent.
+          console.error(`[slack] Slack would not take a message: ${(error as SlackApiError).code}`);
+          slack.posted({ kind: pending.kind, ref: pending.ref, channel: "unsent", ts: pending.ref });
+          slack.closed("unsent", pending.ref);
+        }
+      }
+
+      for (const message of slack.settled()) {
+        try {
+          await updateMessage(botToken, message, settledMessage(message.outcome), fetcher);
+        } catch (error) {
+          // A message that was deleted, or sent by an app since replaced, can never be marked.
+          if (!refused(error, neverChanged)) {
+            throw error;
+          }
+        }
+
+        slack.closed(message.channel, message.ts);
+      }
+
+      report("sending", null);
+    } catch (error) {
+      report("sending", error instanceof SlackApiError ? error.code : "unexpected_error");
+    }
+  };
+
+  return {
+    run: async () => {
+      if (running || closed) {
+        return;
+      }
+
+      running = true;
+
+      try {
+        await round();
+      } finally {
+        running = false;
+      }
+    },
+    close: () => {
+      closed = true;
+      socket?.stop();
+      for (const store of [slack, tokens, jobs, lead, audit]) {
+        store.close();
+      }
+    },
+  };
+}

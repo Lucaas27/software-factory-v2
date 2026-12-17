@@ -10,8 +10,8 @@ import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { useEnabledProviders } from "../worker-settings/enabled-providers";
 
-// Signing in connects GitHub, so there is nothing to set up for it here.
-type ShownToken = Exclude<TokenName, "github_account" | "github_read" | "github_publish">;
+// Signing in connects GitHub, so there is nothing to set up for it here, and Slack's two have a card of their own.
+type ShownToken = Exclude<TokenName, "github_account" | "github_read" | "github_publish" | "slack_bot" | "slack_app">;
 
 const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {

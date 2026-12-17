@@ -6,6 +6,7 @@ import { githubReleases } from "../../releases/github.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
+import { postMessage, SlackApiError, socketUrl } from "../../slack/client.ts";
 import { sourceBrowser } from "../../source/browse.ts";
 import { AgentModelStore } from "../../storage/agent-models.ts";
 import { AuditStore } from "../../storage/audit.ts";
@@ -21,6 +22,7 @@ import { RepositoryStore } from "../../storage/repositories.ts";
 import { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { SignInStore } from "../../storage/sign-ins.ts";
+import { SlackStore } from "../../storage/slack.ts";
 import { TokenStore } from "../../storage/tokens.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
@@ -122,6 +124,38 @@ function adminApi(): AdminApi {
       agentModels: new AgentModelStore(databasePath),
       limits: new LimitStore(databasePath),
       lead: new LeadStore(databasePath, { secretKey }),
+      slack: (() => {
+        const store = new SlackStore(databasePath);
+
+        return {
+          owner: () => store.owner(),
+          setOwner: (owner: string | null) => store.setOwner(owner),
+          problem: () => store.problem(),
+          test: async () => {
+            const owner = store.owner();
+            const bot = storedTokens.read("slack_bot");
+            const app = storedTokens.read("slack_app");
+
+            if (!owner || !bot || !app) {
+              return "not_set_up";
+            }
+
+            try {
+              // Both tokens are tried: one sends the messages, the other brings the replies back.
+              await socketUrl(app);
+              await postMessage(bot, owner, {
+                text: "Factory can reach you here. Write status to see what waits for you.",
+              });
+            } catch (error) {
+              return error instanceof SlackApiError ? error.code : "unexpected_error";
+            }
+
+            store.setProblem(null);
+
+            return null;
+          },
+        };
+      })(),
       storageSize: (() => {
         const storage = new StorageMaintenance(databasePath);
         return () => storage.size();

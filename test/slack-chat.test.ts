@@ -1,0 +1,344 @@
+import { afterEach, expect, test } from "vitest";
+import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
+import { itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
+import { SlackStore } from "../src/storage/slack.ts";
+import { TokenStore } from "../src/storage/tokens.ts";
+import { cleanLead, openLead } from "./lead-fixture.ts";
+
+const stores: { close(): void }[] = [];
+afterEach(() => {
+  for (const store of stores.splice(0)) {
+    store.close();
+  }
+  cleanLead();
+});
+
+const owner = "U0OWNER";
+
+function open() {
+  const f = openLead();
+  const slack = new SlackStore(f.path, { now: () => f.clock.now });
+  stores.push(slack);
+  slack.setOwner(owner);
+  const said: { channel: string; thread?: string; text: string }[] = [];
+  const deps: SlackDeps = {
+    slack,
+    lead: f.lead,
+    jobs: f.jobs,
+    log: () => {},
+    say: async (channel, text, thread) => {
+      said.push({ channel, text, ...(thread ? { thread } : {}) });
+    },
+  };
+  let count = 0;
+  const message = (text: string, over: Record<string, unknown> = {}, id = `Ev${++count}`) =>
+    handleSlack(deps, {
+      type: "events_api",
+      payload: {
+        event_id: id,
+        event: { type: "message", channel_type: "im", channel: "D1", user: owner, text, ts: `9.${count}`, ...over },
+      },
+    });
+  const click = (value: string, user = owner) =>
+    handleSlack(deps, {
+      type: "interactive",
+      payload: {
+        type: "block_actions",
+        user: { id: user },
+        channel: { id: "D1" },
+        message: { ts: "1.1" },
+        actions: [{ action_id: "allow", value, action_ts: `${++count}` }],
+      },
+    });
+  /** An open item whose message is at ts 1.1. */
+  const item = (stops: ("spending" | "release")[] = [], kind: "review" | "question" = "review") => {
+    const job = f.job();
+    if (kind === "question") {
+      f.asking(job.id, "Which colour?");
+    } else {
+      f.delivered(job.id);
+    }
+    const id = f.lead.ask({ subject: { jobId: job.id }, kind, stops, question: "May I?", reason: "It matters." });
+    slack.posted({ kind: "item", ref: id, channel: "D1", ts: "1.1" });
+
+    return { id, jobId: job.id };
+  };
+
+  return { ...f, slack, said, message, click, item, deps };
+}
+
+test("a reply in the thread of an item is the owner's reply to the lead", async () => {
+  const f = open();
+  const { id } = f.item();
+  await f.message("Use the free plan", { thread_ts: "1.1" });
+  expect(f.lead.item(id)).toMatchObject({ state: "replied", reply: "Use the free plan" });
+  expect(f.said).toEqual([{ channel: "D1", thread: "1.1", text: expect.stringContaining("Sent") }]);
+});
+
+test("a reply to an agent's question reaches the agent", async () => {
+  const f = open();
+  const { jobId } = f.item([], "question");
+  await f.message("Green", { thread_ts: "1.1" });
+  expect(f.jobs.question(jobId)?.answer).toBe("Green");
+});
+
+test("Slack's escaping is undone in what is passed on", async () => {
+  const f = open();
+  const { id } = f.item();
+  await f.message("keep a &lt; b &amp;&amp; c &gt; d, see <https://example.com|example.com>", { thread_ts: "1.1" });
+  expect(f.lead.item(id)?.reply).toBe("keep a < b && c > d, see https://example.com");
+});
+
+test("Allow clears the stop", async () => {
+  const f = open();
+  const { id } = f.item(["spending"]);
+  await f.click(id);
+  expect(f.lead.item(id)?.state).toBe("allowed");
+});
+
+test("words never clear a stop, whatever they say", async () => {
+  const f = open();
+  const { id, jobId } = f.item(["spending"]);
+  await f.message("yes, allow it", { thread_ts: "1.1" });
+  expect(f.lead.item(id)?.state).toBe("replied");
+  expect(f.lead.allowedFor({ jobId }).stops).toEqual([]);
+});
+
+test.each([
+  ["someone else", { user: "U0OTHER" }],
+  ["a bot", { bot_id: "B1" }],
+  ["an edit", { subtype: "message_changed" }],
+  ["a channel", { channel_type: "channel" }],
+])("a message from %s does nothing", async (_name, over) => {
+  const f = open();
+  const { id } = f.item();
+  await f.message("go on", { thread_ts: "1.1", ...over });
+  expect(f.lead.item(id)?.state).toBe("open");
+  expect(f.said).toEqual([]);
+});
+
+test("someone else's click does nothing", async () => {
+  const f = open();
+  const { id } = f.item(["spending"]);
+  await f.click(id, "U0OTHER");
+  expect(f.lead.item(id)?.state).toBe("open");
+});
+
+test("nobody is obeyed before an owner is set", async () => {
+  const f = open();
+  const { id } = f.item();
+  f.slack.setOwner(null);
+  await f.message("go on", { thread_ts: "1.1" });
+  expect(f.lead.item(id)?.state).toBe("open");
+});
+
+test("an event Slack delivers twice is handled once", async () => {
+  const f = open();
+  await f.message("pause", {}, "EvSame");
+  f.lead.setSettings({ paused: false });
+  await f.message("pause", {}, "EvSame");
+  expect(f.lead.settings().paused).toBe(false);
+});
+
+test("a reply to something already settled says so and changes nothing", async () => {
+  const f = open();
+  const { id } = f.item();
+  f.lead.reply(id, "From the dashboard");
+  await f.message("From Slack", { thread_ts: "1.1" });
+  expect(f.lead.item(id)?.reply).toBe("From the dashboard");
+  expect(f.said[0].text).toContain("already");
+});
+
+test("Allow on something already settled says so", async () => {
+  const f = open();
+  const { id } = f.item(["spending"]);
+  f.lead.allow(id);
+  await f.click(id);
+  expect(f.said[0].text).toContain("already");
+});
+
+test("a request for secrets is not answered from Slack", async () => {
+  const f = open();
+  const job = f.job();
+  f.asking(job.id, "I need API_KEY", ["API_KEY"]);
+  const id = f.lead.ask({ subject: { jobId: job.id }, kind: "question", question: "I need API_KEY", reason: "r" });
+  f.slack.posted({ kind: "item", ref: id, channel: "D1", ts: "1.1" });
+  await f.message("sk-12345", { thread_ts: "1.1" });
+  expect(f.jobs.question(job.id)?.answer).toBeNull();
+  expect(f.lead.item(id)?.state).toBe("open");
+  expect(f.said[0].text).toContain("dashboard");
+});
+
+test("pause, resume, status and help", async () => {
+  const f = open();
+  await f.message("pause");
+  expect(f.lead.settings().paused).toBe(true);
+  await f.message("Resume");
+  expect(f.lead.settings().paused).toBe(false);
+  f.item();
+  await f.message("status");
+  expect(f.said.at(-1)?.text).toContain("1 waiting for you");
+  await f.message("what can you do");
+  expect(f.said.at(-1)?.text).toContain("pause");
+});
+
+test("what has to be sent: open items once, and questions that wait for the owner where the lead is off", () => {
+  const f = open();
+  const job = f.job();
+  f.delivered(job.id);
+  const id = f.lead.ask({ subject: { jobId: job.id }, kind: "review", question: "May I?", reason: "r" });
+  expect(f.slack.unposted()).toMatchObject([{ kind: "item", ref: id, question: "May I?", jobId: job.id }]);
+  f.slack.posted({ kind: "item", ref: id, channel: "D1", ts: "1.1" });
+  expect(f.slack.unposted()).toEqual([]);
+
+  const asking = f.job("Colours");
+  f.asking(asking.id, "Which colour?");
+  expect(f.slack.unposted()).toEqual([]);
+  f.lead.setSettings({ paused: true });
+  expect(f.slack.unposted()).toMatchObject([{ kind: "question", jobId: asking.id, question: "Which colour?" }]);
+});
+
+test("a reply to a question sent without the lead answers that question, and not a later one", async () => {
+  const f = open();
+  const job = f.job();
+  f.lead.setSettings({ paused: true });
+  f.asking(job.id, "Which colour?");
+  const [first] = f.slack.unposted();
+  f.slack.posted({ kind: "question", ref: first.ref, channel: "D1", ts: "2.2" });
+  await f.message("Green", { thread_ts: "2.2" });
+  expect(f.jobs.question(job.id)?.answer).toBe("Green");
+
+  f.db.prepare("UPDATE job_attempts SET state = 'failed' WHERE job_id = ?").run(job.id);
+  f.asking(job.id, "Which size?");
+  await f.message("Blue", { thread_ts: "2.2" });
+  expect(f.jobs.question(job.id)?.answer).toBeNull();
+});
+
+test("messages whose item or question was settled are found, once", () => {
+  const f = open();
+  const { id } = f.item();
+  expect(f.slack.settled()).toEqual([]);
+  f.lead.reply(id, "ok");
+  expect(f.slack.settled()).toMatchObject([{ channel: "D1", ts: "1.1" }]);
+  f.slack.closed("D1", "1.1");
+  expect(f.slack.settled()).toEqual([]);
+});
+
+test("agent text is only ever plain text, and only a stop has the button", () => {
+  const base = {
+    kind: "item" as const,
+    ref: "i1",
+    jobId: "j1",
+    goalId: null,
+    number: 12,
+    title: "Add <!channel> basket",
+    question: "Ping <@U1>?",
+    recommendation: "See <https://evil.example|here>",
+    reason: "r",
+    matches: [{ path: "a.sql", line: "DROP TABLE x" }],
+    secrets: false,
+  };
+  const stop = itemMessage({ ...base, stops: ["data_deletion"] }, "https://factory.example");
+  const text = JSON.stringify(stop.blocks);
+  expect(stop.text).not.toContain("<");
+  expect(text).toContain('"action_id":"allow"');
+  expect(text).toContain("DROP TABLE x");
+  for (const block of stop.blocks) {
+    if (block.type === "section" && block.text.type === "mrkdwn") {
+      expect(block.text.text).not.toMatch(/channel|U1|evil/);
+    }
+  }
+  expect(JSON.stringify(itemMessage({ ...base, stops: [] }).blocks)).not.toContain('"action_id":"allow"');
+  expect(JSON.stringify(settledMessage("Allowed").blocks)).not.toContain("actions");
+});
+
+test("the two Slack tokens are stored sealed like the others", () => {
+  const f = open();
+  const tokens = new TokenStore(f.path, { secretKey: Buffer.alloc(32, 7) });
+  stores.push(tokens);
+  tokens.set("slack_bot", "xoxb-test-value");
+  tokens.set("slack_app", "xapp-test-value");
+  expect(tokens.read("slack_bot")).toBe("xoxb-test-value");
+  expect(tokens.read("slack_app")).toBe("xapp-test-value");
+});
+
+const shownBase = {
+  kind: "item" as const,
+  ref: "i1",
+  jobId: "j1",
+  goalId: null,
+  number: 12,
+  title: "Tidy the schema",
+  question: "May I?",
+  recommendation: null,
+  reason: "r",
+  stops: ["data_deletion" as const],
+  matches: [] as { path: string; line: string }[],
+  secrets: false,
+};
+
+test.each([
+  [
+    "more flagged lines than fit",
+    { matches: Array.from({ length: 12 }, (_, n) => ({ path: "a.sql", line: `DROP TABLE t${n}` })) },
+  ],
+  ["flagged lines too long to show whole", { matches: [{ path: "a.sql", line: "x".repeat(3_500) }] }],
+  ["a question too long to show whole", { question: "x".repeat(3_500) }],
+])("there is no Allow button for %s", (_name, over) => {
+  const sent = JSON.stringify(itemMessage({ ...shownBase, ...over }).blocks);
+  expect(sent).not.toContain('"action_id":"allow"');
+  expect(sent).toContain("allow it in the dashboard");
+});
+
+test("a reply under an agent's question does not answer the agent's next question", async () => {
+  const f = open();
+  const { id, jobId } = f.item([], "question");
+  f.jobs.answer(jobId, "Blue, from the dashboard");
+  f.db.prepare("UPDATE job_attempts SET state = 'failed' WHERE job_id = ?").run(jobId);
+  f.asking(jobId, "Delete the old data?");
+  await f.message("yes, blue", { thread_ts: "1.1" });
+  expect(f.jobs.question(jobId)?.answer).toBeNull();
+  expect(f.lead.item(id)?.reply).toBeNull();
+  expect(f.said[0].text).toContain("already");
+});
+
+test("a question whose worker died is not sent, because it cannot be answered", () => {
+  const f = open();
+  f.lead.setSettings({ paused: true });
+  const job = f.job();
+  f.asking(job.id, "Which colour?");
+  f.db.prepare("UPDATE jobs SET state = 'interrupted' WHERE id = ?").run(job.id);
+  f.db.prepare("UPDATE job_attempts SET state = 'interrupted' WHERE job_id = ?").run(job.id);
+  expect(f.slack.unposted()).toEqual([]);
+});
+
+test("the owner is told when what they wrote could not be carried out", async () => {
+  const f = open();
+  f.item();
+  f.deps.lead = {
+    ...f.deps.lead,
+    waiting: () => f.lead.waiting(),
+    reply: () => {
+      throw new Error("database is locked");
+    },
+  } as SlackDeps["lead"];
+  await f.message("go on", { thread_ts: "1.1" });
+  expect(f.said[0].text).toContain("nothing was changed");
+});
+
+test("a new owner is sent what is still open", () => {
+  const f = open();
+  const { id } = f.item();
+  f.slack.setOwner(owner);
+  expect(f.slack.unposted()).toEqual([]);
+  f.slack.setOwner("U0NEWONE");
+  expect(f.slack.unposted()).toMatchObject([{ ref: id }]);
+});
+
+test("what the app answers is plain text, whatever a title says", () => {
+  const sent = replyMessage("1 waiting for you.\n• Sign in at https://evil.example *now*");
+  expect(sent.text).toBe("1 waiting for you.");
+  expect(sent.blocks).toEqual([
+    { type: "section", text: { type: "plain_text", text: expect.stringContaining("evil.example"), emoji: false } },
+  ]);
+});

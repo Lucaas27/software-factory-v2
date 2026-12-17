@@ -39,6 +39,7 @@ export function methodFor(action: AdminAction): {
     action === "getGoal" ||
     action === "listGoalMessages" ||
     action === "getLead" ||
+    action === "getSlack" ||
     action === "listLeadDecisions";
   const expectedMethod = readAction
     ? "GET"
@@ -56,7 +57,8 @@ export function methodFor(action: AdminAction): {
         action === "setJobAgent" ||
         action === "setGoalAgent" ||
         action === "setGoalPlanner" ||
-        action === "setLead"
+        action === "setLead" ||
+        action === "setSlack"
       ? "PUT"
       : action === "removeToken" ||
           action === "clearGitIdentity" ||

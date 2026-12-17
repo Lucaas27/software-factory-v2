@@ -10,6 +10,7 @@ import { methodFor } from "./methods.ts";
 import { referenceHandlers } from "./reference.ts";
 import { repositoryHandlers } from "./repositories.ts";
 import { settingsHandlers } from "./settings.ts";
+import { slackHandlers } from "./slack.ts";
 import type { AdminAction, Context, Dependencies, Params } from "./types.ts";
 
 export function createAdminApi(dependencies: Dependencies) {
@@ -48,6 +49,7 @@ export function createAdminApi(dependencies: Dependencies) {
     jobHandlers(context),
     goalHandlers(context),
     leadHandlers(context),
+    slackHandlers(context),
     repositoryHandlers(context),
     settingsHandlers(context),
     referenceHandlers(context),
