@@ -215,6 +215,7 @@ test("an existing repository gets the design in a pull request, then the goals",
     },
   ]);
   expect(result.repository).toBeUndefined();
+  expect(result.pullRequest).toEqual({ url: "https://github.com/acme/shop/pull/7" });
   expect(result.goalIds).toHaveLength(4);
   // The design was still there when the goals were made, so the first one checks the look.
   expect(f.goals.get(result.goalIds[0]!)?.lookCheck).toBe(true);
@@ -230,6 +231,23 @@ test("a retry for an existing repository whose branch was made opens the pull re
 
   expect(f.calls).toEqual(["commit", "pull"]);
   expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("an existing repository whose newest plan came without a design commits nothing and checks no look", async () => {
+  const f = open();
+  const { repository: _, ...brief } = plan;
+  const phases = brief.phases.map(({ sampleApp: _, ...phase }) => phase);
+  // Version 1 was sealed with the first plan; the newer plan's pack was refused, so it has none.
+  const goal = f.product("existing");
+  f.writePlan(goal.id, { ...brief, phases });
+  expect(f.designs.latest(goal.id)).toBe(1);
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse({ ...brief, phases }));
+
+  expect(f.calls).toEqual([]);
+  expect(result.goalIds).toHaveLength(4);
+  expect(f.goals.get(result.goalIds[0]!)?.lookCheck).toBeUndefined();
+  expect(f.goals.get(result.goalIds[0]!)?.description).not.toContain("design/");
 });
 
 test("an existing repository without a design only gets its goals", async () => {

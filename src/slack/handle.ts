@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { ProviderError } from "../delivery/provider-error.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { designMissing, type GoalPlan, productProblem } from "../goals/plan.ts";
+import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
-import { ProductApprovalError } from "../server/product-approval.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import { GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
@@ -20,14 +19,14 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "create" | "get" | "latestPlan" | "say">;
+  goals: Pick<GoalStore, "create" | "latestPlan" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
   /** The one approval of a product, shared with the dashboard. */
   approveProduct(
     goalId: string,
     plan: GoalPlan,
-  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string } }>;
+  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; pullRequest?: { url: string } }>;
   log(entry: AuditRecord): void;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
@@ -234,14 +233,7 @@ function allow(deps: SlackDeps, id: string): string {
 }
 
 // What approving can meet on the way, said as it is: each is in words for the owner and never holds a token.
-const sayable = [
-  RepositoryCreationError,
-  RepositoryNameTakenError,
-  CommitError,
-  ProviderError,
-  ProductApprovalError,
-  GoalStateError,
-];
+const sayable = [RepositoryCreationError, RepositoryNameTakenError, CommitError, ProviderError, GoalStateError];
 
 /** Approving waits for GitHub, so unlike the other actions it is awaited. */
 async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
@@ -255,17 +247,20 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
     if (productProblem(stored.plan)) {
       return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
     }
-    if (deps.goals.get(goalId)?.design === "new" && stored.designVersion === null) {
-      return designMissing;
-    }
-
-    const { goalIds, repository } = await deps.approveProduct(goalId, stored.plan);
+    const { goalIds, repository, pullRequest } = await deps.approveProduct(goalId, stored.plan);
     const goals = `${goalIds.length} goals; the first is being planned now.`;
 
     return repository
       ? `Approved. Created ${repository.owner}/${repository.name} with the design in design/. ${goals}`
-      : `Approved. ${goals}`;
+      : pullRequest
+        ? `Approved. The design is in a pull request: ${pullRequest.url}\n${goals}`
+        : `Approved. ${goals}`;
   } catch (error) {
+    // These already say what to do next, such as replying to have the design made again.
+    if (error instanceof ProductApprovalError) {
+      return error.message;
+    }
+
     return sayable.some((kind) => error instanceof kind)
       ? `That didn't work, so it was not approved. ${(error as Error).message}`
       : "That didn't work, so nothing was changed. Open the dashboard and try it there.";

@@ -85,7 +85,7 @@ repository with a first commit, then the jobs. A taken name is 409 `repository_n
 
 **Products.** A product's plan (`brief` and `phases`) is approved by the same code as Slack's **Approve**. For a new
 product it creates the repository public whatever `private` says, sets its delivery to `auto_merge`, switches the lead
-on, commits the newest design version to `design/` on the default branch (`docs: add the approved design`), makes the
+on, commits the design version of the plan being approved to `design/` on the default branch (`docs: add the approved design`), makes the
 phase goals and then deletes every stored version. For a repository the factory has, a design goes on the branch
 `design/approved-<first 8 of the goal id>` with a pull request of that title. A retry after a failure carries on from
 the repository already created. 409 `product_not_approved` when the newest plan of a new product has no design ("The

@@ -160,7 +160,7 @@ test("cancelling a designed goal removes its design", () => {
   f.close();
 });
 
-test("an existing repository's product is checked as a design only once it has one", () => {
+test("an existing repository's product is checked as a design only when its newest plan has one", () => {
   const f = setup();
   f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(f.goal.plannerJobId);
   const plain = {
@@ -176,7 +176,8 @@ test("an existing repository's product is checked as a design only once it has o
   f.designs.seal(f.goal.id, f.goal.plannerJobId!, f.generation, plan);
   expect(() => f.goals.approvePhases(f.goal.id, plain)).toThrow(/sampleApp/);
 
-  f.designs.remove(f.goal.id);
+  // A newer plan whose pack was refused has no design, even though version 1 is still stored.
+  f.savePlan();
   expect(f.goals.approvePhases(f.goal.id, plain)).toHaveLength(2);
   f.close();
 });

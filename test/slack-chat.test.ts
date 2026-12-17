@@ -747,3 +747,33 @@ test("a design's settled message keeps no link to the deleted design and no scre
   expect(text).not.toContain("actions");
   expect(text).toContain("You approved this.");
 });
+
+test("Approve on a design for a repository the factory has says where the pull request is", async () => {
+  const f = open();
+  const goal = f.goals.create({
+    repositoryId: f.repository.id,
+    title: "Bakery shop",
+    description: "Bread.",
+    provider: "claude",
+    product: true,
+    design: "existing",
+  });
+  f.writePlan(goal.id, designPlan);
+  const stored = f.goals.latestPlan(goal.id)!;
+  for (const path of [...requiredDesignFiles, "today.html"]) {
+    f.designs.stage(
+      goal.id,
+      stored.jobId,
+      stored.generation,
+      path,
+      page(path === "tokens.json" ? "{}" : "<p>Bread</p>"),
+    );
+  }
+  f.designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+  const [pending] = f.slack.unposted();
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe(
+    "Approved. The design is in a pull request: https://github.com/acme/shop/pull/1\n4 goals; the first is being planned now.",
+  );
+  expect(f.github.commits[0]?.branch).toBe(`design/approved-${goal.id.slice(0, 8)}`);
+});

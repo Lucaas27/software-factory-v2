@@ -1,6 +1,6 @@
 import { type PublishTarget, PullRequestClient } from "../delivery/providers.ts";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../goals/new-project.ts";
-import { designMissing, designProblem, type GoalPlan, productProblem } from "../goals/plan.ts";
+import { designMissing, designProblem, type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import { BranchExistsError, CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
 import type { AuditRecord } from "../storage/audit.ts";
@@ -12,14 +12,6 @@ import type { TokenStore } from "../storage/tokens.ts";
 
 // The one way a product is approved, from Slack or the dashboard. Only the owner reaches it: the lead's decisions
 // never call it.
-
-/** Why a product could not be approved, in words for the owner. */
-export class ProductApprovalError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ProductApprovalError";
-  }
-}
 
 export type OpenedPullRequest = { url: string };
 
@@ -35,7 +27,7 @@ export type ProductProjects = {
 
 export type ProductApprovalDeps = {
   goals: Pick<GoalStore, "get" | "latestPlan" | "assertApprovable" | "assignRepository" | "approvePhases">;
-  designs: Pick<DesignStore, "latest" | "files" | "remove">;
+  designs: Pick<DesignStore, "files" | "remove">;
   repositories: Pick<RepositoryStore, "get" | "ensure" | "setDeliveryMode">;
   lead: Pick<LeadStore, "setRepository">;
   log(entry: AuditRecord): void;
@@ -55,7 +47,7 @@ export async function approveProduct(
   deps: ProductApprovalDeps,
   goalId: string,
   plan: GoalPlan,
-): Promise<{ goalIds: string[]; repository?: { owner: string; name: string } }> {
+): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; pullRequest?: OpenedPullRequest }> {
   const goal = deps.goals.get(goalId);
 
   if (!goal) {
@@ -63,9 +55,10 @@ export async function approveProduct(
   }
 
   deps.goals.assertApprovable(goalId);
-  const version = goal.design ? deps.designs.latest(goalId) : null;
+  // The version sealed with the plan being approved: an older one the owner was not shown is never committed.
+  const version = goal.design ? (deps.goals.latestPlan(goalId)?.designVersion ?? null) : null;
 
-  if (goal.design === "new" && (deps.goals.latestPlan(goalId)?.designVersion ?? null) === null) {
+  if (goal.design === "new" && version === null) {
     throw new ProductApprovalError(designMissing);
   }
 
@@ -78,6 +71,7 @@ export async function approveProduct(
   }
 
   let repositoryId = goal.repositoryId;
+  let pullRequest: OpenedPullRequest | undefined;
 
   if (repositoryId === NEW_PROJECT_ID) {
     // A new product is public, whatever the plan says (owner, 2026-12-17).
@@ -125,7 +119,7 @@ export async function approveProduct(
         }
       }
 
-      await deps.openPullRequest(
+      pullRequest = await deps.openPullRequest(
         { provider: "github", ...target },
         {
           branch,
@@ -152,6 +146,7 @@ export async function approveProduct(
   return {
     goalIds,
     ...(goal.design === "new" ? { repository: { owner: repository.owner, name: repository.name } } : {}),
+    ...(pullRequest ? { pullRequest } : {}),
   };
 }
 

@@ -34,7 +34,7 @@ a tunnel or a login page unchanged.
   reply says why and nothing is approved; tap Approve again to carry on. When the planner's pages were refused, the
   message has no Approve and says the design is missing: reply in its thread to have it designed again.
 - For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
-  gets a design as above, and approving it opens a pull request that adds the design to `design/`; any other gets a
+  gets a design as above, and approving it opens a pull request that adds the design to `design/` and replies with its link; any other gets a
   text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.

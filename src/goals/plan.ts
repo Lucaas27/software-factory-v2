@@ -119,6 +119,14 @@ export function productProblem(plan: GoalPlan): string | null {
   return plan.brief && plan.phases ? null : 'a product needs a "brief" and "phases", and no jobs';
 }
 
+/** Why a product could not be approved, in words for the owner. */
+export class ProductApprovalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProductApprovalError";
+  }
+}
+
 /** Said when a new product's newest plan came without a design, which happens when its pack was refused. */
 export const designMissing = "The design is missing. Reply in this thread to have it designed again.";
 

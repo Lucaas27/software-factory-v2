@@ -1,13 +1,20 @@
 import { z } from "zod";
 import { ProviderError } from "../../delivery/provider-error.ts";
 import { NEW_PROJECT_ID, newProjectProblem } from "../../goals/new-project.ts";
-import { type GoalIssue, goalPlan, maxGoalIssues, maxIssueBody, planProblem } from "../../goals/plan.ts";
+import {
+  type GoalIssue,
+  goalPlan,
+  maxGoalIssues,
+  maxIssueBody,
+  ProductApprovalError,
+  planProblem,
+} from "../../goals/plan.ts";
 import { agentChoice } from "../../jobs/model.ts";
 import { CommitError } from "../../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
 import { GoalStateError, goalInput } from "../../storage/goals.ts";
 import { RequestError, readJson } from "../http.ts";
-import { approveProduct, ProductApprovalError } from "../product-approval.ts";
+import { approveProduct } from "../product-approval.ts";
 import { assertEnabled, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 

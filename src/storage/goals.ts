@@ -430,6 +430,15 @@ export class GoalStore {
     };
   }
 
+  /** The design version sealed with the goal's newest plan, or null. */
+  private latestDesignVersion(goalId: string): number | null {
+    const row = this.db
+      .prepare("SELECT design_version FROM goal_plans WHERE goal_id = ? ORDER BY id DESC LIMIT 1")
+      .get(goalId);
+
+    return row ? z.object({ design_version: z.number().int().nullable() }).parse(row).design_version : null;
+  }
+
   list(input: { repositoryId?: string; archived?: boolean } = {}): GoalSummary[] {
     const repositoryId = input.repositoryId === undefined ? undefined : z.string().uuid().parse(input.repositoryId);
     const rows = this.db
@@ -941,7 +950,8 @@ export class GoalStore {
       }
 
       const designed =
-        goal.design === "new" || (goal.design === "existing" && new DesignStore(this.db).latest(goalId) !== null);
+        // The plan being approved names its own design: an older version the owner was not shown does not count.
+        goal.design === "new" || (goal.design === "existing" && this.latestDesignVersion(goalId) !== null);
       const problem = designed ? designProblem(plan, goal.newProject === true) : null;
 
       if (problem) {
