@@ -1,4 +1,4 @@
-import { goalPlan, productProblem } from "../goals/plan.ts";
+import { designMissing, goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackNotice, SlackPending } from "../storage/slack.ts";
 
@@ -102,8 +102,11 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
   return message(headline, blocks);
 }
 
-/** A product's brief and its goals, to approve. `question` holds the plan as it was stored. */
-export function briefMessage(pending: SlackPending, origin?: string): SlackText {
+/**
+ * A product's brief and its goals, to approve. `question` holds the plan as it was stored. Once `settled`, a design is
+ * named without its link or screens: approving deletes the stored design.
+ */
+export function briefMessage(pending: SlackPending, origin?: string, settled = false): SlackText {
   const plan = goalPlan.parse(JSON.parse(pending.question));
   const version = pending.designVersion;
   const headline = version === null ? "A product brief is ready for you." : `Design v${version} is ready.`;
@@ -118,7 +121,9 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
     section(
       version === null
         ? `${headline}\n${pending.title}`
-        : `Design v${version} for ${pending.title} is ready: brief, ${pending.screens} screens, ${steps.length} goals. ${open}`,
+        : settled
+          ? `Design v${version} for ${pending.title}.`
+          : `Design v${version} for ${pending.title} is ready: brief, ${pending.screens} screens, ${steps.length} goals. ${open}`,
     ),
   ];
 
@@ -147,17 +152,21 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
     blocks.push(section(step));
   }
 
-  const complete = productProblem(plan) === null;
+  // A new product's pack can be refused while its plan is kept: there is then nothing to commit.
+  const missing = pending.design === "new" && version === null;
+  const complete = productProblem(plan) === null && !missing;
   const whole = shown.every((step) => step.length <= sectionMax) && shown.length <= 30;
   blocks.push({
     type: "context",
     elements: [
       plain(
-        !complete
-          ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
-          : whole
-            ? "Approve to start, or reply in this thread to change it."
-            : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
+        missing
+          ? designMissing
+          : !complete
+            ? "This has no brief to approve. Open the dashboard, or reply in this thread to have it written again."
+            : whole
+              ? "Approve to start, or reply in this thread to change it."
+              : "There is more here than fits in Slack. Approve it in the dashboard, or reply in this thread to change it.",
       ),
     ],
   });
@@ -174,7 +183,11 @@ export function briefMessage(pending: SlackPending, origin?: string): SlackText 
           value: pending.ref,
           confirm: {
             title: plain("Approve this?"),
-            text: plain("The first goal is planned right away."),
+            text: plain(
+              pending.design === "new"
+                ? "This creates the repository and starts the first goal."
+                : "The first goal is planned right away.",
+            ),
             confirm: plain("Approve"),
             deny: plain("Cancel"),
           },
@@ -246,7 +259,7 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
     return message(outcome, [section(outcome)]);
   }
 
-  const { blocks } = shown.kind === "brief" ? briefMessage(shown, origin) : itemMessage(shown, origin);
+  const { blocks } = shown.kind === "brief" ? briefMessage(shown, origin, true) : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "vitest";
 import { requiredDesignFiles } from "../src/goals/design-pack.ts";
 import { NEW_PROJECT_ID } from "../src/goals/new-project.ts";
+import { designMissing } from "../src/goals/plan.ts";
+import type { CommitInput } from "../src/scm/github-commit.ts";
+import { RepositoryCreationError } from "../src/scm/github-create.ts";
+import { approveProduct } from "../src/server/product-approval.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import { briefMessage, doneMessage, itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
 import { DesignStore } from "../src/storage/designs.ts";
@@ -24,6 +28,10 @@ function open() {
   stores.push(slack);
   slack.setOwner(owner);
   const said: { channel: string; thread?: string; text: string }[] = [];
+  const designs = new DesignStore(f.path);
+  stores.push(designs);
+  // What approving does on GitHub, answered here.
+  const github = { created: [] as string[], commits: [] as CommitInput[], fail: null as Error | null };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -31,6 +39,28 @@ function open() {
     goals: f.goals,
     repositories: f.repositories,
     settings: f.settings,
+    approveProduct: (goalId, plan) =>
+      approveProduct(
+        {
+          goals: f.goals,
+          designs,
+          repositories: f.repositories,
+          lead: f.lead,
+          log: () => {},
+          createRepository: async (repository) => {
+            if (github.fail) throw github.fail;
+            github.created.push(repository.name);
+            return { owner: "acme", name: repository.name, defaultBranch: "main" };
+          },
+          commit: async (input) => {
+            github.commits.push(input);
+            return { sha: "c1" };
+          },
+          openPullRequest: async () => ({ url: "https://github.com/acme/shop/pull/1" }),
+        },
+        goalId,
+        plan,
+      ),
     log: () => {},
     now: () => f.clock.now,
     say: async (channel, text, thread) => {
@@ -71,7 +101,7 @@ function open() {
     return { id, jobId: job.id };
   };
 
-  return { ...f, slack, said, message, click, item, deps };
+  return { ...f, slack, said, message, click, item, deps, designs, github };
 }
 
 test("a reply in the thread of an item is the owner's reply to the lead", async () => {
@@ -246,6 +276,7 @@ test("agent text is only ever plain text, and only a stop has the button", () =>
     secrets: false,
     designVersion: null,
     screens: 0,
+    design: null,
   };
   const stop = itemMessage({ ...base, stops: ["data_deletion"] }, "https://factory.example");
   const text = JSON.stringify(stop.blocks);
@@ -286,6 +317,7 @@ const shownBase = {
   secrets: false,
   designVersion: null,
   screens: 0,
+  design: null,
 };
 
 test.each([
@@ -644,4 +676,74 @@ test("a question from a new product's planner reaches the owner", () => {
   const { goal } = designed(f);
   f.asking(goal.plannerJobId!, "Who is it for?");
   expect(f.slack.unposted()).toMatchObject([{ kind: "question", question: "Who is it for?" }]);
+});
+
+test("Approve on a design creates the repository with the design, then starts the goals", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [pending] = version();
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe(
+    "Approved. Created acme/streaks with the design in design/. 4 goals; the first is being planned now.",
+  );
+  expect(f.github.created).toEqual(["streaks"]);
+  expect(f.github.commits[0]?.files.map((file) => file.path)).toContain("design/today.html");
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+  expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("a design that could not be approved says why in plain words and changes nothing else", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [pending] = version();
+  f.github.fail = new RepositoryCreationError("GitHub could not create the repository (500). Try again.");
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe(
+    "That didn't work, so it was not approved. GitHub could not create the repository (500). Try again.",
+  );
+  expect(f.goals.get(goal.id)).toMatchObject({ state: "draft", repositoryId: NEW_PROJECT_ID });
+  expect(f.designs.latest(goal.id)).toBe(1);
+});
+
+test("a new product whose design is missing has no Approve, and a tap on an old one says so", async () => {
+  const f = open();
+  const { goal } = designed(f);
+  f.writePlan(goal.id, designPlan);
+  const [pending] = f.slack.unposted();
+  expect(pending).toMatchObject({ designVersion: null, design: "new" });
+  const text = JSON.stringify(briefMessage(pending, "https://factory.example").blocks);
+  expect(text).not.toContain("approve_brief");
+  expect(text).toContain(designMissing);
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)?.text).toBe(designMissing);
+  expect(f.github.created).toEqual([]);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+});
+
+test("Approve on a new product's design says it creates the repository", () => {
+  const f = open();
+  const [pending] = designed(f).version();
+  const sent = JSON.stringify(briefMessage(pending, "https://factory.example").blocks);
+  expect(sent).toContain("This creates the repository and starts the first goal.");
+  const brief = { ...shownBase, kind: "brief" as const, question: JSON.stringify(designPlan), goalId: "g1" };
+  expect(JSON.stringify(briefMessage(brief).blocks)).toContain("The first goal is planned right away.");
+});
+
+test("a design's settled message keeps no link to the deleted design and no screen count", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [pending] = version();
+  f.slack.posted({ kind: "brief", ref: pending.ref, channel: "D1", ts: "1.1" });
+  await f.click(pending.ref, owner, "approve_brief");
+  const [settled] = f.slack.settled();
+  const shown = f.slack.shown("brief", settled!.ref);
+  expect(shown).toMatchObject({ designVersion: 1, screens: 0 });
+  const sent = settledMessage(settled!.outcome, shown, "https://factory.example");
+  const text = JSON.stringify(sent.blocks);
+  expect(sent.blocks[0]).toMatchObject({ text: { text: "Design v1 for A calm habit tracker for runners." } });
+  expect(text).not.toContain("/design/");
+  expect(text).not.toContain("screens");
+  expect(text).toContain(`/goals/${goal.id}`);
+  expect(text).not.toContain("actions");
+  expect(text).toContain("You approved this.");
 });

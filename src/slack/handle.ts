@@ -1,8 +1,12 @@
 import { z } from "zod";
+import { ProviderError } from "../delivery/provider-error.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
-import { productProblem } from "../goals/plan.ts";
+import { designMissing, type GoalPlan, productProblem } from "../goals/plan.ts";
+import { CommitError } from "../scm/github-commit.ts";
+import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
+import { ProductApprovalError } from "../server/product-approval.ts";
 import type { AuditRecord } from "../storage/audit.ts";
-import type { GoalStore } from "../storage/goals.ts";
+import { GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
 import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
@@ -16,9 +20,14 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "approvePhases" | "create" | "latestPlan" | "say">;
+  goals: Pick<GoalStore, "create" | "get" | "latestPlan" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
+  /** The one approval of a product, shared with the dashboard. */
+  approveProduct(
+    goalId: string,
+    plan: GoalPlan,
+  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string } }>;
   log(entry: AuditRecord): void;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
@@ -160,7 +169,7 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
     if (user.id === owner && deps.slack.first(`click:${value}:${action_ts}`)) {
       await deps.say(
         channel.id,
-        attempt(() => (action_id === "allow" ? allow(deps, value) : approveBrief(deps, value))),
+        action_id === "allow" ? attempt(() => allow(deps, value)) : await approveBrief(deps, value),
         message.ts,
       );
     }
@@ -224,21 +233,43 @@ function allow(deps: SlackDeps, id: string): string {
   return "Allowed. It carries on from here.";
 }
 
-function approveBrief(deps: SlackDeps, ref: string): string {
-  const goalId = deps.slack.briefGoal(ref, true);
-  const stored = goalId ? deps.goals.latestPlan(goalId) : null;
+// What approving can meet on the way, said as it is: each is in words for the owner and never holds a token.
+const sayable = [
+  RepositoryCreationError,
+  RepositoryNameTakenError,
+  CommitError,
+  ProviderError,
+  ProductApprovalError,
+  GoalStateError,
+];
 
-  if (!goalId || !stored || stored.id !== Number.parseInt(ref, 10)) {
-    return already;
+/** Approving waits for GitHub, so unlike the other actions it is awaited. */
+async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
+  try {
+    const goalId = deps.slack.briefGoal(ref, true);
+    const stored = goalId ? deps.goals.latestPlan(goalId) : null;
+
+    if (!goalId || !stored || stored.id !== Number.parseInt(ref, 10)) {
+      return already;
+    }
+    if (productProblem(stored.plan)) {
+      return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
+    }
+    if (deps.goals.get(goalId)?.design === "new" && stored.designVersion === null) {
+      return designMissing;
+    }
+
+    const { goalIds, repository } = await deps.approveProduct(goalId, stored.plan);
+    const goals = `${goalIds.length} goals; the first is being planned now.`;
+
+    return repository
+      ? `Approved. Created ${repository.owner}/${repository.name} with the design in design/. ${goals}`
+      : `Approved. ${goals}`;
+  } catch (error) {
+    return sayable.some((kind) => error instanceof kind)
+      ? `That didn't work, so it was not approved. ${(error as Error).message}`
+      : "That didn't work, so nothing was changed. Open the dashboard and try it there.";
   }
-  if (productProblem(stored.plan)) {
-    return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
-  }
-
-  const made = deps.goals.approvePhases(goalId, stored.plan);
-  deps.log({ action: "goal.approved", summary: "Approved a product brief from Slack" });
-
-  return `Approved. ${made.length} goals, and the first one is being planned now.`;
 }
 
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";

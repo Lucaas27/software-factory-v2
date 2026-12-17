@@ -9,6 +9,14 @@ export class CommitError extends Error {
   }
 }
 
+/** The branch for a pull request is there already, which a retry after a later failure meets. */
+export class BranchExistsError extends CommitError {
+  constructor(branch: string) {
+    super(`The branch "${branch}" already exists. Try again with another branch.`);
+    this.name = "BranchExistsError";
+  }
+}
+
 export type CommitInput = {
   owner: string;
   name: string;
@@ -32,8 +40,12 @@ export async function commitFiles(
   fetcher: typeof fetch = fetch,
 ): Promise<{ sha: string }> {
   if (input.files.length === 0) throw new CommitError("There are no files to commit.");
+  const seen = new Set<string>();
   for (const file of input.files) {
     if (!safePath(file.path)) throw new CommitError(`"${file.path}" is not a path inside the repository.`);
+    // GitHub would keep only one of them, and which one is not said.
+    if (seen.has(file.path)) throw new CommitError(`${file.path} is listed twice.`);
+    seen.add(file.path);
   }
 
   const repository = `https://api.github.com/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.name)}`;
@@ -58,6 +70,12 @@ export async function commitFiles(
     }
     return response;
   };
+  // A body that is not what GitHub promised is never quoted either.
+  const answer = async <T>(response: Response, shape: z.ZodType<T>): Promise<T> => {
+    const parsed = shape.safeParse(await response.json().catch(() => undefined));
+    if (!parsed.success) throw new CommitError("GitHub sent an answer that could not be read. Try again.");
+    return parsed.data;
+  };
   // Response bodies are never put in messages: they can echo what was sent.
   const refused = (response: Response, what: string) =>
     new CommitError(
@@ -70,11 +88,11 @@ export async function commitFiles(
   const read = await call("GET", `git/ref/${branchPath(from)}`);
   if (read.status === 404) throw new CommitError(`GitHub has no branch "${from}" in ${input.owner}/${input.name}.`);
   if (!read.ok) throw refused(read, "read the branch");
-  const parent = reference.parse(await read.json()).object.sha;
+  const parent = (await answer(read, reference)).object.sha;
 
   const parentCommit = await call("GET", `git/commits/${encodeURIComponent(parent)}`);
   if (!parentCommit.ok) throw refused(parentCommit, "read the latest commit");
-  const baseTree = commit.parse(await parentCommit.json()).tree.sha;
+  const baseTree = (await answer(parentCommit, commit)).tree.sha;
 
   const tree: { path: string; mode: "100644"; type: "blob"; sha: string }[] = [];
   for (const file of input.files) {
@@ -83,27 +101,25 @@ export async function commitFiles(
       encoding: "base64",
     });
     if (!blob.ok) throw refused(blob, "save a file");
-    tree.push({ path: file.path, mode: "100644", type: "blob", sha: withSha.parse(await blob.json()).sha });
+    tree.push({ path: file.path, mode: "100644", type: "blob", sha: (await answer(blob, withSha)).sha });
   }
 
   const newTree = await call("POST", "git/trees", { base_tree: baseTree, tree });
   if (!newTree.ok) throw refused(newTree, "save the files");
-  const treeSha = withSha.parse(await newTree.json()).sha;
+  const treeSha = (await answer(newTree, withSha)).sha;
 
   const newCommit = await call("POST", "git/commits", { message: input.message, tree: treeSha, parents: [parent] });
   if (!newCommit.ok) throw refused(newCommit, "make the commit");
-  const sha = withSha.parse(await newCommit.json()).sha;
+  const sha = (await answer(newCommit, withSha)).sha;
 
   const moved =
     input.base === undefined
       ? await call("PATCH", `git/refs/${branchPath(input.branch)}`, { sha, force: false })
       : await call("POST", "git/refs", { ref: `refs/heads/${input.branch}`, sha });
   if (moved.status === 409 || moved.status === 422) {
-    throw new CommitError(
-      input.base === undefined
-        ? `The branch "${input.branch}" changed while the files were being committed. Try again.`
-        : `The branch "${input.branch}" already exists. Try again with another branch.`,
-    );
+    throw input.base === undefined
+      ? new CommitError(`The branch "${input.branch}" changed while the files were being committed. Try again.`)
+      : new BranchExistsError(input.branch);
   }
   if (!moved.ok) throw refused(moved, "update the branch");
 

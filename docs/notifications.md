@@ -27,9 +27,15 @@ a tunnel or a login page unchanged.
   phone → <link>", with the start of the brief, the goals and an **Approve** button. The link opens the mockups behind
   the dashboard's sign-in. Reply in its thread to change it: each reply gives the next version and a new message, and
   only the newest one can be approved.
+- **Approve** on a new product's design asks you to confirm ("This creates the repository and starts the first goal."),
+  then creates a public repository with the lead switched on and delivery set to merge by itself, commits the design to
+  `design/` and starts the first goal: "Approved. Created <owner>/<name> with the design in design/. 4 goals; the first
+  is being planned now." The stored design is then deleted, so the message keeps no link to it. If GitHub refuses, the
+  reply says why and nothing is approved; tap Approve again to carry on. When the planner's pages were refused, the
+  message has no Approve and says the design is missing: reply in its thread to have it designed again.
 - For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
-  gets a design as above; any other gets a text brief with an **Approve** button. Reply in its thread to have it
-  written again. A repository called `new` is reached by its full name, `product owner/new: …`.
+  gets a design as above, and approving it opens a pull request that adds the design to `design/`; any other gets a
+  text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.
 - Outside a thread, `status` lists what waits for you and what is running, `pause` stops the lead agent and `resume` starts it again.

@@ -1,16 +1,19 @@
 import { z } from "zod";
+import { ProviderError } from "../../delivery/provider-error.ts";
 import { NEW_PROJECT_ID, newProjectProblem } from "../../goals/new-project.ts";
 import { type GoalIssue, goalPlan, maxGoalIssues, maxIssueBody, planProblem } from "../../goals/plan.ts";
 import { agentChoice } from "../../jobs/model.ts";
+import { CommitError } from "../../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../../scm/github-create.ts";
 import { GoalStateError, goalInput } from "../../storage/goals.ts";
 import { RequestError, readJson } from "../http.ts";
+import { approveProduct, ProductApprovalError } from "../product-approval.ts";
 import { assertEnabled, query } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Goals and their plans, plus choosing the agent for a job, a goal or its planner. */
 export function goalHandlers(context: Context): Handler {
-  const { jobs, repositories, settings, goals, projects, log, openIssues } = context;
+  const { jobs, repositories, settings, goals, projects, designs, lead, log, openIssues } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (
@@ -117,6 +120,32 @@ export function goalHandlers(context: Context): Handler {
               );
             }
 
+            // A product is the owner's to approve, and one path does it for Slack and the dashboard.
+            if (checked.data.phases && goal.product) {
+              if (!projects || !designs || !lead) {
+                throw new RequestError(409, "projects_unavailable", "This server cannot approve products");
+              }
+
+              const { goalIds } = await approveProduct(
+                {
+                  goals,
+                  designs,
+                  repositories,
+                  lead,
+                  log,
+                  createRepository: projects.create,
+                  commit: projects.commit,
+                  openPullRequest: projects.openPullRequest,
+                },
+                id,
+                checked.data,
+              );
+              return Response.json(
+                { jobIds: [], goalIds, goal: goals.summary(id) },
+                { headers: { "cache-control": "no-store" } },
+              );
+            }
+
             if (checked.data.phases) {
               const goalIds = goals.approvePhases(id, checked.data);
               log({
@@ -185,6 +214,14 @@ export function goalHandlers(context: Context): Handler {
 
           if (error instanceof RepositoryNameTakenError || error instanceof RepositoryCreationError) {
             throw new RequestError(409, "repository_not_created", error.message);
+          }
+
+          if (error instanceof ProductApprovalError) {
+            throw new RequestError(409, "product_not_approved", error.message);
+          }
+
+          if (error instanceof CommitError || error instanceof ProviderError) {
+            throw new RequestError(409, "design_not_committed", error.message);
           }
 
           throw error;

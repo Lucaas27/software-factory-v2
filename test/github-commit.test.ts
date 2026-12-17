@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { CommitError, commitFiles } from "../src/scm/github-commit.ts";
+import { BranchExistsError, CommitError, commitFiles } from "../src/scm/github-commit.ts";
 
 type Call = { method: string; url: string; authorization: string | null; body: unknown };
 
@@ -7,7 +7,9 @@ const token = "ghs_secret-token-123";
 const api = "https://api.github.com/repos/acme/side-quest";
 
 /** A fake GitHub that answers the Git data API and records every call. */
-function fakeGitHub(options: { refStatus?: number; readStatus?: number; offline?: boolean } = {}) {
+function fakeGitHub(
+  options: { refStatus?: number; readStatus?: number; offline?: boolean; treeBody?: () => Response } = {},
+) {
   const calls: Call[] = [];
   let blobs = 0;
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -30,7 +32,8 @@ function fakeGitHub(options: { refStatus?: number; readStatus?: number; offline?
     if (method === "GET" && url.endsWith("/git/commits/commit-0")) return Response.json({ tree: { sha: "tree-0" } });
     if (method === "POST" && url.endsWith("/git/blobs"))
       return Response.json({ sha: `blob-${++blobs}` }, { status: 201 });
-    if (method === "POST" && url.endsWith("/git/trees")) return Response.json({ sha: "tree-1" }, { status: 201 });
+    if (method === "POST" && url.endsWith("/git/trees"))
+      return options.treeBody?.() ?? Response.json({ sha: "tree-1" }, { status: 201 });
     if (method === "POST" && url.endsWith("/git/commits")) return Response.json({ sha: "commit-1" }, { status: 201 });
     if ((method === "PATCH" && url.includes("/git/refs/heads/")) || (method === "POST" && url.endsWith("/git/refs"))) {
       if (options.refStatus) return new Response(`refused ${token}`, { status: options.refStatus });
@@ -163,5 +166,45 @@ test("refuses an empty set of files before calling GitHub", async () => {
   await expect(
     commitFiles({ owner: "acme", name: "side-quest", branch: "main", files: [], message: "m" }, token, github.fetcher),
   ).rejects.toBeInstanceOf(CommitError);
+  expect(github.calls).toEqual([]);
+});
+
+test("an existing branch for a pull request is told apart, so a retry can carry on", async () => {
+  const github = fakeGitHub({ refStatus: 422 });
+  const error = await commitFiles(
+    { owner: "acme", name: "side-quest", branch: "design", base: "main", files, message: "m" },
+    token,
+    github.fetcher,
+  ).catch((caught: unknown) => caught);
+
+  expect(error).toBeInstanceOf(BranchExistsError);
+  expect(error).toBeInstanceOf(CommitError);
+});
+
+test.each([
+  ["not JSON", () => new Response(`<html>${token}</html>`, { status: 201 })],
+  ["the wrong shape", () => Response.json({ tree: token }, { status: 201 })],
+])("a success answer that is %s is a plain-word commit error without its body", async (_name, treeBody) => {
+  const github = fakeGitHub({ treeBody });
+  const error = await commitFiles(
+    { owner: "acme", name: "side-quest", branch: "main", files, message: "m" },
+    token,
+    github.fetcher,
+  ).catch((caught: unknown) => caught);
+
+  expect(error).toBeInstanceOf(CommitError);
+  expect((error as Error).message).toBe("GitHub sent an answer that could not be read. Try again.");
+});
+
+test("refuses the same path twice before calling GitHub", async () => {
+  const github = fakeGitHub();
+
+  await expect(
+    commitFiles(
+      { owner: "acme", name: "side-quest", branch: "main", files: [files[0]!, files[0]!], message: "m" },
+      token,
+      github.fetcher,
+    ),
+  ).rejects.toThrow("design/index.html is listed twice.");
   expect(github.calls).toEqual([]);
 });

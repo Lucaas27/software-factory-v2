@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { AgentSignIns } from "../../agents/sign-in.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { githubReleases } from "../../releases/github.ts";
-import { createGitHubRepository, RepositoryCreationError } from "../../scm/github-create.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { postMessage, SlackApiError, socketUrl } from "../../slack/client.ts";
@@ -29,6 +28,7 @@ import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
+import { githubProjects } from "../product-approval.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -107,17 +107,8 @@ function adminApi(): AdminApi {
             }),
           }
         : {}),
-      projects: {
-        create: (repository) => {
-          const token = storedTokens.read("github_account");
-
-          if (!token) {
-            throw new RepositoryCreationError("Sign out and sign in with GitHub again, then approve.");
-          }
-
-          return createGitHubRepository(repository, token);
-        },
-      },
+      // The same calls the Slack chat makes when the owner approves there.
+      projects: githubProjects(storedTokens),
       audit,
       goals,
       designs: new DesignStore(databasePath),

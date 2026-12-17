@@ -38,6 +38,8 @@ export type SlackPending = {
   // For a brief: the design version its plan carries, if any, and how many screens that version has.
   designVersion: number | null;
   screens: number;
+  // For a brief: whether its goal is a design, for a new product or a repository the factory has.
+  design: "new" | "existing" | null;
 };
 
 export type SlackPosted = { kind: SlackKind; ref: string; channel: string; ts: string };
@@ -62,6 +64,7 @@ const pendingRow = z.object({
   secrets: z.number(),
   design_version: z.number().int().nullable(),
   design_paths: json(z.array(z.string())),
+  design: z.enum(["new", "existing"]).nullable().default(null),
 });
 // The paths of a plan's design version, from which its screens are counted.
 const designPaths = `(SELECT json_group_array(df.path) FROM design_files df
@@ -88,6 +91,7 @@ function toPending(value: unknown): SlackPending {
     secrets: row.secrets === 1,
     designVersion: row.design_version,
     screens: screenCount(row.design_paths.map((path) => ({ path }))),
+    design: row.design,
   };
 }
 
@@ -148,7 +152,7 @@ export class SlackStore {
           i.kind = 'question' AND EXISTS (
             SELECT 1 FROM job_questions q WHERE q.job_id = j.id AND q.answer IS NULL AND q.secrets IS NOT NULL
           ) AS secrets,
-          NULL AS design_version, '[]' AS design_paths, i.created_at AS at
+          NULL AS design_version, '[]' AS design_paths, i.created_at AS at, NULL AS design
         FROM lead_items i
         LEFT JOIN jobs j ON j.id = i.subject_job_id
         LEFT JOIN jobs p ON p.id = j.id
@@ -163,13 +167,13 @@ export class SlackStore {
           SELECT text FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'planner'
             AND m.id > (SELECT MAX(id) FROM goal_messages WHERE goal_id = g.id AND author = 'you')
           ORDER BY m.id DESC LIMIT 1
-        ), '', '[]', '[]', 0, gp.design_version, ${designPaths}, gp.created_at
+        ), '', '[]', '[]', 0, gp.design_version, ${designPaths}, gp.created_at, g.design
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
         WHERE g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
           AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
         UNION ALL
         SELECT 'question', CAST(q.id AS TEXT), j.id, NULL, j.number, j.title, q.question, NULL, '', '[]', '[]',
-          q.secrets IS NOT NULL, NULL, '[]', q.asked_at
+          q.secrets IS NOT NULL, NULL, '[]', q.asked_at, NULL
         FROM job_questions q JOIN jobs j ON j.id = q.job_id LEFT JOIN repositories r ON r.id = j.repository_id
         WHERE q.answer IS NULL AND q.id = (SELECT MAX(id) FROM job_questions WHERE job_id = j.id)
           AND j.lead = 0 AND j.archived = 0 AND ${answerable}
@@ -204,7 +208,7 @@ export class SlackStore {
       brief: `
         SELECT 'brief' AS kind, CAST(gp.id AS TEXT) AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
           gp.plan AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets,
-          gp.design_version, ${designPaths} AS design_paths
+          gp.design_version, ${designPaths} AS design_paths, g.design
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
         WHERE gp.id = CAST(? AS INTEGER)`,
       notice: null,

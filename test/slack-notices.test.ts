@@ -75,6 +75,9 @@ test("a reply under a notice changes nothing and says so", async () => {
       goals: f.goals,
       repositories: f.repositories,
       settings: f.settings,
+      approveProduct: async () => {
+        throw new Error("Nothing is approved under a notice");
+      },
       log: () => {},
       say: async (_channel, text) => void said.push(text),
     },

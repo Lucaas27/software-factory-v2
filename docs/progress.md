@@ -136,3 +136,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   sandbox policy so the agent's pages cannot run anything or act as the owner; signed out, it goes to sign-in.
 - Designs in Slack: `product new: …` starts a new product's design, the design message links to version N with the
   brief's start, the goals and Approve, and each reply in its thread brings the next version.
+- Approving a product: one approval for Slack and the dashboard creates a new product's public repository with the
+  lead on and `auto_merge`, commits the design to `design/` (or opens a pull request for a repository the factory has),
+  makes the phase goals and deletes the stored design; a retry carries on from the saved repository. Committing now
+  refuses duplicate paths and unreadable GitHub answers.

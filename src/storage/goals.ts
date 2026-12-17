@@ -64,7 +64,15 @@ export type Goal = {
   updatedAt: number;
 };
 
-export type StoredPlan = { id: number; jobId: string; generation: number; plan: GoalPlan; createdAt: number };
+export type StoredPlan = {
+  id: number;
+  jobId: string;
+  generation: number;
+  plan: GoalPlan;
+  createdAt: number;
+  // The design version sealed with this plan, if any.
+  designVersion: number | null;
+};
 
 // Progress is derived from the goal and its jobs, never stored.
 export type GoalProgress =
@@ -393,7 +401,8 @@ export class GoalStore {
   latestPlan(goalId: string): StoredPlan | null {
     const row = this.db
       .prepare(`
-      SELECT id, job_id, generation, plan, created_at FROM goal_plans WHERE goal_id = ? ORDER BY id DESC LIMIT 1
+      SELECT id, job_id, generation, plan, created_at, design_version FROM goal_plans
+      WHERE goal_id = ? ORDER BY id DESC LIMIT 1
     `)
       .get(goalId);
 
@@ -408,6 +417,7 @@ export class GoalStore {
         generation: z.number().int(),
         plan: z.string(),
         created_at: z.number(),
+        design_version: z.number().int().nullable(),
       })
       .parse(row);
     return {
@@ -416,6 +426,7 @@ export class GoalStore {
       generation: value.generation,
       plan: goalPlan.parse(JSON.parse(value.plan)),
       createdAt: value.created_at,
+      designVersion: value.design_version,
     };
   }
 

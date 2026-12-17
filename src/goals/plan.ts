@@ -119,6 +119,9 @@ export function productProblem(plan: GoalPlan): string | null {
   return plan.brief && plan.phases ? null : 'a product needs a "brief" and "phases", and no jobs';
 }
 
+/** Said when a new product's newest plan came without a design, which happens when its pack was refused. */
+export const designMissing = "The design is missing. Reply in this thread to have it designed again.";
+
 /** What is wrong with a valid plan as the answer to a product goal with a design, or null. */
 export function designProblem(plan: GoalPlan, newProduct: boolean): string | null {
   const product = productProblem(plan);
