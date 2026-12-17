@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { screenCount } from "../goals/design-pack.ts";
 import { stopNames } from "../lead/decision.ts";
 import { openDatabase } from "./database.ts";
 
@@ -34,6 +35,9 @@ export type SlackPending = {
   matches: { path: string; line: string }[];
   // The agent asks for secret values, which are only ever given in the dashboard.
   secrets: boolean;
+  // For a brief: the design version its plan carries, if any, and how many screens that version has.
+  designVersion: number | null;
+  screens: number;
 };
 
 export type SlackPosted = { kind: SlackKind; ref: string; channel: string; ts: string };
@@ -56,7 +60,12 @@ const pendingRow = z.object({
   stops: json(z.array(z.enum(stopNames))),
   matches: json(z.array(z.object({ path: z.string(), line: z.string() }))),
   secrets: z.number(),
+  design_version: z.number().int().nullable(),
+  design_paths: json(z.array(z.string())),
 });
+// The paths of a plan's design version, from which its screens are counted.
+const designPaths = `(SELECT json_group_array(df.path) FROM design_files df
+  WHERE df.goal_id = gp.goal_id AND df.version = gp.design_version)`;
 // An agent can be answered while it waits, or after it gave its place back. One whose worker died cannot.
 const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_extract((
   SELECT data FROM job_events WHERE job_id = j.id ORDER BY sequence DESC LIMIT 1
@@ -77,6 +86,8 @@ function toPending(value: unknown): SlackPending {
     stops: row.stops,
     matches: row.matches,
     secrets: row.secrets === 1,
+    designVersion: row.design_version,
+    screens: screenCount(row.design_paths.map((path) => ({ path }))),
   };
 }
 
@@ -137,7 +148,7 @@ export class SlackStore {
           i.kind = 'question' AND EXISTS (
             SELECT 1 FROM job_questions q WHERE q.job_id = j.id AND q.answer IS NULL AND q.secrets IS NOT NULL
           ) AS secrets,
-          i.created_at AS at
+          NULL AS design_version, '[]' AS design_paths, i.created_at AS at
         FROM lead_items i
         LEFT JOIN jobs j ON j.id = i.subject_job_id
         LEFT JOIN jobs p ON p.id = j.id
@@ -152,13 +163,13 @@ export class SlackStore {
           SELECT text FROM goal_messages m WHERE m.goal_id = g.id AND m.author = 'planner'
             AND m.id > (SELECT MAX(id) FROM goal_messages WHERE goal_id = g.id AND author = 'you')
           ORDER BY m.id DESC LIMIT 1
-        ), '', '[]', '[]', 0, gp.created_at
+        ), '', '[]', '[]', 0, gp.design_version, ${designPaths}, gp.created_at
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id JOIN jobs p ON p.id = g.planner_job_id
         WHERE g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
           AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
         UNION ALL
         SELECT 'question', CAST(q.id AS TEXT), j.id, NULL, j.number, j.title, q.question, NULL, '', '[]', '[]',
-          q.secrets IS NOT NULL, q.asked_at
+          q.secrets IS NOT NULL, NULL, '[]', q.asked_at
         FROM job_questions q JOIN jobs j ON j.id = q.job_id LEFT JOIN repositories r ON r.id = j.repository_id
         WHERE q.answer IS NULL AND q.id = (SELECT MAX(id) FROM job_questions WHERE job_id = j.id)
           AND j.lead = 0 AND j.archived = 0 AND ${answerable}
@@ -178,7 +189,7 @@ export class SlackStore {
       item: `
         SELECT 'item' AS kind, i.id AS ref, i.subject_job_id AS job_id, COALESCE(i.subject_goal_id, g.id) AS goal_id,
           j.number, COALESCE(j.title, sg.title) AS title, i.question, i.recommendation, i.reason, i.stops, i.matches,
-          0 AS secrets
+          0 AS secrets, NULL AS design_version, '[]' AS design_paths
         FROM lead_items i
         LEFT JOIN jobs j ON j.id = i.subject_job_id
         LEFT JOIN goals g ON g.planner_job_id = j.id
@@ -187,12 +198,13 @@ export class SlackStore {
       question: `
         SELECT 'question' AS kind, CAST(q.id AS TEXT) AS ref, j.id AS job_id, NULL AS goal_id, j.number, j.title,
           q.question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches,
-          q.secrets IS NOT NULL AS secrets
+          q.secrets IS NOT NULL AS secrets, NULL AS design_version, '[]' AS design_paths
         FROM job_questions q JOIN jobs j ON j.id = q.job_id
         WHERE q.id = CAST(? AS INTEGER)`,
       brief: `
         SELECT 'brief' AS kind, CAST(gp.id AS TEXT) AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
-          gp.plan AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets
+          gp.plan AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets,
+          gp.design_version, ${designPaths} AS design_paths
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
         WHERE gp.id = CAST(? AS INTEGER)`,
       notice: null,

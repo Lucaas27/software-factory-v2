@@ -134,3 +134,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   the server makes it version N of the goal's design when the plan arrives.
 - Design pages: the owner opens version N of a goal's design at `/design/<goal>/v<N>/` behind sign-in, served with a
   sandbox policy so the agent's pages cannot run anything or act as the owner; signed out, it goes to sign-in.
+- Designs in Slack: `product new: …` starts a new product's design, the design message links to version N with the
+  brief's start, the goals and Approve, and each reply in its thread brings the next version.

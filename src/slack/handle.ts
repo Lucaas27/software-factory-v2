@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { productProblem } from "../goals/plan.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { GoalStore } from "../storage/goals.ts";
@@ -66,11 +67,18 @@ export function typed(text: string): string {
 
 const already = "This was already dealt with, so nothing was changed.";
 const howToProduct =
-  "Write: product <repository>: what it should do and look like\nI'll send you a brief and the goals to approve.";
+  "Write: product new: what it should do and look like\nI'll send you a design to approve.\n\n" +
+  "Or, for a repository you have: product <repository>: what it should do and look like\n" +
+  "I'll send you a brief and the goals to approve.";
+// How long a design usually takes, for the owner to know when to look again.
+const designMinutes = 20;
 const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
   "• status: what is running and what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
+  "• product new: what you want: I design a new product, for you to approve\n" +
   "• product <repository>: what you want: I write a brief and the goals, for you to approve";
+
+const noAgent = "No agent is switched on. Switch one on in the dashboard's Settings first.";
 
 function product(deps: SlackDeps, text: string): string {
   const asked = /^product\s+([^\s:]+)\s*:\s*([\s\S]+)$/i.exec(text);
@@ -80,7 +88,29 @@ function product(deps: SlackDeps, text: string): string {
   }
 
   const [, name, description] = asked;
+  const provider = deps.settings.get().enabledProviders[0];
+  const title = description.split("\n")[0].trim().slice(0, 120);
   const named = name.toLowerCase();
+
+  // Before the repositories: a repository called new is still reached as owner/new.
+  if (named === "new") {
+    if (!provider) {
+      return noAgent;
+    }
+
+    deps.goals.create({
+      repositoryId: NEW_PROJECT_ID,
+      title,
+      description: description.trim(),
+      provider,
+      product: true,
+      design: "new",
+    });
+    deps.log({ action: "goal.created", summary: `Started designing a new product from Slack: ${title}` });
+
+    return `Designing ${title}. I'll message you when it's ready, usually in about ${designMinutes} minutes.`;
+  }
+
   const all = deps.repositories.list();
   const matching = all.filter(
     (repository) =>
@@ -94,14 +124,20 @@ function product(deps: SlackDeps, text: string): string {
   }
 
   const [repository] = matching;
-  const provider = deps.settings.get().enabledProviders[0];
 
   if (!provider) {
-    return "No agent is switched on. Switch one on in the dashboard's Settings first.";
+    return noAgent;
   }
 
-  const title = description.split("\n")[0].trim().slice(0, 120);
-  deps.goals.create({ repositoryId: repository.id, title, description: description.trim(), provider, product: true });
+  // Designed only when the repository has screens: the planner decides, and a plan without a design is a brief.
+  deps.goals.create({
+    repositoryId: repository.id,
+    title,
+    description: description.trim(),
+    provider,
+    product: true,
+    design: "existing",
+  });
   deps.log({ action: "goal.created", summary: `Set a product goal from Slack: ${title}`, repositoryId: repository.id });
 
   return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;

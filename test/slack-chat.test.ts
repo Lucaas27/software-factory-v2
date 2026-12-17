@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "vitest";
+import { requiredDesignFiles } from "../src/goals/design-pack.ts";
+import { NEW_PROJECT_ID } from "../src/goals/new-project.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
-import { doneMessage, itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
+import { briefMessage, doneMessage, itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
+import { DesignStore } from "../src/storage/designs.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -43,7 +46,7 @@ function open() {
         event: { type: "message", channel_type: "im", channel: "D1", user: owner, text, ts: `9.${count}`, ...over },
       },
     });
-  const click = (value: string, user = owner) =>
+  const click = (value: string, user = owner, action = "allow") =>
     handleSlack(deps, {
       type: "interactive",
       payload: {
@@ -51,7 +54,7 @@ function open() {
         user: { id: user },
         channel: { id: "D1" },
         message: { ts: "1.1" },
-        actions: [{ action_id: "allow", value, action_ts: `${++count}` }],
+        actions: [{ action_id: action, value, action_ts: `${++count}` }],
       },
     });
   /** An open item whose message is at ts 1.1. */
@@ -241,6 +244,8 @@ test("agent text is only ever plain text, and only a stop has the button", () =>
     reason: "r",
     matches: [{ path: "a.sql", line: "DROP TABLE x" }],
     secrets: false,
+    designVersion: null,
+    screens: 0,
   };
   const stop = itemMessage({ ...base, stops: ["data_deletion"] }, "https://factory.example");
   const text = JSON.stringify(stop.blocks);
@@ -279,6 +284,8 @@ const shownBase = {
   stops: ["data_deletion" as const],
   matches: [] as { path: string; line: string }[],
   secrets: false,
+  designVersion: null,
+  screens: 0,
 };
 
 test.each([
@@ -436,4 +443,176 @@ test("status says what is running and for how long, and how much is queued", asy
   expect(text).toContain("1 queued.");
   expect(text).not.toContain("Put away");
   expect(text).not.toContain("Nothing is running");
+});
+
+const designBrief = `Runners keep a streak.\n\n${"They log a run each day and see the week fill in. ".repeat(20)}`;
+const designPlan = {
+  summary: "Four goals.",
+  brief: designBrief,
+  repository: { name: "streaks", private: false },
+  phases: [
+    { title: "The app with sample data", description: "Every screen, from the design.", sampleApp: true },
+    { title: "Log a run", description: "Saving a run." },
+    { title: "The week", description: "The week view." },
+    { title: "Reminders", description: "A daily nudge." },
+  ],
+};
+const page = (text: string) => new TextEncoder().encode(text);
+
+/** A new product whose planner wrote this plan and sealed a design with five screens. */
+function designed(f: ReturnType<typeof open>) {
+  const goal = f.goals.create({
+    repositoryId: NEW_PROJECT_ID,
+    title: "A calm habit tracker for runners",
+    description: "A calm habit tracker for runners",
+    provider: "claude",
+    product: true,
+    design: "new",
+  });
+  const designs = new DesignStore(f.path);
+  stores.push(designs);
+  const version = (plan: object = designPlan) => {
+    f.writePlan(goal.id, plan);
+    const stored = f.goals.latestPlan(goal.id)!;
+    for (const path of [
+      ...requiredDesignFiles,
+      "today.html",
+      "log.html",
+      "week.html",
+      "streak.html",
+      "settings.html",
+    ]) {
+      designs.stage(goal.id, stored.jobId, stored.generation, path, page(path === "tokens.json" ? "{}" : "<p>Run</p>"));
+    }
+    designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+    return f.slack.unposted();
+  };
+
+  return { goal, version };
+}
+
+test("product new: starts a product with no repository, to be designed", async () => {
+  const f = open();
+  await f.message("product new: A calm habit tracker for runners\nWith a streak.");
+  expect(f.goals.list()).toMatchObject([
+    {
+      repositoryId: NEW_PROJECT_ID,
+      design: "new",
+      product: true,
+      title: "A calm habit tracker for runners",
+      description: "A calm habit tracker for runners\nWith a streak.",
+    },
+  ]);
+  expect(f.said[0].text).toBe(
+    "Designing A calm habit tracker for runners. I'll message you when it's ready, usually in about 20 minutes.",
+  );
+});
+
+test("product <repository>: still starts a brief for that repository, designed if it has screens", async () => {
+  const f = open();
+  await f.message("product shop: People should reserve bread");
+  expect(f.goals.list()).toMatchObject([{ repositoryId: f.repository.id, design: "existing", product: true }]);
+  expect(f.said[0].text).toContain("brief");
+});
+
+test("a repository called new is reached by its full name", async () => {
+  const f = open();
+  const other = f.repositories.create({ provider: "github", owner: "acme", name: "new", defaultBranch: "main" });
+  await f.message("product acme/new: People should reserve bread");
+  expect(f.goals.list()).toMatchObject([{ repositoryId: other.id, design: "existing" }]);
+});
+
+test("help names product new", async () => {
+  const f = open();
+  await f.message("help");
+  expect(f.said[0].text).toContain("product new: what you want");
+});
+
+test("a sealed design is sent as the design, with the link to its pages", () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  version();
+  // A reply queues the planner again, which is a new version of its job.
+  f.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(goal.plannerJobId);
+  const pending = version({ ...designPlan, summary: "Again." });
+  expect(pending).toMatchObject([{ kind: "brief", goalId: goal.id, designVersion: 2, screens: 5 }]);
+  const sent = briefMessage(pending[0], "https://factory.example");
+  const text = JSON.stringify(sent.blocks);
+  expect(sent.blocks[0]).toMatchObject({
+    type: "section",
+    text: {
+      type: "plain_text",
+      text:
+        "Design v2 for A calm habit tracker for runners is ready: brief, 5 screens, 4 goals. " +
+        `Open on your phone → https://factory.example/design/${goal.id}/v2/index.html`,
+    },
+  });
+  expect(sent.text).toBe("Design v2 is ready.");
+  expect(text).toContain(designBrief.slice(0, 600).trim().slice(-40));
+  expect(text).not.toContain(designBrief.slice(0, 601).trim());
+  expect(text).toContain("4. Reminders");
+  expect(text).toContain('"action_id":"approve_brief"');
+});
+
+test("without an address the design message says to open the dashboard", () => {
+  const f = open();
+  const [pending] = designed(f).version();
+  const first = JSON.stringify(briefMessage(pending).blocks[0]);
+  expect(first).toContain("Design v1 for A calm habit tracker for runners is ready: brief, 5 screens, 4 goals.");
+  expect(first).toContain("dashboard");
+  expect(first).not.toContain("/design/");
+});
+
+test("a plan with no design keeps the brief message", () => {
+  const f = open();
+  const goal = f.goals.create({
+    repositoryId: f.repository.id,
+    title: "Bakery shop",
+    description: "Bread.",
+    provider: "claude",
+    product: true,
+    design: "existing",
+  });
+  f.writePlan(goal.id, { summary: "Two.", brief: "Bread.", phases: designPlan.phases.slice(1) });
+  const [pending] = f.slack.unposted();
+  expect(pending).toMatchObject({ designVersion: null, screens: 0 });
+  expect(briefMessage(pending).text).toBe("A product brief is ready for you.");
+});
+
+test("replies while the planner works post nothing, then one message for the newest version", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [first] = version();
+  f.slack.posted({ kind: "brief", ref: first.ref, channel: "D1", ts: "1.1" });
+  await f.message("Make the timer bigger", { thread_ts: "1.1" });
+  await f.message("and the streak green", { thread_ts: "1.1" });
+  expect(f.goals.messages(goal.id).map((message) => message.text)).toEqual([
+    "Make the timer bigger",
+    "and the streak green",
+  ]);
+  expect(f.slack.unposted()).toEqual([]);
+  const after = version({ ...designPlan, summary: "Bigger timer." });
+  expect(after).toHaveLength(1);
+  expect(after[0]).toMatchObject({ designVersion: 2 });
+  // Keyed on the newest plan, so the message for version 1 is never sent again.
+  expect(after[0].ref.startsWith(`${f.goals.latestPlan(goal.id)!.id}:`)).toBe(true);
+  expect(f.slack.settled()).toMatchObject([{ ref: first.ref }]);
+});
+
+test("Approve on an older version does nothing", async () => {
+  const f = open();
+  const { goal, version } = designed(f);
+  const [first] = version();
+  f.db.prepare("UPDATE jobs SET version = version + 1 WHERE id = ?").run(goal.plannerJobId);
+  version({ ...designPlan, summary: "Again." });
+  await f.click(first.ref, owner, "approve_brief");
+  expect(f.said[0].text).toBe("This was already dealt with, so nothing was changed.");
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+});
+
+test("a question from a new product's planner reaches the owner", () => {
+  const f = open();
+  const { goal } = designed(f);
+  f.asking(goal.plannerJobId!, "Who is it for?");
+  expect(f.slack.unposted()).toMatchObject([{ kind: "question", question: "Who is it for?" }]);
 });

@@ -22,8 +22,14 @@ a tunnel or a login page unchanged.
   guides the lead.
 - Something that touches a release, spending, an account or secret, deleting data or what the product is has an
   **Allow** button, which asks you to confirm. Only the button lets it through. A reply never does, whatever it says.
-- A product brief arrives with an **Approve** button. Reply in its thread to have it written again. To start one,
-  write `product <repository>: what it should do and look like`.
+- To start a new product, write `product new: what it should do and look like`. The planner may ask up to three
+  questions first. Then a design arrives: "Design v1 for <name> is ready: brief, 5 screens, 4 goals. Open on your
+  phone → <link>", with the start of the brief, the goals and an **Approve** button. The link opens the mockups behind
+  the dashboard's sign-in. Reply in its thread to change it: each reply gives the next version and a new message, and
+  only the newest one can be approved.
+- For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
+  gets a design as above; any other gets a text brief with an **Approve** button. Reply in its thread to have it
+  written again. A repository called `new` is reached by its full name, `product owner/new: …`.
 - You are also told, with nothing to answer, when a goal is finished, when the lead agent has used up its runs for the
   day and when its agent has reached a usage limit.
 - Outside a thread, `status` lists what waits for you and what is running, `pause` stops the lead agent and `resume` starts it again.

@@ -18,6 +18,7 @@ const plain = (text: string, max = 2_900): Plain => ({ type: "plain_text", text:
 // What one section holds. An Allow is only offered when everything it lets through fits, whole.
 const sectionMax = 2_900;
 const shownMatches = 8;
+const designBriefMax = 600;
 const section = (text: string): Block => ({ type: "section", text: plain(text) });
 const message = (text: string, blocks: Block[]): SlackText => ({
   text,
@@ -104,17 +105,34 @@ export function itemMessage(item: SlackPending, origin?: string): SlackText {
 /** A product's brief and its goals, to approve. `question` holds the plan as it was stored. */
 export function briefMessage(pending: SlackPending, origin?: string): SlackText {
   const plan = goalPlan.parse(JSON.parse(pending.question));
-  const headline = "A product brief is ready for you.";
+  const version = pending.designVersion;
+  const headline = version === null ? "A product brief is ready for you." : `Design v${version} is ready.`;
   const brief = plan.brief ?? plan.summary;
   const steps = plan.phases ?? plan.jobs;
-  const blocks: Block[] = [section(`${headline}\n${pending.title}`)];
+  // A plain address: Slack makes it a link, and the title next to it stays plain text.
+  const open =
+    origin && pending.goalId
+      ? `Open on your phone → ${origin}/design/${encodeURIComponent(pending.goalId)}/v${version}/index.html`
+      : "Open the factory's dashboard to see it.";
+  const blocks: Block[] = [
+    section(
+      version === null
+        ? `${headline}\n${pending.title}`
+        : `Design v${version} for ${pending.title} is ready: brief, ${pending.screens} screens, ${steps.length} goals. ${open}`,
+    ),
+  ];
 
   if (pending.recommendation) {
     blocks.push(section(`The planner says:\n${pending.recommendation}`));
   }
 
-  for (let at = 0; at < brief.length; at += sectionMax) {
-    blocks.push(section(brief.slice(at, at + sectionMax)));
+  if (version !== null) {
+    // The whole brief is in the design; the message only says what it is about.
+    blocks.push(section(brief.length > designBriefMax ? `${brief.slice(0, designBriefMax)}…` : brief));
+  } else {
+    for (let at = 0; at < brief.length; at += sectionMax) {
+      blocks.push(section(brief.slice(at, at + sectionMax)));
+    }
   }
 
   blocks.push(section(plan.phases ? "The goals, in the order they are built:" : "The jobs:"));
