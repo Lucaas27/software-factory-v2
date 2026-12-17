@@ -28,7 +28,12 @@ export type ProductApprovalDeps = {
   commit: ProductProjects["commit"];
 };
 
+export type Approved = { goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string };
+
 const message = "docs: add the approved design";
+// Goals being approved in this process. Slack handles taps side by side and each tap is a new event, so a second
+// tap would otherwise create the repository or commit the design twice.
+const approving = new Set<string>();
 
 /**
  * Approves a product's brief and goals. A new product gets its repository, public with the lead on, and the design
@@ -36,11 +41,21 @@ const message = "docs: add the approved design";
  * The stored design is deleted last, once the goals exist. A retry after a failure carries on from the repository
  * already created.
  */
-export async function approveProduct(
-  deps: ProductApprovalDeps,
-  goalId: string,
-  plan: GoalPlan,
-): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string }> {
+export async function approveProduct(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan): Promise<Approved> {
+  if (approving.has(goalId)) {
+    throw new ProductApprovalError("This is already being approved.");
+  }
+
+  approving.add(goalId);
+
+  try {
+    return await approve(deps, goalId, plan);
+  } finally {
+    approving.delete(goalId);
+  }
+}
+
+async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan): Promise<Approved> {
   const goal = deps.goals.get(goalId);
 
   if (!goal) {

@@ -155,6 +155,41 @@ test("a retry after the commit failed carries on from the saved repository", asy
   expect(f.designs.latest(goal.id)).toBeNull();
 });
 
+test("Approve tapped twice approves once: the second is refused while the first waits for GitHub", async () => {
+  const f = open();
+  const goal = f.product("new");
+  let finish: () => void = () => {};
+  const slow = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const create = f.deps.createRepository;
+  f.deps.createRepository = async (repository) => {
+    await slow;
+    return create(repository);
+  };
+
+  const first = approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+  const second = approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  await expect(second).rejects.toThrow(new ProductApprovalError("This is already being approved."));
+  finish();
+  await first;
+  expect(f.calls).toEqual(["create", "commit"]);
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("a failed approval can be tried again at once", async () => {
+  const f = open();
+  const goal = f.product("new");
+  f.fail.create = new RepositoryCreationError("GitHub could not create the repository (500). Try again.");
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toBeInstanceOf(RepositoryCreationError);
+  delete f.fail.create;
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
 test("a repository that could not be created changes nothing", async () => {
   const f = open();
   const goal = f.product("new");

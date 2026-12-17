@@ -31,7 +31,8 @@ a tunnel or a login page unchanged.
   then creates a public repository with the lead switched on and delivery set to merge by itself, commits the design to
   `design/` and starts the first goal: "Approved. Created <owner>/<name> with the design in design/. 4 goals; the first
   is being planned now." The stored design is then deleted, so the message keeps no link to it. If GitHub refuses, the
-  reply says why and nothing is approved; tap Approve again to carry on. When the planner's pages were refused, the
+  reply says why and nothing is approved; tap Approve again to carry on. A second tap while the first is still
+  at work is answered "This is already being approved." and does nothing. When the planner's pages were refused, the
   message has no Approve and says the design is missing: reply in its thread to have it designed again.
 - If the planner cannot finish a design (its job failed, was stopped or was cut off), you get "I couldn't finish the
   design for <name>. Reply here to have it tried again." A reply in its thread sends your words to the planner and
