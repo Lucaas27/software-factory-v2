@@ -567,7 +567,9 @@ export type TokenName =
   | "github_account"
   | "github_read"
   | "github_publish"
-  | "bitbucket_publish";
+  | "bitbucket_publish"
+  | "slack_bot"
+  | "slack_app";
 export type TokenStatus = {
   name: TokenName;
   source: "environment" | "settings" | "sign-in" | null;
@@ -587,6 +589,8 @@ function isTokenStatus(value: unknown): value is TokenStatus {
       "github_read",
       "github_publish",
       "bitbucket_publish",
+      "slack_bot",
+      "slack_app",
     ].includes(value.name) &&
     (value.source === null || value.source === "settings" || value.source === "sign-in") &&
     (value.hint === null || typeof value.hint === "string") &&

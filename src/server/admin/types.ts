@@ -207,6 +207,14 @@ export type Dependencies = {
   builtInPlaybooks?: () => Promise<PlaybookDocument[]>;
   // Goals and their plans. Absent in tests that do not need them.
   goals?: AdminGoals;
+  // The Slack chat. Absent in tests that do not need it.
+  slack?: {
+    owner(): string | null;
+    setOwner(owner: string | null): void;
+    problem(): string | null;
+    /** Sends the owner a test message. Resolves to Slack's short word for what is wrong, or null. */
+    test(): Promise<string | null>;
+  };
   // The lead agent. Absent in tests that do not need it.
   lead?: Pick<
     LeadStore,
@@ -321,6 +329,9 @@ export type AdminAction =
   | "cancelGoal"
   | "setToken"
   | "removeToken"
+  | "getSlack"
+  | "setSlack"
+  | "testSlack"
   | "getLead"
   | "setLead"
   | "allowLeadItem"
