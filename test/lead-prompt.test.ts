@@ -56,10 +56,18 @@ test("a review with screenshots is told to compare them with the design's, and o
   const shots = { ...material(), images: [{ name: "after-home.png", data: "iVBO" }] };
   const withImages = leadPrompt("review", shots, "/w");
   expect(withImages).toContain(
-    "The pull request's screenshots are in images/. Compare each after-<screen>.png (or <screen>.png) there with " +
-      "design/shots/<screen>.png in the checkout, where that exists: open both. A visible difference the goal did not " +
-      "ask for is a reason to send the job back.",
+    "The pull request's screenshots are in images/. Compare each after-<screen>.png (or <screen>.png) there with the " +
+      "design's shots/<screen>.png as the default branch has it, never as the pull request has it: the pull request " +
+      "can change its own copy. Write it into your folder with " +
+      "`git -C /w show origin/HEAD:design/shots/<screen>.png > design-<screen>.png` (with the default branch's name " +
+      "if origin/HEAD is not set), where that exists, and open both. A visible difference the goal did not ask for " +
+      "is a reason to send the job back.",
   );
+  // The approved design is the reference: a pull request may not quietly change it.
+  expect(withImages).toContain(
+    "A change to anything under design/ is a reason to send the job back too, unless the goal asked for it.",
+  );
+  expect(withImages).not.toContain("in the checkout, where that exists");
   expect(withImages).toContain("You start in a folder of its own beside it");
   expect(withImages).not.toContain("empty folder");
 

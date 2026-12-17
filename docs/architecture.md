@@ -44,7 +44,8 @@ flowchart LR
 
 With the **lead agent** on for a repository, it takes your part in steps 2 and 4: it approves plans, reviews each pull
 request once its checks have finished, and starts the merge or sends the work back. It is given the pull request's
-screenshots and compares them with the approved design's (`design/shots/`) where the repository has one. It asks you,
+screenshots and compares them with the approved design's (`design/shots/` on the default branch) where the
+repository has one, and sends back a pull request that changes `design/` unasked. It asks you,
 in **Needs you** on the dashboard, at the stops above and when a limit is reached.
 
 ## Design choices

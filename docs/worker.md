@@ -157,8 +157,9 @@ most 1 MB, and only names that are plain file names. The run keeps only which pr
 bytes into the lease when a worker claims it, and names a proof that is gone as a picture not shown. The worker writes
 them to `images/` in the folder the lead starts in and removes them however the run ends; if it cannot write them, it
 says so and the lead reviews without them. The prompt tells the lead to compare each `after-<screen>.png` (or
-`<screen>.png`) with `design/shots/<screen>.png` in the checkout, where that exists, and to send the job back for a
-visible difference the goal did not ask for.
+`<screen>.png`) with `design/shots/<screen>.png` as the default branch has it (`git show origin/HEAD:…` into its own
+folder, since the pull request could change its own copy), where that exists, and to send the job back for a visible
+difference the goal did not ask for, or for a change under `design/` the goal did not ask for.
 
 ## Agents
 
