@@ -60,6 +60,7 @@ import { migration as m059 } from "./059-lead-agent.ts";
 import { migration as m060 } from "./060-slack-chat.ts";
 import { migration as m061 } from "./061-product-goals.ts";
 import { migration as m062 } from "./062-slack-keep-messages.ts";
+import { migration as m063 } from "./063-lead-runs-per-day.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -126,6 +127,7 @@ export const migrations: readonly Migration[] = [
   m060,
   m061,
   m062,
+  m063,
 ];
 
 export const currentVersion = migrations.length;

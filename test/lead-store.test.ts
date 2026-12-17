@@ -32,8 +32,8 @@ test("a day has a limit, and the next day starts again", () => {
   expect(run()).not.toBeNull();
 });
 
-test("the day's limit is 60 unless it is changed", () => {
-  expect(openLead().lead.settings()).toEqual({ paused: false, runsPerDay: 60 });
+test("the day's limit is 120 unless it is changed", () => {
+  expect(openLead().lead.settings()).toEqual({ paused: false, runsPerDay: 120 });
 });
 
 test("nothing is queued while paused, or where the lead is off", () => {
