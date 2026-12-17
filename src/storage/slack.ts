@@ -6,8 +6,8 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question" | "brief" | "notice" | "look";
-const slackKind = z.enum(["item", "question", "brief", "notice", "look"]);
+export type SlackKind = "item" | "question" | "brief" | "notice" | "look" | "design_failed";
+const slackKind = z.enum(["item", "question", "brief", "notice", "look", "design_failed"]);
 const noticeStatus = z.enum(["goal_finished", "lead_paused", "lead_limit"]);
 
 /** Something the owner is told and has nothing to do about. */
@@ -88,6 +88,14 @@ const lookShows = `json_object('product', COALESCE(pg.title, g.title), 'links', 
 const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_extract((
   SELECT data FROM job_events WHERE job_id = j.id ORDER BY sequence DESC LIMIT 1
 ), '$.step') = 'park_question'))`;
+// A design's planner that ended without a design and will not try again by itself. One parked on a question for
+// the owner has not failed: the question is the message.
+const designGaveUp = `(p.state IN ('failed', 'stopped') OR (p.state = 'interrupted' AND COALESCE(json_extract((
+  SELECT data FROM job_events WHERE job_id = p.id ORDER BY sequence DESC LIMIT 1
+), '$.step'), '') <> 'park_question'))`;
+// A failed design's message is about one failure: `<planner job>:<its version>`.
+const failedJob = (ref: string) => `substr(${ref}, 1, instr(${ref}, ':') - 1)`;
+const failedVersion = (ref: string) => `CAST(substr(${ref}, instr(${ref}, ':') + 1) AS INTEGER)`;
 function toPending(value: unknown): SlackPending {
   const row = pendingRow.parse(value);
 
@@ -190,6 +198,12 @@ export class SlackStore {
         WHERE g.product = 1 AND g.state = 'draft' AND g.archived = 0 AND p.state IN ('ready', 'done')
           AND gp.id = (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
         UNION ALL
+        -- A design that could not be finished: otherwise the owner who wrote product new: hears nothing.
+        SELECT 'design_failed', p.id || ':' || p.version, NULL, g.id, NULL, g.title, '', NULL, '', '[]', '[]', 0, NULL,
+          '[]', g.updated_at, g.design
+        FROM goals g JOIN jobs p ON p.id = g.planner_job_id
+        WHERE g.product = 1 AND g.design IS NOT NULL AND g.state = 'draft' AND g.archived = 0 AND ${designGaveUp}
+        UNION ALL
         SELECT 'question', CAST(q.id AS TEXT), j.id, NULL, j.number, j.title, q.question, NULL, '', '[]', '[]',
           q.secrets IS NOT NULL, NULL, '[]', q.asked_at, NULL
         FROM job_questions q JOIN jobs j ON j.id = q.job_id LEFT JOIN repositories r ON r.id = j.repository_id
@@ -250,6 +264,11 @@ export class SlackStore {
           gp.design_version, ${designPaths} AS design_paths, g.design
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
         WHERE gp.id = CAST(? AS INTEGER)`,
+      design_failed: `
+        SELECT 'design_failed' AS kind, ? AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
+          '' AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets,
+          NULL AS design_version, '[]' AS design_paths, g.design
+        FROM goals g WHERE g.planner_job_id = ${failedJob("?1")}`,
       notice: null,
       look: null,
     }[kind];
@@ -355,6 +374,19 @@ export class SlackStore {
     return row ? z.object({ id: z.string() }).parse(row).id : null;
   }
 
+  /** The draft goal whose design failed as this message said, while that failure is still the planner's last word. */
+  failedDesignGoal(ref: string): string | null {
+    const row = this.db
+      .prepare(`
+      SELECT g.id FROM goals g JOIN jobs p ON p.id = g.planner_job_id
+      WHERE p.id = ${failedJob("?1")} AND p.version = ${failedVersion("?1")} AND g.product = 1 AND g.state = 'draft'
+        AND g.archived = 0 AND ${designGaveUp}
+    `)
+      .get(ref);
+
+    return row ? z.object({ id: z.string() }).parse(row).id : null;
+  }
+
   /** Messages that still look open although what they are about has been dealt with. */
   settled(): (SlackPosted & { outcome: string })[] {
     return this.db
@@ -362,6 +394,7 @@ export class SlackStore {
       SELECT m.kind, m.ref, m.channel, m.ts,
         CASE COALESCE(i.state, '') WHEN 'allowed' THEN 'You allowed this.' WHEN 'replied' THEN 'You replied.'
           ELSE CASE
+            WHEN m.kind = 'design_failed' AND fg.state = 'draft' AND fg.archived = 0 THEN 'The planner is trying again.'
             WHEN lg.looked_at IS NOT NULL THEN 'You said it looks right.'
             WHEN q.answer IS NOT NULL THEN 'This was answered.'
             WHEN g.state = 'approved' THEN 'You approved this.'
@@ -377,6 +410,8 @@ export class SlackStore {
       LEFT JOIN goals g ON g.id = gp.goal_id
       LEFT JOIN jobs p ON p.id = g.planner_job_id
       LEFT JOIN goals lg ON m.kind = 'look' AND lg.id = substr(m.ref, 1, instr(m.ref, ':') - 1)
+      LEFT JOIN goals fg ON m.kind = 'design_failed' AND fg.planner_job_id = ${failedJob("m.ref")}
+      LEFT JOIN jobs fp ON fp.id = fg.planner_job_id
       WHERE m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
           OR gp.id <> (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
@@ -384,6 +419,9 @@ export class SlackStore {
         WHEN 'item' THEN COALESCE(i.state, 'gone') <> 'open'
         -- An older look message stays open after a fix: its Looks right still counts.
         WHEN 'look' THEN lg.id IS NULL OR lg.looked_at IS NOT NULL OR lg.archived = 1 OR lg.state = 'cancelled'
+        -- Tried again, or the goal is gone: this failure no longer waits for the owner.
+        WHEN 'design_failed' THEN fg.id IS NULL OR fg.state <> 'draft' OR fg.archived = 1
+          OR fp.version <> ${failedVersion("m.ref")}
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END

@@ -292,6 +292,28 @@ export function lookMessage(pending: SlackPending, origin?: string): SlackText {
   return message(headline, blocks);
 }
 
+/** A design's planner gave up. A reply in the thread has it tried again. */
+export function designFailedMessage(pending: SlackPending, origin?: string): SlackText {
+  const headline = "I couldn't finish a design.";
+  const blocks: Block[] = [
+    section(`I couldn't finish the design for ${pending.title}. Reply here to have it tried again.`),
+    { type: "context", elements: [plain("Reply in this thread.")] },
+  ];
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {
@@ -346,7 +368,9 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
       ? briefMessage(shown, origin, true)
       : shown.kind === "look"
         ? lookMessage(shown, origin)
-        : itemMessage(shown, origin);
+        : shown.kind === "design_failed"
+          ? designFailedMessage(shown, origin)
+          : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

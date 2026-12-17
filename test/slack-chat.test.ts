@@ -8,6 +8,7 @@ import { approveProduct } from "../src/server/product-approval.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import {
   briefMessage,
+  designFailedMessage,
   doneMessage,
   itemMessage,
   lookMessage,
@@ -659,6 +660,92 @@ test("replies while the planner works post nothing, then one message for the new
   f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(planner);
   expect(f.slack.unposted()).toMatchObject([{ kind: "brief", ref: `${stored.id}:${jobVersion}`, designVersion: 2 }]);
   expect(f.slack.settled()).toMatchObject([{ ref: first.ref }]);
+});
+
+test("a design whose planner failed is told once, and a reply in its thread has it tried again", async () => {
+  const f = open();
+  const { goal } = designed(f);
+  const planner = goal.plannerJobId!;
+  f.db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(planner);
+  const failed = f.jobs.get(planner)!.version;
+
+  const [pending] = f.slack.unposted();
+  expect(pending).toMatchObject({ kind: "design_failed", ref: `${planner}:${failed}`, goalId: goal.id });
+  const sent = designFailedMessage(pending, "https://factory.example");
+  expect(sent.text).toBe("I couldn't finish a design.");
+  expect(sent.blocks[0]).toMatchObject({
+    text: {
+      type: "plain_text",
+      text: "I couldn't finish the design for A calm habit tracker for runners. Reply here to have it tried again.",
+    },
+  });
+  expect(JSON.stringify(sent.blocks)).toContain(`https://factory.example/goals/${goal.id}|Open in Factory`);
+  f.slack.posted({ kind: "design_failed", ref: pending.ref, channel: "D1", ts: "2.1" });
+  expect(f.slack.unposted()).toEqual([]);
+  expect(f.slack.settled()).toEqual([]);
+
+  await f.message("Try again, simpler", { thread_ts: "2.1" });
+
+  expect(f.said.at(-1)).toEqual({
+    channel: "D1",
+    text: "Sent to the planner. The design will arrive here.",
+    thread: "2.1",
+  });
+  expect(f.jobs.get(planner)?.state).toBe("queued");
+  expect(f.goals.messages(goal.id).map((message) => message.text)).toEqual(["Try again, simpler"]);
+  expect(f.slack.settled()).toMatchObject([{ ref: pending.ref, outcome: "The planner is trying again." }]);
+  const settled = settledMessage("The planner is trying again.", f.slack.shown("design_failed", pending.ref));
+  expect(JSON.stringify(settled.blocks)).toContain("A calm habit tracker for runners");
+
+  // A second reply to the same message changes nothing more.
+  await f.message("and green", { thread_ts: "2.1" });
+  expect(f.said.at(-1)?.text).toBe("This was already dealt with, so nothing was changed.");
+
+  // Failing again is a new failure, told again.
+  f.db.prepare("UPDATE jobs SET state = 'stopped', version = version + 1 WHERE id = ?").run(planner);
+  expect(f.slack.unposted()).toMatchObject([
+    { kind: "design_failed", ref: `${planner}:${f.jobs.get(planner)!.version}` },
+  ]);
+});
+
+test("only a designed draft whose planner failed, stopped or was cut off is told as a failed design", () => {
+  const f = open();
+  const { goal } = designed(f);
+  const planner = goal.plannerJobId!;
+  f.db.prepare("UPDATE jobs SET state = 'interrupted' WHERE id = ?").run(planner);
+  expect(f.slack.unposted()).toMatchObject([{ kind: "design_failed" }]);
+
+  // Parked on a question for the owner: that question is the message, not a failure.
+  f.db.prepare("UPDATE jobs SET state = 'queued' WHERE id = ?").run(planner);
+  const generation = f.asking(planner, "Which colour?");
+  expect(generation).toBeGreaterThan(0);
+  f.jobs.parkQuestion(planner, f.jobs.get(planner)!.version);
+  expect(f.jobs.get(planner)?.state).toBe("interrupted");
+  expect(f.slack.unposted().filter((pending) => pending.kind === "design_failed")).toEqual([]);
+
+  // Not a design: a plain goal's planner failing is not this message.
+  const plain = f.goal("A shop");
+  f.db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(plain.plannerJobId);
+  // Cancelled: nothing to try again.
+  f.db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(planner);
+  f.db.prepare("UPDATE goals SET state = 'cancelled' WHERE id = ?").run(goal.id);
+  expect(f.slack.unposted().filter((pending) => pending.kind === "design_failed")).toEqual([]);
+});
+
+test("a failed design's title stays plain text", () => {
+  const f = open();
+  const { goal } = designed(f);
+  f.db.prepare("UPDATE goals SET title = 'Add <!channel>' WHERE id = ?").run(goal.id);
+  f.db.prepare("UPDATE jobs SET state = 'failed' WHERE id = ?").run(goal.plannerJobId);
+  const sent = designFailedMessage(f.slack.unposted()[0]!, "https://factory.example");
+
+  expect(sent.text).not.toContain("<");
+  expect(sent.blocks[0]).toMatchObject({ text: { type: "plain_text", text: expect.stringContaining("<!channel>") } });
+  for (const block of sent.blocks) {
+    if (block.type === "section" && block.text.type === "mrkdwn") {
+      expect(block.text.text).not.toContain("channel");
+    }
+  }
 });
 
 test("Slack markup in a design's title and brief stays plain text", () => {

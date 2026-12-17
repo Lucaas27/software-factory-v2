@@ -316,6 +316,19 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
     return "Sent to the planner. The new brief will arrive here.";
   }
 
+  if (about.kind === "design_failed") {
+    const goalId = deps.slack.failedDesignGoal(about.ref);
+
+    if (!goalId) {
+      return already;
+    }
+
+    deps.goals.say(goalId, words);
+    deps.log({ action: "goal.message", summary: "Asked from Slack for a failed design to be tried again" });
+
+    return "Sent to the planner. The design will arrive here.";
+  }
+
   if (about.kind === "look") {
     let fix: { repositoryId: string };
 

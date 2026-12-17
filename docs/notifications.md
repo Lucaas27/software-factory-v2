@@ -33,6 +33,9 @@ a tunnel or a login page unchanged.
   is being planned now." The stored design is then deleted, so the message keeps no link to it. If GitHub refuses, the
   reply says why and nothing is approved; tap Approve again to carry on. When the planner's pages were refused, the
   message has no Approve and says the design is missing: reply in its thread to have it designed again.
+- If the planner cannot finish a design (its job failed, was stopped or was cut off), you get "I couldn't finish the
+  design for <name>. Reply here to have it tried again." A reply in its thread sends your words to the planner and
+  queues it again; each new failure brings a new message.
 - When goal 1 (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
   built: <title>. Check it matches the design, then tap Looks right to start the next goal. Reply here with what is
   wrong to have it fixed." It lists the newest pull requests of goal 1 (at most 10), not the design, which is gone by

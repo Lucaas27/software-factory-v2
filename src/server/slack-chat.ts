@@ -3,6 +3,7 @@ import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage }
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
 import {
   briefMessage,
+  designFailedMessage,
   doneMessage,
   itemMessage,
   lookMessage,
@@ -168,7 +169,9 @@ export function createSlackChat(
               ? briefMessage(pending, origin)
               : pending.kind === "look"
                 ? lookMessage(pending, origin)
-                : itemMessage(pending, origin);
+                : pending.kind === "design_failed"
+                  ? designFailedMessage(pending, origin)
+                  : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {
