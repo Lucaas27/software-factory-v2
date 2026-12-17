@@ -215,6 +215,10 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
   const words = text.slice(0, 4_000);
 
+  if (about.kind === "notice") {
+    return "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+  }
+
   if (about.kind === "brief") {
     const goalId = deps.slack.briefGoal(about.ref, false);
 

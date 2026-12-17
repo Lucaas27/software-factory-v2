@@ -1,7 +1,7 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
-import { briefMessage, itemMessage, replyMessage, settledMessage } from "../slack/messages.ts";
+import { briefMessage, itemMessage, noticeMessage, replyMessage, settledMessage } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { GoalStore } from "../storage/goals.ts";
@@ -140,6 +140,19 @@ export function createSlackChat(
           console.error(`[slack] Slack would not take a message: ${(error as SlackApiError).code}`);
           slack.posted({ kind: pending.kind, ref: pending.ref, channel: "unsent", ts: pending.ref });
           slack.closed("unsent", pending.ref);
+        }
+      }
+
+      for (const notice of slack.notices()) {
+        try {
+          slack.told(notice.ref, await postMessage(botToken, owner, noticeMessage(notice, origin), fetcher));
+        } catch (error) {
+          if (!refused(error, neverSent)) {
+            throw error;
+          }
+
+          console.error(`[slack] Slack would not take a message: ${(error as SlackApiError).code}`);
+          slack.told(notice.ref, { channel: "unsent", ts: notice.ref });
         }
       }
 
