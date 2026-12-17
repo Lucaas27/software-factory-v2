@@ -140,3 +140,6 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   lead on and `auto_merge`, commits the design to `design/` (or opens a pull request for a repository the factory has),
   makes the phase goals and deletes the stored design; a retry carries on from the saved repository. Committing now
   refuses duplicate paths and unreadable GitHub answers.
+- Looks right: once goal 1 of a new product is built, Slack asks the owner to check it against the design with its pull
+  requests and a **Looks right** button that releases goal 2; a reply in the thread sets a fix goal, and the question
+  is asked again once the fix is done.

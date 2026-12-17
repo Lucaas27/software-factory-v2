@@ -6,8 +6,8 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question" | "brief" | "notice";
-const slackKind = z.enum(["item", "question", "brief", "notice"]);
+export type SlackKind = "item" | "question" | "brief" | "notice" | "look";
+const slackKind = z.enum(["item", "question", "brief", "notice", "look"]);
 const noticeStatus = z.enum(["goal_finished", "lead_paused", "lead_limit"]);
 
 /** Something the owner is told and has nothing to do about. */
@@ -69,6 +69,21 @@ const pendingRow = z.object({
 // The paths of a plan's design version, from which its screens are counted.
 const designPaths = `(SELECT json_group_array(df.path) FROM design_files df
   WHERE df.goal_id = gp.goal_id AND df.version = gp.design_version)`;
+// A goal whose jobs are all done, as GoalStore counts it: jobs split into parts count by their parts.
+const finishedGoal = (goal: string) => `(${goal}.state = 'approved'
+  AND EXISTS (SELECT 1 FROM jobs fj WHERE fj.goal_id = ${goal}.id)
+  AND NOT EXISTS (SELECT 1 FROM jobs fj WHERE fj.goal_id = ${goal}.id AND fj.state <> 'done'
+    AND NOT EXISTS (SELECT 1 FROM jobs part WHERE part.split_from = fj.id)))`;
+// A look message is about one round: each finished fix of the goal asks again, under a ref of its own.
+const finishedFixes = `(SELECT count(*) FROM goals fx WHERE fx.fixes_goal_id = g.id AND ${finishedGoal("fx")})`;
+// For a look: the product's name and the newest pull requests of the goal and its fixes, for the owner to open.
+const lookShows = `json_object('product', COALESCE(pg.title, g.title), 'links', json((
+  SELECT json_group_array(url) FROM (
+    SELECT d.pull_request_url AS url FROM job_deliveries d JOIN jobs lj ON lj.id = d.job_id
+    WHERE (lj.goal_id = g.id OR lj.goal_id IN (SELECT id FROM goals WHERE fixes_goal_id = g.id))
+      AND d.status IN ('merged', 'pull_request_open') AND d.pull_request_url IS NOT NULL
+      AND d.generation = (SELECT MAX(generation) FROM job_deliveries WHERE job_id = d.job_id)
+    ORDER BY d.created_at DESC, d.rowid DESC LIMIT 10))))`;
 // An agent can be answered while it waits, or after it gave its place back. One whose worker died cannot.
 const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_extract((
   SELECT data FROM job_events WHERE job_id = j.id ORDER BY sequence DESC LIMIT 1
@@ -94,6 +109,9 @@ function toPending(value: unknown): SlackPending {
     design: row.design,
   };
 }
+
+/** The look-check goal a look message is about: its ref is `<goal>:<finished fixes>`. */
+export const lookGoal = (ref: string): string => ref.split(":")[0] ?? "";
 
 const keepSeenMs = 7 * 24 * 60 * 60_000;
 
@@ -179,6 +197,14 @@ export class SlackStore {
           AND j.lead = 0 AND j.archived = 0 AND ${answerable}
           AND (COALESCE(r.lead_enabled, 0) = 0 OR EXISTS (SELECT 1 FROM lead_settings WHERE paused = 1))
           AND NOT EXISTS (SELECT 1 FROM lead_items i WHERE i.state = 'open' AND i.subject_job_id = j.id)
+        UNION ALL
+        -- Goal 1 of a product is built: the owner looks at it before the next goal starts. Not while a fix is made.
+        SELECT 'look', g.id || ':' || ${finishedFixes}, NULL, g.id, NULL, g.title, ${lookShows}, NULL, '', '[]', '[]',
+          0, NULL, '[]', g.updated_at, NULL
+        FROM goals g LEFT JOIN goals pg ON pg.id = g.parent_goal_id
+        WHERE g.look_check = 1 AND g.looked_at IS NULL AND g.archived = 0 AND ${finishedGoal("g")}
+          AND NOT EXISTS (SELECT 1 FROM goals fx WHERE fx.fixes_goal_id = g.id AND fx.archived = 0
+            AND fx.state <> 'cancelled' AND NOT ${finishedGoal("fx")})
       ) w
       WHERE NOT EXISTS (SELECT 1 FROM slack_messages m WHERE m.kind = w.kind AND m.ref = w.ref)
       ORDER BY at LIMIT 10
@@ -189,6 +215,19 @@ export class SlackStore {
 
   /** What a message about this showed, whether or not it still waits. Null once it is gone. */
   shown(kind: SlackKind, ref: string): SlackPending | null {
+    if (kind === "look") {
+      const row = this.db
+        .prepare(`
+        SELECT 'look' AS kind, ? AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
+          ${lookShows} AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches,
+          0 AS secrets, NULL AS design_version, '[]' AS design_paths
+        FROM goals g LEFT JOIN goals pg ON pg.id = g.parent_goal_id
+        WHERE g.id = ?`)
+        .get(ref, lookGoal(ref));
+
+      return row ? toPending(row) : null;
+    }
+
     const query = {
       item: `
         SELECT 'item' AS kind, i.id AS ref, i.subject_job_id AS job_id, COALESCE(i.subject_goal_id, g.id) AS goal_id,
@@ -212,6 +251,7 @@ export class SlackStore {
         FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
         WHERE gp.id = CAST(? AS INTEGER)`,
       notice: null,
+      look: null,
     }[kind];
     const row = query ? this.db.prepare(query).get(ref) : undefined;
 
@@ -322,6 +362,7 @@ export class SlackStore {
       SELECT m.kind, m.ref, m.channel, m.ts,
         CASE COALESCE(i.state, '') WHEN 'allowed' THEN 'You allowed this.' WHEN 'replied' THEN 'You replied.'
           ELSE CASE
+            WHEN lg.looked_at IS NOT NULL THEN 'You said it looks right.'
             WHEN q.answer IS NOT NULL THEN 'This was answered.'
             WHEN g.state = 'approved' THEN 'You approved this.'
             WHEN g.state = 'draft' THEN 'The planner is writing this again.'
@@ -335,11 +376,14 @@ export class SlackStore {
       LEFT JOIN goal_plans gp ON m.kind = 'brief' AND gp.id = CAST(m.ref AS INTEGER)
       LEFT JOIN goals g ON g.id = gp.goal_id
       LEFT JOIN jobs p ON p.id = g.planner_job_id
+      LEFT JOIN goals lg ON m.kind = 'look' AND lg.id = substr(m.ref, 1, instr(m.ref, ':') - 1)
       WHERE m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
           OR gp.id <> (SELECT MAX(id) FROM goal_plans WHERE goal_id = g.id)
           OR p.version <> CAST(substr(m.ref, instr(m.ref, ':') + 1) AS INTEGER)
         WHEN 'item' THEN COALESCE(i.state, 'gone') <> 'open'
+        -- An older look message stays open after a fix: its Looks right still counts.
+        WHEN 'look' THEN lg.id IS NULL OR lg.looked_at IS NOT NULL OR lg.archived = 1 OR lg.state = 'cancelled'
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END

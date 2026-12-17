@@ -6,7 +6,14 @@ import type { CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
 import { approveProduct } from "../src/server/product-approval.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
-import { briefMessage, doneMessage, itemMessage, replyMessage, settledMessage } from "../src/slack/messages.ts";
+import {
+  briefMessage,
+  doneMessage,
+  itemMessage,
+  lookMessage,
+  replyMessage,
+  settledMessage,
+} from "../src/slack/messages.ts";
 import { DesignStore } from "../src/storage/designs.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
@@ -776,4 +783,147 @@ test("Approve on a design for a repository the factory has says where the pull r
     "Approved. The design is in a pull request: https://github.com/acme/shop/pull/1\n4 goals; the first is being planned now.",
   );
   expect(f.github.commits[0]?.branch).toBe(`design/approved-${goal.id.slice(0, 8)}`);
+});
+
+/** A new product whose design was approved, and its goal 1 built with one merged pull request. */
+async function built(f: ReturnType<typeof open>) {
+  const { goal, version } = designed(f);
+  const [pending] = version();
+  await f.click(pending.ref, owner, "approve_brief");
+  const [one, two] = f.goals.childrenOf(goal.id).map((child) => child.id);
+  let pull = 10;
+  /** Plans the goal as one job and finishes it, with a pull request that was merged. */
+  const finish = (goalId: string) => {
+    f.db
+      .prepare("UPDATE jobs SET state = 'done' WHERE id = (SELECT planner_job_id FROM goals WHERE id = ?)")
+      .run(goalId);
+    const [job] = f.goals.approve(goalId, { summary: "One job.", jobs: [{ title: "Build it" }] });
+    f.db
+      .prepare(`
+      INSERT INTO job_deliveries (job_id, generation, status, branch, pull_request_url, pull_request_number, detail,
+        created_at) VALUES (?, 1, 'merged', 'factory/job', ?, ?, 'Merged', ?)
+    `)
+      .run(job, `https://github.com/acme/streaks/pull/${++pull}`, pull, f.clock.now);
+    f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(job);
+  };
+  finish(one!);
+
+  return { goal, one: one!, two: two!, finish };
+}
+
+const lookWords =
+  "Goal 1 of A calm habit tracker for runners is built: The app with sample data. Check it matches the design, " +
+  "then tap Looks right to start the next goal. Reply here with what is wrong to have it fixed.";
+
+test("goal 1 built sends one message to look at it, with its pull requests and a Looks right button", async () => {
+  const f = open();
+  const { one } = await built(f);
+  const looks = f.slack.unposted().filter((pending) => pending.kind === "look");
+  expect(looks).toMatchObject([{ kind: "look", ref: `${one}:0`, goalId: one }]);
+  const sent = lookMessage(looks[0]!, "https://factory.example");
+  const text = JSON.stringify(sent.blocks);
+  expect(text).toContain(JSON.stringify(lookWords));
+  expect(text).toContain("https://github.com/acme/streaks/pull/11");
+  expect(text).toContain('"action_id":"looks_right"');
+  expect(text).toContain(`"value":"${one}:0"`);
+  expect(text).not.toContain("/design/");
+  expect(text).toContain(`/goals/${one}`);
+  f.slack.posted({ kind: "look", ref: looks[0]!.ref, channel: "D1", ts: "5.1" });
+  expect(f.slack.unposted().filter((pending) => pending.kind === "look")).toEqual([]);
+});
+
+test("Slack markup in goal 1's title stays plain text in the look message", async () => {
+  const f = open();
+  const { one } = await built(f);
+  f.db.prepare("UPDATE goals SET title = ? WHERE id = ?").run("<!channel> *Sample*", one);
+  const [look] = f.slack.unposted().filter((pending) => pending.kind === "look");
+  const sent = lookMessage(look!, "https://factory.example");
+  expect(sent.text).not.toContain("channel");
+  for (const block of sent.blocks) {
+    if (block.type === "section" && block.text.type === "mrkdwn") {
+      expect(block.text.text).not.toContain("<!channel>");
+    }
+  }
+});
+
+test("Looks right starts the next goal, once", async () => {
+  const f = open();
+  const { one, two } = await built(f);
+  const [look] = f.slack.unposted().filter((pending) => pending.kind === "look");
+  f.slack.posted({ kind: "look", ref: look!.ref, channel: "D1", ts: "5.1" });
+  expect(f.goals.startReadyPhases()).toEqual([]);
+
+  await f.click(look!.ref, "U0SOMEONE", "looks_right");
+  expect(f.goals.get(one)?.lookedAt).toBeUndefined();
+  expect(f.said).toHaveLength(1);
+
+  await f.click(look!.ref, owner, "looks_right");
+  expect(f.said.at(-1)).toEqual({ channel: "D1", thread: "1.1", text: "Thanks. The next goal starts now." });
+  expect(f.goals.get(one)?.lookedAt).toBe(f.clock.now);
+  expect(f.goals.startReadyPhases()).toEqual([two]);
+
+  await f.click(look!.ref, owner, "looks_right");
+  expect(f.said.at(-1)?.text).toBe("This was already dealt with, so nothing was changed.");
+  const [settled] = f.slack.settled();
+  expect(settled).toMatchObject({ kind: "look", ts: "5.1", outcome: "You said it looks right." });
+  const shown = f.slack.shown("look", settled!.ref);
+  const text = JSON.stringify(settledMessage(settled!.outcome, shown, "https://factory.example").blocks);
+  expect(text).toContain("You said it looks right.");
+  expect(text).not.toContain("looks_right");
+});
+
+test("a reply instead sets a fix goal, and the owner is asked again once it is done", async () => {
+  const f = open();
+  const { one, two, finish } = await built(f);
+  const [first] = f.slack.unposted().filter((pending) => pending.kind === "look");
+  f.slack.posted({ kind: "look", ref: first!.ref, channel: "D1", ts: "5.1" });
+
+  await f.message("The buttons are too small.", { thread_ts: "5.1" });
+  expect(f.said.at(-1)).toEqual({
+    channel: "D1",
+    thread: "5.1",
+    text: "I've set a goal to fix that. I'll ask again when it's done.",
+  });
+  const fix = f.goals.list().find((goal) => goal.fixesGoalId === one)!;
+  expect(fix.description).toContain("The buttons are too small.");
+  expect(f.goals.startReadyPhases()).toEqual([]);
+  // Nothing new while the fix is being made.
+  expect(f.slack.unposted().filter((pending) => pending.kind === "look")).toEqual([]);
+  expect(f.slack.settled()).toEqual([]);
+
+  finish(fix.id);
+  const [second] = f.slack.unposted().filter((pending) => pending.kind === "look");
+  expect(second).toMatchObject({ ref: `${one}:1`, goalId: one });
+  const text = JSON.stringify(lookMessage(second!).blocks);
+  expect(text).toContain("https://github.com/acme/streaks/pull/12");
+  expect(f.goals.startReadyPhases()).toEqual([]);
+  f.slack.posted({ kind: "look", ref: second!.ref, channel: "D1", ts: "6.1" });
+
+  // The first message's button still works, once.
+  await f.click(first!.ref, owner, "looks_right");
+  expect(f.said.at(-1)?.text).toBe("Thanks. The next goal starts now.");
+  await f.click(second!.ref, owner, "looks_right");
+  expect(f.said.at(-1)?.text).toBe("This was already dealt with, so nothing was changed.");
+  expect(f.goals.startReadyPhases()).toEqual([two]);
+  expect(
+    f.slack
+      .settled()
+      .map((message) => message.ts)
+      .sort(),
+  ).toEqual(["5.1", "6.1"]);
+
+  // Once it looks right, a reply no longer sets a fix.
+  await f.message("Also the colours.", { thread_ts: "6.1" });
+  expect(f.said.at(-1)?.text).toBe("This was already dealt with, so nothing was changed.");
+  expect(f.goals.list().filter((goal) => goal.fixesGoalId === one)).toHaveLength(1);
+});
+
+test("someone else's reply to the look message sets no fix", async () => {
+  const f = open();
+  const { one } = await built(f);
+  const [look] = f.slack.unposted().filter((pending) => pending.kind === "look");
+  f.slack.posted({ kind: "look", ref: look!.ref, channel: "D1", ts: "5.1" });
+  await f.message("Make it red.", { thread_ts: "5.1", user: "U0SOMEONE" });
+  expect(f.said).toHaveLength(1);
+  expect(f.goals.list().filter((goal) => goal.fixesGoalId === one)).toEqual([]);
 });

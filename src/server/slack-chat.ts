@@ -5,6 +5,7 @@ import {
   briefMessage,
   doneMessage,
   itemMessage,
+  lookMessage,
   noticeMessage,
   replyMessage,
   type SlackText,
@@ -163,7 +164,12 @@ export function createSlackChat(
     try {
       for (const pending of slack.unposted()) {
         try {
-          const message = pending.kind === "brief" ? briefMessage(pending, origin) : itemMessage(pending, origin);
+          const message =
+            pending.kind === "brief"
+              ? briefMessage(pending, origin)
+              : pending.kind === "look"
+                ? lookMessage(pending, origin)
+                : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {

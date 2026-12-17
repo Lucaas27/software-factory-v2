@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { designMissing, goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
 import type { SlackNotice, SlackPending } from "../storage/slack.ts";
@@ -210,6 +211,63 @@ export function briefMessage(pending: SlackPending, origin?: string, settled = f
   return message(headline, blocks);
 }
 
+const lookShows = z.object({ product: z.string(), links: z.array(z.string()) });
+
+/**
+ * Goal 1 of a product is built: the owner checks it against the design before the next goal starts. The design was
+ * deleted at approval, so the message links to the pull requests and the goal, never to the design.
+ */
+export function lookMessage(pending: SlackPending, origin?: string): SlackText {
+  const { product, links } = lookShows.parse(JSON.parse(pending.question));
+  const headline = "Goal 1 is built. Check it matches the design.";
+  const blocks: Block[] = [
+    section(
+      `Goal 1 of ${product} is built: ${pending.title}. Check it matches the design, then tap Looks right to start ` +
+        "the next goal. Reply here with what is wrong to have it fixed.",
+    ),
+  ];
+
+  if (links.length) {
+    // Plain addresses: Slack makes them links.
+    blocks.push(section(`Its pull requests:\n${links.join("\n")}`));
+  }
+
+  blocks.push(
+    { type: "context", elements: [plain("Tap Looks right, or reply in this thread.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "looks_right",
+          style: "primary",
+          text: plain("Looks right"),
+          value: pending.ref,
+          confirm: {
+            title: plain("Does it look right?"),
+            text: plain("The next goal starts now."),
+            confirm: plain("Looks right"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    },
+  );
+
+  if (origin && pending.goalId) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<${origin}/goals/${encodeURIComponent(pending.goalId)}|Open in Factory>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  return message(headline, blocks);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {
@@ -259,7 +317,12 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
     return message(outcome, [section(outcome)]);
   }
 
-  const { blocks } = shown.kind === "brief" ? briefMessage(shown, origin, true) : itemMessage(shown, origin);
+  const { blocks } =
+    shown.kind === "brief"
+      ? briefMessage(shown, origin, true)
+      : shown.kind === "look"
+        ? lookMessage(shown, origin)
+        : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

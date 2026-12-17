@@ -5,12 +5,12 @@ import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/pl
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
 import type { AuditRecord } from "../storage/audit.ts";
-import { GoalStateError, type GoalStore } from "../storage/goals.ts";
+import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
 import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
 import type { SettingsStore } from "../storage/settings.ts";
-import type { SlackStore } from "../storage/slack.ts";
+import { lookGoal, type SlackStore } from "../storage/slack.ts";
 
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
 // and each event once.
@@ -19,7 +19,7 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "create" | "latestPlan" | "say">;
+  goals: Pick<GoalStore, "addFix" | "create" | "latestPlan" | "lookedRight" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
   /** The one approval of a product, shared with the dashboard. */
@@ -58,7 +58,11 @@ const clickEvent = z.object({
     channel: z.object({ id: z.string() }),
     message: z.object({ ts: z.string() }),
     actions: z.tuple([
-      z.object({ action_id: z.enum(["allow", "approve_brief"]), value: z.string(), action_ts: z.string() }),
+      z.object({
+        action_id: z.enum(["allow", "approve_brief", "looks_right"]),
+        value: z.string(),
+        action_ts: z.string(),
+      }),
     ]),
   }),
 });
@@ -168,7 +172,11 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
     if (user.id === owner && deps.slack.first(`click:${value}:${action_ts}`)) {
       await deps.say(
         channel.id,
-        action_id === "allow" ? attempt(() => allow(deps, value)) : await approveBrief(deps, value),
+        action_id === "allow"
+          ? attempt(() => allow(deps, value))
+          : action_id === "looks_right"
+            ? attempt(() => looksRight(deps, value))
+            : await approveBrief(deps, value),
         message.ts,
       );
     }
@@ -232,6 +240,19 @@ function allow(deps: SlackDeps, id: string): string {
   return "Allowed. It carries on from here.";
 }
 
+/** The owner's look at goal 1: the next goal starts. Any look message of the goal counts, once. */
+function looksRight(deps: SlackDeps, ref: string): string {
+  const goalId = lookGoal(ref);
+
+  if (!deps.goals.lookedRight(goalId, (deps.now ?? Date.now)())) {
+    return already;
+  }
+
+  deps.log({ action: "goal.looked_right", summary: "Said from Slack that goal 1 looks right" });
+
+  return "Thanks. The next goal starts now.";
+}
+
 // What approving can meet on the way, said as it is: each is in words for the owner and never holds a token.
 const sayable = [RepositoryCreationError, RepositoryNameTakenError, CommitError, ProviderError, GoalStateError];
 
@@ -293,6 +314,28 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
     deps.log({ action: "goal.message", summary: "Replied to a product brief from Slack" });
 
     return "Sent to the planner. The new brief will arrive here.";
+  }
+
+  if (about.kind === "look") {
+    let fix: { repositoryId: string };
+
+    try {
+      fix = deps.goals.addFix(lookGoal(about.ref), words, (deps.now ?? Date.now)());
+    } catch (error) {
+      // Looked at already, or gone: a reply then changes nothing.
+      if (error instanceof GoalStateError || error instanceof GoalNotFoundError) {
+        return already;
+      }
+      throw error;
+    }
+
+    deps.log({
+      action: "goal.created",
+      summary: "Set a goal from Slack to fix what differs from the design",
+      repositoryId: fix.repositoryId,
+    });
+
+    return "I've set a goal to fix that. I'll ask again when it's done.";
   }
 
   if (about.kind === "question") {

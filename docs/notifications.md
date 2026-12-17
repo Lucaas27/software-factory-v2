@@ -33,6 +33,12 @@ a tunnel or a login page unchanged.
   is being planned now." The stored design is then deleted, so the message keeps no link to it. If GitHub refuses, the
   reply says why and nothing is approved; tap Approve again to carry on. When the planner's pages were refused, the
   message has no Approve and says the design is missing: reply in its thread to have it designed again.
+- When goal 1 (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
+  built: <title>. Check it matches the design, then tap Looks right to start the next goal. Reply here with what is
+  wrong to have it fixed." It lists the newest pull requests of goal 1 (at most 10), not the design, which is gone by
+  then. Goal 2 starts only when you tap **Looks right** ("Thanks. The next goal starts now."). A reply in its thread
+  sets a goal to fix what you wrote instead ("I've set a goal to fix that. I'll ask again when it's done."), and once
+  that fix is done a new message asks again. Looks right on an older message of the same goal still counts, once.
 - For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens
   gets a design as above, and approving it opens a pull request that adds the design to `design/` and replies with its link; any other gets a
   text brief with an **Approve** button. Reply in its thread to have it written again. A repository called `new` is reached by its full name, `product owner/new: …`.
