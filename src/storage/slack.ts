@@ -61,6 +61,25 @@ const pendingRow = z.object({
 const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_extract((
   SELECT data FROM job_events WHERE job_id = j.id ORDER BY sequence DESC LIMIT 1
 ), '$.step') = 'park_question'))`;
+function toPending(value: unknown): SlackPending {
+  const row = pendingRow.parse(value);
+
+  return {
+    kind: row.kind,
+    ref: row.ref,
+    jobId: row.job_id,
+    goalId: row.goal_id,
+    number: row.number,
+    title: row.title,
+    question: row.question,
+    recommendation: row.recommendation,
+    reason: row.reason,
+    stops: row.stops,
+    matches: row.matches,
+    secrets: row.secrets === 1,
+  };
+}
+
 const keepSeenMs = 7 * 24 * 60 * 60_000;
 
 export class SlackStore {
@@ -150,24 +169,37 @@ export class SlackStore {
       ORDER BY at LIMIT 10
     `)
       .all()
-      .map((value) => {
-        const row = pendingRow.parse(value);
+      .map(toPending);
+  }
 
-        return {
-          kind: row.kind,
-          ref: row.ref,
-          jobId: row.job_id,
-          goalId: row.goal_id,
-          number: row.number,
-          title: row.title,
-          question: row.question,
-          recommendation: row.recommendation,
-          reason: row.reason,
-          stops: row.stops,
-          matches: row.matches,
-          secrets: row.secrets === 1,
-        };
-      });
+  /** What a message about this showed, whether or not it still waits. Null once it is gone. */
+  shown(kind: SlackKind, ref: string): SlackPending | null {
+    const query = {
+      item: `
+        SELECT 'item' AS kind, i.id AS ref, i.subject_job_id AS job_id, COALESCE(i.subject_goal_id, g.id) AS goal_id,
+          j.number, COALESCE(j.title, sg.title) AS title, i.question, i.recommendation, i.reason, i.stops, i.matches,
+          0 AS secrets
+        FROM lead_items i
+        LEFT JOIN jobs j ON j.id = i.subject_job_id
+        LEFT JOIN goals g ON g.planner_job_id = j.id
+        LEFT JOIN goals sg ON sg.id = i.subject_goal_id
+        WHERE i.id = ?`,
+      question: `
+        SELECT 'question' AS kind, CAST(q.id AS TEXT) AS ref, j.id AS job_id, NULL AS goal_id, j.number, j.title,
+          q.question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches,
+          q.secrets IS NOT NULL AS secrets
+        FROM job_questions q JOIN jobs j ON j.id = q.job_id
+        WHERE q.id = CAST(? AS INTEGER)`,
+      brief: `
+        SELECT 'brief' AS kind, CAST(gp.id AS TEXT) AS ref, NULL AS job_id, g.id AS goal_id, NULL AS number, g.title,
+          gp.plan AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets
+        FROM goal_plans gp JOIN goals g ON g.id = gp.goal_id
+        WHERE gp.id = CAST(? AS INTEGER)`,
+      notice: null,
+    }[kind];
+    const row = query ? this.db.prepare(query).get(ref) : undefined;
+
+    return row ? toPending(row) : null;
   }
 
   /** What the owner should be told and has not been, oldest first. */

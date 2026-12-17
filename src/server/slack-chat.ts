@@ -158,7 +158,12 @@ export function createSlackChat(
 
       for (const message of slack.settled()) {
         try {
-          await updateMessage(botToken, message, settledMessage(message.outcome), fetcher);
+          await updateMessage(
+            botToken,
+            message,
+            settledMessage(message.outcome, slack.shown(message.kind, message.ref), origin),
+            fetcher,
+          );
         } catch (error) {
           // A message that was deleted, or sent by an app since replaced, can never be marked.
           if (!refused(error, neverChanged)) {

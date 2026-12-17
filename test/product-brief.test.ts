@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "vitest";
 import { goalPlan, plannerPrompt, productProblem } from "../src/goals/plan.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
-import { briefMessage } from "../src/slack/messages.ts";
+import { briefMessage, settledMessage } from "../src/slack/messages.ts";
 import { ClaimStore } from "../src/storage/claims.ts";
 import { leadWork } from "../src/storage/lead-needs.ts";
 import { SlackStore } from "../src/storage/slack.ts";
@@ -328,4 +328,15 @@ test.each([
   ["a brief and goals", plan, false],
 ])("a product planner that wrote %s is asked again: %s", (_name, written, again) => {
   expect(productProblem(goalPlan.parse(written)) !== null).toBe(again);
+});
+
+test("an approved brief stays readable in Slack, without its button", () => {
+  const f = open();
+  const goal = f.product();
+  const { ref } = f.slack.unposted()[0];
+  f.goals.approvePhases(goal.id, plan);
+  const text = JSON.stringify(settledMessage("You approved this.", f.slack.shown("brief", ref)).blocks);
+  expect(text).toContain("today's bread");
+  expect(text).toContain("You approved this.");
+  expect(text).not.toContain('"action_id"');
 });

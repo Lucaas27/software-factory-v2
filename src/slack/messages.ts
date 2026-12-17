@@ -208,6 +208,20 @@ export function replyMessage(words: string): SlackText {
   return message(words.split("\n")[0] ?? "", [section(words)]);
 }
 
-export function settledMessage(outcome: string): SlackText {
-  return message(outcome, [section(outcome)]);
+/** The message as it was, without its button or what to do about it, and with how it ended. */
+export function settledMessage(outcome: string, shown: SlackPending | null = null, origin?: string): SlackText {
+  if (!shown) {
+    return message(outcome, [section(outcome)]);
+  }
+
+  const { blocks } = shown.kind === "brief" ? briefMessage(shown, origin) : itemMessage(shown, origin);
+  // What to do about it is the last context line, just before the button and the link.
+  const hint = blocks.findLastIndex((block) => block.type === "context");
+
+  return message(
+    outcome,
+    blocks.flatMap((block, index): Block[] =>
+      index === hint ? [{ type: "context", elements: [plain(outcome)] }] : block.type === "actions" ? [] : [block],
+    ),
+  );
 }
