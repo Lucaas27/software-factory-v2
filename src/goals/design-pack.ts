@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-export const designLimits = { files: 40, fileBytes: 512 * 1024, totalBytes: 4 * 1024 * 1024 };
+export const designLimits = { files: 40, fileBytes: 512 * 1024, totalBytes: 4 * 1024 * 1024 } as const;
 
-export const requiredDesignFiles = ["index.html", "brief.md", "flow.md", "style.md", "tokens.json"];
+export const requiredDesignFiles = ["index.html", "brief.md", "flow.md", "style.md", "tokens.json"] as const;
 
 // One flat folder plus shots/ keeps every path safe to serve and to commit as it is.
 export const designPath = z
@@ -30,6 +30,14 @@ const refusedInPages: readonly [RegExp, string][] = [
   [/=\s*["']?\s*(?:https?:|[/\\]{2})/, "an outside address"],
   [/\bsrcset\s*=\s*["']?[^"'>]*(?:https?:|[/\\]{2})/, "an outside address"],
   [/url\(\s*["']?\s*(?:https?:|[/\\]{2})/, "an outside address"],
+  // Escapes are refused rather than decoded: they could only hide an address from the checks above.
+  [
+    /&(?!(?:amp|lt|gt|quot|apos|nbsp);)[a-z0-9#]/,
+    "a character reference other than &amp; &lt; &gt; &quot; &apos; &nbsp;",
+  ],
+  [/\\/, "a backslash, which CSS reads as an escape"],
+  // Browsers drop control characters at the start of an address.
+  [/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, "a control character"],
 ];
 
 function pageProblem(path: string, bytes: Uint8Array): string | null {

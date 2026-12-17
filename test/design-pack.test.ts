@@ -29,6 +29,8 @@ test("the limits and required files are the spec's", () => {
 
 test("accepts a plain pack, with pictures and local links", () => {
   expect(designPackProblem(pack())).toBeNull();
+  const text = "<p>Fish &amp; chips &lt;3 &gt; &quot;tea&quot; &apos;s&nbsp;day</p>";
+  expect(designFileProblem("home.html", page(text))).toBeNull();
   const local = '<a href="#top">Top</a><img src="shots/home.png"><p style="background:url(shots/home.png)">';
   expect(designPackProblem([...pack({ "home.html": local }), { path: "shots/home.png", bytes: png }])).toBeNull();
 });
@@ -60,6 +62,13 @@ test.each([
   '<p style="background:url(//x)">',
   "<style>p{background:url('https://x')}</style>",
   "<style>@import 'x';</style>",
+  '<a href="javascript&colon;alert(1)">',
+  '<a href="java&Tab;script:x">',
+  '<a href="&#104;ttps://x">',
+  '<a href="&sol;&sol;x">',
+  '<p style="background:url(\\68ttps://x)">',
+  '<p style="background:url(\\https://x)">',
+  '<a href="\x01https://x">',
 ])("refuses the page %s", (html) => {
   expect(designFileProblem("home.html", page(html))).toMatch(/home\.html/);
 });
