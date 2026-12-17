@@ -29,6 +29,7 @@ function open() {
     repositories: f.repositories,
     settings: f.settings,
     log: () => {},
+    now: () => f.clock.now,
     say: async (channel, text, thread) => {
       said.push({ channel, text, ...(thread ? { thread } : {}) });
     },
@@ -406,4 +407,33 @@ test("a planner being done does not shorten what was asked about its goal", () =
   f.slack.posted({ kind: "item", ref: id, channel: "D1", ts: "2.2" });
   f.lead.closeItemsFor({ jobId: planner });
   expect(f.slack.finished()).toEqual([]);
+});
+
+test("status says what is running and for how long, and how much is queued", async () => {
+  const f = open();
+  const ask = async () => {
+    await f.message("status");
+    return f.said.at(-1)!.text;
+  };
+  expect(await ask()).toContain("Nothing is running.");
+  expect(await ask()).not.toContain("queued");
+
+  const running = f.job("Save spots");
+  f.attempt(running.id, "working");
+  const review = f.job("Lead review: Add a map");
+  f.attempt(review.id, "verifying");
+  f.db.prepare("UPDATE jobs SET lead = 1 WHERE id = ?").run(review.id);
+  f.job("Next up");
+  const held = f.job("Later");
+  f.db.prepare("UPDATE jobs SET held = 1 WHERE id = ?").run(held.id);
+  const gone = f.job("Put away");
+  f.attempt(gone.id, "working");
+  f.db.prepare("UPDATE jobs SET archived = 1 WHERE id = ?").run(gone.id);
+  f.clock.now += 12 * 60_000;
+
+  const text = await ask();
+  expect(text).toContain(`2 running:\n• #${running.number} Save spots (12 min)\n• Lead review: Add a map (12 min)`);
+  expect(text).toContain("1 queued.");
+  expect(text).not.toContain("Put away");
+  expect(text).not.toContain("Nothing is running");
 });

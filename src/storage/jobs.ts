@@ -1529,6 +1529,31 @@ export class JobStore {
       });
   }
 
+  /** What agents are on right now, longest running first, and how many jobs wait for a free place. */
+  activity(): { running: { number: number | null; title: string; since: number }[]; queued: number } {
+    const running = this.db
+      .prepare(`
+      SELECT CASE WHEN j.lead = 0 THEN j.number END AS number, j.title, a.created_at AS since
+      FROM jobs j JOIN job_attempts a ON a.job_id = j.id
+        AND a.generation = (SELECT MAX(generation) FROM job_attempts WHERE job_id = j.id)
+      WHERE j.archived = 0 AND j.state IN ('claimed', 'working', 'verifying')
+      ORDER BY a.created_at, j.rowid
+    `)
+      .all()
+      .map((row) => z.object({ number: z.number().nullable(), title: z.string(), since: z.number() }).parse(row));
+    const { queued } = z
+      .object({ queued: z.number() })
+      .parse(
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS queued FROM jobs WHERE state = 'queued' AND archived = 0 AND held = 0 AND lead = 0",
+          )
+          .get(),
+      );
+
+    return { running, queued };
+  }
+
   list(input: ListJobsInput = {}): JobPage {
     const { limit, cursor, repositoryId, archived } = listJobsInput.parse(input);
     const scope = repositoryId === undefined ? "" : "repository_id = ? AND ";

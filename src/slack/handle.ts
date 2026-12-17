@@ -14,11 +14,12 @@ import type { SlackStore } from "../storage/slack.ts";
 export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
-  jobs: Pick<JobStore, "answer" | "question">;
+  jobs: Pick<JobStore, "activity" | "answer" | "question">;
   goals: Pick<GoalStore, "approvePhases" | "create" | "latestPlan" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
   log(entry: AuditRecord): void;
+  now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
   say(channel: string, text: string, thread?: string): Promise<void>;
 };
@@ -68,7 +69,7 @@ const howToProduct =
   "Write: product <repository>: what it should do and look like\nI'll send you a brief and the goals to approve.";
 const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
-  "• status: what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
+  "• status: what is running and what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
   "• product <repository>: what you want: I write a brief and the goals, for you to approve";
 
 function product(deps: SlackDeps, text: string): string {
@@ -294,14 +295,32 @@ function command(deps: SlackDeps, text: string): string {
 
     return [
       head,
-      ...waiting
-        .slice(0, 15)
-        .map((item) => `• ${item.jobNumber === null ? "" : `#${item.jobNumber} `}${plainTitle(item.title)}`),
+      ...waiting.slice(0, 15).map((item) => `• ${numbered(item.jobNumber, item.title)}`),
+      "",
+      ...activity(deps),
     ].join("\n");
   }
 
   return help;
 }
+
+function activity(deps: SlackDeps): string[] {
+  const { running, queued } = deps.jobs.activity();
+  const now = (deps.now ?? Date.now)();
+
+  return [
+    running.length ? `${running.length} running:` : "Nothing is running.",
+    ...running
+      .slice(0, 15)
+      .map(
+        (job) => `• ${numbered(job.number, job.title)} (${Math.max(0, Math.floor((now - job.since) / 60_000))} min)`,
+      ),
+    ...(queued ? [`${queued} queued.`] : []),
+  ];
+}
+
+const numbered = (number: number | null, title: string) =>
+  `${number === null ? "" : `#${number} `}${plainTitle(title)}`;
 
 // Titles can come from an issue someone else wrote; these are the characters Slack reads as markup.
 const plainTitle = (title: string) => title.replace(/[<>&]/g, " ").slice(0, 120);
