@@ -38,6 +38,7 @@ async function call(
   method: string,
   url: string,
   body?: unknown,
+  saved: string[] = [],
 ): Promise<Response> {
   try {
     return await fetcher(url, {
@@ -54,7 +55,7 @@ async function call(
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ActionsSecretError("GitHub could not be reached. Try again.");
+    throw new ActionsSecretError("GitHub could not be reached. Try again.", undefined, [...saved]);
   }
 }
 
@@ -115,10 +116,14 @@ export async function putActionsSecrets(
 
   for (const [secretName, value] of entries) {
     const encrypted = sodium.to_base64(sodium.crypto_box_seal(value, recipient), sodium.base64_variants.ORIGINAL);
-    const response = await call(fetcher, token, "PUT", `${base}/actions/secrets/${secretName}`, {
-      encrypted_value: encrypted,
-      key_id: key.key_id,
-    });
+    const response = await call(
+      fetcher,
+      token,
+      "PUT",
+      `${base}/actions/secrets/${secretName}`,
+      { encrypted_value: encrypted, key_id: key.key_id },
+      saved,
+    );
     if (!response.ok) throw refused(response, `save the secret ${secretName}`, saved);
     saved.push(secretName);
   }

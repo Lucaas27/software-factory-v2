@@ -319,3 +319,29 @@ test("a refused start (403) still says to sign in again", async () => {
     "sign in with GitHub again",
   );
 });
+
+test.each([
+  ["a network error", () => new TypeError(`fetch failed ${token}`)],
+  ["a timeout", () => new DOMException(`timed out ${token}`, "TimeoutError")],
+  ["an abort", () => new DOMException("aborted", "AbortError")],
+])("%s on the third put still says which secrets were saved", async (_why, thrown) => {
+  const github = fakeGitHub();
+  const secrets = { A: "va-secret", B: "vb-secret", C: "vc-secret", D: "vd-secret" };
+  const fetcher = (async (request: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "PUT" && String(request).endsWith("/C")) {
+      github.calls.push({ method: "PUT", url: String(request) } as never);
+      throw thrown();
+    }
+    return github.fetcher(request, init);
+  }) as typeof fetch;
+  const failure = await putActionsSecrets({ ...input, secrets }, token, fetcher).catch((error: unknown) => error);
+
+  expect(failure).toBeInstanceOf(ActionsSecretError);
+  expect((failure as ActionsSecretError).saved).toEqual(["A", "B"]);
+  expect(github.calls.filter((call) => call.method === "PUT").map((call) => call.url.slice(-1))).toEqual([
+    "A",
+    "B",
+    "C",
+  ]);
+  for (const text of [token, ...Object.values(secrets)]) expect((failure as Error).message).not.toContain(text);
+});
