@@ -1,0 +1,127 @@
+# Runs on every merge to main: checks, deploys staging, then updates or rebuilds the phone app
+# and leaves one marker comment on the commit for the factory to read.
+# Lines ending in "# web" are dropped when the product has no web app.
+name: Staging
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check
+        id: check
+        run: npm run check
+      - name: Migrate the staging database and deploy the API
+        id: api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          # The database ID is looked up by name and written to a temporary config that is never committed.
+          DB=$(node scripts/names.mjs worker "{{slug}}" staging)
+          ID=$(npx wrangler d1 list --json | node --input-type=module -e 'import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)' "$DB") || { echo "The staging database was not found. Run the Set up staging workflow first."; exit 1; }
+          CONFIG=apps/api/wrangler.staging.tmp.jsonc
+          sed "s/staging-database-id/$ID/" apps/api/wrangler.jsonc > "$CONFIG"
+          trap 'rm -f "$CONFIG"' EXIT
+          npx wrangler d1 migrations apply "$DB" --remote --config "$CONFIG"
+          npx wrangler deploy --config "$CONFIG"
+      - name: Build and deploy the web app # web
+        id: web # web
+        env: # web
+          APP_VARIANT: staging # web
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
+        run: | # web
+          npm run build:staging -w @app/web # web
+          (cd apps/web && npx wrangler deploy | tee "$RUNNER_TEMP/web.log") # web
+          URL=$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/web.log" | head -1) # web
+          [ -n "$URL" ] || { echo "The staging web address was not printed by the deploy."; exit 1; } # web
+          echo "url=$URL" >> "$GITHUB_OUTPUT" # web
+      - name: Look for the App Store Connect key
+        id: asc
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+        run: |
+          if [ -n "$APP_STORE_CONNECT_KEY" ] && [ -n "$APP_STORE_CONNECT_KEY_ID" ] && [ -n "$APP_STORE_CONNECT_ISSUER" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Decide between an update and a build
+        id: decide
+        if: steps.asc.outputs.ready == 'true'
+        env:
+          APP_VARIANT: staging
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          FP=$(node scripts/fingerprint.mjs)
+          # Only comments by the Actions bot on earlier commits count.
+          PREVIOUS=$(gh api "repos/$REPO/comments" --paginate --jq '.[] | {id, commit_id, login: .user.login, body} | tojson' | node scripts/last-marker.mjs --exclude "$GITHUB_SHA" --need-fingerprint | jq -r '.fingerprint // empty')
+          KIND=$(node scripts/native-changed.mjs "$PREVIOUS" "$FP")
+          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+      - name: Update or build the phone app
+        id: phone
+        if: steps.asc.outputs.ready == 'true'
+        env:
+          APP_VARIANT: staging
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          KIND: ${{ steps.decide.outputs.kind }}
+        run: |
+          SUBJECT=$(git log -1 --format=%s)
+          cd apps/mobile
+          if [ "$KIND" = update ]; then
+            npx eas-cli update --branch staging --message "$SUBJECT" --non-interactive
+          else
+            ASC_FILE="$RUNNER_TEMP/asc-key.p8"
+            trap 'rm -f "$ASC_FILE"' EXIT
+            printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_FILE"
+            export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
+            npx eas-cli build --platform ios --profile staging --non-interactive --auto-submit
+          fi
+      - name: Leave the release marker on the commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CHECK: ${{ steps.check.outcome }}
+          API: ${{ steps.api.outcome }}
+          WEB: ${{ steps.web.outcome }} # web
+          PREVIEW: ${{ steps.web.outputs.url }} # web
+          READY: ${{ steps.asc.outputs.ready }}
+          PHONE: ${{ steps.phone.outcome }}
+          KIND: ${{ steps.decide.outputs.kind }}
+          FINGERPRINT: ${{ steps.decide.outputs.fingerprint }}
+        run: |
+          OK=false
+          REASON=""
+          # Reasons are fixed sentences; logs never go into the comment.
+          if [ "$CHECK" != success ]; then KIND=none; REASON="The checks failed on this commit, so nothing was released."
+          elif [ "$API" != success ]; then KIND=none; REASON="Deploying the staging API failed."
+          elif [ "$WEB" != success ]; then KIND=none; REASON="Deploying the staging web app failed."; # web
+          elif [ "$READY" != true ]; then KIND=none; REASON="Add the App Store Connect key in Settings → Shared by every app, then run the staging workflow again."
+          elif [ "$PHONE" != success ]; then REASON="The phone release failed, so the phone stays on the last good version."
+          else OK=true
+          fi
+          RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
+          MARKER=$(node scripts/release-marker.mjs "$RESULT")
+          gh api "repos/$REPO/commits/$GITHUB_SHA/comments" -f body="$MARKER" --silent

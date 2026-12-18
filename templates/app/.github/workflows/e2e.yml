@@ -1,0 +1,82 @@
+# Runs after the Staging workflow succeeds on main. Neither job blocks a merge.
+# Lines ending in "# web" are dropped when the product has no web app.
+name: E2E
+on:
+  workflow_run:
+    workflows: [Staging]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  maestro:
+    # Best effort: Maestro on an Android emulator builds its own debug-signed APK, so a failure here
+    # says little about the iPhone build. It never turns the run red.
+    name: Maestro on Android (best effort)
+    if: github.event.workflow_run.conclusion == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: npm ci
+      - name: Build the staging Android app
+        env:
+          APP_VARIANT: staging
+        run: |
+          cd apps/mobile
+          npx expo prebuild --platform android --no-install
+          cd android
+          ./gradlew assembleRelease
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=2.0.0 bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the Maestro flows
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            maestro test apps/mobile/maestro
+  web: # web
+    name: Playwright on the staging web app # web
+    if: github.event.workflow_run.conclusion == 'success' # web
+    runs-on: ubuntu-latest # web
+    timeout-minutes: 20 # web
+    steps: # web
+      - uses: actions/checkout@v4 # web
+        with: # web
+          ref: ${{ github.event.workflow_run.head_sha }} # web
+      - uses: actions/setup-node@v4 # web
+        with: # web
+          node-version-file: .nvmrc # web
+          cache: npm # web
+      - run: npm ci # web
+      - name: Find the staging web address # web
+        env: # web
+          GH_TOKEN: ${{ github.token }} # web
+          REPO: ${{ github.repository }} # web
+          SHA: ${{ github.event.workflow_run.head_sha }} # web
+        run: | # web
+          # The Staging workflow wrote the address into the marker comment on this commit. # web
+          URL=$(gh api "repos/$REPO/commits/$SHA/comments" --paginate --jq '.[] | {id, commit_id, login: .user.login, body} | tojson' | node scripts/last-marker.mjs --only "$SHA" | jq -r '.preview // empty') # web
+          [ -n "$URL" ] || { echo "No staging web address was found for this commit."; exit 1; } # web
+          echo "BASE_URL=$URL" >> "$GITHUB_ENV" # web
+      - run: npx playwright install --with-deps chromium # web
+      - run: npm run e2e -w @app/web # web

@@ -3,3 +3,5 @@ dist
 .expo
 .wrangler
 coverage
+.fp-fixture-*
+wrangler.*.tmp.jsonc

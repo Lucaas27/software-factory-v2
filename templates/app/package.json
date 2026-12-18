@@ -13,8 +13,10 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@expo/fingerprint": "0.22.0",
+    "eas-cli": "28.5.0",
     "typescript": "5.9.3",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   },
   "overrides": {
     "react": "19.3.0",

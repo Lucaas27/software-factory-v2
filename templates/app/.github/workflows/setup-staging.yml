@@ -1,0 +1,50 @@
+# Run by hand once per product (safe to run again): makes the staging database, bucket and Worker secrets.
+name: Set up staging
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Create the database and bucket when missing
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" staging)
+          BUCKET="$DB-files"
+          if npx wrangler d1 list --json | node --input-type=module -e 'import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); process.exit(found ? 0 : 1)' "$DB"; then
+            echo "Database $DB already exists."
+          else
+            npx wrangler d1 create "$DB"
+          fi
+          if npx wrangler r2 bucket list | grep -Eq "^name:[[:space:]]+$BUCKET\$"; then
+            echo "Bucket $BUCKET already exists."
+          else
+            npx wrangler r2 bucket create "$BUCKET"
+          fi
+      - name: Set the Worker secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          API=$(node scripts/names.mjs worker "{{slug}}" api-staging)
+          EXISTING=$(npx wrangler secret list --name "$API" --format json 2>/dev/null || echo '[]')
+          # Made once and never overwritten, so existing sessions stay valid.
+          if echo "$EXISTING" | grep -q '"BETTER_AUTH_SECRET"'; then
+            echo "BETTER_AUTH_SECRET is already set."
+          else
+            openssl rand -hex 32 | npx wrangler secret put BETTER_AUTH_SECRET --name "$API" > /dev/null
+          fi
+          if [ -n "$RESEND_API_KEY" ]; then
+            printf %s "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY --name "$API" > /dev/null
+          else
+            echo "RESEND_API_KEY is not set; email stays switched off."
+          fi
