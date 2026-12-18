@@ -815,6 +815,10 @@ test("Approve on a new app says the name and both bundle IDs to create in App St
   expect(text).toContain('the name "Streaks"');
   expect(text).toContain("app.acme.streaks (production)");
   expect(text).toContain("app.acme.streaks.staging (staging)");
+  expect(text).toContain("create the Expo project for the app");
+  expect(text).toContain("npx eas-cli init");
+  expect(text).toContain("project ID in apps/mobile/app.config.ts");
+  expect(text).toContain("may report a failure until setup finishes");
   expect(text).toContain("Warning: the staging setup did not start. GitHub could not start setup-staging.yml (404).");
 });
 
