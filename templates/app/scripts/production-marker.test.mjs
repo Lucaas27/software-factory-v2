@@ -7,6 +7,7 @@ test("round trips for each step", () => {
     { step: "setup", ok: true },
     { step: "release", ok: true, version: "1.2.3", kind: "update", rolledBack: false, fingerprint: "abc" },
     { step: "release", ok: false, version: "1.2.4", kind: "build", rolledBack: true, reason: "health failed" },
+    { step: "release", ok: false, version: "1.2.5", kind: "none", deployed: true, reason: "phone failed" },
     { step: "restore", ok: true, bookmark: "0000-abc-123", bookmarkAt: "2026-12-18T10:00:00.000Z" },
   ];
   for (const result of cases) assert.deepEqual(parseProductionMarker(productionMarker(result)), result);
@@ -25,6 +26,7 @@ test("rejects an unknown step, kind or bad types", () => {
   assert.throws(() => productionMarker({ step: "setup", ok: "yes" }));
   assert.throws(() => productionMarker({ step: "release", ok: true, kind: "x" }));
   assert.throws(() => productionMarker({ step: "release", ok: true, rolledBack: "no" }));
+  assert.throws(() => productionMarker({ step: "release", ok: true, deployed: "yes" }));
   assert.throws(() => productionMarker({ step: "release", ok: true, version: "v1" }));
   assert.throws(() => productionMarker({ step: "restore", ok: true, bookmark: "bad bookmark!" }));
   assert.throws(() => productionMarker({ step: "restore", ok: true, bookmarkAt: "yesterday" }));

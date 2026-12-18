@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findUpdateGroup, previousVersion, restorePoint, workerUrl } from "./release-facts.mjs";
+import { previousVersion, restorePoint, workerUrl } from "./release-facts.mjs";
 
 const V1 = "11111111-1111-4111-8111-111111111111";
 const V2 = "22222222-2222-4222-8222-222222222222";
-const G1 = "33333333-3333-4333-8333-333333333333";
 const BOOKMARK = "00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683";
 
 test("restorePoint reads the bookmark and falls back to the time it was asked", () => {
@@ -58,16 +57,6 @@ test("previousVersion says none for an empty list and refuses what it cannot rea
     JSON.stringify([{ created_on: "2026-12-02T00:00:00Z", versions: [{ version_id: "no", percentage: 100 }] }]),
   ]) {
     assert.throws(() => previousVersion(text), /Worker version/, text);
-  }
-});
-
-test("findUpdateGroup finds the newest group, says none for an empty list, refuses the rest", () => {
-  assert.equal(findUpdateGroup(JSON.stringify({ currentPage: [{ id: "x", group: G1 }] })), G1);
-  assert.equal(findUpdateGroup(JSON.stringify([{ group: G1 }])), G1);
-  assert.equal(findUpdateGroup("[]"), "");
-  assert.equal(findUpdateGroup(JSON.stringify({ currentPage: [] })), "");
-  for (const text of ["", "nope", "{}", JSON.stringify({ currentPage: [{ group: "not a group" }] }), "5"]) {
-    assert.throws(() => findUpdateGroup(text), /update group/, text);
   }
 });
 

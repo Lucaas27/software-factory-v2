@@ -44,31 +44,6 @@ export function previousVersion(text) {
   return full[0].version_id;
 }
 
-// Output of `eas update:list --json`: the first update with a group is the newest. An empty page means none.
-export function findUpdateGroup(text) {
-  const data = parse(text, "update group");
-  let sawEmpty = false;
-  let found = "";
-  const visit = (node, key) => {
-    if (found) return;
-    if (Array.isArray(node)) {
-      if (node.length === 0 && (key === undefined || key === "currentPage" || key === "updates")) sawEmpty = true;
-      for (const item of node) visit(item, undefined);
-    } else if (node !== null && typeof node === "object") {
-      if (typeof node.group === "string") {
-        if (!UUID.test(node.group)) throw new Error("Could not read the update group.");
-        found = node.group;
-        return;
-      }
-      for (const [k, value] of Object.entries(node)) visit(value, k);
-    }
-  };
-  visit(data, undefined);
-  if (found) return found;
-  if (sawEmpty) return "";
-  throw new Error("Could not read the update group.");
-}
-
 // The address Wrangler prints for this Worker, or "" when it is not there.
 export function workerUrl(log, workerName) {
   const escaped = workerName.replace(/[^A-Za-z0-9-]/g, "");
@@ -91,14 +66,10 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
       console.log(`${point.bookmark} ${point.at}`);
     } else if (command === "previous-version") {
       console.log(previousVersion(input));
-    } else if (command === "update-group") {
-      console.log(findUpdateGroup(input));
     } else if (command === "worker-url") {
       console.log(workerUrl(input, rest[0] ?? ""));
     } else {
-      console.error(
-        "usage: release-facts.mjs restore-point <time> | previous-version | update-group | worker-url <name>",
-      );
+      console.error("usage: release-facts.mjs restore-point <time> | previous-version | worker-url <name>");
       process.exit(2);
     }
   } catch (error) {

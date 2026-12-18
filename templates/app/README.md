@@ -31,15 +31,15 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   marker on `marker_sha`. Only the run that creates the database deploys; a second run never deploys (use Release) but still sets the secrets. If a first run stopped after creating the database and before deploying, run it again with `redeploy` ticked; the factory never sets it. Production runs on `workers.dev` addresses with sign-in off.
 - `release.yml`: started by the factory only when the owner taps Release. Inputs `sha` (a full main-branch commit; it is
   checked out and also gets the marker) and `version` (like `1.2.3`), both checked first. It runs `npm run check`,
-  records a restore point (the database bookmark and its time, the running Worker versions and the current production
-  update group), applies the migrations, deploys the API (and web app), then updates the phone app (when the native
-  fingerprint matches the last successful production release) or builds and uploads it (when it differs or there was no
-  earlier release). Then `scripts/live-check.mjs` calls `/health` and the web page (5 tries, 10 seconds apart). If a
-  deploy was started and a live check did not pass, each deployed Worker goes back with `wrangler rollback` and a phone
-  update goes back with `eas update:republish`. The database is never restored here. Without the App Store Connect
-  secrets a needed build is skipped (`kind: none`, with a reason) and the release still counts, but it leaves no
-  fingerprint, so the next release builds. An uploaded build cannot be taken back. A phone step that fails does not roll
-  the Workers back when the live checks pass.
+  builds the web app, records a restore point (the database bookmark and its time, and the running API and web Worker
+  versions; an unreadable or empty answer stops the run), applies the migrations and deploys the API (and web app).
+  Then `scripts/live-check.mjs` calls `/health` and the web page (5 tries, 10 seconds apart). If a deploy was started
+  and a live check did not pass (or the run was cancelled), each Worker whose deploy started goes back with
+  `wrangler rollback`. The database is never restored here. Only after the checks pass does the phone move: an Expo
+  update when the native fingerprint matches the last successful production release, otherwise a build uploaded to App
+  Store Connect. Without the keys a needed phone step is skipped (`kind: none`, with a reason), the release still
+  counts, and the marker holds no fingerprint, so the next release builds. A phone failure after passing checks leaves
+  the Workers live (`ok: false`, `deployed: true`). The marker carries the bookmark only when migrations were attempted.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
@@ -96,7 +96,7 @@ workspace's `typecheck` and `test`.
 
 ## Production marker
 
-`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
 
 ## Unproven
 
@@ -108,8 +108,5 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
 - `wrangler deployments list --name <worker> --json` is expected to print an array of deployments with `created_on` and
   `versions: [{ version_id, percentage }]`. The newest one must hold exactly one version at 100 percent.
 - `wrangler rollback <version id> --name <worker> --message ...` is expected to run without a prompt.
-- `eas update:list --branch production --json --limit 1` is expected to hold the newest update with a `group` id
-  (possibly under `currentPage`); an empty page means there is no earlier update.
-- `eas update:republish --group <id>` is expected to put the group back on the branch it came from, without `--branch`.
 - Wrangler's deploy output is expected to print the `https://<worker>.<subdomain>.workers.dev` address.
 - Rolling back a web Worker that serves static assets is expected to work like any other Worker.

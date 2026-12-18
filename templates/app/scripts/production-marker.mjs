@@ -30,6 +30,10 @@ function check(result) {
     if (typeof result.rolledBack !== "boolean") return "rolledBack must be a boolean";
     out.rolledBack = result.rolledBack;
   }
+  if (result.deployed !== undefined) {
+    if (typeof result.deployed !== "boolean") return "deployed must be a boolean";
+    out.deployed = result.deployed;
+  }
   if (result.bookmark !== undefined) {
     if (typeof result.bookmark !== "string" || !BOOKMARK.test(result.bookmark)) return "bookmark is not valid";
     out.bookmark = result.bookmark;

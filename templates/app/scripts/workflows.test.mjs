@@ -376,17 +376,47 @@ test("release.yml checks out exactly the input sha without credentials and refus
   assert.ok(at("validate") < at("checkout") && at("checkout") < at("ancestor") && at("ancestor") < at("install"));
 });
 
-test("release.yml orders check, restore point, migrations, deploys, phone, live checks, rollback", () => {
-  const order = ["install", "check", "restore", "migrate", "api", "web", "phone", "live", "rollback", "summary"];
-  const kept = order.filter((id) => at(id) >= 0);
-  assert.equal(kept.length, order.length);
+test("release.yml orders check, restore point, migrations, deploys, live checks, rollback, then the phone", () => {
+  const order = ["install", "check", "restore", "migrate", "api", "web", "live", "rollback", "phone_update", "summary"];
+  for (const id of order) assert.ok(at(id) >= 0, `step ${id} exists`);
   for (let i = 1; i < order.length; i += 1)
     assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
+  assert.ok(at("phone_build") > at("rollback") && at("phone_build") < at("summary"));
   assert.match(stepOf("restore").run, /d1 time-travel info "\$DB" --json/);
   assert.match(stepOf("restore").run, /deployments list --name "\$API" --json/);
   assert.match(stepOf("restore").run, /deployments list --name "\$WEB" --json/);
-  assert.match(stepOf("restore").run, /update:list --branch production --json --limit 1/);
   assert.match(stepOf("migrate").run, /d1 migrations apply "\$DB" --remote/);
+});
+
+test("release.yml restore step fails closed: no command substitution inside an output echo, empty versions stop it", () => {
+  const { run } = stepOf("restore");
+  for (const line of run.split("\n").filter((l) => /GITHUB_OUTPUT/.test(l))) assert.doesNotMatch(line, /\$\(/, line);
+  assert.match(run, /API_PREV=\$\(/);
+  assert.match(run, /\[ -n "\$API_PREV" \] \|\| \{/);
+  assert.match(run, /\[ -n "\$WEB_PREV" \] \|\| \{/);
+  // The bookmark is written only once everything has been read.
+  assert.ok(run.indexOf("bookmark=") > run.indexOf("WEB_PREV=$("));
+  assert.doesNotMatch(run, /update:list/);
+});
+
+test("release.yml keeps the job under 70 minutes", () => {
+  assert.equal(rel["timeout-minutes"], 70);
+});
+
+test("release.yml scopes secrets to the steps that use them", () => {
+  for (const id of ["decide", "keys"]) assert.equal(stepOf(id).env?.CLOUDFLARE_API_TOKEN, undefined, id);
+  assert.equal(stepOf("decide").env.APP_STORE_CONNECT_KEY, undefined);
+  assert.equal(stepOf("decide").env.EXPO_TOKEN, undefined);
+  assert.equal(stepOf("webbuild").env.CLOUDFLARE_API_TOKEN, undefined);
+  assert.ok(stepOf("web").env.CLOUDFLARE_API_TOKEN);
+  assert.equal(stepOf("phone_update").env.APP_STORE_CONNECT_KEY, undefined);
+  assert.equal(stepOf("rollback").env.EXPO_TOKEN, undefined);
+  assert.equal(stepOf("restore").env.EXPO_TOKEN, undefined);
+  for (const step of rel.steps) {
+    if (["keys", "phone_build"].includes(step.id)) continue;
+    assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\.APP_STORE_CONNECT/, step.id);
+  }
+  assert.match(JSON.stringify(stepOf("keys").env), /APP_STORE_CONNECT_KEY/);
 });
 
 test("release.yml only deploys with production configs and never restores the database", () => {
@@ -399,16 +429,16 @@ test("release.yml only deploys with production configs and never restores the da
   assert.match(run, /production-database-id/);
 });
 
-test("release.yml rolls back only when something was deployed and the live check did not pass", () => {
+test("release.yml rolls back only a Worker whose deploy ran, and only when the live check did not pass", () => {
   const rollback = stepOf("rollback");
   assert.match(rollback.if, /steps\.api\.outputs\.attempted == 'true'/);
   assert.match(rollback.if, /steps\.live\.outcome != 'success'/);
   assert.match(stepOf("api").run, /attempted=true[\s\S]*wrangler deploy/);
   assert.match(rollback.run, /wrangler rollback "\$2" --name "\$1"/);
-  assert.match(rollback.run, /update:republish --group "\$GROUP"/);
-  assert.equal(rollback.env.PUBLISHED, "${{ steps.phone.outputs.published }}");
   assert.equal(rollback.env.API_PREV, "${{ steps.restore.outputs.api_prev }}");
-  assert.doesNotMatch(rollback.run, /d1 |time-travel/);
+  assert.equal(rollback.env.API_ATTEMPTED, "${{ steps.api.outputs.attempted }}");
+  assert.match(rollback.run, /\[ "\$API_ATTEMPTED" = true \]/);
+  assert.doesNotMatch(rollback.run, /d1 |time-travel|eas-cli/);
   assert.match(rollback.run, /nothing/);
   assert.ok(at("live") < at("rollback"));
 });
@@ -420,21 +450,43 @@ test("release.yml marks a rollback only when its commands worked, and says when 
   assert.match(run, /could not be put back/);
 });
 
-test("release.yml decides update or build from the last production release marker, and a skipped build leaves no fingerprint", () => {
+test("release.yml ships the phone only after the live check passed, from the last production release marker", () => {
   const decide = stepOf("decide");
   assert.equal(decide.shell, "bash");
   assert.match(decide.run, /last-marker\.mjs --production/);
   assert.match(decide.run, /native-changed\.mjs/);
-  assert.match(decide.run, /APP_STORE_CONNECT_KEY_ID/);
-  const phone = stepOf("phone");
-  assert.equal(phone.if, "steps.decide.outputs.kind != 'none'");
-  assert.match(phone.run, /eas-cli update --branch production --message "v\$VERSION"/);
-  assert.match(phone.run, /eas-cli build --platform ios --profile production --non-interactive --auto-submit/);
-  assert.equal(phone.env.VERSION, "${{ inputs.version }}");
-  assert.match(
-    stepOf("summary").run,
-    /if \[ "\$PHONE" = success \]; then OUT_KIND="\$KIND"; OUT_FP="\$FINGERPRINT"; fi/,
+  const update = stepOf("phone_update");
+  const build = stepOf("phone_build");
+  for (const step of [update, build]) {
+    assert.match(step.if, /steps\.live\.outcome == 'success'/);
+    assert.equal(step.env.APP_VARIANT, "production");
+  }
+  assert.match(update.if, /kind == 'update'/);
+  assert.match(build.if, /kind == 'build'/);
+  assert.match(update.run, /eas-cli update --branch production --message "v\$VERSION"/);
+  assert.match(build.run, /eas-cli build --platform ios --profile production --non-interactive --auto-submit/);
+  assert.equal(update.env.VERSION, "${{ inputs.version }}");
+  assert.match(stepOf("summary").run, /OUT_FP="\$FINGERPRINT"/);
+});
+
+test("release.yml says exactly what is live when only the phone release failed", () => {
+  const { run } = stepOf("summary");
+  assert.ok(
+    run.includes(
+      'REASON="The API and web app are live on v$VERSION, but the phone release failed, so phones stay on the last version."',
+    ),
   );
+  assert.equal(stepOf("summary").env.VERSION, "${{ inputs.version }}");
+  assert.match(run, /echo "deployed=\$DEPLOYED"/);
+  assert.match(run, /ROLLED_BACK" = true \]; then DEPLOYED=false/);
+  assert.ok(run.indexOf("$LIVE") < run.indexOf("The API and web app are live"));
+});
+
+test("release.yml puts the bookmark in the marker only when the migrations were attempted", () => {
+  const { run } = stepOf("summary");
+  assert.match(run, /\[ "\$MIGRATE" != skipped \]/);
+  assert.equal(rel.outputs.bookmark, "${{ steps.summary.outputs.bookmark }}");
+  assert.equal(rel.outputs.deployed, "${{ steps.summary.outputs.deployed }}");
 });
 
 test("release.yml takes the live check addresses from the deploy output and fails with a fixed sentence when absent", () => {
@@ -456,7 +508,16 @@ test("release.yml posts its marker on the input sha, from a job with no install"
   assert.equal(post.env.SHA, "${{ inputs.sha }}");
   assert.match(post.run, /commits\/\$SHA\/comments/);
   assert.doesNotMatch(post.run, /GITHUB_SHA/);
-  for (const field of ["rolledBack", "bookmark", "bookmarkAt", "version", "kind", "fingerprint", "reason"]) {
+  for (const field of [
+    "rolledBack",
+    "deployed",
+    "bookmark",
+    "bookmarkAt",
+    "version",
+    "kind",
+    "fingerprint",
+    "reason",
+  ]) {
     assert.match(build.run, new RegExp(field), field);
   }
   for (const step of marker.steps) {
@@ -481,7 +542,8 @@ test("release.yml summary reasons cover every step that can stop the run", () =>
     "restore",
     "migrate",
     "api",
-    "phone",
+    "phone_update",
+    "phone_build",
     "live",
     "rollback",
   ]) {
@@ -490,5 +552,5 @@ test("release.yml summary reasons cover every step that can stop the run", () =>
   const { run } = summary;
   assert.ok(run.indexOf("$VALIDATE") < run.indexOf("$CHECKOUT"));
   assert.ok(run.indexOf("$RESTORE") < run.indexOf("$MIGRATE"));
-  assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE"));
+  assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE_FAILED"));
 });
