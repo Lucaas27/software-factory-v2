@@ -88,6 +88,18 @@ describe("auth switched on", () => {
       expect(await res.json()).toMatchObject({ user: { email: reviewerEmail } });
     });
 
+    it("stops accepting the fixed code after too many wrong tries, until a new code is asked for", async () => {
+      const auth = createAuth({ ...options(createFakeMailer()), reviewCode: "123456" });
+      await askForCode(auth, reviewerEmail);
+      // Better Auth allows 3 attempts by default (allowedAttempts).
+      for (let i = 0; i < 4; i++) {
+        expect((await signIn(auth, reviewerEmail, "654321")).status).toBeGreaterThanOrEqual(400);
+      }
+      expect((await signIn(auth, reviewerEmail, "123456")).status).toBeGreaterThanOrEqual(400);
+      await askForCode(auth, reviewerEmail);
+      expect((await signIn(auth, reviewerEmail, "123456")).status).toBe(200);
+    });
+
     it("matches the address without regard to case", async () => {
       const mailer = createFakeMailer();
       const auth = createAuth({ ...options(mailer), reviewCode: "123456" });
