@@ -9,6 +9,11 @@ on:
         description: The main-branch commit that gets the result marker
         required: true
         type: string
+      redeploy:
+        description: Deploy the API and web app even though the database already existed (for a first run that stopped half way)
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -56,10 +61,13 @@ jobs:
           DB=$(node scripts/names.mjs worker "{{slug}}" production)
           BUCKET="$DB-files"
           FIND='import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)'
+          # Only the run that creates the database deploys; a lookup that fails stops the run. Later runs never deploy.
+          echo "created=false" >> "$GITHUB_OUTPUT"
           if npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB" > /dev/null; then
             echo "Database $DB already exists."
           else
             npx wrangler d1 create "$DB"
+            echo "created=true" >> "$GITHUB_OUTPUT"
           fi
           BUCKETS=$(npx wrangler r2 bucket list)
           if grep -Eq "^name:[[:space:]]+$BUCKET\$" <<< "$BUCKETS"; then
@@ -67,18 +75,18 @@ jobs:
           else
             npx wrangler r2 bucket create "$BUCKET"
           fi
-      - name: Deploy the API once, only when it does not exist yet
+      - name: Deploy the API once, only on the run that created the database
         id: api
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CREATED: ${{ steps.resources.outputs.created }}
+          REDEPLOY: ${{ inputs.redeploy }}
         run: |
           # A second run must not put the main branch on production: only a release does that, with its restore point,
-          # migrations, live checks and rollback. A Worker with no deployment, or a lookup that fails, counts as missing.
-          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
-          HAS='import fs from "node:fs"; const list = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(Array.isArray(list) && list.length > 0 ? 0 : 1)'
-          if npx wrangler deployments list --name "$API" --json 2> /dev/null | node --input-type=module -e "$HAS"; then
-            echo "Worker $API already exists, so it is left as it is."
+          # migrations, live checks and rollback. The owner can force the first deploy with redeploy.
+          if [ "$CREATED" != true ] && [ "$REDEPLOY" != true ]; then
+            echo "The database already existed, so the API is left as it is. Use Release to deploy."
             exit 0
           fi
           # Deploying first means the Worker exists, so listing its secrets below can only fail for a real reason.
@@ -110,16 +118,16 @@ jobs:
           else
             echo "RESEND_API_KEY is not set; email stays switched off."
           fi
-      - name: Build and deploy the web app, only when it does not exist yet # web
+      - name: Build and deploy the web app, only on the run that created the database # web
         id: web # web
         shell: bash # web
         env: # web
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
+          CREATED: ${{ steps.resources.outputs.created }} # web
+          REDEPLOY: ${{ inputs.redeploy }} # web
         run: | # web
-          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
-          HAS='import fs from "node:fs"; const list = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(Array.isArray(list) && list.length > 0 ? 0 : 1)' # web
-          if npx wrangler deployments list --name "$WEB" --json 2> /dev/null | node --input-type=module -e "$HAS"; then # web
-            echo "Worker $WEB already exists, so it is left as it is." # web
+          if [ "$CREATED" != true ] && [ "$REDEPLOY" != true ]; then # web
+            echo "The database already existed, so the web app is left as it is. Use Release to deploy." # web
             exit 0 # web
           fi # web
           npm run build -w @app/web # web

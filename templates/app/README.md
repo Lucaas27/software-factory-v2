@@ -28,7 +28,7 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   takes the input `marker_sha`, a main-branch commit that gets the result marker, and refuses anything else. It makes
   the production database and bucket, deploys the API (and the web app) once with `wrangler.production.jsonc`, sets
   `BETTER_AUTH_SECRET` once (never overwritten) and `RESEND_API_KEY` when present, then leaves a `setup` production
-  marker on `marker_sha`. A Worker that already has a deployment is not deployed again (only a release deploys to it), but the secrets are still set. Production runs on `workers.dev` addresses with sign-in off.
+  marker on `marker_sha`. Only the run that creates the database deploys; a second run never deploys (use Release) but still sets the secrets. If a first run stopped after creating the database and before deploying, run it again with `redeploy` ticked; the factory never sets it. Production runs on `workers.dev` addresses with sign-in off.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
@@ -86,7 +86,3 @@ workspace's `typecheck` and `test`.
 ## Production marker
 
 `node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
-
-## Unproven
-
-- `setup-production.yml` decides whether a Worker already exists from `wrangler deployments list --name <worker> --json`: a non-empty JSON array means it exists. The output for a Worker that was never deployed is not confirmed against a real account. Whether it fails or prints an empty list, the Worker counts as missing and is deployed once.

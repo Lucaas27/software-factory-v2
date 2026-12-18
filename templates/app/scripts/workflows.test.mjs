@@ -292,15 +292,24 @@ test("both production wrangler configs name the {{slug}} production resources", 
   assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
 });
 
-test("setup-production.yml deploys a Worker only when it does not exist yet, and still sets secrets", () => {
-  const { setup } = docs["setup-production"].jobs;
-  const api = setup.steps.find((s) => s.id === "api");
-  assert.match(api.run, /wrangler deployments list --name "\$API" --json/);
-  assert.match(api.run, /if [^\n]*deployments list/);
-  assert.match(api.run, /already exists/);
-  const web = setup.steps.find((s) => s.id === "web");
-  assert.match(web.run, /wrangler deployments list --name "\$WEB" --json/);
-  assert.match(web.run, /already exists/);
+test("setup-production.yml deploys only on the run that created the database, or when redeploy is set", () => {
+  const doc = docs["setup-production"];
+  const { setup } = doc.jobs;
+  const redeploy = doc.on.workflow_dispatch.inputs.redeploy;
+  assert.equal(redeploy.type, "boolean");
+  assert.equal(redeploy.default, false);
+  assert.notEqual(redeploy.required, true);
+  const resources = setup.steps.find((s) => s.id === "resources");
+  assert.match(resources.run, /created=true/);
+  assert.match(resources.run, /created=false/);
+  for (const id of ["api", "web"]) {
+    const step = setup.steps.find((s) => s.id === id);
+    assert.equal(step.env.CREATED, "${{ steps.resources.outputs.created }}", id);
+    assert.equal(step.env.REDEPLOY, "${{ inputs.redeploy }}", id);
+    assert.match(step.run, /\[ "\$CREATED" != true \] && \[ "\$REDEPLOY" != true \]/, id);
+    assert.match(step.run, /never deploys|left as it is/, id);
+    assert.doesNotMatch(step.run, /deployments list/, id);
+  }
   const secrets = setup.steps.find((s) => s.id === "secrets");
   assert.equal(secrets.if, undefined, "secrets are set whether or not the deploy ran");
   assert.match(secrets.run, /secret put BETTER_AUTH_SECRET/);
