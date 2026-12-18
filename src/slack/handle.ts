@@ -32,6 +32,8 @@ export type ProductionDeps = {
     | "startRestore"
     | "cancelRestore"
   >;
+  /** The highest comment id on a commit now (0 when none), read when a step is tapped. Throws when GitHub cannot be read. */
+  baseline(target: { owner: string; name: string; sha: string }): Promise<number>;
   /** The newest commit of the branch. */
   head(target: { owner: string; name: string; branch: string }): Promise<string>;
   dispatch(input: {
@@ -421,8 +423,10 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
 
       // Read just before the tap is recorded: setup posts its marker on this commit.
       const marker = await production.head({ ...where, branch: repository.defaultBranch });
+      // Without it an earlier try's marker on the same commit would be read as this run's result.
+      const after = await production.baseline({ ...where, sha: marker });
 
-      if (!production.store.markSetupStarting(repository.id, marker, at)) {
+      if (!production.store.markSetupStarting(repository.id, marker, at, after)) {
         return "Production setup has already started.";
       }
 
@@ -446,7 +450,12 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
     }
 
     // The bookmark and commit come only from the release's own marker, never from the click.
-    const restore = production.store.startRestore(id, at);
+    if (release.restoreState !== "offered") {
+      return already;
+    }
+
+    const after = await production.baseline({ ...where, sha: release.sha });
+    const restore = production.store.startRestore(id, at, after);
 
     if (!restore) {
       return already;

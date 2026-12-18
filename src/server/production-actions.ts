@@ -1,4 +1,5 @@
-import { branchHead, dispatchWorkflow } from "../scm/github-secrets.ts";
+import { githubCommits } from "../releases/commits.ts";
+import { ActionsSecretError, branchHead, dispatchWorkflow } from "../scm/github-secrets.ts";
 import type { TokenStore } from "../storage/tokens.ts";
 import { accountToken } from "./product-approval.ts";
 
@@ -9,6 +10,23 @@ export function githubProduction(tokens: Pick<TokenStore, "read">, fetcher: type
   return {
     head: (target: { owner: string; name: string; branch: string }) =>
       branchHead(target, accountToken(tokens), fetcher),
+    baseline: async (target: { owner: string; name: string; sha: string }) => {
+      try {
+        const found = await githubCommits({ token: accountToken(tokens), fetcher }).comments(
+          target.owner,
+          target.name,
+          target.sha,
+        );
+
+        return found.reduce((highest, comment) => Math.max(highest, comment.id ?? 0), 0);
+      } catch (error) {
+        if (error instanceof ActionsSecretError) {
+          throw error;
+        }
+
+        throw new ActionsSecretError("GitHub could not be reached. Try again.");
+      }
+    },
     dispatch: (input: {
       owner: string;
       name: string;

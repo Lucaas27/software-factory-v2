@@ -7,7 +7,13 @@ export type SetupState = "none" | "starting" | "done" | "failed";
 export type ReleaseState = "proposed" | "declined" | "superseded" | "releasing" | "released" | "rolled_back" | "failed";
 export type RestoreState = "none" | "offered" | "restoring" | "restored" | "failed";
 
-export type AppProduction = { setupState: SetupState; setupSha: string | null; setupStartedAt: string | null };
+export type AppProduction = {
+  setupState: SetupState;
+  setupSha: string | null;
+  setupStartedAt: string | null;
+  // Comments with an id at or below this were there before the tap, so they are not its result.
+  setupAfter: number;
+};
 
 export type ProductionRelease = {
   id: string;
@@ -29,6 +35,7 @@ export type ProductionRelease = {
   reason: string | null;
   restoreState: RestoreState;
   restoreStartedAt: string | null;
+  restoreAfter: number;
 };
 
 export type ProposalInput = {
@@ -56,6 +63,7 @@ const productionRow = z.object({
   setup_state: z.enum(["none", "starting", "done", "failed"]),
   setup_sha: z.string().nullable(),
   setup_started_at: z.string().nullable(),
+  setup_after: z.number().int(),
 });
 
 const releaseRow = z.object({
@@ -77,6 +85,7 @@ const releaseRow = z.object({
   reason: z.string().nullable(),
   restore_state: z.enum(["none", "offered", "restoring", "restored", "failed"]),
   restore_started_at: z.string().nullable(),
+  restore_after: z.number().int(),
 });
 
 function toRelease(value: unknown): ProductionRelease {
@@ -101,6 +110,7 @@ function toRelease(value: unknown): ProductionRelease {
     reason: found.reason,
     restoreState: found.restore_state,
     restoreStartedAt: found.restore_started_at,
+    restoreAfter: found.restore_after,
   };
 }
 
@@ -114,29 +124,40 @@ export class AppProductionStore {
 
   production(repositoryId: string): AppProduction {
     const value = this.db
-      .prepare("SELECT setup_state, setup_sha, setup_started_at FROM app_production WHERE repository_id = ?")
+      .prepare(
+        "SELECT setup_state, setup_sha, setup_started_at, setup_after FROM app_production WHERE repository_id = ?",
+      )
       .get(repositoryId);
 
     if (!value) {
-      return { setupState: "none", setupSha: null, setupStartedAt: null };
+      return { setupState: "none", setupSha: null, setupStartedAt: null, setupAfter: 0 };
     }
 
     const found = productionRow.parse(value);
 
-    return { setupState: found.setup_state, setupSha: found.setup_sha, setupStartedAt: found.setup_started_at };
+    return {
+      setupState: found.setup_state,
+      setupSha: found.setup_sha,
+      setupStartedAt: found.setup_started_at,
+      setupAfter: found.setup_after,
+    };
   }
 
-  /** False when setup is already running or done, so a second tap starts nothing. `sha` is the commit setup posts on. */
-  markSetupStarting(repositoryId: string, sha: string, at: string): boolean {
+  /**
+   * False when setup is already running or done, so a second tap starts nothing. `sha` is the commit setup posts on;
+   * `after` is the newest comment id on it now, so a marker left by an earlier try is not read as this one's result.
+   */
+  markSetupStarting(repositoryId: string, sha: string, at: string, after = 0): boolean {
     const result = this.db
       .prepare(
-        `INSERT INTO app_production (repository_id, setup_state, setup_sha, setup_started_at)
-         VALUES (?, 'starting', ?, ?)
+        `INSERT INTO app_production (repository_id, setup_state, setup_sha, setup_started_at, setup_after)
+         VALUES (?, 'starting', ?, ?, ?)
          ON CONFLICT (repository_id) DO UPDATE
-           SET setup_state = 'starting', setup_sha = excluded.setup_sha, setup_started_at = excluded.setup_started_at
+           SET setup_state = 'starting', setup_sha = excluded.setup_sha, setup_started_at = excluded.setup_started_at,
+             setup_after = excluded.setup_after
            WHERE app_production.setup_state IN ('none', 'failed')`,
       )
-      .run(repositoryId, sha, at);
+      .run(repositoryId, sha, at, after);
 
     return result.changes > 0;
   }
@@ -162,7 +183,7 @@ export class AppProductionStore {
   cancelSetup(repositoryId: string, sha: string): boolean {
     const result = this.db
       .prepare(
-        `UPDATE app_production SET setup_state = 'none', setup_sha = NULL, setup_started_at = NULL
+        `UPDATE app_production SET setup_state = 'none', setup_sha = NULL, setup_started_at = NULL, setup_after = 0
          WHERE repository_id = ? AND setup_state = 'starting' AND setup_sha = ?`,
       )
       .run(repositoryId, sha);
@@ -359,14 +380,14 @@ export class AppProductionStore {
   }
 
   /** The bookmark and sha to restore, from this release's own marker. Null unless a restore is offered. */
-  startRestore(id: string, at: string): { bookmark: string; sha: string } | null {
+  startRestore(id: string, at: string, after = 0): { bookmark: string; sha: string } | null {
     // One guarded statement, so two taps cannot both start it.
     const value = this.db
       .prepare(
-        `UPDATE app_production_releases SET restore_state = 'restoring', restore_started_at = ?
+        `UPDATE app_production_releases SET restore_state = 'restoring', restore_started_at = ?, restore_after = ?
          WHERE id = ? AND restore_state = 'offered' AND bookmark IS NOT NULL RETURNING bookmark, sha`,
       )
-      .get(at, id);
+      .get(at, after, id);
 
     return value ? z.object({ bookmark: z.string(), sha: z.string() }).parse(value) : null;
   }
@@ -375,7 +396,7 @@ export class AppProductionStore {
   cancelRestore(id: string): boolean {
     const result = this.db
       .prepare(
-        "UPDATE app_production_releases SET restore_state = 'offered', restore_started_at = NULL WHERE id = ? AND restore_state = 'restoring'",
+        "UPDATE app_production_releases SET restore_state = 'offered', restore_started_at = NULL, restore_after = 0 WHERE id = ? AND restore_state = 'restoring'",
       )
       .run(id);
 
@@ -408,7 +429,12 @@ export class AppProductionStore {
         ...(() => {
           const found = productionRow.parse(value);
 
-          return { setupState: found.setup_state, setupSha: found.setup_sha, setupStartedAt: found.setup_started_at };
+          return {
+            setupState: found.setup_state,
+            setupSha: found.setup_sha,
+            setupStartedAt: found.setup_started_at,
+            setupAfter: found.setup_after,
+          };
         })(),
       }));
 

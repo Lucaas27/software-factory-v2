@@ -371,3 +371,42 @@ test("a tap that GitHub did not start clears the settled message so it is posted
   w.store.untap(release.id);
   expect(w.slack.unposted().map((one) => one.ref)).toContain(`${release.id}:release`);
 });
+
+test("a retried setup does not read the earlier try's failed marker, only a newer one", async () => {
+  const w = world();
+  w.store.markSetupStarting(w.app.id, sha(9), at(0));
+  w.say(`streaks:${sha(9)}`, marker({ step: "setup", ok: false, reason: "Token refused." }));
+  await w.round();
+  expect(w.store.production(w.app.id).setupState).toBe("failed");
+  expect(w.posts).toHaveLength(1);
+
+  // Tapped again at the same commit: the old marker (comment 1) is the baseline.
+  w.store.markSetupStarting(w.app.id, sha(9), at(1), 1);
+  await w.round();
+  await w.round();
+  expect(w.store.production(w.app.id).setupState).toBe("starting");
+  expect(w.posts).toHaveLength(1);
+
+  w.say(`streaks:${sha(9)}`, marker({ step: "setup", ok: true }));
+  await w.round();
+  expect(w.store.production(w.app.id).setupState).toBe("done");
+  expect(w.posts).toHaveLength(1);
+});
+
+test("a restore does not read a marker that was there before its tap, only a newer one", async () => {
+  const w = world();
+  const release = w.tapped();
+  w.store.finish(release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at(5) }, at(6));
+  w.store.offerRestore(release.id);
+  w.marked(release, { step: "restore", ok: false, reason: "An earlier try failed." });
+  w.store.startRestore(release.id, at(7), 1);
+  await w.round();
+  await w.round();
+  expect(w.store.get(release.id)?.restoreState).toBe("restoring");
+  expect(w.posts).toEqual([]);
+
+  w.marked(release, { step: "restore", ok: true, bookmarkAt: "2026-12-18T10:05:00.000Z" });
+  await w.round();
+  expect(w.store.get(release.id)?.restoreState).toBe("restored");
+  expect(w.shown()).toContain("The database is back to 2026-12-18 10:05 UTC.");
+});

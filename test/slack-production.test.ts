@@ -46,7 +46,7 @@ function world(options: { setUp?: boolean; notes?: string; lastOk?: string } = {
   const dispatched: { owner: string; name: string; workflow: string; ref: string; inputs?: Record<string, string> }[] =
     [];
   const said: { channel: string; thread?: string; text: string }[] = [];
-  const github = { fail: null as Error | null, headFails: false };
+  const github = { fail: null as Error | null, headFails: false, baselineFails: false, baseline: 7 };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -65,6 +65,10 @@ function world(options: { setUp?: boolean; notes?: string; lastOk?: string } = {
       head: async () => {
         if (github.headFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
         return head;
+      },
+      baseline: async () => {
+        if (github.baselineFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
+        return github.baseline;
       },
       dispatch: async (input) => {
         dispatched.push(input);
@@ -451,4 +455,35 @@ test("a rollback that failed is a failure, not a release", () => {
   f.store.tap(f.release.id, at);
   f.store.finish(f.release.id, { ok: false, deployed: true, rolledBack: false }, at);
   expect(f.store.get(f.release.id)?.state).toBe("failed");
+});
+
+test("a setup or restore tap whose baseline cannot be read is refused and dispatches nothing", async () => {
+  const f = world();
+  f.github.baselineFails = true;
+  await f.click("set_up_production");
+  expect(f.dispatched).toEqual([]);
+  expect(f.store.production(f.repository.id).setupState).toBe("none");
+  expect(f.said[0]?.text).toContain("could not be reached");
+
+  const g = world({ setUp: true });
+  g.store.tap(g.release.id, at);
+  g.store.finish(g.release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at }, at);
+  g.store.offerRestore(g.release.id);
+  g.github.baselineFails = true;
+  await g.click("restore_database");
+  expect(g.dispatched).toEqual([]);
+  expect(g.store.get(g.release.id)?.restoreState).toBe("offered");
+  expect(g.said[0]?.text).toContain("could not be reached");
+});
+
+test("the baseline read at the tap is stored with the setup and the restore", async () => {
+  const f = world();
+  await f.click("set_up_production");
+  expect(f.store.production(f.repository.id).setupAfter).toBe(7);
+  const g = world({ setUp: true });
+  g.store.tap(g.release.id, at);
+  g.store.finish(g.release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at }, at);
+  g.store.offerRestore(g.release.id);
+  await g.click("restore_database");
+  expect(g.store.get(g.release.id)?.restoreAfter).toBe(7);
 });

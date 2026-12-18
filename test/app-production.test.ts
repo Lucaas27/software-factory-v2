@@ -60,10 +60,20 @@ function setup() {
 test("setup starts once, is recorded with the sha, and ends done or failed", () => {
   const f = setup();
 
-  expect(f.store.production(f.app.id)).toEqual({ setupState: "none", setupSha: null, setupStartedAt: null });
+  expect(f.store.production(f.app.id)).toEqual({
+    setupState: "none",
+    setupSha: null,
+    setupStartedAt: null,
+    setupAfter: 0,
+  });
   expect(f.store.markSetupStarting(f.app.id, sha(1), t0)).toBe(true);
   expect(f.store.markSetupStarting(f.app.id, sha(2), t1)).toBe(false);
-  expect(f.store.production(f.app.id)).toEqual({ setupState: "starting", setupSha: sha(1), setupStartedAt: t0 });
+  expect(f.store.production(f.app.id)).toEqual({
+    setupState: "starting",
+    setupSha: sha(1),
+    setupStartedAt: t0,
+    setupAfter: 0,
+  });
   expect(f.store.open().setups).toHaveLength(1);
 
   f.store.markSetup(f.app.id, false);

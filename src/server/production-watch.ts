@@ -44,7 +44,7 @@ export async function watchProduction(deps: ProductionWatchDeps): Promise<void> 
     }
 
     try {
-      await watchSetup(deps, repository, setup.setupSha, setup.setupStartedAt, now);
+      await watchSetup(deps, repository, setup.setupSha, setup.setupStartedAt, setup.setupAfter, now);
     } catch (error) {
       console.error(`[production] could not follow setup of ${repository.owner}/${repository.name}: ${cause(error)}`);
     }
@@ -74,8 +74,15 @@ async function markerOf(
   repository: Repository,
   sha: string,
   step: ProductionStep,
+  after: number,
 ): Promise<ProductionMarker | null> {
-  return lastProductionMarker(await deps.github.comments(repository.owner, repository.name, sha), step);
+  // Comments from before the tap belong to an earlier try on the same commit, so a retry does not read them.
+  const comments = await deps.github.comments(repository.owner, repository.name, sha);
+
+  return lastProductionMarker(
+    comments.filter((comment) => (comment.id ?? 0) > after),
+    step,
+  );
 }
 
 /** Past 75 minutes with no marker. A marker that turns up later finds the item already failed, and is ignored. */
@@ -92,9 +99,10 @@ async function watchSetup(
   repository: Repository,
   sha: string,
   startedAt: string | null,
+  setupAfter: number,
   now: number,
 ): Promise<void> {
-  const marker = await markerOf(deps, repository, sha, "setup");
+  const marker = await markerOf(deps, repository, sha, "setup", setupAfter);
 
   if (marker?.ok) {
     // The proposal is posted again with Release by the Slack round, so nothing more needs saying.
@@ -125,7 +133,7 @@ async function watchRestore(
   release: ProductionRelease,
   now: number,
 ): Promise<void> {
-  const marker = await markerOf(deps, repository, release.sha, "restore");
+  const marker = await markerOf(deps, repository, release.sha, "restore", release.restoreAfter);
 
   if (!marker && !overdue(release.restoreStartedAt, now)) {
     return;
@@ -168,7 +176,7 @@ async function watchRelease(
   release: ProductionRelease,
   now: number,
 ): Promise<void> {
-  const marker = await markerOf(deps, repository, release.sha, "release");
+  const marker = await markerOf(deps, repository, release.sha, "release", 0);
   const version = `v${release.version}`;
 
   if (!marker) {

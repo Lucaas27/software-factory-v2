@@ -20,7 +20,9 @@ export const migration: Migration = {
         repository_id TEXT PRIMARY KEY REFERENCES repositories(id),
         setup_state TEXT NOT NULL DEFAULT 'none' CHECK (setup_state IN ('none', 'starting', 'done', 'failed')),
         setup_sha TEXT,
-        setup_started_at TEXT
+        setup_started_at TEXT,
+        -- The newest comment on setup_sha when setup was tapped. Older markers belong to an earlier try.
+        setup_after INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS app_production_releases (
@@ -45,6 +47,8 @@ export const migration: Migration = {
         restore_state TEXT NOT NULL DEFAULT 'none'
           CHECK (restore_state IN ('none', 'offered', 'restoring', 'restored', 'failed')),
         restore_started_at TEXT,
+        -- The newest comment on the commit when the restore was tapped; the same idea as setup_after.
+        restore_after INTEGER NOT NULL DEFAULT 0,
         UNIQUE (repository_id, sha)
       );
 
