@@ -5,6 +5,8 @@ name: Staging
 on:
   push:
     branches: [main]
+  # The setup workflow starts it once, because the merge that created the repository ran before setup.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

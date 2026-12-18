@@ -1,4 +1,5 @@
-# Run by hand once per product (safe to run again): makes the staging database, bucket and Worker secrets.
+# Run once per product (safe to run again): makes the staging database, bucket and Worker secrets, then starts the
+# staging workflow, whose first run on the initial commit could not deploy before this had finished.
 name: Set up staging
 on: workflow_dispatch
 permissions:
@@ -62,3 +63,18 @@ jobs:
           else
             echo "RESEND_API_KEY is not set; email stays switched off."
           fi
+  start-staging:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The only job here that can start a workflow; it runs no repository code.
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the staging workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run staging.yml --repo "$REPO" --ref "$BRANCH"

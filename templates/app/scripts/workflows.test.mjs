@@ -102,7 +102,7 @@ test("every eas, expo, fingerprint and build step sets APP_VARIANT=staging", () 
       assert.ok(set, `${n}.yml step "${step.name}" must set APP_VARIANT=staging`);
     }
   }
-  assert.ok(seen >= 5, "found the build, fingerprint and eas steps");
+  assert.ok(seen >= 4, "found the build, fingerprint and eas steps");
 });
 
 test("steps that pipe use bash with pipefail", () => {
@@ -160,11 +160,39 @@ test("every needs.release.outputs reference is a declared output", () => {
   }
 });
 
-test("pull-requests: write exists only on the preview job of ci.yml", () => {
+test("ci.yml uses no secret and writes nothing: pull requests run code nobody has reviewed yet", () => {
+  assert.doesNotMatch(text.ci, /secrets\./);
+  assert.doesNotMatch(text.ci, /pull_request_target/);
+  assert.deepEqual(Object.keys(docs.ci.jobs), ["check"]);
+  assert.deepEqual(docs.ci.permissions, { contents: "read" });
+  assert.deepEqual(docs.ci.jobs.check.permissions, { contents: "read" });
+});
+
+test("no workflow can write to a pull request", () => {
   for (const n of NAMES) {
     assert.notEqual(docs[n].permissions["pull-requests"], "write", `${n}.yml top level`);
     for (const [id, job] of Object.entries(docs[n].jobs)) {
-      if (job.permissions["pull-requests"] === "write") assert.equal(`${n}/${id}`, "ci/preview");
+      assert.notEqual(job.permissions["pull-requests"], "write", `${n}.yml job ${id}`);
+    }
+  }
+});
+
+test("setup-staging.yml starts staging.yml in its own job, and only that job can write actions", () => {
+  assert.ok("workflow_dispatch" in docs.staging.on, "staging.yml can be started by hand");
+  const { setup, "start-staging": start, ...others } = docs["setup-staging"].jobs;
+  assert.deepEqual(Object.keys(others), []);
+  assert.equal(start.needs, "setup");
+  assert.equal(start.permissions.actions, "write");
+  assert.equal(setup.permissions.actions, undefined);
+  assert.ok(
+    start.steps.every((s) => !s.uses),
+    "it runs no repository code",
+  );
+  assert.match(start.steps.map((s) => s.run).join("\n"), /gh workflow run staging\.yml/);
+  for (const n of NAMES) {
+    for (const [id, job] of Object.entries(docs[n].jobs)) {
+      if (n === "setup-staging" && id === "start-staging") continue;
+      assert.notEqual(job.permissions.actions, "write", `${n}.yml job ${id}`);
     }
   }
 });
