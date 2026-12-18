@@ -1,5 +1,12 @@
+import type { ChecklistGithub } from "../releases/app-checklist.ts";
 import { githubCommits } from "../releases/commits.ts";
-import { ActionsSecretError, branchHead, dispatchWorkflow } from "../scm/github-secrets.ts";
+import {
+  ActionsSecretError,
+  branchHead,
+  dispatchWorkflow,
+  latestWorkflowRun,
+  listActionsSecretNames,
+} from "../scm/github-secrets.ts";
 import type { TokenStore } from "../storage/tokens.ts";
 import { accountToken } from "./product-approval.ts";
 
@@ -34,5 +41,18 @@ export function githubProduction(tokens: Pick<TokenStore, "read">, fetcher: type
       ref: string;
       inputs?: Record<string, string>;
     }) => dispatchWorkflow(input, accountToken(tokens), fetcher),
+  };
+}
+
+/** The reads behind the setup checklist, with the owner's sign-in token. Secret names only; no value is asked for. */
+export function githubChecklist(tokens: Pick<TokenStore, "read">, fetcher: typeof fetch = fetch): ChecklistGithub {
+  const commits = () => githubCommits({ token: accountToken(tokens), fetcher });
+
+  return {
+    secretNames: (owner, name) => listActionsSecretNames({ owner, name }, accountToken(tokens), fetcher),
+    recentCommits: (owner, name, branch, limit) => commits().recent(owner, name, branch, limit),
+    file: (owner, name, path, commit) => commits().file(owner, name, path, commit),
+    latestRun: (owner, name, workflow) => latestWorkflowRun({ owner, name, workflow }, accountToken(tokens), fetcher),
+    comments: (owner, name, commit) => commits().comments(owner, name, commit),
   };
 }

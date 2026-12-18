@@ -56,6 +56,14 @@ export class AppReleaseStore {
       });
   }
 
+  /** Whether the repository started from the app template. */
+  isApp(id: string): boolean {
+    return (
+      this.db.prepare("SELECT 1 FROM repositories WHERE id = ? AND app_template = 1 AND removed = 0").get(id) !==
+      undefined
+    );
+  }
+
   markReleased(id: string, sha: string): void {
     this.db.prepare("UPDATE repositories SET released_sha = ? WHERE id = ?").run(sha, id);
   }

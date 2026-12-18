@@ -152,6 +152,29 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
       return body.data.map(toCommit);
     },
 
+    /** The newest commits of a branch, newest first (at most `limit`). An empty repository gives none. */
+    async recent(owner: string, name: string, branch: string, limit: number): Promise<{ sha: string }[]> {
+      const response = await get(
+        `${base(owner, name)}/commits?sha=${encodeURIComponent(branchName.parse(branch))}&per_page=${Math.min(Math.max(limit, 1), 100)}`,
+      );
+
+      if (response.status === 409) {
+        return [];
+      }
+
+      if (!response.ok) {
+        throw new ReleasePublishError(`GitHub answered ${response.status} when listing commits.`);
+      }
+
+      const body = z.array(apiCommit).safeParse(await response.json().catch(() => null));
+
+      if (!body.success) {
+        throw new ReleasePublishError("GitHub's list of commits could not be read.");
+      }
+
+      return body.data.map((commit) => ({ sha: commit.sha }));
+    },
+
     /** The repository's root commit, or null for an empty repository or one with a single commit. */
     async root(owner: string, name: string, branch: string): Promise<string | null> {
       const list = `${base(owner, name)}/commits?sha=${encodeURIComponent(branchName.parse(branch))}&per_page=1`;

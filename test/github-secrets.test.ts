@@ -1,6 +1,13 @@
 import sodium from "libsodium-wrappers";
 import { expect, test } from "vitest";
-import { ActionsSecretError, branchHead, dispatchWorkflow, putActionsSecrets } from "../src/scm/github-secrets.ts";
+import {
+  ActionsSecretError,
+  branchHead,
+  dispatchWorkflow,
+  latestWorkflowRun,
+  listActionsSecretNames,
+  putActionsSecrets,
+} from "../src/scm/github-secrets.ts";
 
 type Call = {
   method: string;
@@ -388,4 +395,43 @@ test("the newest commit of a branch is read with the sign-in token", async () =>
   expect(urls).toEqual([`GET ${api}/commits/main`]);
   const odd = (async () => Response.json({ sha: "nope" })) as unknown as typeof fetch;
   await expect(branchHead({ ...input, branch: "main" }, token, odd)).rejects.toBeInstanceOf(ActionsSecretError);
+});
+
+test("listing secrets reads names only, from the list and never a single secret", async () => {
+  const urls: string[] = [];
+  const fetcher = (async (request: string | URL | Request) => {
+    urls.push(String(request));
+    return Response.json({
+      total_count: 2,
+      secrets: [
+        { name: "EXPO_TOKEN", created_at: "x", value: "should-never-be-kept" },
+        { name: "CLOUDFLARE_API_TOKEN", created_at: "x" },
+      ],
+    });
+  }) as typeof fetch;
+
+  const names = await listActionsSecretNames(input, token, fetcher);
+
+  expect(names).toEqual(["EXPO_TOKEN", "CLOUDFLARE_API_TOKEN"]);
+  expect(JSON.stringify(names)).not.toContain("should-never");
+  expect(urls).toEqual([`${api}/actions/secrets?per_page=100&page=1`]);
+  await expect(
+    listActionsSecretNames(input, token, (async () => new Response("no", { status: 403 })) as typeof fetch),
+  ).rejects.toBeInstanceOf(ActionsSecretError);
+});
+
+test("the newest run of a workflow is read, and none is null", async () => {
+  const answer = (runs: unknown[]) => (async () => Response.json({ workflow_runs: runs })) as typeof fetch;
+
+  expect(
+    await latestWorkflowRun(
+      { ...input, workflow: "setup-staging.yml" },
+      token,
+      answer([{ status: "completed", conclusion: "success", id: 1 }]),
+    ),
+  ).toEqual({ status: "completed", conclusion: "success" });
+  expect(await latestWorkflowRun({ ...input, workflow: "setup-staging.yml" }, token, answer([]))).toBeNull();
+  await expect(latestWorkflowRun({ ...input, workflow: "../x" }, token, answer([]))).rejects.toBeInstanceOf(
+    ActionsSecretError,
+  );
 });

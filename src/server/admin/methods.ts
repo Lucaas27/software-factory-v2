@@ -20,6 +20,7 @@ export function methodFor(action: AdminAction): {
     action === "listRepositoryIssues" ||
     action === "listRepositories" ||
     action === "listRepositorySecrets" ||
+    action === "getRepositoryChecklist" ||
     action === "listConnections" ||
     action === "finishConnectionSignIn" ||
     action === "getRepositoryConnections" ||

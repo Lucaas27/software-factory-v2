@@ -247,6 +247,40 @@ function secretsPath(repository: Repository): string {
   );
 }
 
+export type ChecklistState = "done" | "owner" | "factory" | "failed";
+export type SetupChecklistItem = { item: string; state: ChecklistState; detail?: string };
+
+function checklistPath(repository: Repository): string {
+  return (
+    `/api/v1/repositories/${repository.provider}/${encodeURIComponent(repository.owner)}` +
+    `/${encodeURIComponent(repository.name)}/checklist`
+  );
+}
+
+/** What an app repository still needs before production. The factory checks GitHub on each call. */
+export async function getRepositoryChecklist(repository: Repository): Promise<SetupChecklistItem[]> {
+  const response = await request(checklistPath(repository));
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  if (!isRecord(body) || !Array.isArray(body.items)) {
+    throw new DashboardApiError(response.status);
+  }
+
+  return body.items.flatMap((entry): SetupChecklistItem[] =>
+    isRecord(entry) &&
+    typeof entry.item === "string" &&
+    (entry.state === "done" || entry.state === "owner" || entry.state === "factory" || entry.state === "failed")
+      ? [
+          {
+            item: entry.item,
+            state: entry.state,
+            ...(typeof entry.detail === "string" ? { detail: entry.detail } : {}),
+          },
+        ]
+      : [],
+  );
+}
+
 export type RepositorySecretList = { names: string[]; protections: Record<string, Protection> };
 
 // Every call answers with names and where kept values may go; values never come back.

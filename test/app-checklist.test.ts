@@ -1,0 +1,214 @@
+import { expect, test } from "vitest";
+import { appChecklist, type ChecklistGithub, type ChecklistStore } from "../src/releases/app-checklist.ts";
+import { ReleasePublishError } from "../src/releases/github.ts";
+import type { ProductionRelease } from "../src/storage/app-production.ts";
+import { actionsSecretNames } from "../src/storage/tokens.ts";
+
+const repository = { id: "r1", owner: "acme", name: "shop", defaultBranch: "main" };
+const sha = (c: string) => c.repeat(40);
+const bot = (id: number, body: string) => ({ id, author: "github-actions[bot]", bot: true, body });
+const staging = (ok: boolean, reason?: string) =>
+  `<!-- factory-release ${JSON.stringify({ kind: "update", ok, ...(reason ? { reason } : {}) })} -->`;
+const production = (step: string, ok: boolean, reason?: string, version?: string) =>
+  `<!-- factory-production ${JSON.stringify({ step, ok, ...(reason ? { reason } : {}), ...(version ? { version } : {}) })} -->`;
+const allSecrets = Object.values(actionsSecretNames);
+const required = ["CLOUDFLARE_API_TOKEN", "EXPO_TOKEN"];
+const asc = ["APP_STORE_CONNECT_KEY", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER"];
+
+function release(over: Partial<ProductionRelease>): ProductionRelease {
+  return {
+    id: "p1",
+    repositoryId: "r1",
+    goalId: "g",
+    sha: sha("1"),
+    version: "1.2.0",
+    notes: "",
+    databaseChange: "none",
+    state: "proposed",
+    proposedAt: "2026-12-18T10:00:00.000Z",
+    tappedAt: null,
+    finishedAt: null,
+    kind: null,
+    deployed: null,
+    bookmark: null,
+    bookmarkAt: null,
+    reason: null,
+    restoreState: "none",
+    restoreStartedAt: null,
+    restoreAfter: 0,
+    ...over,
+  };
+}
+
+function world(
+  over: {
+    secrets?: string[] | Error;
+    config?: string | Error;
+    run?: { status: string; conclusion: string | null } | null | Error;
+    comments?: Record<string, ReturnType<typeof bot>[]>;
+    commits?: string[] | Error;
+    setup?: Partial<ReturnType<ChecklistStore["production"]>>;
+    latest?: ProductionRelease | null;
+  } = {},
+) {
+  const calls: string[] = [];
+  const pick = <T>(value: T | Error): T => {
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  const github: ChecklistGithub = {
+    secretNames: async () => {
+      calls.push("secrets");
+      return pick(over.secrets ?? allSecrets);
+    },
+    recentCommits: async () => {
+      calls.push("commits");
+      return pick(over.commits ?? [sha("a")]).map((value) => ({ sha: value }));
+    },
+    file: async () => {
+      calls.push("file");
+      return pick(over.config ?? "projectId: 'abc-123'");
+    },
+    latestRun: async () => {
+      calls.push("run");
+      return pick(over.run === undefined ? { status: "completed", conclusion: "success" } : over.run);
+    },
+    comments: async (_o, _n, commit) => {
+      calls.push(`comments:${commit}`);
+      return over.comments?.[commit] ?? [];
+    },
+  };
+  const store: ChecklistStore = {
+    production: () => ({
+      setupState: "none",
+      setupSha: null,
+      setupStartedAt: null,
+      setupAfter: 0,
+      ...over.setup,
+    }),
+    latestRelease: () => over.latest ?? null,
+  };
+  return { github, store, calls, run: () => appChecklist(repository, github, store) };
+}
+
+const byItem = (items: Awaited<ReturnType<typeof appChecklist>>, part: string) => {
+  const found = items.find((entry) => entry.item.toLowerCase().includes(part));
+  if (!found) throw new Error(`no item with ${part}`);
+  return found;
+};
+
+test("there are seven items in order", async () => {
+  const items = await world().run();
+  expect(items).toHaveLength(7);
+  expect(items.map((entry) => entry.item)).toEqual([
+    "Shared secrets are set",
+    "Expo project ID is filled in",
+    "Staging is set up",
+    "Staging works",
+    "App Store Connect key is set",
+    "Production is set up",
+    "Production release",
+  ]);
+});
+
+test("item 1: a missing required secret is the owner's, with where to add it", async () => {
+  const items = await world({ secrets: ["EXPO_TOKEN", ...asc] }).run();
+  expect(items[0]).toMatchObject({ state: "owner" });
+  expect(items[0]?.detail).toContain("CLOUDFLARE_API_TOKEN");
+  expect(items[0]?.detail).toContain("Settings → Shared by every app");
+  expect(items[0]?.detail).not.toContain("EXPO_TOKEN");
+  expect((await world({ secrets: required }).run())[0]).toMatchObject({ state: "done" });
+});
+
+test("item 5: the App Store Connect key is its own item and needs all three names", async () => {
+  expect((await world({ secrets: required }).run())[4]).toMatchObject({ state: "owner" });
+  const partial = (await world({ secrets: [...required, "APP_STORE_CONNECT_KEY"] }).run())[4];
+  expect(partial?.detail).toContain("APP_STORE_CONNECT_KEY_ID");
+  expect(partial?.detail).toContain("APP_STORE_CONNECT_ISSUER");
+  expect((await world({ secrets: [...required, ...asc] }).run())[4]).toMatchObject({ state: "done" });
+});
+
+test("item 2: the placeholder in the app config means the owner has to fill the Expo project ID", async () => {
+  const w = world({ config: "projectId: 'EAS_PROJECT_ID_PLACEHOLDER'" });
+  const items = await w.run();
+  expect(items[1]).toMatchObject({ state: "owner" });
+  expect(items[1]?.detail).toContain("apps/mobile/app.config.ts");
+  expect((await world().run())[1]).toMatchObject({ state: "done" });
+});
+
+test("item 3: the newest staging setup run decides", async () => {
+  expect((await world().run())[2]).toMatchObject({ state: "done" });
+  expect((await world({ run: { status: "in_progress", conclusion: null } }).run())[2]).toMatchObject({
+    state: "factory",
+  });
+  expect((await world({ run: null }).run())[2]).toMatchObject({ state: "factory" });
+  const failed = (await world({ run: { status: "completed", conclusion: "failure" } }).run())[2];
+  expect(failed).toMatchObject({ state: "failed" });
+  expect(failed?.detail).toContain("failure");
+});
+
+test("item 4: the newest staging marker, looking back past commits that have none", async () => {
+  const comments = { [sha("b")]: [bot(1, staging(true))] };
+  expect((await world({ commits: [sha("a"), sha("b")], comments }).run())[3]).toMatchObject({ state: "done" });
+  const bad = { [sha("a")]: [bot(1, staging(false, "The build broke."))] };
+  const failed = (await world({ commits: [sha("a"), sha("b")], comments: bad }).run())[3];
+  expect(failed).toMatchObject({ state: "failed", detail: expect.stringContaining("The build broke.") });
+  expect((await world().run())[3]).toMatchObject({ state: "factory" });
+  // A person's comment that looks like a marker is not believed.
+  const faked = { [sha("a")]: [{ id: 1, author: "mallory", bot: false, body: staging(true) }] };
+  expect((await world({ comments: faked }).run())[3]).toMatchObject({ state: "factory" });
+});
+
+test("item 6: setup's marker is read on the setup commit, skipping comments at or below setup_after", async () => {
+  expect((await world().run())[5]).toMatchObject({ state: "owner" });
+  const started = { setupState: "starting" as const, setupSha: sha("c"), setupAfter: 5 };
+  const old = { [sha("c")]: [bot(5, production("setup", true))] };
+  expect((await world({ setup: started, comments: old }).run())[5]).toMatchObject({ state: "factory" });
+  const fresh = { [sha("c")]: [bot(5, production("setup", false)), bot(6, production("setup", true))] };
+  expect((await world({ setup: started, comments: fresh }).run())[5]).toMatchObject({ state: "done" });
+  const bad = { [sha("c")]: [bot(6, production("setup", false, "No Cloudflare account."))] };
+  const failed = (await world({ setup: started, comments: bad }).run())[5];
+  expect(failed).toMatchObject({ state: "failed", detail: expect.stringContaining("No Cloudflare account.") });
+  // A release marker on that commit is not setup's.
+  const other = { [sha("c")]: [bot(6, production("release", true, undefined, "1.0.0"))] };
+  expect((await world({ setup: started, comments: other }).run())[5]).toMatchObject({ state: "factory" });
+});
+
+test("item 7: the newest release row, with its version", async () => {
+  const state = async (latest: ProductionRelease | null) => (await world({ latest }).run())[6];
+  expect(await state(null)).toMatchObject({ state: "factory" });
+  const proposed = await state(release({ state: "proposed" }));
+  expect(proposed).toMatchObject({ state: "owner" });
+  expect(proposed?.detail).toContain("1.2.0");
+  expect(await state(release({ state: "releasing" }))).toMatchObject({ state: "factory" });
+  const live = await state(release({ state: "released" }));
+  expect(live).toMatchObject({ state: "done" });
+  expect(live?.detail).toContain("1.2.0");
+  const back = await state(release({ state: "rolled_back", reason: "The live check failed." }));
+  expect(back).toMatchObject({ state: "failed", detail: expect.stringContaining("1.2.0") });
+  expect(back?.detail).toContain("The live check failed.");
+  expect(await state(release({ state: "failed" }))).toMatchObject({ state: "failed" });
+  expect(await state(release({ state: "declined" }))).toMatchObject({ state: "factory" });
+});
+
+test("an item that cannot be read is failed in plain words and the rest still show", async () => {
+  const items = await world({
+    secrets: new TypeError("fetch failed: Bearer ghp_secret"),
+    commits: new ReleasePublishError("GitHub could not be reached. Try again."),
+  }).run();
+  expect(items).toHaveLength(7);
+  expect(items[0]).toMatchObject({ state: "failed", detail: "GitHub could not be reached." });
+  expect(items[4]).toMatchObject({ state: "failed" });
+  expect(items[1]).toMatchObject({ state: "failed" });
+  expect(items[3]).toMatchObject({ state: "failed", detail: "GitHub could not be reached. Try again." });
+  expect(items[2]).toMatchObject({ state: "done" });
+  expect(JSON.stringify(items)).not.toContain("ghp_");
+});
+
+test("secrets are read as names once, and nothing asks for a value", async () => {
+  const w = world();
+  await w.run();
+  expect(w.calls.filter((call) => call === "secrets")).toHaveLength(1);
+  expect(Object.keys(w.github).sort()).toEqual(["comments", "file", "latestRun", "recentCommits", "secretNames"]);
+  expect(byItem(await w.run(), "shared").detail ?? "").not.toMatch(/ghp_|sk-/);
+});

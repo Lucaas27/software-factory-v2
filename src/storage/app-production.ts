@@ -453,6 +453,17 @@ export class AppProductionStore {
     return value ? toRelease(value) : null;
   }
 
+  /** The newest release row in any state, which is where the repository's production stands now. */
+  latestRelease(repositoryId: string): ProductionRelease | null {
+    const value = this.db
+      .prepare(
+        "SELECT * FROM app_production_releases WHERE repository_id = ? ORDER BY proposed_at DESC, rowid DESC LIMIT 1",
+      )
+      .get(repositoryId);
+
+    return value ? toRelease(value) : null;
+  }
+
   close(): void {
     this.db.close();
   }

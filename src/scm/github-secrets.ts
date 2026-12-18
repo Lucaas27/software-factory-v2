@@ -187,3 +187,57 @@ export async function branchHead(
 
   return found.data.sha;
 }
+
+/** The names of the repository's Actions secrets. GitHub never sends values, and none is read here. */
+export async function listActionsSecretNames(
+  input: { owner: string; name: string },
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Promise<string[]> {
+  const base = repositoryUrl(input.owner, input.name);
+  const names: string[] = [];
+
+  // 100 a page; an app holds a dozen, so a few pages is far more than enough.
+  for (let page = 1; page <= 5; page++) {
+    const response = await call(fetcher, token, "GET", `${base}/actions/secrets?per_page=100&page=${page}`);
+    if (!response.ok) throw refused(response, "list the secrets");
+
+    const found = z
+      .object({ total_count: z.number().int(), secrets: z.array(z.object({ name: z.string() })) })
+      .safeParse(await response.json().catch(() => null));
+    if (!found.success) throw new ActionsSecretError("GitHub's list of secrets could not be read. Try again.");
+
+    names.push(...found.data.secrets.map((secret) => secret.name));
+    if (names.length >= found.data.total_count || found.data.secrets.length < 100) break;
+  }
+
+  return names;
+}
+
+/** How the newest run of a workflow stands: null when it never ran. */
+export async function latestWorkflowRun(
+  input: { owner: string; name: string; workflow: string },
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Promise<{ status: string; conclusion: string | null } | null> {
+  if (!/^[A-Za-z0-9._-]+\.ya?ml$/.test(input.workflow)) {
+    throw new ActionsSecretError(`"${input.workflow.slice(0, 60)}" is not a workflow file name.`);
+  }
+
+  const response = await call(
+    fetcher,
+    token,
+    "GET",
+    `${repositoryUrl(input.owner, input.name)}/actions/workflows/${input.workflow}/runs?per_page=1`,
+  );
+  if (!response.ok) throw refused(response, `read the runs of ${input.workflow}`);
+
+  const found = z
+    .object({
+      workflow_runs: z.array(z.object({ status: z.string(), conclusion: z.string().nullable() })),
+    })
+    .safeParse(await response.json().catch(() => null));
+  if (!found.success) throw new ActionsSecretError("GitHub's list of runs could not be read. Try again.");
+
+  return found.data.workflow_runs[0] ?? null;
+}

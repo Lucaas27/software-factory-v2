@@ -1,4 +1,5 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
+import { appChecklist, type ChecklistGithub } from "../releases/app-checklist.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type ProductionDeps, type SlackDeps } from "../slack/handle.ts";
 import {
@@ -27,7 +28,7 @@ import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
-import { githubProduction } from "./production-actions.ts";
+import { githubChecklist, githubProduction } from "./production-actions.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
@@ -54,6 +55,8 @@ export function createSlackChat(
     projects?: ProductProjects;
     // What the production buttons do on GitHub. Tests answer for it.
     production?: Pick<ProductionDeps, "head" | "baseline" | "dispatch">;
+    // What the setup checklist reads on GitHub. Tests answer for it.
+    checklist?: ChecklistGithub;
   },
 ): SlackChat {
   const fetcher = options.fetcher ?? fetch;
@@ -72,6 +75,7 @@ export function createSlackChat(
   const appProduction = new AppProductionStore(databasePath);
   const projects = options.projects ?? githubProjects(tokens);
   const production = options.production ?? githubProduction(tokens);
+  const checklist = options.checklist ?? githubChecklist(tokens);
   let socket: SlackSocket | null = null;
   let running = false;
   let closed = false;
@@ -111,6 +115,10 @@ export function createSlackChat(
     repositories,
     settings,
     production: { store: appProduction, ...production },
+    checklist: {
+      apps: () => appReleases.appRepositories(),
+      run: (repository) => appChecklist(repository, checklist, appProduction),
+    },
     approveProduct: (goalId, plan) =>
       approveProduct(
         {

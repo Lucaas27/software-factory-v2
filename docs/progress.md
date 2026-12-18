@@ -194,6 +194,13 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   rolled-back or pre-deploy failure with a restore point offers Restore database as the `<id>:restore` message. `finish`
   now records `rolledBack: false` as failed even when the API is live. Untap and cancels clear the proposal's message so
   it is posted again; a stale Set up production tap says production is already set up.
+- Setup checklist (B5): `appChecklist` (`src/releases/app-checklist.ts`) gives an app repository seven items, each read from
+  GitHub on every call (secret names only, the Expo project ID in `app.config.ts`, the latest `setup-staging.yml` run, the
+  staging and production-setup markers) except the newest release row, which the factory's own database holds. An item
+  that cannot be read is `failed` in plain words and the rest still show. It is shown by Slack `status <app>` (matched by
+  repository name, any case; plain `status` is unchanged), by `GET …/{provider}/{owner}/{name}/checklist` (404 for a
+  non-app repository) and by a "Setup" card in each repository's dashboard card. The Actions secret names are one list in
+  `src/storage/tokens.ts` (`actionsSecretNames`), shared with product approval.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

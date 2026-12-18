@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ProviderError } from "../delivery/provider-error.ts";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
+import type { ChecklistItem } from "../releases/app-checklist.ts";
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
 import { ActionsSecretError } from "../scm/github-secrets.ts";
@@ -54,6 +55,11 @@ export type SlackDeps = {
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
+  /** What `status <app>` reads: the app repositories, and each one's setup checklist checked against GitHub. */
+  checklist?: {
+    apps(): { id: string; owner: string; name: string; defaultBranch: string }[];
+    run(repository: { id: string; owner: string; name: string; defaultBranch: string }): Promise<ChecklistItem[]>;
+  };
   /** The one approval of a product, shared with the dashboard. */
   approveProduct(goalId: string, plan: GoalPlan): Promise<Approved>;
   log(entry: AuditRecord): void;
@@ -123,7 +129,7 @@ const howToProduct =
 const designMinutes = 20;
 const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
-  "• status: what is running and what waits for you\n• pause: stop the lead agent\n• resume: start it again\n" +
+  "• status: what is running and what waits for you\n• status <app>: what an app still needs before production\n• pause: stop the lead agent\n• resume: start it again\n" +
   "• product new: what you want: I design a new product, for you to approve\n" +
   "• product <repository>: what you want: I write a brief and the goals, for you to approve";
 
@@ -210,9 +216,9 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
       await deps.say(
         channel.id,
         action_id === "allow"
-          ? attempt(() => allow(deps, value))
+          ? await attempt(() => allow(deps, value))
           : action_id === "looks_right"
-            ? attempt(() => looksRight(deps, value))
+            ? await attempt(() => looksRight(deps, value))
             : action_id === "approve_brief"
               ? await approveBrief(deps, value)
               : await productionAction(deps, action_id, value),
@@ -238,24 +244,17 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
 
   if (event.thread_ts) {
     const thread = event.thread_ts;
-    await deps.say(
-      event.channel,
-      attempt(() => answer(deps, event.channel, thread, text)),
-      thread,
-    );
+    await deps.say(event.channel, await attempt(() => answer(deps, event.channel, thread, text)), thread);
     return;
   }
 
-  await deps.say(
-    event.channel,
-    attempt(() => command(deps, text)),
-  );
+  await deps.say(event.channel, await attempt(() => command(deps, text)));
 }
 
 /** An event is handled once, so what goes wrong with it is said rather than tried again. */
-function attempt(act: () => string): string {
+async function attempt(act: () => string | Promise<string>): Promise<string> {
   try {
-    return act();
+    return await act();
   } catch {
     return "That didn't work, so nothing was changed. Open the dashboard and try it there.";
   }
@@ -591,8 +590,14 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
   return item.kind === "question" ? "Sent to the agent." : "Sent to the lead.";
 }
 
-function command(deps: SlackDeps, text: string): string {
+async function command(deps: SlackDeps, text: string): Promise<string> {
   const word = text.toLowerCase();
+
+  const app = /^status\s+(\S.*)$/i.exec(text)?.[1];
+
+  if (app !== undefined) {
+    return appStatus(deps, app.trim());
+  }
 
   if (/^product\b/.test(word)) {
     return product(deps, text);
@@ -620,6 +625,33 @@ function command(deps: SlackDeps, text: string): string {
   }
 
   return help;
+}
+
+const stateWords = { done: "Done", owner: "Needs you", factory: "Factory", failed: "Failed" } as const;
+
+/** What an app still needs before production. The app is matched by repository name, ignoring capitals. */
+async function appStatus(deps: SlackDeps, wanted: string): Promise<string> {
+  if (!deps.checklist) {
+    return "The setup checklist is not available here. Open the dashboard instead.";
+  }
+
+  const apps = deps.checklist.apps();
+  const app = apps.find((repository) => repository.name.toLowerCase() === wanted.toLowerCase());
+
+  if (!app) {
+    return apps.length === 0
+      ? `I don't know an app called ${plainTitle(wanted)}. No repository was started from the app template yet.`
+      : `I don't know an app called ${plainTitle(wanted)}. The apps are:\n${apps.map((repository) => `• ${repository.name}`).join("\n")}`;
+  }
+
+  const items = await deps.checklist.run(app);
+
+  return [
+    `${app.name}: what it still needs before production`,
+    ...items.map(
+      (entry) => `• ${stateWords[entry.state]}: ${entry.item}${entry.detail ? ` (${plainTitle(entry.detail)})` : ""}`,
+    ),
+  ].join("\n");
 }
 
 function activity(deps: SlackDeps): string[] {

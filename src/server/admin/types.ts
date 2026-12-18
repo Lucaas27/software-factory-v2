@@ -7,6 +7,7 @@ import type { agentChoice, Job, JobInput, JobPage, JobWaitsFor, listJobsInput } 
 import type { PlaybookDocument } from "../../playbook/files.ts";
 import type { StoredNote } from "../../progress/notes.ts";
 import type { ProofSummary } from "../../proofs/model.ts";
+import type { ChecklistItem } from "../../releases/app-checklist.ts";
 import type { Repository, RepositoryInput } from "../../repositories/model.ts";
 import type { ScmIssuePage } from "../../scm/index.ts";
 import type { JobEnvironmentInput } from "../../secrets/env.ts";
@@ -205,6 +206,11 @@ export type Dependencies = {
   tokens?: AdminTokens;
   // Marks an approved product's repository as an app. Absent in tests that do not need it.
   appReleases?: Pick<AppReleaseStore, "markApp">;
+  // The setup checklist of an app repository, checked against GitHub. Absent where no app can exist.
+  checklist?: {
+    isApp(repositoryId: string): boolean;
+    run(repository: { id: string; owner: string; name: string; defaultBranch: string }): Promise<ChecklistItem[]>;
+  };
   // Sends the shared secrets that are set to every app repository. Absent where no app can exist.
   copySharedSecrets?: () => Promise<SecretsCopied>;
   // The audit timeline. Absent in tests that do not need it.
@@ -299,6 +305,7 @@ export type AdminAction =
   | "setRepositoryConnections"
   | "listJobCalls"
   | "listRepositorySecrets"
+  | "getRepositoryChecklist"
   | "setRepositorySecret"
   | "removeRepositorySecret"
   | "getSettings"

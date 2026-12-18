@@ -41,6 +41,16 @@ export const sharedSecretNames = [
 ] as const satisfies readonly TokenName[];
 export const requiredSharedSecrets = ["cloudflare", "expo"] as const satisfies readonly TokenName[];
 
+/** Each shared secret under the name an app repository's workflows read it by. One list, for approval and the checklist. */
+export const actionsSecretNames: Record<(typeof sharedSecretNames)[number], string> = {
+  cloudflare: "CLOUDFLARE_API_TOKEN",
+  expo: "EXPO_TOKEN",
+  resend: "RESEND_API_KEY",
+  app_store_connect_key: "APP_STORE_CONNECT_KEY",
+  app_store_connect_key_id: "APP_STORE_CONNECT_KEY_ID",
+  app_store_connect_issuer: "APP_STORE_CONNECT_ISSUER",
+};
+
 const sharedSecretLabels: Record<(typeof sharedSecretNames)[number], string> = {
   cloudflare: "Cloudflare token",
   expo: "Expo token",

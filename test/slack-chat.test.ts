@@ -1141,3 +1141,54 @@ test("someone else's reply to the look message sets no fix", async () => {
   expect(f.said).toHaveLength(1);
   expect(f.goals.list().filter((goal) => goal.fixesGoalId === one)).toEqual([]);
 });
+
+test("status <app> shows the app's checklist, matched by repository name in any case; plain status is unchanged", async () => {
+  const f = open();
+  const asked: string[] = [];
+  const app = { id: "r9", owner: "acme", name: "Bakery-App", defaultBranch: "main" };
+  f.deps.checklist = {
+    apps: () => [app],
+    run: async (repository) => {
+      asked.push(repository.name);
+      return [
+        { item: "Shared secrets are set", state: "done" },
+        {
+          item: "Expo project ID is filled in",
+          state: "owner",
+          detail: "Put the Expo project ID in apps/mobile/app.config.ts.",
+        },
+        { item: "Staging is set up", state: "failed", detail: "GitHub could not be reached." },
+      ];
+    },
+  };
+  await f.message("status bakery-app");
+  expect(asked).toEqual(["Bakery-App"]);
+  const text = f.said.at(-1)?.text ?? "";
+  expect(text).toContain("Done: Shared secrets are set");
+  expect(text).toContain(
+    "Needs you: Expo project ID is filled in (Put the Expo project ID in apps/mobile/app.config.ts.)",
+  );
+  expect(text).toContain("Failed: Staging is set up (GitHub could not be reached.)");
+
+  await f.message("status");
+  expect(f.said.at(-1)?.text).toContain("waiting for you");
+  expect(asked).toHaveLength(1);
+});
+
+test("status <app> for an unknown app lists the app repositories", async () => {
+  const f = open();
+  f.deps.checklist = {
+    apps: () => [
+      { id: "r1", owner: "acme", name: "bakery", defaultBranch: "main" },
+      { id: "r2", owner: "acme", name: "garage", defaultBranch: "main" },
+    ],
+    run: async () => {
+      throw new Error("must not be asked");
+    },
+  };
+  await f.message("status florist");
+  const text = f.said.at(-1)?.text ?? "";
+  expect(text).toContain("florist");
+  expect(text).toContain("• bakery");
+  expect(text).toContain("• garage");
+});

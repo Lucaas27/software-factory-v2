@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AgentSignIns } from "../../agents/sign-in.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
+import { appChecklist } from "../../releases/app-checklist.ts";
 import { githubReleases } from "../../releases/github.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { postMessage, SlackApiError, socketUrl } from "../../slack/client.ts";
 import { sourceBrowser } from "../../source/browse.ts";
 import { AgentModelStore } from "../../storage/agent-models.ts";
+import { AppProductionStore } from "../../storage/app-production.ts";
 import { AppReleaseStore } from "../../storage/app-releases.ts";
 import { AuditStore } from "../../storage/audit.ts";
 import { ConnectionStore } from "../../storage/connections.ts";
@@ -30,6 +32,7 @@ import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
 import { copySharedSecretsToApps, githubApp, githubProjects } from "../product-approval.ts";
+import { githubChecklist } from "../production-actions.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -113,9 +116,15 @@ function adminApi(): AdminApi {
       ...(() => {
         const appReleases = new AppReleaseStore(databasePath);
         const app = githubApp(storedTokens);
+        const appProduction = new AppProductionStore(databasePath);
 
         return {
           appReleases,
+          checklist: {
+            isApp: (id: string) => appReleases.isApp(id),
+            run: (repository: { id: string; owner: string; name: string; defaultBranch: string }) =>
+              appChecklist(repository, githubChecklist(storedTokens), appProduction),
+          },
           // A shared secret saved in Settings reaches the apps that already exist.
           copySharedSecrets: () => copySharedSecretsToApps({ app, apps: appReleases }),
         };

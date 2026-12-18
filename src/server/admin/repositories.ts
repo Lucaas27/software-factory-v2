@@ -12,7 +12,7 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 /** Repositories: adding, changing and removing them, and importing their open issues. */
 export function repositoryHandlers(context: Context): Handler {
   const { jobs, repositories, repositorySecrets, connections, settings, log, openIssues } = context;
-  const { connectionsAllowed, lead } = context;
+  const { connectionsAllowed, lead, checklist } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listRepositories") {
@@ -23,6 +23,19 @@ export function repositoryHandlers(context: Context): Handler {
         ...(cursor !== null ? { cursor: z.string().uuid().parse(cursor) } : {}),
       });
       return Response.json(page, { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getRepositoryChecklist") {
+      const repository = repositories.find(repositoryInput.parse({ ...params, defaultBranch: "main" }));
+
+      // Only an app repository has a setup checklist.
+      if (!repository || !checklist?.isApp(repository.id)) {
+        throw new RequestError(404, "not_found", "App repository not found");
+      }
+
+      const items = await checklist.run(repository);
+
+      return Response.json({ items }, { headers: { "cache-control": "no-store" } });
     }
 
     if (action === "removeRepository") {
