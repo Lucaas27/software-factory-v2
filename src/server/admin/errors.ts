@@ -20,7 +20,11 @@ import {
   SecretsNotConfiguredError,
 } from "../../storage/jobs.ts";
 import { LeadItemError, LeadUnavailableError } from "../../storage/lead.ts";
-import { RepositoryBusyError, RepositoryRemovedError } from "../../storage/repositories.ts";
+import {
+  AppRepositoryAutoReleaseError,
+  RepositoryBusyError,
+  RepositoryRemovedError,
+} from "../../storage/repositories.ts";
 import { ProtectionTooShortError, SecretLimitError } from "../../storage/repository-secrets.ts";
 import { SettingsVersionConflictError } from "../../storage/settings.ts";
 import { TokenKeyMissingError } from "../../storage/tokens.ts";
@@ -79,6 +83,10 @@ export function errorFor(
 
   if (error instanceof RepositoryBusyError) {
     return errorResponse(409, "repository_busy", error.message, requestId);
+  }
+
+  if (error instanceof AppRepositoryAutoReleaseError) {
+    return errorResponse(409, "app_auto_release", error.message, requestId);
   }
 
   if (error instanceof RepositoryRemovedError) {

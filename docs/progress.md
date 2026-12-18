@@ -163,6 +163,13 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
   repository. A commit with no marker is reported as "no staging result" after 75 minutes, longer than the staging
   workflow's 60-minute job limit.
+- Production state (`src/releases/production-marker.ts`, `src/storage/app-production.ts`, migration 068): the parser
+  for the `factory-production` marker (steps setup, release, restore; tied to the template's
+  `scripts/production-marker.mjs` by a test that runs the script; trusted only from `github-actions[bot]`), and
+  `AppProductionStore` with each app's setup state and every proposed production release (one per goal, tapped once,
+  finished from its own marker, with the restore bookmark kept on the row). Nothing calls it yet. App repositories
+  refuse the automatic release setting (409 from the dashboard API; turning it off stays allowed) and
+  `autoReleasing()` leaves them out.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

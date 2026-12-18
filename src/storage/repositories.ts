@@ -83,6 +83,13 @@ export class RepositoryBusyError extends Error {
   }
 }
 
+export class AppRepositoryAutoReleaseError extends Error {
+  constructor() {
+    super("An app repository is released from Slack when you tap Release, so automatic releases cannot be turned on.");
+    this.name = "AppRepositoryAutoReleaseError";
+  }
+}
+
 export class RepositoryRemovedError extends Error {
   constructor() {
     super("This repository was removed. Add it again first.");
@@ -226,8 +233,16 @@ export class RepositoryStore {
     return toRepository(row);
   }
 
-  /** Turns automatic releases on or off. */
+  /** Turns automatic releases on or off. An app repository only releases on the owner's tap, so it cannot turn it on. */
   setAutoRelease(id: string, autoRelease: boolean): Repository {
+    const isApp = this.db
+      .prepare("SELECT 1 FROM repositories WHERE id = ? AND app_template = 1")
+      .get(repositoryId.parse(id));
+
+    if (autoRelease && isApp) {
+      throw new AppRepositoryAutoReleaseError();
+    }
+
     const row = this.db
       .prepare("UPDATE repositories SET auto_release = ? WHERE id = ? RETURNING *")
       .get(autoRelease ? 1 : 0, repositoryId.parse(id));
@@ -242,7 +257,9 @@ export class RepositoryStore {
   /** The repositories that release by themselves. */
   autoReleasing(): Repository[] {
     return this.db
-      .prepare("SELECT * FROM repositories WHERE auto_release = 1 AND enabled = 1 ORDER BY created_at")
+      .prepare(
+        "SELECT * FROM repositories WHERE auto_release = 1 AND enabled = 1 AND app_template = 0 ORDER BY created_at",
+      )
       .all()
       .map(toRepository);
   }
