@@ -29,6 +29,27 @@ export function restorePoint(text, askedAt) {
   return { bookmark: data.bookmark, at: given ?? askedAt };
 }
 
+// Output of `wrangler d1 time-travel restore --json`. A declined or empty answer also exits 0, so success needs the
+// result to name the bookmark that was asked for.
+export function restoredBookmark(text, expected) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("Could not confirm the restore.");
+  }
+  if (
+    !BOOKMARK.test(expected) ||
+    data === null ||
+    typeof data !== "object" ||
+    typeof data.bookmark !== "string" ||
+    data.bookmark !== expected
+  ) {
+    throw new Error("Could not confirm the restore.");
+  }
+  return data.bookmark;
+}
+
 // Output of `wrangler deployments list --json`. Empty text means the Worker has never been deployed.
 export function previousVersion(text) {
   const list = parse(text, "Worker version list");
@@ -66,10 +87,14 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
       console.log(`${point.bookmark} ${point.at}`);
     } else if (command === "previous-version") {
       console.log(previousVersion(input));
+    } else if (command === "restored-bookmark") {
+      console.log(restoredBookmark(input, rest[0] ?? ""));
     } else if (command === "worker-url") {
       console.log(workerUrl(input, rest[0] ?? ""));
     } else {
-      console.error("usage: release-facts.mjs restore-point <time> | previous-version | worker-url <name>");
+      console.error(
+        "usage: release-facts.mjs restore-point <time> | previous-version | worker-url <name> | restored-bookmark <bookmark>",
+      );
       process.exit(2);
     }
   } catch (error) {

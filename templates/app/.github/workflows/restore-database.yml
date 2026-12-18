@@ -58,16 +58,24 @@ jobs:
           cache: npm
       - run: npm ci
         id: install
+      - name: Find the production database name
+        id: db
+        shell: bash
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          echo "name=$DB" >> "$GITHUB_OUTPUT"
       - name: Restore the production database
         id: restore
+        timeout-minutes: 10
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           BOOKMARK: ${{ inputs.bookmark }}
+          DB: ${{ steps.db.outputs.name }}
         run: |
-          DB=$(node scripts/names.mjs worker "{{slug}}" production)
-          # GitHub sets CI=true, so Wrangler does not wait for an answer to its overwrite question.
-          npx wrangler d1 time-travel restore "$DB" --bookmark "$BOOKMARK"
+          # --json skips Wrangler's overwrite question. A declined or empty answer still exits 0, so the result must name the bookmark.
+          RESULT=$(npx wrangler d1 time-travel restore "$DB" --bookmark "$BOOKMARK" --json) || { echo "Wrangler could not restore the database."; exit 1; }
+          printf '%s' "$RESULT" | node scripts/release-facts.mjs restored-bookmark "$BOOKMARK" > /dev/null || { echo "The restore was not confirmed."; exit 1; }
       - name: Note a cancellation
         if: cancelled()
         run: echo "CANCELLED=true" >> "$GITHUB_ENV"
@@ -81,6 +89,7 @@ jobs:
           ANCESTOR: ${{ steps.ancestor.outcome }}
           NODE: ${{ steps.node.outcome }}
           INSTALL: ${{ steps.install.outcome }}
+          DB: ${{ steps.db.outcome }}
           RESTORE: ${{ steps.restore.outcome }}
         run: |
           OK=false
@@ -90,7 +99,8 @@ jobs:
           elif [ "$VALIDATE" != success ]; then REASON="The restore point or the commit is not valid, so nothing was restored."
           elif [ "$CHECKOUT" != success ] || [ "$ANCESTOR" != success ]; then REASON="The commit is not on the main branch, so nothing was restored."
           elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed, so nothing was restored."
-          elif [ "$RESTORE" != success ]; then REASON="Restoring the production database failed. Check the database before trying again."
+          elif [ "$DB" != success ]; then REASON="Reading the production database name failed, so nothing was restored."
+          elif [ "$RESTORE" != success ]; then REASON="Restoring the production database failed or was not confirmed. Check the database before trying again."
           else OK=true
           fi
           echo "ok=$OK" >> "$GITHUB_OUTPUT"

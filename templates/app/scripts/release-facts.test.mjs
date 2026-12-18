@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { previousVersion, restorePoint, workerUrl } from "./release-facts.mjs";
+import { previousVersion, restoredBookmark, restorePoint, workerUrl } from "./release-facts.mjs";
 
 const V1 = "11111111-1111-4111-8111-111111111111";
 const V2 = "22222222-2222-4222-8222-222222222222";
@@ -66,4 +66,24 @@ test("workerUrl finds the address printed for the named Worker only", () => {
   assert.equal(workerUrl(log, "my-api-production"), "https://my-api-production.me.workers.dev");
   assert.equal(workerUrl(log, "missing"), "");
   assert.equal(workerUrl("https://my-api-production.evil.com", "my-api-production"), "");
+});
+
+test("restoredBookmark accepts only a result naming the bookmark that was asked for", () => {
+  assert.equal(
+    restoredBookmark(JSON.stringify({ bookmark: BOOKMARK, previous_bookmark: "abc-1" }), BOOKMARK),
+    BOOKMARK,
+  );
+  for (const text of [
+    "",
+    "nope",
+    "[]",
+    "{}",
+    "null",
+    JSON.stringify({ previous_bookmark: BOOKMARK }),
+    JSON.stringify({ bookmark: "00000001-00000001-00000001-aaaa" }),
+    JSON.stringify({ bookmark: 5 }),
+  ]) {
+    assert.throws(() => restoredBookmark(text, BOOKMARK), /Could not confirm the restore/, text);
+  }
+  assert.throws(() => restoredBookmark(JSON.stringify({ bookmark: "bad value!" }), "bad value!"), /Could not confirm/);
 });

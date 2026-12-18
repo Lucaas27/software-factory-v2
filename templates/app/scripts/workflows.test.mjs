@@ -614,8 +614,13 @@ test("restore-database.yml runs one wrangler command, a time-travel restore of t
   const run = resRuns().join("\n");
   const wrangler = run.split("\n").filter((l) => /wrangler/.test(l) && !/^\s*#/.test(l));
   assert.equal(wrangler.length, 1, wrangler.join("\n"));
-  assert.match(wrangler[0], /^\s*npx wrangler d1 time-travel restore "\$DB" --bookmark "\$BOOKMARK"\s*$/);
+  assert.match(
+    wrangler[0],
+    /^\s*RESULT=\$\(npx wrangler d1 time-travel restore "\$DB" --bookmark "\$BOOKMARK" --json\) \|\| \{/,
+  );
   assert.match(run, /DB=\$\(node scripts\/names\.mjs worker "\{\{slug\}\}" production\)/);
+  assert.match(run, /release-facts\.mjs restored-bookmark "\$BOOKMARK"/);
+  assert.doesNotMatch(run, /echo[^\n]*\$RESULT/);
   assert.equal(res.steps.find((s) => s.id === "restore").env.BOOKMARK, "${{ inputs.bookmark }}");
   assert.doesNotMatch(run, /d1 (?!time-travel restore)/);
   assert.doesNotMatch(run, /wrangler (?:deploy|rollback|secret|r2|d1 execute|d1 migrations|d1 create|d1 delete)/);
@@ -666,4 +671,25 @@ test("restore-database.yml posts a restore marker with deployed false on the inp
   }
   assert.equal(marker.steps[0].with["persist-credentials"], false);
   assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
+});
+
+test("restore-database.yml finds the database name without the token, and bounds the restore step", () => {
+  const db = res.steps.find((s) => s.id === "db");
+  assert.equal(db.env, undefined);
+  assert.match(db.run, /names\.mjs worker "\{\{slug\}\}" production/);
+  const step = res.steps.find((s) => s.id === "restore");
+  assert.equal(step.env.DB, "${{ steps.db.outputs.name }}");
+  assert.equal(step["timeout-minutes"], 10);
+  for (const other of res.steps.filter((s) => s !== step)) {
+    assert.equal(other.env?.CLOUDFLARE_API_TOKEN, undefined, other.name);
+  }
+});
+
+test("restore-database.yml notes a cancellation just before the summary, and the jobs have timeouts", () => {
+  const at = res.steps.findIndex((s) => s.id === "summary");
+  assert.equal(res.steps[at - 1].if, "cancelled()");
+  assert.match(res.steps[at - 1].run, /CANCELLED=true/);
+  assert.equal(res.steps[at].if, "always()");
+  assert.equal(res["timeout-minutes"], 20);
+  assert.equal(restore.jobs.marker["timeout-minutes"], 10);
 });

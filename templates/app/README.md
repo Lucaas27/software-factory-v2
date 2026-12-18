@@ -117,5 +117,7 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
 - Rolling back a web Worker that serves static assets is expected to work like any other Worker.
 - `wrangler d1 time-travel restore <db> --bookmark ...` asks "OK to proceed (y/N)" with a default of no. The Wrangler
   source answers yes without asking when it runs in CI (GitHub sets `CI=true`), and `restore-database.yml` relies on that. The
-  documentation also lists `--force` (`-f`), but it is not used because the source read here shows no such flag. If a run
-  ever waits for an answer, the step times out and the marker says the restore failed.
+  documentation also lists `--force` (`-f`), but it is not used because the source read here shows no such flag. The step
+  runs it with `--json`, which skips the prompt, and requires the JSON result's `bookmark` to equal the bookmark asked for
+  (`restoredBookmark` in `scripts/release-facts.mjs`); that field name is read from Wrangler's source and is unproven
+  against a real restore. Any other answer fails the step with a fixed sentence.
