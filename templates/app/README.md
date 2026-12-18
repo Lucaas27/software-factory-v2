@@ -14,13 +14,13 @@ Run `npm install` once, then `npm run check` for format, lint, type check and ev
 The factory fills these in when it copies the template into a new repository. They are written
 as `{{placeholder}}` in any text file.
 
-| Placeholder | Meaning |
-| --- | --- |
-| `{{name}}` | The repository name as given. |
-| `{{slug}}` | The repository name lowercased: letters, digits and dashes, at most 40 characters. Used in Worker names. |
-| `{{displayName}}` | The product name as people read it. |
-| `{{bundleId}}` | The iOS bundle ID, for example `dev.example.myapp`. |
-| `{{owner}}` | The GitHub account or organisation that owns the repository. |
+| Placeholder       | Meaning                                                                                                  |
+| ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `{{name}}`        | The repository name as given.                                                                            |
+| `{{slug}}`        | The repository name lowercased: letters, digits and dashes, at most 40 characters. Used in Worker names. |
+| `{{displayName}}` | The product name as people read it.                                                                      |
+| `{{bundleId}}`    | The iOS bundle ID, for example `dev.example.myapp`.                                                      |
+| `{{owner}}`       | The GitHub account or organisation that owns the repository.                                             |
 
 Package names inside the template are fixed (`app`, `@app/shared`) because npm rejects placeholders in names.
 

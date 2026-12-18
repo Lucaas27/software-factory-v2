@@ -7,7 +7,8 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "biome check . && npm run typecheck --workspaces --if-present && npm run test --workspaces --if-present"
+    "check": "biome check . && npm run typecheck --workspaces --if-present && npm run test --workspaces --if-present && node --test scripts/*.test.mjs && node scripts/check-structure.mjs",
+    "check:tests-changed": "node scripts/check-tests-changed.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
