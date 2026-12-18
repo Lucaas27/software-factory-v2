@@ -244,7 +244,6 @@ test("secrets are read as names once, and nothing asks for a value", async () =>
 });
 
 const watched = { apiUrl: "https://api.shop.example" };
-const up = () => ({ failures: 0, downSince: null, announcedDown: false, checkedAt: 1 });
 
 test("item 8: watched needs a known API address and a passing last check", async () => {
   expect((await world().run())[7]).toMatchObject({ state: "factory" });
@@ -257,7 +256,6 @@ test("item 8: watched needs a known API address and a passing last check", async
   // One failure is not yet down, but the last check did not pass.
   const once = () => ({ failures: 1, downSince: 5, announcedDown: false, checkedAt: 9 });
   expect((await world({ setup: watched, watching: { uptime: once } }).run())[7]).toMatchObject({ state: "failed" });
-  expect(up().failures).toBe(0);
 });
 
 test("item 9: the Cloudflare read token calls account(); a missing token is the owner's with the Settings hint", async () => {
@@ -307,16 +305,31 @@ test("item 10: the Expo read token passes when usage gives at least one number",
   expect(refused).toMatchObject({ state: "failed", detail: "Expo could not be reached." });
 });
 
-test("a token value is never requested or shown: the reads take no argument and the details hold no secret", async () => {
+test("an address the uptime check refuses is failed, with the reason", async () => {
+  for (const apiUrl of ["https://localhost", "https://10.0.0.1", "https://intranet"]) {
+    const item = (await world({ setup: { apiUrl } }).run())[7];
+    expect(item).toMatchObject({ state: "failed", detail: expect.stringContaining("not one the factory checks") });
+  }
+});
+
+test("a token value is never requested or shown", async () => {
   const secret = "cf-secret-value-1234";
   const w = world({
     setup: watched,
     watching: {
       cloudflare: async (...args: unknown[]) => {
         expect(args).toHaveLength(0);
-        throw new CloudflareReadError("Cloudflare refused the read token's request (status 403).");
+        throw new CloudflareReadError(`Cloudflare refused the read token's request (status 403).`);
+      },
+      expo: async (...args: unknown[]) => {
+        expect(args).toHaveLength(0);
+        throw new ExpoReadError(`Expo refused the read token's request (status 401).`);
       },
     },
   });
-  expect(JSON.stringify(await w.run())).not.toContain(secret);
+  const text = JSON.stringify(await w.run());
+  expect(text).toContain("status 403");
+  expect(text).toContain("status 401");
+  expect(text).not.toContain(secret);
+  expect(text).not.toMatch(/Bearer/);
 });

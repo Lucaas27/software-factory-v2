@@ -157,7 +157,7 @@ message:
 
 - **Down:** the summary is "Production is down." and the message reads "<app> production is down. The API has not
   answered for 2 minutes: <reason>." ("The web app" for the web address). The reason is "status <code>", "timed out" or
-  "could not connect", for example "status 503".
+  "could not connect", for example "status 503". "status 200" means `/health` answered without `{"ok":true}`.
 - **Back:** the summary is "Production is back." and the message reads "<app> production is back. The API answers again
   after <N> minutes." ("after 1 minute" for one; "The web app answers again" for the web address).
 

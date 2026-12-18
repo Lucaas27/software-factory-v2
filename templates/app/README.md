@@ -153,6 +153,8 @@ against a real account (the same list is in the factory's `docs/HANDOFF.md`):
   `d1StorageAdaptiveGroups` with `databaseSizeBytes`, `workersInvocationsAdaptive` with `scriptName`, the R2 datasets,
   and the variable types `Date!` and `Time!`. A wrong field fails only its own dataset (each has its own query), and that
   dataset's metrics are listed as "Could not read". Whether the token also needs R2 or D1 permissions is not known.
+- The GraphQL account variable is declared `$accountTag: string!` (lowercase `string`); whether Cloudflare accepts that
+  spelling for its `String!` type is unproven. If not, every Cloudflare usage read fails and is listed as "Could not read".
 - Workers Logs' free daily allowance, and that logging stops (and does not bill) past it. If it stops, errors after that
   point are not seen that day.
 - The Resend quota headers (`x-resend-daily-quota`, `x-resend-monthly-quota`): the template logs them only when they

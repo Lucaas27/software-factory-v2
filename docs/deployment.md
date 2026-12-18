@@ -134,9 +134,11 @@ each one with exactly these permissions and nothing more:
    one account the apps live in, not "All accounts". Add no Zone or User permission and no write permission. Paste it in
    Settings, "Watching production", "Cloudflare read token". The factory finds the account with `GET /accounts`, and
    there must be exactly one; the checklist item "The Cloudflare read token works" says why if not.
-2. **Expo read token** (`expo_read`). On expo.dev open the account (or organization), Access (Settings), Robot users,
-   create a robot and give it the **Viewer** role, then create an access token for that robot. Do not use a personal
-   token and do not give the robot a higher role. Paste it in Settings, "Watching production", "Expo read token".
+2. **Expo read token** (`expo_read`). On expo.dev open the account's Access tokens settings page, under Robot users
+   create a robot with the Viewer role, then create an access token for it. Do not use a personal token. Paste it in
+   Settings, "Watching production", "Expo read token". Expo's billing pages are for Owners and Admins, so if the
+   checklist says the Expo read token cannot read usage, an Admin robot may be needed. That is your call, because Admin
+   can do more.
 
 The checklist items "The Cloudflare read token works" and "The Expo read token works" call each token once, live, every
 time the checklist is shown. Whether an analytics-only token may call `GET /accounts`, and whether a viewer robot may

@@ -1,4 +1,5 @@
 import { ActionsSecretError } from "../scm/github-secrets.ts";
+import { watchableHost } from "../server/production-uptime.ts";
 import type { AppProduction, ProductionRelease } from "../storage/app-production.ts";
 import type { UptimeTarget } from "../storage/production-watch.ts";
 import { actionsSecretNames, requiredSharedSecrets } from "../storage/tokens.ts";
@@ -197,10 +198,20 @@ export async function appChecklist(
     }),
     await check("Production release", async () => releaseState(store.latestRelease(repository.id))),
     await check("Production is being watched", async () => {
-      if (!store.production(repository.id).apiUrl) {
+      const apiUrl = store.production(repository.id).apiUrl;
+
+      if (!apiUrl) {
         return {
           state: "factory",
           detail: "The production address is not known yet. It arrives with the setup result.",
+        };
+      }
+
+      if (!watchableHost(apiUrl)) {
+        return {
+          state: "failed",
+          detail:
+            "The production address is not one the factory checks (localhost, an IP address or a name with no dot).",
         };
       }
 
