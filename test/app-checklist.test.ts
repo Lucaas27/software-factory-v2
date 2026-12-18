@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { appChecklist, type ChecklistGithub, type ChecklistStore } from "../src/releases/app-checklist.ts";
+import {
+  appChecklist,
+  type ChecklistGithub,
+  type ChecklistStore,
+  type ChecklistWatching,
+} from "../src/releases/app-checklist.ts";
+import { CloudflareReadError } from "../src/releases/cloudflare-read.ts";
+import { ExpoReadError } from "../src/releases/expo-read.ts";
 import { ReleasePublishError } from "../src/releases/github.ts";
 import type { ProductionRelease } from "../src/storage/app-production.ts";
 import { actionsSecretNames } from "../src/storage/tokens.ts";
@@ -49,6 +56,7 @@ function world(
     commits?: string[] | Error;
     setup?: Partial<ReturnType<ChecklistStore["production"]>>;
     latest?: ProductionRelease | null;
+    watching?: Partial<ChecklistWatching>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -91,7 +99,13 @@ function world(
     }),
     latestRelease: () => over.latest ?? null,
   };
-  return { github, store, calls, run: () => appChecklist(repository, github, store) };
+  const watching: ChecklistWatching = {
+    cloudflare: async () => "acct",
+    expo: async () => ({ builds: 1 }),
+    uptime: () => ({ failures: 0, downSince: null, announcedDown: false, checkedAt: 1 }),
+    ...over.watching,
+  };
+  return { github, store, calls, watching, run: () => appChecklist(repository, github, store, watching) };
 }
 
 const byItem = (items: Awaited<ReturnType<typeof appChecklist>>, part: string) => {
@@ -100,9 +114,9 @@ const byItem = (items: Awaited<ReturnType<typeof appChecklist>>, part: string) =
   return found;
 };
 
-test("there are seven items in order", async () => {
+test("there are ten items in order", async () => {
   const items = await world().run();
-  expect(items).toHaveLength(7);
+  expect(items).toHaveLength(10);
   expect(items.map((entry) => entry.item)).toEqual([
     "Shared secrets are set",
     "Expo project ID is filled in",
@@ -111,6 +125,9 @@ test("there are seven items in order", async () => {
     "App Store Connect key is set",
     "Production is set up",
     "Production release",
+    "Production is being watched",
+    "The Cloudflare read token works",
+    "The Expo read token works",
   ]);
 });
 
@@ -209,7 +226,7 @@ test("an item that cannot be read is failed in plain words and the rest still sh
     secrets: new TypeError("fetch failed: Bearer ghp_secret"),
     commits: new ReleasePublishError("GitHub could not be reached. Try again."),
   }).run();
-  expect(items).toHaveLength(7);
+  expect(items).toHaveLength(10);
   expect(items[0]).toMatchObject({ state: "failed", detail: "GitHub could not be reached." });
   expect(items[4]).toMatchObject({ state: "failed" });
   expect(items[1]).toMatchObject({ state: "failed" });
@@ -224,4 +241,82 @@ test("secrets are read as names once, and nothing asks for a value", async () =>
   expect(w.calls.filter((call) => call === "secrets")).toHaveLength(1);
   expect(Object.keys(w.github).sort()).toEqual(["comments", "file", "latestRun", "recentCommits", "secretNames"]);
   expect(byItem(await w.run(), "shared").detail ?? "").not.toMatch(/ghp_|sk-/);
+});
+
+const watched = { apiUrl: "https://api.shop.example" };
+const up = () => ({ failures: 0, downSince: null, announcedDown: false, checkedAt: 1 });
+
+test("item 8: watched needs a known API address and a passing last check", async () => {
+  expect((await world().run())[7]).toMatchObject({ state: "factory" });
+  expect((await world({ setup: watched, watching: { uptime: () => null } }).run())[7]).toMatchObject({
+    state: "factory",
+  });
+  expect((await world({ setup: watched }).run())[7]).toMatchObject({ state: "done" });
+  const down = () => ({ failures: 2, downSince: 5, announcedDown: true, checkedAt: 9 });
+  expect((await world({ setup: watched, watching: { uptime: down } }).run())[7]).toMatchObject({ state: "failed" });
+  // One failure is not yet down, but the last check did not pass.
+  const once = () => ({ failures: 1, downSince: 5, announcedDown: false, checkedAt: 9 });
+  expect((await world({ setup: watched, watching: { uptime: once } }).run())[7]).toMatchObject({ state: "failed" });
+  expect(up().failures).toBe(0);
+});
+
+test("item 9: the Cloudflare read token calls account(); a missing token is the owner's with the Settings hint", async () => {
+  let calls = 0;
+  const ok = world({
+    watching: {
+      cloudflare: async () => {
+        calls += 1;
+        return "acct";
+      },
+    },
+  });
+  expect((await ok.run())[8]).toMatchObject({ state: "done" });
+  expect(calls).toBe(1);
+  const missing = (await world({ watching: { cloudflare: null } }).run())[8];
+  expect(missing).toMatchObject({ state: "owner" });
+  expect(missing?.detail).toContain("Settings");
+  expect(missing?.detail).toContain("cloudflare_read");
+  const refused = (
+    await world({
+      watching: {
+        cloudflare: async () => {
+          throw new CloudflareReadError("Cloudflare refused the read token's request (status 403).");
+        },
+      },
+    }).run()
+  )[8];
+  expect(refused).toMatchObject({ state: "failed", detail: expect.stringContaining("403") });
+});
+
+test("item 10: the Expo read token passes when usage gives at least one number", async () => {
+  expect((await world().run())[9]).toMatchObject({ state: "done" });
+  expect((await world({ watching: { expo: async () => ({}) } }).run())[9]).toMatchObject({ state: "failed" });
+  const missing = (await world({ watching: { expo: null } }).run())[9];
+  expect(missing).toMatchObject({ state: "owner" });
+  expect(missing?.detail).toContain("Settings");
+  expect(missing?.detail).toContain("expo_read");
+  const refused = (
+    await world({
+      watching: {
+        expo: async () => {
+          throw new ExpoReadError("Expo could not be reached.");
+        },
+      },
+    }).run()
+  )[9];
+  expect(refused).toMatchObject({ state: "failed", detail: "Expo could not be reached." });
+});
+
+test("a token value is never requested or shown: the reads take no argument and the details hold no secret", async () => {
+  const secret = "cf-secret-value-1234";
+  const w = world({
+    setup: watched,
+    watching: {
+      cloudflare: async (...args: unknown[]) => {
+        expect(args).toHaveLength(0);
+        throw new CloudflareReadError("Cloudflare refused the read token's request (status 403).");
+      },
+    },
+  });
+  expect(JSON.stringify(await w.run())).not.toContain(secret);
 });

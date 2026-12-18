@@ -11,7 +11,8 @@ import { cause } from "./release-watch.ts";
 // Once a day, after 01:00 UTC so that yesterday's analytics are complete, the factory reads how much of each free limit
 // the Cloudflare account, Resend and Expo have used, and tells Slack about every metric that reached 70% or 90% (50% for
 // R2, which bills instead of refusing). It only suggests an upgrade. Which day ran and which warnings were given are in
-// the database, so a restart repeats nothing. One Cloudflare GraphQL query and one telemetry query a day.
+// the database, so a restart repeats nothing. Each Cloudflare dataset has its own GraphQL query, so one wrong field costs
+// only its own metrics; Resend has one telemetry query.
 
 const dayMs = 24 * 60 * 60_000;
 const startHour = 1;

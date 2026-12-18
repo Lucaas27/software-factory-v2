@@ -42,6 +42,7 @@ title check. Never run `npm audit`.
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md`, `playbook/app.md` (app repositories; short form in `templates/app/AGENTS.md`), `src/playbook/files.ts` |
 | Design stage | `src/goals/design-pack.ts` (pack checks), `playbook/design.md`, `src/storage/designs.ts` (versions, migration 065), worker upload in `src/workers/execution.ts` and `src/server/workers/api.ts`, pages in `src/server/admin/designs.ts` and `src/app/design/`, `src/server/product-approval.ts`, `src/scm/github-commit.ts`, Slack in `src/slack/` and `src/server/slack-chat.ts`, lead screenshots in `src/server/lead-material.ts`. Design: `docs/superpowers/specs/2026-12-17-design-stage-design.md` |
 | App template and release path | The template: `templates/app` (own `npm run check`, own README; app rules in `playbook/app.md`, short form in its `AGENTS.md`). Renderer: `src/server/app-template.ts` (placeholders `name`, `slug`, `displayName`, `bundleId`, `owner`; drops `apps/web` and marked lines when the product has no web app). Approval wiring: `src/server/product-approval.ts` (checks tokens and the GitHub `workflow` scope, creates the repository, copies shared secrets with `src/scm/github-secrets.ts`, commits template plus `design/`, starts `setup-staging.yml`); shared secrets in Settings, migration 066. Release watcher: `src/server/release-watch.ts`, `release-round.ts`, marker parser `src/releases/marker.ts` (tied to the template's `scripts/release-marker.mjs` by a test), migration 067, run every minute from `claim-maintenance.ts`. Production setup and release: the template's `setup-production.yml`, `release.yml` and `restore-database.yml` (own README), proposals in `src/releases/production-proposal.ts`, buttons in `src/slack/handle.ts` and `src/server/production-actions.ts`, results in `src/server/production-watch.ts`, the checklist in `src/releases/app-checklist.ts`. Production state: `src/releases/production-marker.ts` (tied to `scripts/production-marker.mjs` by a test), `src/storage/app-production.ts`, migration 068. Docs: `deployment.md`, `notifications.md`. Design: `docs/superpowers/specs/2026-12-17-app-template-design.md` |
+| Watching production | Uptime every minute: `src/server/production-uptime.ts` (post first, record after; skips localhost, IP and dotless hosts). New error kinds every 15 minutes: `src/server/production-errors.ts`, read client `src/releases/cloudflare-read.ts`. Free limits once a day: `src/server/usage-check.ts`, limits and prices `src/releases/free-limits.ts`, Expo `src/releases/expo-read.ts`. State: `src/storage/production-watch.ts`, migration 069 (read tokens `cloudflare_read` and `expo_read`, addresses on `app_production`). The three checklist items: `src/releases/app-checklist.ts` with `watchingChecklist` in `src/server/production-actions.ts`. Template side: `/errors`, the mailer's `resend-quota` line, `apps/mobile/src/errors`. Messages: `docs/notifications.md`; owner steps for the tokens: `docs/deployment.md` |
 
 ### Common changes
 
@@ -105,6 +106,38 @@ README's "Unproven" section lists the same items. Expect to fix these on the fir
 - `eas build --profile production --auto-submit` with an App Store Connect key, uploading without an Apple sign-in.
 - `GITHUB_TOKEN` posting the marker comment on a dispatched run's input commit.
 - The `eas update` group output (the update is published but its output is not parsed).
+
+**Watching production: unproven.** Tests and fakes cover the uptime check, error reading, the usage check and the
+checklist items; none of it has run against a real Cloudflare, Resend or Expo account. The template README's "Unproven"
+section lists the same items. Expect to fix these on the first real run:
+
+- The telemetry query's filter keys: `$metadata.level` equal to `error` and `$workers.outcome` equal to `exception`. If
+  neither key matches, no error is ever seen and nothing says so. The answer shape (`result.calculations[0].aggregates`
+  with `count` and `groups`), the group limit of 100, and that a `$metadata.message` group may be null (counted as "(no
+  message)") are from the documentation, not seen live.
+- `GET /accounts` with a token that has only Account Analytics Read and Workers Observability Read: it may need more, or
+  refuse. The factory then cannot find the account and every Cloudflare read fails with a fixed sentence.
+- The Cloudflare GraphQL fields: `d1AnalyticsAdaptiveGroups` with `rowsRead` and `rowsWritten`,
+  `d1StorageAdaptiveGroups` with `databaseSizeBytes`, `workersInvocationsAdaptive` with `scriptName`, the R2 datasets,
+  and the variable types `Date!` and `Time!`. A wrong field fails only its own dataset (each has its own query), and that
+  dataset's metrics are listed as "Could not read". Whether the token also needs R2 or D1 permissions is not known.
+- Workers Logs' free daily allowance, and that logging stops (and does not bill) past it. If it stops, errors after that
+  point are not seen that day.
+- The Resend quota headers (`x-resend-daily-quota`, `x-resend-monthly-quota`): the template logs them only when they
+  are whole numbers, and reads them as the count used. Their real value format, whether they are team-wide, and whether
+  a day without a send gives no line, are unknown. The events view the factory reads them with (filter on `resend-quota`,
+  `result.events.events[]`) is also unproven.
+- Expo's GraphQL usage query (`meActor { accounts }`, then `account.byId.usageMetrics.byBillingPeriod`, metrics
+  `UNIQUE_UPDATERS` and `BUILDS`), copied from eas-cli: whether a robot with the Viewer role may read it. When it cannot,
+  the checklist item fails and the daily message says "Could not read: Expo usage".
+- `ErrorUtils` and unhandled promise rejections on Hermes: the phone chains the global handler and exports an Expo
+  Router `ErrorBoundary`, but whether Hermes sends rejected promises through the handler is not confirmed, so some
+  phone errors may not be reported.
+- The phone report appears in Workers Logs as the JSON line the API writes (`phone-error`), and Worker names are assumed
+  to be `<slug>-api-<stage>` and `<slug>-web-<stage>` from the repository name.
+- R2 and D1 storage readings are a peak over yesterday and today, not a GB-month average. R2 bills by average, so the
+  warning level can run ahead of the bill.
+- Whether a Workers dataset limit of 10,000 groups truncates a very large account (it is not logged).
 
 **Deferred items** are listed in [progress](progress.md#deferred-items).
 

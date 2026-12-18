@@ -1,6 +1,9 @@
 import { ActionsSecretError } from "../scm/github-secrets.ts";
 import type { AppProduction, ProductionRelease } from "../storage/app-production.ts";
+import type { UptimeTarget } from "../storage/production-watch.ts";
 import { actionsSecretNames, requiredSharedSecrets } from "../storage/tokens.ts";
+import { CloudflareReadError } from "./cloudflare-read.ts";
+import { ExpoReadError, type ExpoUsage } from "./expo-read.ts";
 import { ReleasePublishError } from "./github.ts";
 import { lastReleaseMarker } from "./marker.ts";
 import { lastProductionMarker } from "./production-marker.ts";
@@ -38,9 +41,23 @@ export type ChecklistStore = {
   latestRelease(repositoryId: string): ProductionRelease | null;
 };
 
+/**
+ * What the watching items read. `cloudflare` and `expo` are null when that read token is not set. They are called
+ * with no argument and hand back no token: the token stays inside them.
+ */
+export type ChecklistWatching = {
+  cloudflare: (() => Promise<string>) | null;
+  expo: (() => Promise<ExpoUsage>) | null;
+  uptime(
+    repositoryId: string,
+    target: UptimeTarget,
+  ): { failures: number; downSince: number | null; announcedDown: boolean; checkedAt: number } | null;
+};
+
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
 const settingsLink = "Settings → Shared by every app (/settings)";
+const readTokensLink = "Settings → Watching production (/settings)";
 const placeholder = "EAS_PROJECT_ID_PLACEHOLDER";
 const appConfig = "apps/mobile/app.config.ts";
 // How far back a staging result is looked for, since the newest commit may not have been run yet.
@@ -54,7 +71,10 @@ const requiredNames = requiredSharedSecrets.map((name) => actionsSecretNames[nam
 
 // Only these errors carry plain words; anything else may hold a header or a body, so it is not shown.
 function words(error: unknown): string {
-  return error instanceof ReleasePublishError || error instanceof ActionsSecretError
+  return error instanceof ReleasePublishError ||
+    error instanceof ActionsSecretError ||
+    error instanceof CloudflareReadError ||
+    error instanceof ExpoReadError
     ? error.message
     : "GitHub could not be reached.";
 }
@@ -64,6 +84,7 @@ export async function appChecklist(
   repository: Repository,
   github: ChecklistGithub,
   store: ChecklistStore,
+  watching: ChecklistWatching,
 ): Promise<ChecklistItem[]> {
   const { owner, name } = repository;
   const once = <T>(read: () => Promise<T>) => {
@@ -175,6 +196,50 @@ export async function appChecklist(
         : { state: "failed", detail: marker.reason ?? "Setting up production failed. Tap Set up production to retry." };
     }),
     await check("Production release", async () => releaseState(store.latestRelease(repository.id))),
+    await check("Production is being watched", async () => {
+      if (!store.production(repository.id).apiUrl) {
+        return {
+          state: "factory",
+          detail: "The production address is not known yet. It arrives with the setup result.",
+        };
+      }
+
+      const last = watching.uptime(repository.id, "api");
+
+      if (!last) {
+        return { state: "factory", detail: "The first uptime check has not run yet." };
+      }
+
+      return last.failures === 0
+        ? { state: "done" }
+        : { state: "failed", detail: "The last uptime check of the API failed. Check the app's address." };
+    }),
+    await check("The Cloudflare read token works", async () => {
+      if (!watching.cloudflare) {
+        return {
+          state: "owner",
+          detail: `Add the Cloudflare read token (cloudflare_read) in ${readTokensLink}. Without it errors and usage are not watched.`,
+        };
+      }
+
+      await watching.cloudflare();
+
+      return { state: "done" };
+    }),
+    await check("The Expo read token works", async () => {
+      if (!watching.expo) {
+        return {
+          state: "owner",
+          detail: `Add the Expo read token (expo_read) in ${readTokensLink}. Without it Expo usage is not watched.`,
+        };
+      }
+
+      const usage = await watching.expo();
+
+      return usage.updatesMau !== undefined || usage.builds !== undefined
+        ? { state: "done" }
+        : { state: "failed", detail: "Expo usage could not be read." };
+    }),
   ];
 }
 

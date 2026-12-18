@@ -137,3 +137,36 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   runs it with `--json`, which skips the prompt, and requires the JSON result's `bookmark` to equal the bookmark asked for
   (`restoredBookmark` in `scripts/release-facts.mjs`); that field name is read from Wrangler's source and is unproven
   against a real restore. Any other answer fails the step with a fixed sentence.
+
+### Watching production
+
+The factory reads this app's Workers Logs and the account's usage with its own read-only tokens. These have not run
+against a real account (the same list is in the factory's `docs/HANDOFF.md`):
+
+- The telemetry query's filter keys: `$metadata.level` equal to `error` and `$workers.outcome` equal to `exception`. If
+  neither key matches, no error is ever seen and nothing says so. The answer shape (`result.calculations[0].aggregates`
+  with `count` and `groups`), the group limit of 100, and that a `$metadata.message` group may be null (counted as "(no
+  message)") are from the documentation, not seen live.
+- `GET /accounts` with a token that has only Account Analytics Read and Workers Observability Read: it may need more, or
+  refuse. The factory then cannot find the account and every Cloudflare read fails with a fixed sentence.
+- The Cloudflare GraphQL fields: `d1AnalyticsAdaptiveGroups` with `rowsRead` and `rowsWritten`,
+  `d1StorageAdaptiveGroups` with `databaseSizeBytes`, `workersInvocationsAdaptive` with `scriptName`, the R2 datasets,
+  and the variable types `Date!` and `Time!`. A wrong field fails only its own dataset (each has its own query), and that
+  dataset's metrics are listed as "Could not read". Whether the token also needs R2 or D1 permissions is not known.
+- Workers Logs' free daily allowance, and that logging stops (and does not bill) past it. If it stops, errors after that
+  point are not seen that day.
+- The Resend quota headers (`x-resend-daily-quota`, `x-resend-monthly-quota`): the template logs them only when they
+  are whole numbers, and reads them as the count used. Their real value format, whether they are team-wide, and whether
+  a day without a send gives no line, are unknown. The events view the factory reads them with (filter on `resend-quota`,
+  `result.events.events[]`) is also unproven.
+- Expo's GraphQL usage query (`meActor { accounts }`, then `account.byId.usageMetrics.byBillingPeriod`, metrics
+  `UNIQUE_UPDATERS` and `BUILDS`), copied from eas-cli: whether a robot with the Viewer role may read it. When it cannot,
+  the checklist item fails and the daily message says "Could not read: Expo usage".
+- `ErrorUtils` and unhandled promise rejections on Hermes: the phone chains the global handler and exports an Expo
+  Router `ErrorBoundary`, but whether Hermes sends rejected promises through the handler is not confirmed, so some
+  phone errors may not be reported.
+- The phone report appears in Workers Logs as the JSON line the API writes (`phone-error`), and Worker names are assumed
+  to be `<slug>-api-<stage>` and `<slug>-web-<stage>` from the repository name.
+- R2 and D1 storage readings are a peak over yesterday and today, not a GB-month average. R2 bills by average, so the
+  warning level can run ahead of the bill.
+- Whether a Workers dataset limit of 10,000 groups truncates a very large account (it is not logged).

@@ -123,6 +123,27 @@ Program). They are sealed like the other tokens and copied to each new app repos
 **Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
 sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separate session length.
 
+**Read-only tokens for watching production.** Settings has another group, "Watching production", with two tokens that
+only the factory uses. They are never copied to an app repository and no agent sees them. Without them nothing breaks:
+uptime checks still run, but errors and usage are not read, and the app's checklist says which token is missing. Make
+each one with exactly these permissions and nothing more:
+
+1. **Cloudflare read token** (`cloudflare_read`). In the Cloudflare dashboard go to My Profile, API Tokens, Create Token,
+   Create Custom Token. Give it two permissions, both under Account: **Account Analytics: Read** and **Workers
+   Observability: Read** (shown as "Workers Observability" in the list). Under Account Resources choose Include and the
+   one account the apps live in, not "All accounts". Add no Zone or User permission and no write permission. Paste it in
+   Settings, "Watching production", "Cloudflare read token". The factory finds the account with `GET /accounts`, and
+   there must be exactly one; the checklist item "The Cloudflare read token works" says why if not.
+2. **Expo read token** (`expo_read`). On expo.dev open the account (or organization), Access (Settings), Robot users,
+   create a robot and give it the **Viewer** role, then create an access token for that robot. Do not use a personal
+   token and do not give the robot a higher role. Paste it in Settings, "Watching production", "Expo read token".
+
+The checklist items "The Cloudflare read token works" and "The Expo read token works" call each token once, live, every
+time the checklist is shown. Whether an analytics-only token may call `GET /accounts`, and whether a viewer robot may
+read Expo's usage, has not been tried on a real account: see the unproven list in [HANDOFF](HANDOFF.md). If a token stops
+working (revoked, expired), every check that needs it stops quietly, the cause is logged, and the daily usage message
+says "Could not read" until you replace it in Settings.
+
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
 and agents run as the server's user: use trusted repositories only.
@@ -168,7 +189,7 @@ An app made from the template reaches production only through your taps in Slack
 itself and never holds a production secret: the app repository's own workflows do the work, with the Cloudflare and Expo
 tokens you saved in Settings.
 
-1. **Check the Slack message or `status <app>`** for what is missing. It lists seven items and says which ones need you.
+1. **Check the Slack message or `status <app>`** for what is missing. It lists ten items and says which ones need you.
 2. **Set up production** (once per app). When a goal is done and staging has been quiet, the factory proposes a
    release. While production is not set up the proposal has **Set up production** instead of **Release**. Tap it. The
    app's `setup-production.yml` makes the production database and storage bucket, deploys the API (and the web app) of the

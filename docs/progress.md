@@ -227,6 +227,14 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   (`cloudflareRead.quotaLines`) and Expo (`expoRead`, `src/releases/expo-read.ts`). Limits and prices live in
   `src/releases/free-limits.ts`, checked 2026-12-18. One message, no buttons; R2 also warns at 50% because it bills. The
   Expo query, the telemetry events view and several GraphQL fields are unproven (see the Unproven list).
+- Watching production, checklist and docs (3b B5): the checklist has ten items. "Production is being watched" (the
+  API address is known and the last uptime check of the API, from `ProductionWatchStore.uptime`, passed), "The
+  Cloudflare read token works" (calls `account()`) and "The Expo read token works" (calls `usage()`, passes when at least
+  one number comes back) are read live, like the others; a missing token is `owner` with a hint naming Settings,
+  "Watching production". `watchingChecklist` (`src/server/production-actions.ts`) holds the tokens inside the closures:
+  no value is requested or returned. Docs: every new Slack message quoted in `notifications.md`, the owner steps for the
+  two tokens in `deployment.md`, the unproven list in `HANDOFF.md` and the template README, the playbook rule that
+  `console.error` is for real errors only.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

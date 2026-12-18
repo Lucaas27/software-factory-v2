@@ -1,11 +1,14 @@
-import type { ChecklistGithub } from "../releases/app-checklist.ts";
+import type { ChecklistGithub, ChecklistWatching } from "../releases/app-checklist.ts";
+import { cloudflareRead } from "../releases/cloudflare-read.ts";
 import { githubCommits } from "../releases/commits.ts";
+import { expoRead } from "../releases/expo-read.ts";
 import {
   ActionsSecretError,
   dispatchWorkflow,
   latestWorkflowRun,
   listActionsSecretNames,
 } from "../scm/github-secrets.ts";
+import type { ProductionWatchStore } from "../storage/production-watch.ts";
 import type { TokenStore } from "../storage/tokens.ts";
 import { accountToken } from "./product-approval.ts";
 
@@ -51,5 +54,21 @@ export function githubChecklist(tokens: Pick<TokenStore, "read">, fetcher: typeo
     file: (owner, name, path, commit) => commits().file(owner, name, path, commit),
     latestRun: (owner, name, workflow) => latestWorkflowRun({ owner, name, workflow }, accountToken(tokens), fetcher),
     comments: (owner, name, commit) => commits().comments(owner, name, commit),
+  };
+}
+
+/** The reads behind the watching items. The factory's own read tokens are looked up here and never leave this function. */
+export function watchingChecklist(
+  tokens: Pick<TokenStore, "read">,
+  watch: Pick<ProductionWatchStore, "uptime">,
+  fetcher: typeof fetch = fetch,
+): ChecklistWatching {
+  const cloudflare = tokens.read("cloudflare_read");
+  const expo = tokens.read("expo_read");
+
+  return {
+    cloudflare: cloudflare ? () => cloudflareRead({ token: cloudflare, fetcher }).account() : null,
+    expo: expo ? () => expoRead({ token: expo, fetcher }).usage() : null,
+    uptime: (repositoryId, target) => watch.uptime(repositoryId, target),
   };
 }

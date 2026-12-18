@@ -138,7 +138,7 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   ignored: the item is no longer open.
 - **The checklist:** `status <app>` in a direct message (the app is matched by repository name, any case) answers
   "<app>: what it still needs before production" and one line per item: Done, Needs you, Factory or Failed, then the item
-  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same seven items are in the dashboard's Setup card.
+  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same ten items are in the dashboard's Setup card.
 
 A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
 A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a
@@ -155,9 +155,11 @@ Every minute the factory checks each app whose production setup is done and whos
 after 10 seconds and a redirect is a failure. Two failures in a row mean down. Both messages go to the owner's direct
 message:
 
-- **Down:** "<app> production is down. The API (or The web app) has not answered for 2 minutes: status 503." The reason
-  is "status <code>", "timed out" or "could not connect".
-- **Back:** "<app> production is back. The API answers again after <N> minutes."
+- **Down:** the summary is "Production is down." and the message reads "<app> production is down. The API has not
+  answered for 2 minutes: <reason>." ("The web app" for the web address). The reason is "status <code>", "timed out" or
+  "could not connect", for example "status 503".
+- **Back:** the summary is "Production is back." and the message reads "<app> production is back. The API answers again
+  after <N> minutes." ("after 1 minute" for one; "The web app answers again" for the web address).
 
 The message is posted first and recorded after. A post Slack refuses is tried again next minute; "back" is only sent when
 "down" was; a recovery after a "down" that never went out is silent. The state is in the database, so a restart in the
@@ -177,9 +179,10 @@ A **kind** is the Worker plus the message with UUIDs, hex runs of 8 or more char
 200 characters, so "user 12 not found" and "user 40 not found" are one kind. A phone report (the API's `/errors` line)
 is shown as "Phone: <message>".
 
-- **Production:** a kind this repository has not seen before is told in one message per app per check: "New errors in
-  <app> production." then up to 5 lines "<sample> — <count> times (API)" (or "(web)"), then "and N more kinds." Log text is
-  plain text on one line, cut at 200 characters, never markup. The same kind is never told again.
+- **Production:** a kind this repository has not seen before is told in one message per app per check. The summary is
+  "New errors in production." and the message reads "New errors in <app> production." then up to 5 lines "<sample> —
+  <count> times (API)" (or "(web)"; "1 time" for one), then "and N more kinds." ("and 1 more kind."). Log text is plain
+  text on one line, cut at 200 characters, never markup. The same kind is never told again.
 - **Staging:** kinds are only recorded. A staging kind first seen less than 60 minutes ago keeps a release proposal
   waiting, without a message (the quiet rule).
 - **Retries:** the cursor moves only after the kinds are recorded and the Slack post succeeded; a refused post is tried
@@ -194,8 +197,9 @@ Once a day, at the first release round after 01:00 UTC (`src/server/usage-check.
 Slack owner and bot token, not GitHub), the factory reads how much of each free limit is used and warns before it is
 reached. Which day ran is stored in the database, so a restart never asks twice. It reads:
 
-- **Cloudflare** (the `cloudflare_read` token, one GraphQL query): Workers requests, D1 rows read and written (yesterday,
-  full UTC day), D1 and R2 storage (the highest of the last two days) and R2 Class A and B operations (this month so
+- **Cloudflare** (the `cloudflare_read` token; each dataset has its own small GraphQL query, so one that fails costs only
+  its own metrics): Workers requests, D1 rows read and written (yesterday,
+  full UTC day), D1 and R2 storage (the highest reading of yesterday and today: a peak, not a GB-month average, which is what R2 bills) and R2 Class A and B operations (this month so
   far). Limits apply to the whole account, so the message names the 3 apps using the most; a Worker, bucket or database
   that is no app's counts as "other".
 - **Resend** (no key needed): the newest `resend-quota` line each production API logged in the last 7 days, read through
@@ -204,13 +208,25 @@ reached. Which day ran is stored in the database, so a restart never asks twice.
   with it, an answer that cannot be read is told as "Could not read: Expo usage."
 
 A metric warns once when it reaches 70% and once more at 90% for its period (per day, per month; a level that stays,
-like storage, per month). R2 also warns at 50%, because R2 bills past its free amount instead of refusing: its message
-begins "R2 charges past its free amount, so this one can cost money." One message a day holds every metric that warns:
-how full it is, which apps use most, what happens at the limit and what the upgrade costs (each price carries the date it
-was checked and a link, from `src/releases/free-limits.ts`), then "Could not read: ..." for what failed, and "Nothing
-has been changed. Tell me if you want to upgrade." The message has no buttons, and the factory never upgrades anything.
-A refused Slack post records nothing, so the next day tells what is still true. Without the Cloudflare token, while there
-is a production app, its metrics are listed as "Could not read".
+like storage, per month). R2 also warns at 50%, because R2 bills past its free amount instead of refusing. One message a
+day holds every metric that warns. The summary is "An app is nearing a free limit." and each metric is one line, as the
+code builds it:
+
+> <metric> is at <percent>% of the free limit (<used> of <limit> a day|a month). Most of it: <app> <share>%, ... At the
+> limit: <what happens>. Upgrade: <what it costs> (prices checked <date>, <link>).
+
+For R2 the line starts "R2 charges past its free amount, so this one can cost money. " The line ends with "Nothing has
+been changed. Tell me if you want to upgrade." The message has no buttons, and the factory never upgrades anything.
+Prices carry the date they were checked and come from `src/releases/free-limits.ts`. Storage readings are a peak, not
+GB-months: R2 bills by the monthly average, so the percent can read higher than the bill. A refused Slack post records
+nothing, so the next day tells what is still true.
+
+**Could not read.** What failed is listed on one line: "Could not read: <metric>, <metric>." For example when the
+Cloudflare token is missing or refused, a GraphQL field is wrong, or Expo's answer is not understood. When nothing else
+warns, the summary is "Usage could not be fully read." and that line is the whole message. It repeats every day while the
+token stays broken, because each day's check reads again and lists what it still cannot read. An Expo token that was
+never set is not listed (the checklist item says so); a Cloudflare token that is not set is listed while a production app
+exists.
 
 ## Job notifications (Slack)
 
