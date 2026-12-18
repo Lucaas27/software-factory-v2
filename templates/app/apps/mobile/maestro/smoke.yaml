@@ -1,0 +1,5 @@
+# Opens the app and checks the first sample item from packages/shared.
+appId: "{{bundleId}}.staging"
+---
+- launchApp
+- assertVisible: "First sample item"

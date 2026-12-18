@@ -1,0 +1,20 @@
+{
+  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
+  "build": {
+    "staging": {
+      "distribution": "store",
+      "channel": "staging",
+      "env": { "APP_VARIANT": "staging" }
+    },
+    "production": {
+      "distribution": "store",
+      "channel": "production",
+      "autoIncrement": true,
+      "env": { "APP_VARIANT": "production" }
+    }
+  },
+  "submit": {
+    "staging": {},
+    "production": {}
+  }
+}
