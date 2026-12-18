@@ -4,7 +4,8 @@ Monorepo for {{displayName}} ({{owner}}/{{name}}), created from the factory's ap
 
 ## Layout
 
-- `apps/*`: the apps (api, mobile, web are added by later template steps).
+- `apps/*`: the apps (`api`, `mobile`, and `web` when the product has one).
+- `apps/web`: the web app (Vite + React on Cloudflare static assets). `/dev` exists only outside production builds. <!-- web -->
 - `packages/shared`: data shapes (zod schemas) and business rules shared by every app.
 
 Run `npm install` once, then `npm run check` for format, lint, type check and every test.
@@ -29,7 +30,7 @@ Package names inside the template are fixed (`app`, `@app/shared`) because npm r
 
 ## Web-only lines
 
-A line that exists only for the web app ends with `# web` (YAML) or `// web` (TypeScript). The factory drops
+A line that exists only for the web app ends with `# web` (YAML), `// web` (TypeScript) or `<!-- web -->` (Markdown). The factory drops
 those lines when the product has no web app. JSON files carry no marker: the `apps/*` workspace glob
 simply matches nothing when `apps/web` is absent.
 
