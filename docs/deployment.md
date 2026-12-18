@@ -116,6 +116,9 @@ git fetch branch.bundle BRANCH:BRANCH   # in your own clone of the repository
 
 Everything else is created in the data folder: `secret.key` (seals tokens, repository secrets and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
+Settings also has a group, "Shared by every app": the Cloudflare and Expo tokens (both required before an app can be
+created), a Resend key and the App Store Connect key, key ID and issuer ID (optional, they need the Apple Developer
+Program). They are sealed like the other tokens and copied to each new app repository.
 
 **Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
 sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separate session length.

@@ -142,7 +142,9 @@ is no longer a draft) is the same 404 `not_found`.
 - `GET /agents`, `POST/DELETE /agents/{codex|copilot}/sign-in`, `POST …/sign-out`: sign agents in on the machine that
   runs jobs.
 - `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`, `bitbucket_publish`,
-  and the sign-in ones). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
+  the sign-in ones and the secrets shared by every app: `cloudflare`, `expo`, `resend`, `app_store_connect_key`
+  (base64 of the .p8 file, up to 4,096 characters; others up to 1,024), `app_store_connect_key_id`,
+  `app_store_connect_issuer`). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
 - `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST

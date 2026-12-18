@@ -141,3 +141,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   the template's `AGENTS.md`. The lead sends back a pull request that changes code with no test change in a repository
   whose playbook is set, unless the title starts with `docs:` or `style:`. CI has a `template` job that installs and
   checks `templates/app`.
+- Shared secrets: Settings has a group "Shared by every app" (Cloudflare and Expo tokens required; Resend key and the
+  App Store Connect key, key ID and issuer ID optional). Stored sealed like other tokens; migration 066 allows the names.

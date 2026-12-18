@@ -2,7 +2,7 @@ import { z } from "zod";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import { SignInError } from "../../agents/sign-in.ts";
 import { gitIdentityInput, settingsUpdateInput } from "../../storage/settings.ts";
-import { tokenName, tokenValue } from "../../storage/tokens.ts";
+import { tokenName, tokenValueFor } from "../../storage/tokens.ts";
 import { RequestError, readJson } from "../http.ts";
 import { deliveryWords, jobProviders } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
@@ -162,9 +162,9 @@ export function settingsHandlers(context: Context): Handler {
           ? tokens.set(
               name,
               z
-                .object({ value: tokenValue })
+                .object({ value: tokenValueFor(name) })
                 .strict()
-                .parse(await readJson(request, 4_096)).value,
+                .parse(await readJson(request, 8_192)).value,
             )
           : tokens.remove(name);
       log({
