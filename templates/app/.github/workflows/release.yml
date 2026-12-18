@@ -224,6 +224,8 @@ jobs:
           APP_VARIANT: production
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           VERSION: ${{ inputs.version }}
+          # Inlined into the bundle by an update; the phone reports its errors to this address.
+          EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
         run: |
           cd apps/mobile
           npx eas-cli update --branch production --message "v$VERSION" --non-interactive

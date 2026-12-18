@@ -107,6 +107,10 @@ workspace's `typecheck` and `test`.
 
 Both API Worker configs set `"observability": {"enabled": true}`, so the factory can read errors from Workers Logs. The web Worker serves static assets only and has no script, so it is left alone. `POST /errors` takes phone error reports (JSON `message`, and optionally `stack`, `fatal`, `version`, `updateId`; at most 8 KB; 30 a minute per isolate, and every request counts toward that cap, valid or not) and logs one `phone-error` line. After each Resend send the mailer logs a `resend-quota` line from Resend's daily and monthly quota headers.
 
+## Phone errors
+
+The phone app reports its JavaScript errors (`apps/mobile/src/errors/report.ts`) to its own API's `/errors` route: the global handler is chained, and the root layout exports an Expo Router `ErrorBoundary`. The API address comes from `EXPO_PUBLIC_API_URL`, which `staging.yml` and `release.yml` set from the API deploy step in the env of the `eas update` step, so an update bakes it into the bundle. When it is absent (development, or a store build before its first update; EAS cloud builds do not get the runner's env) nothing is reported. So a build-only release reports errors only after its next update.
+
 ## Unproven
 
 These shapes come from the Wrangler and EAS CLI documentation and source, not from a real production release. Each reader

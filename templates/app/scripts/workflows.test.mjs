@@ -705,3 +705,19 @@ test("restore-database.yml notes a cancellation just before the summary, and the
   assert.equal(res["timeout-minutes"], 20);
   assert.equal(restore.jobs.marker["timeout-minutes"], 10);
 });
+
+test("both eas update steps get the API address from the deploy step's output, through env", () => {
+  for (const [n, id] of [
+    ["staging", "phone"],
+    ["release", "phone_update"],
+  ]) {
+    const job = Object.values(docs[n].jobs).find((j) => (j.steps ?? []).some((s) => s.id === id));
+    const step = job.steps.find((s) => s.id === id);
+    assert.match(step.run, /eas-cli update/, `${n}.yml ${id}`);
+    assert.equal(step.env.EXPO_PUBLIC_API_URL, "${{ steps.api.outputs.url }}", `${n}.yml ${id}`);
+    const api = job.steps.find((s) => s.id === "api");
+    assert.match(api.run, /release-facts\.mjs worker-url/, `${n}.yml api step prints its address`);
+    assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/, `${n}.yml api step sets the url output`);
+    assert.ok(job.steps.indexOf(api) < job.steps.indexOf(step), `${n}.yml api deploys before the update`);
+  }
+});

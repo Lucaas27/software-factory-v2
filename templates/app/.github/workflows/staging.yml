@@ -51,7 +51,11 @@ jobs:
           sed "s/staging-database-id/$ID/" apps/api/wrangler.jsonc > "$CONFIG"
           trap 'rm -f "$CONFIG"' EXIT
           npx wrangler d1 migrations apply "$DB" --remote --config "$CONFIG"
-          npx wrangler deploy --config "$CONFIG"
+          API=$(node scripts/names.mjs worker "{{slug}}" api-staging)
+          npx wrangler deploy --config "$CONFIG" 2>&1 | tee "$RUNNER_TEMP/api.log"
+          URL=$(node scripts/release-facts.mjs worker-url "$API" < "$RUNNER_TEMP/api.log")
+          [ -n "$URL" ] || { echo "The staging API address was not printed by the deploy."; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Build and deploy the web app # web
         id: web # web
         shell: bash # web
@@ -102,6 +106,8 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
           KIND: ${{ steps.decide.outputs.kind }}
+          # Inlined into the bundle by an update; the phone reports its errors to this address.
+          EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
         run: |
           SUBJECT=$(git log -1 --format=%s)
           cd apps/mobile
