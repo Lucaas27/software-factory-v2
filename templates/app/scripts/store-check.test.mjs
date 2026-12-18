@@ -18,12 +18,17 @@ const withInfo = (patch) => {
 test("the template's own file passes", () => {
   assert.deepEqual(checkStore(starting(), good), []);
 });
-test("a 30-character title passes and a 31-character one fails", () => {
-  assert.deepEqual(checkStore(withInfo({ title: "a".repeat(30) }), good), []);
-  assert.equal(checkStore(withInfo({ title: "a".repeat(31) }), good).length, 1);
+const ready = { APP_IPHONE_67: shots(3) };
+test("a 31-character title or subtitle passes with 0 screenshots and fails with 3", () => {
+  assert.deepEqual(checkStore(withInfo({ title: "a".repeat(31), subtitle: "b".repeat(31) }), good), []);
+  assert.deepEqual(checkStore(withInfo({ title: "a".repeat(30), screenshots: ready }), good), []);
+  assert.equal(checkStore(withInfo({ title: "a".repeat(31), screenshots: ready }), good).length, 1);
+  assert.equal(checkStore(withInfo({ subtitle: "b".repeat(31), screenshots: ready }), good).length, 1);
 });
-test("a long subtitle fails", () => {
-  assert.equal(checkStore(withInfo({ subtitle: "a".repeat(31) }), good).length, 1);
+test("screenshots that are not a list are reported, not thrown on", () => {
+  assert.deepEqual(checkStore(withInfo({ screenshots: { APP_IPHONE_67: "a.png" } }), good), [
+    "The screenshots must be a list.",
+  ]);
 });
 test("100 characters of keywords pass and 101 fail", () => {
   const fit = ["a".repeat(49), "b".repeat(50)]; // 49 + comma + 50
