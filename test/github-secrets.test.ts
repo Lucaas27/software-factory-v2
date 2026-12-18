@@ -2,7 +2,16 @@ import sodium from "libsodium-wrappers";
 import { expect, test } from "vitest";
 import { ActionsSecretError, dispatchWorkflow, putActionsSecrets } from "../src/scm/github-secrets.ts";
 
-type Call = { method: string; url: string; authorization: string | null; body: unknown };
+type Call = {
+  method: string;
+  url: string;
+  authorization: string | null;
+  body: unknown;
+  redirect: unknown;
+  hasTimeout: boolean;
+  apiVersion: string | null;
+  userAgent: string | null;
+};
 
 const token = "ghs_secret-token-123";
 const api = "https://api.github.com/repos/acme/side-quest";
@@ -26,11 +35,11 @@ function fakeGitHub(
       url,
       authorization: headers.get("authorization"),
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      redirect: init?.redirect,
+      hasTimeout: init?.signal instanceof AbortSignal,
+      apiVersion: headers.get("x-github-api-version"),
+      userAgent: headers.get("user-agent"),
     });
-    expect(init?.redirect).toBe("error");
-    expect(init?.signal).toBeInstanceOf(AbortSignal);
-    expect(headers.get("x-github-api-version")).toBe("2022-11-28");
-    expect(headers.get("user-agent")).toBe("software-factory");
     if (options.offline) throw new TypeError(`fetch failed ${token}`);
     const extra: Record<string, string> = options.scopes === undefined ? {} : { "x-oauth-scopes": options.scopes };
     if (method === "GET" && url === `${api}/actions/secrets/public-key`) {
@@ -69,6 +78,10 @@ test("each secret is sealed against the repository key and put on its own", asyn
     "PUT /actions/secrets/CLOUDFLARE_API_TOKEN",
     "PUT /actions/secrets/EXPO_TOKEN",
   ]);
+  expect(github.calls.every((call) => call.redirect === "error" && call.hasTimeout)).toBe(true);
+  expect(github.calls.every((call) => call.apiVersion === "2022-11-28" && call.userAgent === "software-factory")).toBe(
+    true,
+  );
   const puts = github.calls.filter((call) => call.method === "PUT");
   expect(puts.every((call) => call.authorization === `Bearer ${token}`)).toBe(true);
   const [first, second] = puts.map((call) => call.body as { key_id: string; encrypted_value: string });
@@ -183,6 +196,10 @@ test("a workflow is started with a post of the ref", async () => {
       url: `${api}/actions/workflows/setup-staging.yml/dispatches`,
       authorization: `Bearer ${token}`,
       body: { ref: "main" },
+      redirect: "error",
+      hasTimeout: true,
+      apiVersion: "2022-11-28",
+      userAgent: "software-factory",
     },
   ]);
 });
@@ -206,4 +223,99 @@ test("a refused or failed start is a plain error without the token", async () =>
     expect(failure).toBeInstanceOf(ActionsSecretError);
     expect((failure as Error).message).not.toContain(token);
   }
+});
+
+test.each(["..", ".", "a/b", "a?x", "a#b", "", "a b"])(
+  "owner or repository name %j is refused before any call",
+  async (bad) => {
+    for (const target of [
+      { owner: bad, name: "side-quest" },
+      { owner: "acme", name: bad },
+    ]) {
+      const github = fakeGitHub();
+      await expect(putActionsSecrets({ ...target, secrets: { A: "v" } }, token, github.fetcher)).rejects.toBeInstanceOf(
+        ActionsSecretError,
+      );
+      await expect(
+        dispatchWorkflow({ ...target, workflow: "a.yml", ref: "main" }, token, github.fetcher),
+      ).rejects.toBeInstanceOf(ActionsSecretError);
+      expect(github.calls).toEqual([]);
+    }
+  },
+);
+
+test("owner and repository names with dots, dashes and underscores are allowed", async () => {
+  const github = fakeGitHub();
+  const url = "https://api.github.com/repos/a-b/my.repo_x-1/actions/workflows/a.yml/dispatches";
+  const fetcher = (async (request: string | URL | Request) => {
+    expect(String(request)).toBe(url);
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  await dispatchWorkflow({ owner: "a-b", name: "my.repo_x-1", workflow: "a.yml", ref: "main" }, token, fetcher);
+  expect(github.calls).toEqual([]);
+});
+
+test("a failure on the third put stops there and says which secrets were saved", async () => {
+  const github = fakeGitHub({ putStatus: (name) => (name === "C" ? 500 : 201) });
+  const secrets = { A: "va-secret", B: "vb-secret", C: "vc-secret", D: "vd-secret", E: "ve-secret", F: "vf-secret" };
+  const failure = await putActionsSecrets({ ...input, secrets }, token, github.fetcher).catch(
+    (error: unknown) => error,
+  );
+
+  expect(failure).toBeInstanceOf(ActionsSecretError);
+  expect((failure as ActionsSecretError).saved).toEqual(["A", "B"]);
+  expect(github.calls.filter((call) => call.method === "PUT").map((call) => call.url.slice(-1))).toEqual([
+    "A",
+    "B",
+    "C",
+  ]);
+  for (const text of [token, ...Object.values(secrets)]) expect((failure as Error).message).not.toContain(text);
+
+  const retry = fakeGitHub();
+  await putActionsSecrets({ ...input, secrets }, token, retry.fetcher);
+  expect(retry.calls.filter((call) => call.method === "PUT")).toHaveLength(6);
+});
+
+test("nothing saved yet gives an empty list", async () => {
+  const github = fakeGitHub({ keyStatus: 403 });
+  const failure = await putActionsSecrets({ ...input, secrets: { A: "v" } }, token, github.fetcher).catch(
+    (error: unknown) => error,
+  );
+  expect((failure as ActionsSecretError).saved).toEqual([]);
+});
+
+test("the granted scopes survive a 4xx on a later put", async () => {
+  const github = fakeGitHub({ putStatus: (name) => (name === "B" ? 403 : 201), scopes: "read:user, repo" });
+  const failure = await putActionsSecrets({ ...input, secrets: { A: "v", B: "v" } }, token, github.fetcher).catch(
+    (error: unknown) => error,
+  );
+  expect((failure as ActionsSecretError).grantedScopes).toEqual(["read:user", "repo"]);
+  expect((failure as ActionsSecretError).saved).toEqual(["A"]);
+});
+
+test("a missing workflow file or branch is not a sign-in problem", async () => {
+  const messages: Record<number, string> = {};
+  for (const status of [404, 422, 500]) {
+    const fetcher = (async () => new Response(`no ${token}`, { status })) as unknown as typeof fetch;
+    const failure = await dispatchWorkflow({ ...input, workflow: "a.yml", ref: "main" }, token, fetcher).catch(
+      (error: unknown) => error,
+    );
+    messages[status] = (failure as Error).message;
+    expect(messages[status]).not.toContain(token);
+  }
+  for (const status of [404, 422]) {
+    expect(messages[status]).toContain("a.yml");
+    expect(messages[status]).toContain("branch");
+    expect(messages[status]).not.toContain("sign in with GitHub again");
+  }
+  expect(messages[404]).not.toBe(messages[422]);
+  expect(messages[500]).toContain("500");
+  expect(messages[500]).not.toContain("branch");
+});
+
+test("a refused start (403) still says to sign in again", async () => {
+  const fetcher = (async () => new Response(null, { status: 403 })) as unknown as typeof fetch;
+  await expect(dispatchWorkflow({ ...input, workflow: "a.yml", ref: "main" }, token, fetcher)).rejects.toThrow(
+    "sign in with GitHub again",
+  );
 });

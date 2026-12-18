@@ -9,10 +9,14 @@ export class ActionsSecretError extends Error {
   /** The scopes GitHub says the token has (x-oauth-scopes), when it said; lets a caller tell a missing scope. */
   readonly grantedScopes: string[] | undefined;
 
-  constructor(message: string, grantedScopes?: string[]) {
+  /** Names (never values) of the secrets put before the failure; a put overwrites, so a retry can send them all again. */
+  readonly saved: string[];
+
+  constructor(message: string, grantedScopes?: string[], saved: string[] = []) {
     super(message);
     this.name = "ActionsSecretError";
     this.grantedScopes = grantedScopes;
+    this.saved = saved;
   }
 }
 
@@ -21,6 +25,10 @@ const MAX_VALUE_BYTES = 48 * 1024;
 const publicKey = z.object({ key_id: z.string().min(1), key: z.string().min(1) });
 
 function repositoryUrl(owner: string, name: string): string {
+  // encodeURIComponent leaves ".." alone and fetch would fold it into the path, sending the token elsewhere.
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(name) || name === "." || name === "..") {
+    throw new ActionsSecretError("The repository owner or name is not one GitHub allows.");
+  }
   return `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
@@ -50,13 +58,14 @@ async function call(
   }
 }
 
-function refused(response: Response, what: string): ActionsSecretError {
+function refused(response: Response, what: string, saved: string[] = []): ActionsSecretError {
   const header = response.headers.get("x-oauth-scopes");
   const scopes = header === null ? undefined : header.split(/[\s,]+/).filter(Boolean);
   const denied = response.status === 401 || response.status === 403 || response.status === 404;
   return new ActionsSecretError(
     denied ? SIGN_IN_AGAIN : `GitHub could not ${what} (${response.status}). Try again.`,
     scopes,
+    saved,
   );
 }
 
@@ -67,6 +76,7 @@ export async function putActionsSecrets(
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
   const entries = Object.entries(input.secrets);
+  repositoryUrl(input.owner, input.name);
 
   // Everything is checked before the first call, so a bad entry leaves the repository's list untouched.
   for (const [secretName, value] of entries) {
@@ -83,6 +93,7 @@ export async function putActionsSecrets(
   if (entries.length === 0) return;
 
   const base = repositoryUrl(input.owner, input.name);
+  const saved: string[] = [];
   const keyResponse = await call(fetcher, token, "GET", `${base}/actions/secrets/public-key`);
   if (!keyResponse.ok) throw refused(keyResponse, "read the repository key");
 
@@ -108,7 +119,8 @@ export async function putActionsSecrets(
       encrypted_value: encrypted,
       key_id: key.key_id,
     });
-    if (!response.ok) throw refused(response, `save the secret ${secretName}`);
+    if (!response.ok) throw refused(response, `save the secret ${secretName}`, saved);
+    saved.push(secretName);
   }
 }
 
@@ -125,12 +137,15 @@ export async function dispatchWorkflow(
     throw new ActionsSecretError("The branch to run the workflow on is not a valid name.");
   }
 
-  const response = await call(
-    fetcher,
-    token,
-    "POST",
-    `${repositoryUrl(input.owner, input.name)}/actions/workflows/${input.workflow}/dispatches`,
-    { ref: input.ref },
-  );
+  const base = repositoryUrl(input.owner, input.name);
+  const response = await call(fetcher, token, "POST", `${base}/actions/workflows/${input.workflow}/dispatches`, {
+    ref: input.ref,
+  });
+  if (response.status === 404 || response.status === 422) {
+    // Unlike the secrets calls, here GitHub says "not found" or "unprocessable" for a missing file or branch too.
+    throw new ActionsSecretError(
+      `GitHub could not start ${input.workflow} (${response.status}). Check that the file exists on the branch "${input.ref}" and has a workflow_dispatch trigger, and that the branch exists.`,
+    );
+  }
   if (response.status !== 204) throw refused(response, `start ${input.workflow}`);
 }
