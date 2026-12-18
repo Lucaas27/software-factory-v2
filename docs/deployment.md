@@ -128,6 +128,10 @@ issues, branches, pull requests and releases, so no token is pasted. It reaches 
 and agents run as the server's user: use trusted repositories only.
 `workflow` lets a job that edits GitHub Actions be pushed; such a change runs in CI with that repository's secrets, so
 read it before merging. Revoke at GitHub › Settings › Applications.
+A token from before `workflow` was asked for still signs in and works for everything else, but cannot push files under
+`.github/workflows` (a new product's repository needs that): sign out and sign in with GitHub once more. The factory
+also copies shared secrets into a new repository's Actions secrets (sealed with libsodium, one put per secret) and
+starts its setup workflow; GitHub refusing either says to sign in again.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
 an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 

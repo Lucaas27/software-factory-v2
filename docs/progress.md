@@ -143,3 +143,6 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   checks `templates/app`.
 - Shared secrets: Settings has a group "Shared by every app" (Cloudflare and Expo tokens required; Resend key and the
   App Store Connect key, key ID and issuer ID optional). Stored sealed like other tokens; migration 066 allows the names.
+- GitHub Actions secrets and workflow start (`src/scm/github-secrets.ts`): `putActionsSecrets` seals each value with
+  libsodium against the repository key and puts it; `dispatchWorkflow` starts a workflow file. The sign-in already asks
+  for `workflow`; an owner whose token lacks it signs in with GitHub once more before approving a new product.
