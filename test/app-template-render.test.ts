@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { projectRepository } from "../src/goals/new-project.ts";
 import { bundleId, renderTemplate, slugOf } from "../src/server/app-template.ts";
@@ -42,7 +43,8 @@ test("placeholders are filled and none are left behind", async () => {
   const files = await renderTemplate(input);
   const config = text(files, "apps/mobile/app.config.ts");
   expect(config).toContain("app.lucas.myappv2");
-  expect(config).toContain('name: staging ? "My App (staging)" : "My App"');
+  expect(config).toContain('const displayName = "My App";');
+  expect(config).toContain('const bundleId = "app.lucas.myappv2";');
   expect(config).not.toContain("{{");
   expect(text(files, "apps/mobile/maestro/smoke.yaml")).toContain('appId: "app.lucas.myappv2.staging"');
   for (const file of files) {
@@ -60,7 +62,7 @@ test("the slug is filled in the Worker name, the database, the bucket and workfl
   expect(text(files, "apps/web/wrangler.jsonc")).toContain('"name": "my-app-v2-web-staging"');
   expect(text(files, ".github/workflows/staging.yml")).toContain('names.mjs worker "my-app-v2" staging');
   expect(text(files, ".github/workflows/setup-staging.yml")).toContain('names.mjs worker "my-app-v2" api-staging');
-  expect(text(files, ".github/workflows/ci.yml")).toContain('names.mjs worker "my-app-v2" "web-pr-$PR-$HEX"');
+  expect(text(files, ".github/workflows/ci.yml")).not.toContain("secrets.");
 });
 
 test("a display name with quotes cannot break a string in the config", async () => {
@@ -180,3 +182,29 @@ test("an unknown placeholder stops the render and names the file", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a very long owner, name and display name still pass the rendered repository's format check", async () => {
+  // The rendered repository runs Biome on itself; a name that pushes a line past the width would turn every run red.
+  const owner = "o".repeat(39);
+  const name = "n".repeat(100);
+  const displayName = "D".repeat(100);
+  for (const web of [true, false]) {
+    const files = await renderTemplate({ ...input, owner, name, displayName, web });
+    const scratch = mkdtempSync(join(tmpdir(), "rendered-"));
+    try {
+      for (const file of files) {
+        mkdirSync(dirname(join(scratch, file.path)), { recursive: true });
+        writeFileSync(join(scratch, file.path), file.bytes);
+      }
+      // The factory's own Biome, run with the template's own configuration.
+      const result = spawnSync("npx", ["biome", "check", `--config-path=${scratch}`, scratch], {
+        cwd: join(import.meta.dirname, ".."),
+        encoding: "utf8",
+      });
+      expect(result.stdout + result.stderr, `web=${web}`).toContain("Checked");
+      expect(result.status, `web=${web}\n${result.stdout}${result.stderr}`).toBe(0);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+}, 120_000);

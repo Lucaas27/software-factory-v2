@@ -6,15 +6,26 @@ import type { ExpoConfig } from "expo/config";
 const variant = process.env.APP_VARIANT;
 const staging = variant === "staging";
 
+// The factory fills in these three values. Each sits alone on its own line, and the formatter is told to
+// leave it, so a long owner, name or display name cannot make the formatter check fail.
+// biome-ignore format: a long name must stay on one line
+const displayName = "{{displayName}}";
+// biome-ignore format: a long name must stay on one line
+const bundleId = "{{bundleId}}";
+// biome-ignore format: a long name must stay on one line
+const slug = "{{slug}}";
+const appName = staging ? `${displayName} (staging)` : displayName;
+const appId = staging ? `${bundleId}.staging` : bundleId;
+
 const config: ExpoConfig = {
-  name: staging ? "{{displayName}} (staging)" : "{{displayName}}",
-  slug: "{{slug}}",
-  scheme: "{{slug}}",
+  name: appName,
+  slug,
+  scheme: slug,
   version: "1.0.0",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
-  ios: { bundleIdentifier: staging ? "{{bundleId}}.staging" : "{{bundleId}}" },
-  android: { package: staging ? "{{bundleId}}.staging" : "{{bundleId}}" },
+  ios: { bundleIdentifier: appId },
+  android: { package: appId },
   plugins: ["expo-router"],
   // A new native fingerprint means a new build; anything else ships as an update.
   runtimeVersion: { policy: "fingerprint" },
