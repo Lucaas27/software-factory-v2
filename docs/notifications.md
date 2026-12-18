@@ -92,13 +92,23 @@ plain text; only the link is markup. If staging has moved on, the message says "
 still sends this one." The buttons:
 
 - **Release** starts the app's `release.yml` for exactly that commit and version. A second tap, or a tap on a proposal
-  that was declined or replaced by a newer one, starts nothing and says so. If GitHub does not start it, the proposal
+  that was declined or replaced by a newer one, starts nothing and says so. Only one production step runs per app at a
+  time: while a release or restore of that app runs (or its setup is starting), Release and Restore database answer
+  "Another production step is still running for <app>. Wait for its result." and start nothing. No new proposal is made
+  while a release of the app runs. If GitHub does not start it, the proposal
   is put back and the message says so.
 - **Set up production** replaces Release while production is not set up. It starts `setup-production.yml` on the
-  default branch's newest commit, once. When setup succeeds the same proposal is posted again with Release.
+  proposal's own commit (the one that passed staging), once: it creates the production Worker, database and bucket and
+  puts that version up, with no database changes and no live check. Its confirm says: "This creates the production
+  Worker, database and bucket, once, and puts up the proposed version. Tap Release after it to run its database
+  changes and make it live." When setup succeeds the same proposal is posted again with Release.
 - **Not yet** declines the proposal; the next goal brings a new one.
-- **Restore database** (offered after a failed release) starts `restore-database.yml` with the restore point stored
-  from that release's own marker, never from anything typed or clicked.
+- **Restore database** (offered after a failed release whose migrations ran) starts `restore-database.yml` with the
+  restore point stored from that release's own marker, never from anything typed or clicked. It is offered only when
+  the previous version was put back or nothing was deployed; it is not offered when the rollback failed and the new
+  code may still be live. The offer is withdrawn (its message shows "This no longer waits for you.") as soon as a
+  newer release of the app is tapped, and a restore is refused after a later release was tapped, because it would
+  also undo that release's database changes.
 
 The production watcher (`src/server/production-watch.ts`, in the minute release round) reads each `factory-production`
 marker, from the Actions bot only, on the commit the tap recorded. These are all the production messages, as they read:
@@ -113,10 +123,11 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   was not restored." This is about the API and web app only; the phone had not been touched yet.
 - **Release failed and could not be put back:** "v1.2.0 failed, and production could not be put back to the previous
   version. Check GitHub now." It links to the repository's Actions page.
-- **Release failed before deploying:** "v1.2.0 did not go out. Nothing changed in production." If its database changes
-  were applied, it adds that a restore is offered next.
+- **Release failed before deploying:** "v1.2.0 did not go out. Nothing changed in production." When the migration step
+  had started, it says instead "v1.2.0 did not go out. The database migrations ran (or partly ran); a restore is offered
+  next." (the last part only when a restore is offered).
 - **The restore offer** ("Restore database", its own message, ref `<release id>:restore`): only when the marker carried
-  a restore point, which means migrations ran. It says it would undo everything written since that time, in UTC.
+  a restore point (migrations ran) and the previous version was put back or nothing was deployed. It says it would undo everything written since that time, in UTC.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
   failed." with the reason.
 - **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."
@@ -127,7 +138,7 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   ignored: the item is no longer open.
 - **The checklist:** `status <app>` in a direct message (the app is matched by repository name, any case) answers
   "<app>: what it still needs before production" and one line per item: Done, Needs you, Factory or Failed, then the item
-  and a short reason. The same seven items are in the dashboard's Setup card.
+  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same seven items are in the dashboard's Setup card.
 
 A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
 A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a

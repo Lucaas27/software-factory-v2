@@ -184,16 +184,22 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   Slack message (ref `<release id>:setup` or `:release`, so Set up production and Release are separate messages and
   setup finishing posts the Release one without a schema change; later result and restore messages are new phases of
   the same ref). **Release** taps the row (once), dispatches `release.yml` with `sha` and `version` from the stored
-  row, and puts the row back to `proposed` if GitHub refuses. **Set up production** reads the default branch head,
-  records it with `markSetupStarting` and dispatches `setup-production.yml` with `marker_sha` (never `redeploy`).
+  row, and puts the row back to `proposed` if GitHub refuses. **Set up production** records the proposal's own sha
+  with `markSetupStarting` and dispatches `setup-production.yml` with it as `marker_sha` (never `redeploy`); the workflow
+  checks `marker_sha` out and deploys it.
   **Restore database** takes the bookmark and commit only from the release row (one guarded `UPDATE ... RETURNING`).
   **Not yet** declines. They use the sign-in token that starts staging's setup; a click is obeyed once, only from the
   saved owner, and only while the proposal is still tappable. `dispatchWorkflow` takes validated `inputs`.
 - Production watcher (B4): `watchProduction` runs in the minute release round, reads production markers (bot only) and
   tells Slack; a failed post is retried, nothing is announced twice; 75 minutes without a marker fails the step. A
-  rolled-back or pre-deploy failure with a restore point offers Restore database as the `<id>:restore` message. `finish`
+  rolled-back or pre-deploy failure with a restore point offers Restore database as the `<id>:restore` message (set by
+  `finish` itself, only when rolled back or nothing was deployed). `finish`
   now records `rolledBack: false` as failed even when the API is live. Untap and cancels clear the proposal's message so
   it is posted again; a stale Set up production tap says production is already set up.
+- Final review fixes: one production step in flight per repository (`tap` and `startRestore` refuse while a release or
+  restore runs or setup is starting; proposals wait while a release runs), restore offers withdrawn when a newer release
+  is tapped and refused after it, a path-based lead stop on `setup-production.yml`, `release.yml`, `restore-database.yml`
+  and `apps/*/wrangler.production.jsonc`, setup deploys the proposal's sha, and several message and checklist fixes.
 - Setup checklist (B5): `appChecklist` (`src/releases/app-checklist.ts`) gives an app repository seven items, each read from
   GitHub on every call (secret names only, the Expo project ID in `app.config.ts`, the latest `setup-staging.yml` run, the
   staging and production-setup markers) except the newest release row, which the factory's own database holds. An item
