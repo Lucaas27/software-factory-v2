@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lastMarker } from "./last-marker.mjs";
+import { lastMarker, lastProductionMarker } from "./last-marker.mjs";
+import { productionMarker } from "./production-marker.mjs";
 import { releaseMarker } from "./release-marker.mjs";
 
 const bot = "github-actions[bot]";
@@ -34,4 +35,26 @@ test("needFingerprint ignores failed or fingerprint-less markers", () => {
     c(2, "b", bot, { kind: "build", ok: false, fingerprint: "f2" }),
   ];
   assert.equal(lastMarker(all, { needFingerprint: true }).fingerprint, "f1");
+});
+
+const p = (id, commit_id, login, result) => ({ id, commit_id, login, body: productionMarker(result) });
+
+test("--production keeps only the Actions bot's successful release markers with a fingerprint", () => {
+  const found = lastProductionMarker([
+    p(1, "a", bot, { step: "release", ok: true, version: "1.0.0", kind: "build", fingerprint: "f1" }),
+    p(2, "b", bot, { step: "release", ok: true, version: "1.0.1", kind: "update", fingerprint: "f2" }),
+    p(3, "c", "someone", { step: "release", ok: true, version: "9.9.9", kind: "build", fingerprint: "evil" }),
+    p(4, "d", bot, { step: "release", ok: false, version: "1.0.2", kind: "update", fingerprint: "f3" }),
+    p(5, "e", bot, { step: "release", ok: true, version: "1.0.3", kind: "none" }),
+    p(6, "f", bot, { step: "setup", ok: true }),
+    p(7, "g", bot, { step: "restore", ok: true, fingerprint: "f4" }),
+    c(8, "h", bot, { kind: "build", ok: true, fingerprint: "staging" }),
+  ]);
+  assert.equal(found.fingerprint, "f2");
+  assert.equal(found.version, "1.0.1");
+});
+
+test("--production finds nothing when no release has succeeded", () => {
+  assert.equal(lastProductionMarker([c(1, "a", bot, { kind: "build", ok: true, fingerprint: "s" })]), null);
+  assert.equal(lastProductionMarker([]), null);
 });

@@ -1,0 +1,364 @@
+# Run only when the owner taps Release. Puts one main-branch commit on production: restore point, migrations, deploy,
+# phone update or build, live checks, and an automatic rollback when a live check fails. The database is never restored here.
+# Lines ending in "# web" are dropped when the product has no web app.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full main-branch commit to release (it also gets the result marker)
+        required: true
+        type: string
+      version:
+        description: The version this release carries, like 1.2.3
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Everything that runs repository code or holds a deploy token only reads the repository.
+    permissions:
+      contents: read
+    outputs:
+      ok: ${{ steps.summary.outputs.ok }}
+      kind: ${{ steps.summary.outputs.kind }}
+      reason: ${{ steps.summary.outputs.reason }}
+      rolled_back: ${{ steps.summary.outputs.rolled_back }}
+      fingerprint: ${{ steps.summary.outputs.fingerprint }}
+      bookmark: ${{ steps.restore.outputs.bookmark }}
+      bookmark_at: ${{ steps.restore.outputs.bookmark_at }}
+    steps:
+      - name: Check the inputs
+        id: validate
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha is not a full commit hash."; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || { echo "version does not look like 1.2.3."; exit 1; }
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit is on the main branch
+        id: ancestor
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          # A commit that was force-pushed away must never reach production.
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "sha is not on the main branch."; exit 1; }
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        id: install
+      - name: Check
+        id: check
+        run: npm run check
+      - name: Decide between an update and a build
+        id: decide
+        shell: bash
+        env:
+          APP_VARIANT: production
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+        run: |
+          FP=$(node scripts/fingerprint.mjs)
+          # Only successful production release markers written by the Actions bot count; no earlier one means a build.
+          PREVIOUS=$(gh api "repos/$REPO/comments" --paginate --jq '.[] | {id, commit_id, login: .user.login, body} | tojson' | node scripts/last-marker.mjs --production | jq -r '.fingerprint // empty')
+          KIND=$(node scripts/native-changed.mjs "$PREVIOUS" "$FP")
+          WHY=""
+          # Without the keys the phone step is skipped and the release still counts.
+          if [ "$KIND" = update ] && [ -z "$EXPO_TOKEN" ]; then KIND=none; WHY=expo; fi
+          if [ "$KIND" = build ] && { [ -z "$APP_STORE_CONNECT_KEY" ] || [ -z "$APP_STORE_CONNECT_KEY_ID" ] || [ -z "$APP_STORE_CONNECT_ISSUER" ]; }; then KIND=none; WHY=asc; fi
+          echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo "why=$WHY" >> "$GITHUB_OUTPUT"
+      - name: Find the production database
+        id: db
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          ID=$(npx wrangler d1 list --json | node --input-type=module -e 'import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)' "$DB") || { echo "The production database was not found."; exit 1; }
+          # The real ID goes into a temporary config that is never committed.
+          sed "s/production-database-id/$ID/" apps/api/wrangler.production.jsonc > apps/api/wrangler.production.tmp.jsonc
+      - name: Record the restore point and what is running now
+        id: restore
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_VARIANT: production
+          KIND: ${{ steps.decide.outputs.kind }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
+          # The bookmark is the database as it is now. Everything written after ASKED is lost if it is restored.
+          ASKED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          POINT=$(npx wrangler d1 time-travel info "$DB" --json | node scripts/release-facts.mjs restore-point "$ASKED")
+          read -r BOOKMARK BOOKMARK_AT <<< "$POINT"
+          echo "bookmark=$BOOKMARK" >> "$GITHUB_OUTPUT"
+          echo "bookmark_at=$BOOKMARK_AT" >> "$GITHUB_OUTPUT"
+          # Empty means the Worker has no earlier version; anything unreadable stops the run.
+          echo "api_prev=$(npx wrangler deployments list --name "$API" --json | node scripts/release-facts.mjs previous-version)" >> "$GITHUB_OUTPUT"
+          echo "web_prev=$(npx wrangler deployments list --name "$WEB" --json | node scripts/release-facts.mjs previous-version)" >> "$GITHUB_OUTPUT" # web
+          if [ "$KIND" = update ]; then
+            cd apps/mobile
+            # An unreadable answer is remembered as such, never as "no earlier update".
+            if GROUP=$(npx eas-cli update:list --branch production --json --limit 1 --non-interactive | node ../../scripts/release-facts.mjs update-group); then
+              echo "group=$GROUP" >> "$GITHUB_OUTPUT"
+            else
+              echo "group_unreadable=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Apply the database migrations
+        id: migrate
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          npx wrangler d1 migrations apply "$DB" --remote --config apps/api/wrangler.production.tmp.jsonc
+      - name: Deploy the API
+        id: api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          # Set before the deploy, so a deploy that stops half way is still put back.
+          echo "attempted=true" >> "$GITHUB_OUTPUT"
+          npx wrangler deploy --config apps/api/wrangler.production.tmp.jsonc 2>&1 | tee "$RUNNER_TEMP/api.log"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          URL=$(node scripts/release-facts.mjs worker-url "$API" < "$RUNNER_TEMP/api.log")
+          [ -n "$URL" ] || { echo "The production API address was not printed by the deploy."; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - name: Build and deploy the web app # web
+        id: web # web
+        shell: bash # web
+        env: # web
+          APP_VARIANT: production # web
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
+        run: | # web
+          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
+          npm run build -w @app/web # web
+          echo "attempted=true" >> "$GITHUB_OUTPUT" # web
+          (cd apps/web && npx wrangler deploy --config wrangler.production.jsonc 2>&1 | tee "$RUNNER_TEMP/web.log") # web
+          echo "deployed=true" >> "$GITHUB_OUTPUT" # web
+          URL=$(node scripts/release-facts.mjs worker-url "$WEB" < "$RUNNER_TEMP/web.log") # web
+          [ -n "$URL" ] || { echo "The production web address was not printed by the deploy."; exit 1; } # web
+          echo "url=$URL" >> "$GITHUB_OUTPUT" # web
+      - name: Update or build the phone app
+        id: phone
+        # A phone failure is reported, but the live checks still run so a healthy release is not rolled back for it.
+        continue-on-error: true
+        if: steps.decide.outputs.kind != 'none'
+        shell: bash
+        env:
+          APP_VARIANT: production
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          KIND: ${{ steps.decide.outputs.kind }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          cd apps/mobile
+          if [ "$KIND" = update ]; then
+            npx eas-cli update --branch production --message "v$VERSION" --non-interactive
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            ASC_FILE="$RUNNER_TEMP/asc-key.p8"
+            trap 'rm -f "$ASC_FILE"' EXIT
+            printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_FILE"
+            export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
+            npx eas-cli build --platform ios --profile production --non-interactive --auto-submit
+          fi
+      - name: Check the release answers
+        id: live
+        shell: bash
+        env:
+          API_URL: ${{ steps.api.outputs.url }}
+          WEB_URL: ${{ steps.web.outputs.url }} # web
+        run: |
+          TARGETS=("$API_URL/health")
+          TARGETS+=("$WEB_URL/") # web
+          node scripts/live-check.mjs "${TARGETS[@]}"
+      - name: Put the previous version back
+        id: rollback
+        # Only after something was deployed and the live checks did not pass. The database is never touched.
+        if: always() && steps.api.outputs.attempted == 'true' && steps.live.outcome != 'success'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_VARIANT: production
+          VERSION: ${{ inputs.version }}
+          API_PREV: ${{ steps.restore.outputs.api_prev }}
+          WEB_PREV: ${{ steps.restore.outputs.web_prev }} # web
+          WEB_ATTEMPTED: ${{ steps.web.outputs.attempted }} # web
+          PUBLISHED: ${{ steps.phone.outputs.published }}
+          GROUP: ${{ steps.restore.outputs.group }}
+          GROUP_UNREADABLE: ${{ steps.restore.outputs.group_unreadable }}
+        run: |
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
+          FAILED=false
+          NOTHING=false
+          put_back() {
+            # No earlier version means there is nothing to put back; it is reported, never guessed.
+            if [ -z "$2" ]; then NOTHING=true; return; fi
+            npx wrangler rollback "$2" --name "$1" --message "Rollback of v$VERSION" || FAILED=true
+          }
+          put_back "$API" "$API_PREV"
+          if [ "$WEB_ATTEMPTED" = true ]; then put_back "$WEB" "$WEB_PREV"; fi # web
+          if [ "$PUBLISHED" = true ]; then
+            if [ "$GROUP_UNREADABLE" = true ]; then
+              FAILED=true
+            elif [ -z "$GROUP" ]; then
+              NOTHING=true
+            else
+              (cd apps/mobile && npx eas-cli update:republish --group "$GROUP" --message "Rollback of v$VERSION" --non-interactive) || FAILED=true
+            fi
+          fi
+          RESULT=done
+          if [ "$NOTHING" = true ]; then RESULT=nothing; fi
+          if [ "$FAILED" = true ]; then RESULT=failed; fi
+          echo "result=$RESULT" >> "$GITHUB_OUTPUT"
+      - name: Note a cancellation
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
+      - name: Summarize what happened
+        id: summary
+        if: always()
+        shell: bash
+        env:
+          VALIDATE: ${{ steps.validate.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          ANCESTOR: ${{ steps.ancestor.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          CHECK: ${{ steps.check.outcome }}
+          DECIDE: ${{ steps.decide.outcome }}
+          DB: ${{ steps.db.outcome }}
+          RESTORE: ${{ steps.restore.outcome }}
+          MIGRATE: ${{ steps.migrate.outcome }}
+          API: ${{ steps.api.outcome }}
+          API_DEPLOYED: ${{ steps.api.outputs.deployed }}
+          WEB: ${{ steps.web.outcome }} # web
+          WEB_DEPLOYED: ${{ steps.web.outputs.deployed }} # web
+          PHONE: ${{ steps.phone.outcome }}
+          LIVE: ${{ steps.live.outcome }}
+          ROLLBACK: ${{ steps.rollback.outcome }}
+          ROLLBACK_RESULT: ${{ steps.rollback.outputs.result }}
+          KIND: ${{ steps.decide.outputs.kind }}
+          WHY: ${{ steps.decide.outputs.why }}
+          FINGERPRINT: ${{ steps.decide.outputs.fingerprint }}
+        run: |
+          OK=false
+          REASON=""
+          # Reasons are fixed sentences; logs never go into the comment.
+          if [ "${CANCELLED:-}" = true ]; then REASON="The run was cancelled before it finished."
+          elif [ "$VALIDATE" != success ]; then REASON="The commit or the version is not valid, so nothing was released."
+          elif [ "$CHECKOUT" != success ] || [ "$ANCESTOR" != success ]; then REASON="The commit is not on the main branch, so nothing was released."
+          elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed, so nothing was released."
+          elif [ "$CHECK" != success ]; then REASON="The checks failed on this commit, so nothing was released."
+          elif [ "$DECIDE" != success ]; then REASON="Comparing the phone app with the last release failed, so nothing was released."
+          elif [ "$DB" != success ]; then REASON="The production database was not found. Run Set up production first."
+          elif [ "$RESTORE" != success ]; then REASON="Reading the restore point or the running versions failed, so nothing was released."
+          elif [ "$MIGRATE" != success ]; then REASON="The database migrations failed, so nothing was released."
+          elif [ "$API" != success ] && [ "$API_DEPLOYED" = true ]; then REASON="The production API address was not printed by the deploy, so it could not be checked."
+          elif [ "$API" != success ]; then REASON="Deploying the production API failed."
+          elif [ "$WEB" != success ] && [ "$WEB_DEPLOYED" = true ]; then REASON="The production web address was not printed by the deploy, so it could not be checked."; # web
+          elif [ "$WEB" != success ]; then REASON="Deploying the production web app failed."; # web
+          elif [ "$LIVE" != success ]; then REASON="A live check failed after the release."
+          elif [ "$PHONE" = failure ]; then REASON="The phone release failed, so the phone stays on the last good version."
+          elif [ "$KIND" = none ] && [ "$WHY" = asc ]; then OK=true; REASON="The phone app needs a new build, but the App Store Connect key is missing. Add it in Settings → Shared by every app, then release again."
+          elif [ "$KIND" = none ] && [ "$WHY" = expo ]; then OK=true; REASON="The phone app was not updated because the Expo token is missing. Add it in Settings → Shared by every app, then release again."
+          else OK=true
+          fi
+          ROLLED_BACK=""
+          if [ "$ROLLBACK" != skipped ] && [ -n "$ROLLBACK" ]; then
+            if [ "$ROLLBACK" = success ] && [ "$ROLLBACK_RESULT" = done ]; then ROLLED_BACK=true; REASON="$REASON The previous version was put back."
+            elif [ "$ROLLBACK" = success ] && [ "$ROLLBACK_RESULT" = nothing ]; then ROLLED_BACK=false; REASON="$REASON There was no previous version to put back."
+            else ROLLED_BACK=false; REASON="$REASON The previous version could not be put back."
+            fi
+          fi
+          # The phone only counts as released when its step worked, so a skipped build is built next time.
+          OUT_KIND=none
+          OUT_FP=""
+          if [ "$PHONE" = success ]; then OUT_KIND="$KIND"; OUT_FP="$FINGERPRINT"; fi
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "kind=$OUT_KIND" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+          echo "rolled_back=$ROLLED_BACK" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$OUT_FP" >> "$GITHUB_OUTPUT"
+  marker:
+    # Posts the one marker comment. It runs no install step and only the small scripts it needs.
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Build the marker line
+        id: build
+        shell: bash
+        env:
+          RELEASE_RESULT: ${{ needs.release.result }}
+          OK: ${{ needs.release.outputs.ok }}
+          KIND: ${{ needs.release.outputs.kind }}
+          REASON: ${{ needs.release.outputs.reason }}
+          ROLLED_BACK: ${{ needs.release.outputs.rolled_back }}
+          FINGERPRINT: ${{ needs.release.outputs.fingerprint }}
+          BOOKMARK: ${{ needs.release.outputs.bookmark }}
+          BOOKMARK_AT: ${{ needs.release.outputs.bookmark_at }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Without a full commit hash there is no commit to leave the marker on.
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha is not a full commit hash, so no marker can be posted."; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || VERSION=""
+          # No outputs at all means the release job stopped before it could summarize.
+          if [ -z "$OK" ]; then
+            OK=false
+            KIND=none
+            REASON="The release run stopped before it could report."
+            if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
+          fi
+          RESULT=$(jq -nc --arg ok "$OK" --arg kind "${KIND:-none}" --arg version "$VERSION" --arg reason "$REASON" --arg rb "$ROLLED_BACK" --arg fp "$FINGERPRINT" --arg bookmark "$BOOKMARK" --arg at "$BOOKMARK_AT" '{step: "release", ok: ($ok == "true"), kind: $kind} + (if $version != "" then {version: $version} else {} end) + (if $rb != "" then {rolledBack: ($rb == "true")} else {} end) + (if $bookmark != "" then {bookmark: $bookmark} else {} end) + (if $at != "" then {bookmarkAt: $at} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
+          echo "marker=$(node scripts/production-marker.mjs "$RESULT")" >> "$GITHUB_OUTPUT"
+      - name: Post the marker on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          MARKER: ${{ steps.build.outputs.marker }}
+        run: gh api "repos/$REPO/commits/$SHA/comments" -f body="$MARKER" --silent

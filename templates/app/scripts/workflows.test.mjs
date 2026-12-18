@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production"];
+const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release"];
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -37,7 +37,7 @@ test("staging.yml: the release job only reads, the marker job alone writes and a
   assert.equal(checkout.with["persist-credentials"], false);
   for (const n of NAMES) {
     for (const [id, job] of Object.entries(docs[n].jobs)) {
-      if ((n === "staging" || n === "setup-production") && id === "marker") continue;
+      if ((n === "staging" || n === "setup-production" || n === "release") && id === "marker") continue;
       assert.notEqual(job.permissions.contents, "write", `${n}.yml job ${id}`);
     }
   }
@@ -91,15 +91,16 @@ test("dropping the lines marked # web leaves valid YAML", () => {
   }
 });
 
-test("every eas, expo, fingerprint and build step sets APP_VARIANT=staging", () => {
+test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own stage", () => {
   const needs = /eas-cli|npx expo|expo export|fingerprint\.mjs|vite build|build:staging/;
   let seen = 0;
   for (const n of NAMES) {
     for (const step of steps(docs[n])) {
       if (!step.run || !needs.test(step.run)) continue;
       seen += 1;
-      const set = step.env?.APP_VARIANT === "staging" || /APP_VARIANT=staging/.test(step.run);
-      assert.ok(set, `${n}.yml step "${step.name}" must set APP_VARIANT=staging`);
+      const stage = n === "release" ? "production" : "staging";
+      const set = step.env?.APP_VARIANT === stage || new RegExp(`APP_VARIANT=${stage}`).test(step.run);
+      assert.ok(set, `${n}.yml step "${step.name}" must set APP_VARIANT=${stage}`);
     }
   }
   assert.ok(seen >= 4, "found the build, fingerprint and eas steps");
@@ -327,4 +328,167 @@ test("setup-production.yml reasons cover checkout, node and install, so they are
   const run = summary.run;
   assert.ok(run.indexOf("$CHECKOUT") < run.indexOf("$VALIDATE"), "checkout is checked before validate");
   assert.ok(run.indexOf("$INSTALL") < run.indexOf("$RESOURCES"), "install is checked before the database");
+});
+
+const release = docs.release;
+const rel = release.jobs.release;
+const at = (id) => rel.steps.findIndex((s) => s.id === id);
+const stepOf = (id) => rel.steps.find((s) => s.id === id);
+
+test("release.yml starts by hand only, with required sha and version, and the marker job alone writes", () => {
+  assert.deepEqual(Object.keys(release.on), ["workflow_dispatch"]);
+  const { inputs } = release.on.workflow_dispatch;
+  assert.deepEqual(Object.keys(inputs).sort(), ["sha", "version"]);
+  assert.equal(inputs.sha.required, true);
+  assert.equal(inputs.version.required, true);
+  assert.deepEqual(release.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(release.jobs).sort(), ["marker", "release"]);
+  assert.equal(rel.permissions.contents, "read");
+  assert.equal(release.jobs.marker.permissions.contents, "write");
+  assert.equal(release.jobs.marker.if, "always()");
+});
+
+test("release.yml shares the production concurrency group and never cancels a run", () => {
+  assert.deepEqual(release.concurrency, { group: "production", "cancel-in-progress": false });
+});
+
+test("release.yml validates sha and version in its very first step, through env", () => {
+  const first = rel.steps[0];
+  assert.equal(first.id, "validate");
+  assert.equal(first.env.SHA, "${{ inputs.sha }}");
+  assert.equal(first.env.VERSION, "${{ inputs.version }}");
+  assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
+  assert.match(first.run, /\^\[0-9\]\{1,6\}\\\.\[0-9\]\{1,6\}\\\.\[0-9\]\{1,6\}\$/);
+  // Nothing that uses an input comes before it.
+  for (const step of rel.steps.slice(1)) assert.ok(rel.steps.indexOf(step) > 0);
+  for (const step of steps(release)) {
+    assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, "inputs reach run scripts through env only");
+  }
+});
+
+test("release.yml checks out exactly the input sha without credentials and refuses a commit off main before installing", () => {
+  const checkout = stepOf("checkout");
+  assert.equal(checkout.with.ref, "${{ inputs.sha }}");
+  assert.equal(checkout.with["fetch-depth"], 0);
+  assert.equal(checkout.with["persist-credentials"], false);
+  assert.match(stepOf("ancestor").run, /git merge-base --is-ancestor "\$SHA" origin\/main/);
+  assert.equal(stepOf("ancestor").env.SHA, "${{ inputs.sha }}");
+  assert.ok(at("validate") < at("checkout") && at("checkout") < at("ancestor") && at("ancestor") < at("install"));
+});
+
+test("release.yml orders check, restore point, migrations, deploys, phone, live checks, rollback", () => {
+  const order = ["install", "check", "restore", "migrate", "api", "web", "phone", "live", "rollback", "summary"];
+  const kept = order.filter((id) => at(id) >= 0);
+  assert.equal(kept.length, order.length);
+  for (let i = 1; i < order.length; i += 1)
+    assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
+  assert.match(stepOf("restore").run, /d1 time-travel info "\$DB" --json/);
+  assert.match(stepOf("restore").run, /deployments list --name "\$API" --json/);
+  assert.match(stepOf("restore").run, /deployments list --name "\$WEB" --json/);
+  assert.match(stepOf("restore").run, /update:list --branch production --json --limit 1/);
+  assert.match(stepOf("migrate").run, /d1 migrations apply "\$DB" --remote/);
+});
+
+test("release.yml only deploys with production configs and never restores the database", () => {
+  const run = commands(release);
+  assert.doesNotMatch(run, /staging/);
+  assert.doesNotMatch(run, /time-travel restore|d1 execute/);
+  for (const line of run.split("\n").filter((l) => /wrangler deploy\b(?!ments)/.test(l))) {
+    assert.match(line, /--config (wrangler\.production\.jsonc|apps\/api\/wrangler\.production\.tmp\.jsonc)/, line);
+  }
+  assert.match(run, /production-database-id/);
+});
+
+test("release.yml rolls back only when something was deployed and the live check did not pass", () => {
+  const rollback = stepOf("rollback");
+  assert.match(rollback.if, /steps\.api\.outputs\.attempted == 'true'/);
+  assert.match(rollback.if, /steps\.live\.outcome != 'success'/);
+  assert.match(stepOf("api").run, /attempted=true[\s\S]*wrangler deploy/);
+  assert.match(rollback.run, /wrangler rollback "\$2" --name "\$1"/);
+  assert.match(rollback.run, /update:republish --group "\$GROUP"/);
+  assert.equal(rollback.env.PUBLISHED, "${{ steps.phone.outputs.published }}");
+  assert.equal(rollback.env.API_PREV, "${{ steps.restore.outputs.api_prev }}");
+  assert.doesNotMatch(rollback.run, /d1 |time-travel/);
+  assert.match(rollback.run, /nothing/);
+  assert.ok(at("live") < at("rollback"));
+});
+
+test("release.yml marks a rollback only when its commands worked, and says when nothing could be put back", () => {
+  const { run } = stepOf("summary");
+  assert.match(run, /ROLLBACK" = success \] && \[ "\$ROLLBACK_RESULT" = done \]; then ROLLED_BACK=true/);
+  assert.match(run, /There was no previous version to put back/);
+  assert.match(run, /could not be put back/);
+});
+
+test("release.yml decides update or build from the last production release marker, and a skipped build leaves no fingerprint", () => {
+  const decide = stepOf("decide");
+  assert.equal(decide.shell, "bash");
+  assert.match(decide.run, /last-marker\.mjs --production/);
+  assert.match(decide.run, /native-changed\.mjs/);
+  assert.match(decide.run, /APP_STORE_CONNECT_KEY_ID/);
+  const phone = stepOf("phone");
+  assert.equal(phone.if, "steps.decide.outputs.kind != 'none'");
+  assert.match(phone.run, /eas-cli update --branch production --message "v\$VERSION"/);
+  assert.match(phone.run, /eas-cli build --platform ios --profile production --non-interactive --auto-submit/);
+  assert.equal(phone.env.VERSION, "${{ inputs.version }}");
+  assert.match(
+    stepOf("summary").run,
+    /if \[ "\$PHONE" = success \]; then OUT_KIND="\$KIND"; OUT_FP="\$FINGERPRINT"; fi/,
+  );
+});
+
+test("release.yml takes the live check addresses from the deploy output and fails with a fixed sentence when absent", () => {
+  assert.match(stepOf("api").run, /worker-url "\$API"/);
+  assert.match(stepOf("api").run, /The production API address was not printed by the deploy/);
+  assert.match(stepOf("live").run, /live-check\.mjs/);
+  assert.equal(stepOf("live").env.API_URL, "${{ steps.api.outputs.url }}");
+  assert.match(stepOf("live").run, /\$API_URL\/health/);
+});
+
+test("release.yml posts its marker on the input sha, from a job with no install", () => {
+  const { marker } = release.jobs;
+  assert.ok([marker.needs].flat().includes("release"));
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  const post = marker.steps.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+  assert.equal(post.env.SHA, "${{ inputs.sha }}");
+  assert.match(post.run, /commits\/\$SHA\/comments/);
+  assert.doesNotMatch(post.run, /GITHUB_SHA/);
+  for (const field of ["rolledBack", "bookmark", "bookmarkAt", "version", "kind", "fingerprint", "reason"]) {
+    assert.match(build.run, new RegExp(field), field);
+  }
+  for (const step of marker.steps) {
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
+  }
+  assert.equal(marker.steps[0].with["persist-credentials"], false);
+  assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
+});
+
+test("release.yml summary reasons cover every step that can stop the run", () => {
+  const summary = stepOf("summary");
+  const names = JSON.stringify(summary.env);
+  for (const id of [
+    "validate",
+    "checkout",
+    "ancestor",
+    "node",
+    "install",
+    "check",
+    "decide",
+    "db",
+    "restore",
+    "migrate",
+    "api",
+    "phone",
+    "live",
+    "rollback",
+  ]) {
+    assert.match(names, new RegExp(`steps\\.${id}\\.outcome`), id);
+  }
+  const { run } = summary;
+  assert.ok(run.indexOf("$VALIDATE") < run.indexOf("$CHECKOUT"));
+  assert.ok(run.indexOf("$RESTORE") < run.indexOf("$MIGRATE"));
+  assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE"));
 });
