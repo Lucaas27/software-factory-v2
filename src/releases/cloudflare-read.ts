@@ -26,6 +26,8 @@ export class CloudflareReadError extends Error {
 }
 
 export type ErrorCount = { script: string; message: string; count: number };
+/** One `resend-quota` log line: when it was logged (epoch ms) and what Resend's headers said. A null field was absent. */
+export type QuotaLine = { script: string; timestamp: number; daily: number | null; monthly: number | null };
 
 const notUnderstood = "Cloudflare's answer was not understood.";
 
@@ -47,6 +49,56 @@ const telemetryAnswer = z.object({
     ),
   }),
 });
+
+// The events view: each event has its time in epoch milliseconds, and its text under $metadata or source. Anything else
+// about an event is ignored, because the shape is not proven against a live account.
+const eventsAnswer = z.object({
+  success: z.literal(true),
+  result: z.object({
+    events: z.object({
+      events: z.array(
+        z.object({
+          timestamp: z.number(),
+          $metadata: z
+            .object({ service: z.string().optional(), message: z.string().optional() })
+            .passthrough()
+            .optional(),
+          source: z.unknown().optional(),
+        }),
+      ),
+    }),
+  }),
+});
+
+const quotaNumber = z.number().int().nonnegative().nullable().catch(null);
+const quotaLine = z.object({ kind: z.literal("resend-quota"), daily: quotaNumber, monthly: quotaNumber });
+
+/** The quota line inside a logged message: the message itself, or its `message` when Workers Logs wrapped it. */
+function quotaOf(text: string | undefined, source: unknown): { daily: number | null; monthly: number | null } | null {
+  const candidates = [text, typeof source === "string" ? source : undefined];
+
+  if (typeof source === "object" && source !== null && typeof (source as { message?: unknown }).message === "string") {
+    candidates.push((source as { message: string }).message);
+  }
+
+  for (const candidate of candidates) {
+    if (candidate === undefined || !candidate.includes("resend-quota")) {
+      continue;
+    }
+
+    try {
+      const found = quotaLine.safeParse(JSON.parse(candidate));
+
+      if (found.success) {
+        return { daily: found.data.daily, monthly: found.data.monthly };
+      }
+    } catch {
+      // Not JSON: look at the next place the text may be.
+    }
+  }
+
+  return null;
+}
 
 const graphqlAnswer = z.object({
   data: z.unknown(),
@@ -173,6 +225,41 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
       }
 
       return found;
+    },
+
+    /**
+     * The `resend-quota` lines the given Workers logged between `from` and `to` (epoch milliseconds), newest first.
+     * One query. The events view's filter and answer shape are unproven against a live account.
+     */
+    async quotaLines(account: string, query: { scripts: string[]; from: number; to: number }): Promise<QuotaLine[]> {
+      const answer = parse(
+        eventsAnswer,
+        await call(`/accounts/${encodeURIComponent(account)}/workers/observability/telemetry/query`, {
+          queryId: "factory-resend-quota",
+          timeframe: { from: query.from, to: query.to },
+          view: "events",
+          parameters: {
+            filterCombination: "and",
+            filters: [
+              { key: "$metadata.service", operation: "in", type: "string", value: query.scripts.join(",") },
+              { key: "$metadata.message", operation: "includes", type: "string", value: "resend-quota" },
+            ],
+            limit: 50,
+          },
+        }),
+      );
+      const found: QuotaLine[] = [];
+
+      for (const event of answer.result.events.events) {
+        const quota = quotaOf(event.$metadata?.message, event.source);
+        const script = event.$metadata?.service;
+
+        if (quota && script) {
+          found.push({ script, timestamp: event.timestamp, ...quota });
+        }
+      }
+
+      return found.sort((a, b) => b.timestamp - a.timestamp);
     },
 
     /** One GraphQL analytics query. Returns its `data`, unparsed: the caller checks the shape it asked for. */

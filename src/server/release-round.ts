@@ -1,5 +1,6 @@
 import { cloudflareRead } from "../releases/cloudflare-read.ts";
 import { githubCommits } from "../releases/commits.ts";
+import { expoRead } from "../releases/expo-read.ts";
 import { githubReleases } from "../releases/github.ts";
 import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
@@ -15,6 +16,7 @@ import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { checkUsage } from "./usage-check.ts";
 
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
@@ -36,6 +38,8 @@ export function createReleaseRound(
     uptimeFetcher?: typeof fetch;
     /** Reaches Cloudflare's API with the read token; set only by tests. */
     cloudflareFetcher?: typeof fetch;
+    /** Reaches Expo's API with the read token; set only by tests. */
+    expoFetcher?: typeof fetch;
     now?: () => number;
   },
 ): ReleaseRound {
@@ -102,6 +106,39 @@ export function createReleaseRound(
             });
           } catch (error) {
             console.error(`[errors] the error check failed: ${cause(error)}`);
+          }
+        }
+
+        // The daily usage check: Cloudflare's own numbers (read token), Resend's through Workers Logs, Expo's with its read
+        // token. It runs without either token and lists what it could not read.
+        if (owner && bot) {
+          const expoToken = tokens.read("expo_read");
+
+          try {
+            await checkUsage({
+              production,
+              watch,
+              repositories,
+              cloudflare: cloudflareToken
+                ? cloudflareRead({ token: cloudflareToken, fetcher: options.cloudflareFetcher ?? fetch })
+                : undefined,
+              expo: expoToken ? expoRead({ token: expoToken, fetcher: options.expoFetcher ?? fetch }) : undefined,
+              now: options.now ?? Date.now,
+              announce: async (text) => {
+                try {
+                  await postMessage(bot, owner, text, fetcher);
+                } catch (error) {
+                  // A message Slack will never take is let go, once logged; any other failure is logged by the caller.
+                  if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
+                    throw error;
+                  }
+
+                  console.error(`[usage] Slack would not take a message: ${error.code}`);
+                }
+              },
+            });
+          } catch (error) {
+            console.error(`[usage] the usage check failed: ${cause(error)}`);
           }
         }
 

@@ -19,7 +19,7 @@ afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
 });
 
-function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean } = {}) {
+function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean; now?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "factory-release-round-"));
   const path = join(dir, "factory.sqlite");
   const repositories = new RepositoryStore(path);
@@ -48,6 +48,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read
   };
   const round = createReleaseRound(path, {
     secretKey: key,
+    ...(options.now === undefined ? {} : { now: () => options.now as number }),
     github: () => ({
       commitsSince: async (_o, _n, _b, since) =>
         since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
@@ -228,7 +229,9 @@ test("new production errors are told without the GitHub publish token, and only 
 
   expect(log.cloudflare.length).toBeGreaterThan(0);
   expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
-  expect(JSON.stringify(log.posts.at(-1)?.blocks)).toContain("boom 7 — 2 times (API)");
+  expect(JSON.stringify(log.posts.find((post) => post.text === "New errors in production.")?.blocks)).toContain(
+    "boom 7 — 2 times (API)",
+  );
 
   await round.run();
 
@@ -243,4 +246,22 @@ test("without the Cloudflare read token the error check is skipped and asks noth
 
   expect(log.cloudflare).toEqual([]);
   expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(0);
+});
+
+test("the daily usage check runs in the round without GitHub, and tells Slack once a day", async () => {
+  const w = open({ publish: false, read: true, now: Date.parse("2026-12-18T02:00:00.000Z") });
+  const production = new AppProductionStore(w.path);
+  cleanups.push(() => production.close());
+  production.setAddresses(w.repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T00:00:00.000Z");
+  production.markSetupStarting(w.repository.id, "a".repeat(40), "2026-12-01T00:00:00.000Z");
+  production.markSetup(w.repository.id, true);
+
+  await w.round.run();
+  await w.round.run();
+
+  // Cloudflare's stub does not answer the analytics question, so what could not be read is told, once.
+  const usage = w.log.posts.filter((post) => post.text === "Usage could not be fully read.");
+
+  expect(usage).toHaveLength(1);
+  expect(JSON.stringify(usage[0]?.blocks)).toContain("Could not read: Workers requests");
 });

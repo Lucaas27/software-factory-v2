@@ -188,6 +188,30 @@ is shown as "Phone: <message>".
 - **Cloudflare refusing** (token revoked, a 429, a 5xx): every error check waits (5 minutes, or the 429's `Retry-After`),
   the cause is logged once an hour, and nothing is posted. A fixed token carries on from the stored cursor.
 
+## Free limits running out (Slack)
+
+Once a day, at the first release round after 01:00 UTC (`src/server/usage-check.ts`, in the release round; it needs the
+Slack owner and bot token, not GitHub), the factory reads how much of each free limit is used and warns before it is
+reached. Which day ran is stored in the database, so a restart never asks twice. It reads:
+
+- **Cloudflare** (the `cloudflare_read` token, one GraphQL query): Workers requests, D1 rows read and written (yesterday,
+  full UTC day), D1 and R2 storage (the highest of the last two days) and R2 Class A and B operations (this month so
+  far). Limits apply to the whole account, so the message names the 3 apps using the most; a Worker, bucket or database
+  that is no app's counts as "other".
+- **Resend** (no key needed): the newest `resend-quota` line each production API logged in the last 7 days, read through
+  Workers Logs. A count from an earlier day or month is not used.
+- **Expo** (the `expo_read` token): update users and builds of the billing period. Without the token this is skipped;
+  with it, an answer that cannot be read is told as "Could not read: Expo usage."
+
+A metric warns once when it reaches 70% and once more at 90% for its period (per day, per month; a level that stays,
+like storage, per month). R2 also warns at 50%, because R2 bills past its free amount instead of refusing: its message
+begins "R2 charges past its free amount, so this one can cost money." One message a day holds every metric that warns:
+how full it is, which apps use most, what happens at the limit and what the upgrade costs (each price carries the date it
+was checked and a link, from `src/releases/free-limits.ts`), then "Could not read: ..." for what failed, and "Nothing
+has been changed. Tell me if you want to upgrade." The message has no buttons, and the factory never upgrades anything.
+A refused Slack post records nothing, so the next day tells what is still true. Without the Cloudflare token, while there
+is a production app, its metrics are listed as "Could not read".
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

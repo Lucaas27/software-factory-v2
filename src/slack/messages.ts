@@ -521,6 +521,54 @@ export function newErrorsMessage(
   return productionNote("New errors in production.", lines);
 }
 
+/** What the daily usage check says about one metric that has reached a warning level. All of it is the factory's own words. */
+export type UsageWarning = {
+  words: string;
+  percent: number;
+  used: string;
+  limit: string;
+  /** "a day", "a month" or empty. */
+  per: string;
+  top: { name: string; share: number }[];
+  atLimit: string;
+  upgrade: string;
+  checked: string;
+  link: string;
+  bills: boolean;
+};
+
+/**
+ * One message a day with every metric that nears its free limit, then what could not be read. It only suggests: no
+ * button, and nothing here changes a plan. App names come from repositories, so they are plain text like the rest.
+ */
+export function usageMessage(warnings: readonly UsageWarning[], unreadable: readonly string[]): SlackText {
+  const lines = warnings.map((one) => {
+    const most =
+      one.top.length > 0 ? ` Most of it: ${one.top.map((app) => `${app.name} ${app.share}%`).join(", ")}.` : "";
+
+    return [
+      one.bills ? "R2 charges past its free amount, so this one can cost money. " : "",
+      `${one.words} is at ${one.percent}% of the free limit (${one.used} of ${one.limit}${one.per ? ` ${one.per}` : ""}).`,
+      most,
+      ` At the limit: ${one.atLimit}.`,
+      ` Upgrade: ${one.upgrade} (prices checked ${one.checked}, ${one.link}).`,
+    ].join("");
+  });
+
+  if (unreadable.length > 0) {
+    lines.push(`Could not read: ${unreadable.join(", ")}.`);
+  }
+
+  if (warnings.length > 0) {
+    lines.push("Nothing has been changed. Tell me if you want to upgrade.");
+  }
+
+  return message(
+    warnings.length > 0 ? "An app is nearing a free limit." : "Usage could not be fully read.",
+    lines.map((line) => section(line.slice(0, sectionMax))),
+  );
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {

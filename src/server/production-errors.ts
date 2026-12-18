@@ -61,7 +61,7 @@ export function fingerprint(script: string, message: string): string {
 }
 
 // The Worker names the setup gives an app, by the template's own rule (names.mjs): the stage always survives.
-function workerName(slug: string, stage: string): string {
+export function workerName(slug: string, stage: string): string {
   const room = 63 - stage.length - 1;
 
   return `${slug.slice(0, Math.max(room, 0)).replace(/-+$/, "") || "app"}-${stage}`.slice(0, 63).replace(/-+$/, "");

@@ -222,6 +222,11 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   round, outside the GitHub-token gate, every 15 minutes by the stored cursor. New production kinds go to Slack; staging
   kinds are recorded, and a staging kind under 60 minutes old holds back `proposeReleases`. The level and exception
   filter keys are unproven (see the Unproven list).
+- Watching production, usage (3b B4): `checkUsage` (`src/server/usage-check.ts`) once per UTC day after 01:00 in the
+  release round (the day is a row in `usage_warnings`), reading Cloudflare GraphQL, Resend's `resend-quota` lines
+  (`cloudflareRead.quotaLines`) and Expo (`expoRead`, `src/releases/expo-read.ts`). Limits and prices live in
+  `src/releases/free-limits.ts`, checked 2026-12-18. One message, no buttons; R2 also warns at 50% because it bills. The
+  Expo query, the telemetry events view and several GraphQL fields are unproven (see the Unproven list).
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

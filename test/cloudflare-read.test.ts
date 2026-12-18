@@ -179,3 +179,34 @@ test("a very long Retry-After is capped at an hour", async () => {
 
   expect(error.retryAfter).toBe(3600);
 });
+
+const events = (list: unknown[]) => Response.json({ success: true, errors: [], result: { events: { events: list } } });
+
+test("quotaLines asks the events view for resend-quota lines and returns them newest first", async () => {
+  const line = JSON.stringify({ kind: "resend-quota", daily: 12, monthly: null });
+  const w = client(() =>
+    events([
+      { timestamp: 1_000, $metadata: { service: "s-api-production", message: line } },
+      { timestamp: 3_000, $metadata: { service: "s-api-production" }, source: { message: line } },
+      { timestamp: 2_000, $metadata: { service: "s-api-production", message: "not a quota line" } },
+      { timestamp: 4_000, $metadata: { service: "s-api-production", message: '{"kind":"resend-quota","daily":"x"}' } },
+    ]),
+  );
+
+  expect(await w.read.quotaLines("a", { scripts: ["s-api-production"], from: 0, to: 9 })).toEqual([
+    { script: "s-api-production", timestamp: 4_000, daily: null, monthly: null },
+    { script: "s-api-production", timestamp: 3_000, daily: 12, monthly: null },
+    { script: "s-api-production", timestamp: 1_000, daily: 12, monthly: null },
+  ]);
+
+  const body = JSON.parse(String(w.calls[0]?.init.body));
+
+  expect(body.view).toBe("events");
+  expect(JSON.stringify(body.parameters.filters)).toContain("resend-quota");
+});
+
+test("quotaLines with an answer of an unknown shape is a CloudflareReadError", async () => {
+  const w = client(() => Response.json({ success: true, result: {} }));
+
+  await expect(w.read.quotaLines("a", { scripts: ["s"], from: 0, to: 1 })).rejects.toThrow(CloudflareReadError);
+});
