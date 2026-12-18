@@ -40,6 +40,11 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   Store Connect. Without the keys a needed phone step is skipped (`kind: none`, with a reason), the release still
   counts, and the marker holds no fingerprint, so the next release builds. A phone failure after passing checks leaves
   the Workers live (`ok: false`, `deployed: true`). The marker carries the bookmark only when migrations were attempted.
+- `restore-database.yml`: started by the factory only when the owner taps Restore database after a release. Inputs
+  `bookmark` (the restore point that release recorded) and `sha` (the released commit; it is checked out and gets the
+  marker), both checked first, and `sha` must be on the main branch. Its one Wrangler command is
+  `wrangler d1 time-travel restore <slug>-production --bookmark ...`: everything written to the production database
+  after the restore point's time is lost. It deploys nothing and leaves a `restore` marker (`deployed: false`).
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
@@ -110,3 +115,7 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
 - `wrangler rollback <version id> --name <worker> --message ...` is expected to run without a prompt.
 - Wrangler's deploy output is expected to print the `https://<worker>.<subdomain>.workers.dev` address.
 - Rolling back a web Worker that serves static assets is expected to work like any other Worker.
+- `wrangler d1 time-travel restore <db> --bookmark ...` asks "OK to proceed (y/N)" with a default of no. The Wrangler
+  source answers yes without asking when it runs in CI (GitHub sets `CI=true`), and `restore-database.yml` relies on that. The
+  documentation also lists `--force` (`-f`), but it is not used because the source read here shows no such flag. If a run
+  ever waits for an answer, the step times out and the marker says the restore failed.

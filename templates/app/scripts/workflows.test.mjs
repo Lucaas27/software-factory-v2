@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release"];
+const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release", "restore-database"];
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -37,7 +37,11 @@ test("staging.yml: the release job only reads, the marker job alone writes and a
   assert.equal(checkout.with["persist-credentials"], false);
   for (const n of NAMES) {
     for (const [id, job] of Object.entries(docs[n].jobs)) {
-      if ((n === "staging" || n === "setup-production" || n === "release") && id === "marker") continue;
+      if (
+        (n === "staging" || n === "setup-production" || n === "release" || n === "restore-database") &&
+        id === "marker"
+      )
+        continue;
       assert.notEqual(job.permissions.contents, "write", `${n}.yml job ${id}`);
     }
   }
@@ -562,4 +566,104 @@ test("no workflow hides a failing command inside an output echo", () => {
       assert.doesNotMatch(line, /echo "[^"]*\$\(/, `${file}: ${line.trim()}`);
     }
   }
+});
+
+const restore = docs["restore-database"];
+const res = restore.jobs.restore;
+const resRuns = () => [...steps(restore)].map((s) => s.run ?? "");
+
+test("restore-database.yml starts by hand only, with required bookmark and sha, and the marker job alone writes", () => {
+  assert.deepEqual(Object.keys(restore.on), ["workflow_dispatch"]);
+  const { inputs } = restore.on.workflow_dispatch;
+  assert.deepEqual(Object.keys(inputs).sort(), ["bookmark", "sha"]);
+  assert.equal(inputs.bookmark.required, true);
+  assert.equal(inputs.sha.required, true);
+  assert.deepEqual(restore.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(restore.jobs).sort(), ["marker", "restore"]);
+  assert.equal(res.permissions.contents, "read");
+  assert.equal(restore.jobs.marker.permissions.contents, "write");
+  assert.equal(restore.jobs.marker.if, "always()");
+  assert.deepEqual(restore.concurrency, { group: "production", "cancel-in-progress": false });
+});
+
+test("restore-database.yml validates bookmark and sha in its very first step, through env", () => {
+  const first = res.steps[0];
+  assert.equal(first.id, "validate");
+  assert.equal(first.env.BOOKMARK, "${{ inputs.bookmark }}");
+  assert.equal(first.env.SHA, "${{ inputs.sha }}");
+  assert.match(first.run, /\^\[A-Za-z0-9-\]\{1,128\}\$/);
+  assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
+  for (const step of steps(restore)) {
+    assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, "inputs reach run scripts through env only");
+  }
+});
+
+test("restore-database.yml checks out the input sha, refuses a commit off main, then installs", () => {
+  const at = (id) => res.steps.findIndex((s) => s.id === id);
+  const checkout = res.steps[at("checkout")];
+  assert.equal(checkout.with.ref, "${{ inputs.sha }}");
+  assert.equal(checkout.with["fetch-depth"], 0);
+  assert.equal(checkout.with["persist-credentials"], false);
+  assert.match(res.steps[at("ancestor")].run, /git merge-base --is-ancestor "\$SHA" origin\/main/);
+  assert.equal(res.steps[at("ancestor")].env.SHA, "${{ inputs.sha }}");
+  assert.ok(at("validate") < at("checkout") && at("checkout") < at("ancestor") && at("ancestor") < at("install"));
+  assert.ok(at("install") < at("restore"));
+});
+
+test("restore-database.yml runs one wrangler command, a time-travel restore of the production database", () => {
+  const run = resRuns().join("\n");
+  const wrangler = run.split("\n").filter((l) => /wrangler/.test(l) && !/^\s*#/.test(l));
+  assert.equal(wrangler.length, 1, wrangler.join("\n"));
+  assert.match(wrangler[0], /^\s*npx wrangler d1 time-travel restore "\$DB" --bookmark "\$BOOKMARK"\s*$/);
+  assert.match(run, /DB=\$\(node scripts\/names\.mjs worker "\{\{slug\}\}" production\)/);
+  assert.equal(res.steps.find((s) => s.id === "restore").env.BOOKMARK, "${{ inputs.bookmark }}");
+  assert.doesNotMatch(run, /d1 (?!time-travel restore)/);
+  assert.doesNotMatch(run, /wrangler (?:deploy|rollback|secret|r2|d1 execute|d1 migrations|d1 create|d1 delete)/);
+  assert.doesNotMatch(run, /staging|--config|eas-cli|--force/);
+});
+
+test("restore-database.yml deploys nothing and has no web, phone or secret step beyond the Cloudflare token", () => {
+  const all = JSON.stringify(restore);
+  assert.doesNotMatch(all, /wrangler deploy|npm run build|\beas\b|EXPO_TOKEN|APP_STORE|RESEND|BETTER_AUTH/);
+  for (const step of steps(restore)) {
+    for (const key of Object.keys(step.env ?? {})) {
+      if (/secrets\./.test(step.env[key])) assert.equal(key, "CLOUDFLARE_API_TOKEN");
+    }
+  }
+  assert.doesNotMatch(text["restore-database"], /# web/);
+});
+
+test("restore-database.yml reasons are fixed sentences covering every step, and cancellation", () => {
+  const summary = res.steps.find((s) => s.id === "summary");
+  const names = JSON.stringify(summary.env);
+  for (const id of ["validate", "checkout", "ancestor", "node", "install", "restore"]) {
+    assert.match(names, new RegExp(`steps\\.${id}\\.outcome`), id);
+  }
+  assert.match(summary.run, /CANCELLED:-\}" = true/);
+  assert.ok(summary.run.indexOf("$VALIDATE") < summary.run.indexOf("$CHECKOUT"));
+  assert.ok(summary.run.indexOf("$INSTALL") < summary.run.indexOf("$RESTORE"));
+  assert.doesNotMatch(summary.run, /\$\(/);
+});
+
+test("restore-database.yml posts a restore marker with deployed false on the input sha, from a job with no install", () => {
+  const { marker } = restore.jobs;
+  assert.ok([marker.needs].flat().includes("restore"));
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  const post = marker.steps.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+  assert.equal(post.env.SHA, "${{ inputs.sha }}");
+  assert.match(post.run, /commits\/\$SHA\/comments/);
+  assert.doesNotMatch(post.run, /GITHUB_SHA/);
+  assert.match(build.run, /step: "restore"/);
+  assert.match(build.run, /deployed: false/);
+  assert.match(build.run, /^\s*MARKER=\$\(node scripts\/production-marker\.mjs "\$RESULT"\)$/m);
+  assert.match(build.run, /echo "marker=\$MARKER" >> "\$GITHUB_OUTPUT"/);
+  for (const field of ["bookmark", "reason"]) assert.match(build.run, new RegExp(field), field);
+  for (const step of marker.steps) {
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
+  }
+  assert.equal(marker.steps[0].with["persist-credentials"], false);
+  assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
 });
