@@ -6,18 +6,28 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: staging
   cancel-in-progress: false
 jobs:
-  staging:
+  release:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Everything that runs repository code or holds a deploy token only reads the repository.
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.summary.outputs.kind }}
+      ok: ${{ steps.summary.outputs.ok }}
+      reason: ${{ steps.summary.outputs.reason }}
+      fingerprint: ${{ steps.decide.outputs.fingerprint }}
+      preview: ${{ steps.web.outputs.url }} # web
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -65,6 +75,7 @@ jobs:
       - name: Decide between an update and a build
         id: decide
         if: steps.asc.outputs.ready == 'true'
+        shell: bash
         env:
           APP_VARIANT: staging
           GH_TOKEN: ${{ github.token }}
@@ -90,7 +101,7 @@ jobs:
           SUBJECT=$(git log -1 --format=%s)
           cd apps/mobile
           if [ "$KIND" = update ]; then
-            npx eas-cli update --branch staging --message "$SUBJECT" --non-interactive
+            npx eas-cli update --branch staging --message="$SUBJECT" --non-interactive
           else
             ASC_FILE="$RUNNER_TEMP/asc-key.p8"
             trap 'rm -f "$ASC_FILE"' EXIT
@@ -98,29 +109,65 @@ jobs:
             export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
             npx eas-cli build --platform ios --profile staging --non-interactive --auto-submit
           fi
-      - name: Leave the release marker on the commit
+      - name: Summarize what happened
+        id: summary
         if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
+          CANCELLED: ${{ cancelled() }}
           CHECK: ${{ steps.check.outcome }}
           API: ${{ steps.api.outcome }}
           WEB: ${{ steps.web.outcome }} # web
-          PREVIEW: ${{ steps.web.outputs.url }} # web
           READY: ${{ steps.asc.outputs.ready }}
           PHONE: ${{ steps.phone.outcome }}
           KIND: ${{ steps.decide.outputs.kind }}
-          FINGERPRINT: ${{ steps.decide.outputs.fingerprint }}
         run: |
           OK=false
           REASON=""
           # Reasons are fixed sentences; logs never go into the comment.
-          if [ "$CHECK" != success ]; then KIND=none; REASON="The checks failed on this commit, so nothing was released."
+          if [ "$CANCELLED" = true ]; then KIND=none; REASON="The run was cancelled before it finished."
+          elif [ "$CHECK" != success ]; then KIND=none; REASON="The checks failed on this commit, so nothing was released."
           elif [ "$API" != success ]; then KIND=none; REASON="Deploying the staging API failed."
           elif [ "$WEB" != success ]; then KIND=none; REASON="Deploying the staging web app failed."; # web
           elif [ "$READY" != true ]; then KIND=none; REASON="Add the App Store Connect key in Settings → Shared by every app, then run the staging workflow again."
           elif [ "$PHONE" != success ]; then REASON="The phone release failed, so the phone stays on the last good version."
           else OK=true
+          fi
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "kind=${KIND:-none}" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+  marker:
+    # Posts the one marker comment. It runs no install step and only the small scripts it needs.
+    needs: release
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Leave the release marker on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE: ${{ needs.release.result }}
+          OK: ${{ needs.release.outputs.ok }}
+          KIND: ${{ needs.release.outputs.kind }}
+          REASON: ${{ needs.release.outputs.reason }}
+          FINGERPRINT: ${{ needs.release.outputs.fingerprint }}
+          PREVIEW: ${{ needs.release.outputs.preview }} # web
+        run: |
+          # No outputs at all means the release job stopped before it could summarize.
+          if [ -z "$OK" ]; then
+            OK=false
+            KIND=none
+            REASON="The staging run stopped before it could report."
+            if [ "$RELEASE" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
           RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
           MARKER=$(node scripts/release-marker.mjs "$RESULT")

@@ -16,6 +16,8 @@ jobs:
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +61,8 @@ jobs:
     if: github.event.workflow_run.conclusion == 'success' # web
     runs-on: ubuntu-latest # web
     timeout-minutes: 20 # web
+    permissions: # web
+      contents: read # web
     steps: # web
       - uses: actions/checkout@v4 # web
         with: # web
@@ -73,6 +77,7 @@ jobs:
           GH_TOKEN: ${{ github.token }} # web
           REPO: ${{ github.repository }} # web
           SHA: ${{ github.event.workflow_run.head_sha }} # web
+        shell: bash # web
         run: | # web
           # The Staging workflow wrote the address into the marker comment on this commit. # web
           URL=$(gh api "repos/$REPO/commits/$SHA/comments" --paginate --jq '.[] | {id, commit_id, login: .user.login, body} | tojson' | node scripts/last-marker.mjs --only "$SHA" | jq -r '.preview // empty') # web
