@@ -62,12 +62,12 @@ jobs:
           BUCKET="$DB-files"
           FIND='import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)'
           # Only the run that creates the database deploys; a lookup that fails stops the run. Later runs never deploy.
-          echo "created=false" >> "$GITHUB_OUTPUT"
+          CREATED=false
           if npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB" > /dev/null; then
             echo "Database $DB already exists."
           else
             npx wrangler d1 create "$DB"
-            echo "created=true" >> "$GITHUB_OUTPUT"
+            CREATED=true
           fi
           BUCKETS=$(npx wrangler r2 bucket list)
           if grep -Eq "^name:[[:space:]]+$BUCKET\$" <<< "$BUCKETS"; then
@@ -75,6 +75,8 @@ jobs:
           else
             npx wrangler r2 bucket create "$BUCKET"
           fi
+          # Written once, at the end, so the output cannot hold two values.
+          echo "created=$CREATED" >> "$GITHUB_OUTPUT"
       - name: Deploy the API once, only on the run that created the database
         id: api
         shell: bash

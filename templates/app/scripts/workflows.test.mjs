@@ -300,8 +300,10 @@ test("setup-production.yml deploys only on the run that created the database, or
   assert.equal(redeploy.default, false);
   assert.notEqual(redeploy.required, true);
   const resources = setup.steps.find((s) => s.id === "resources");
-  assert.match(resources.run, /created=true/);
-  assert.match(resources.run, /created=false/);
+  assert.match(resources.run, /CREATED=true/);
+  assert.match(resources.run, /CREATED=false/);
+  // One write at the end, so the output holds a single value.
+  assert.equal((resources.run.match(/>> "\$GITHUB_OUTPUT"/g) ?? []).length, 1);
   for (const id of ["api", "web"]) {
     const step = setup.steps.find((s) => s.id === id);
     assert.equal(step.env.CREATED, "${{ steps.resources.outputs.created }}", id);
