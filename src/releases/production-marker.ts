@@ -9,6 +9,14 @@ const reasonMax = 300;
 const line = /<!-- factory-production (\{[^\n\r]*?\}) -->/g;
 const isoTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
+// Public https addresses only: no path, port or trailing slash. The same pattern as the template's.
+const address = z.string().regex(/^https:\/\/[a-z0-9.-]{1,200}$/);
+
+/** A value that is read when valid and dropped (not refused) when it is not. */
+function leniently<T extends z.ZodType>(schema: T) {
+  return schema.optional().catch(undefined);
+}
+
 const productionMarker = z.object({
   step: z.enum(["setup", "release", "restore"]),
   ok: z.boolean(),
@@ -35,6 +43,10 @@ const productionMarker = z.object({
     .transform((value) => value.slice(0, reasonMax))
     .optional(),
   fingerprint: z.string().max(128).optional(),
+  // Like the template, a bad address or database id is left out and never hides the result of a run.
+  apiUrl: leniently(address),
+  webUrl: leniently(address),
+  databaseId: leniently(z.string().regex(/^[0-9a-f-]{36}$/)),
 });
 
 export type ProductionMarker = z.infer<typeof productionMarker>;

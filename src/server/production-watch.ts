@@ -14,7 +14,7 @@ const noResult = (workflow: string) => `No result from the ${workflow} workflow;
 type Repository = { id: string; owner: string; name: string };
 
 export type ProductionWatchDeps = {
-  production: Pick<AppProductionStore, "open" | "finish" | "finishRestore" | "markSetup">;
+  production: Pick<AppProductionStore, "open" | "finish" | "finishRestore" | "markSetup" | "setAddresses">;
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
   /** Makes the GitHub release `v<version>` at a commit. */
@@ -78,11 +78,21 @@ async function markerOf(
 ): Promise<ProductionMarker | null> {
   // Comments from before the tap belong to an earlier try on the same commit, so a retry does not read them.
   const comments = await deps.github.comments(repository.owner, repository.name, sha);
-
-  return lastProductionMarker(
+  const found = lastProductionMarker(
     comments.filter((comment) => (comment.id ?? 0) > after),
     step,
   );
+
+  // Kept whatever the result was: the addresses are true of the app even when this run failed.
+  if (found) {
+    deps.production.setAddresses(
+      repository.id,
+      { apiUrl: found.apiUrl, webUrl: found.webUrl, databaseId: found.databaseId },
+      new Date((deps.now ?? Date.now)()).toISOString(),
+    );
+  }
+
+  return found;
 }
 
 /** Past 75 minutes with no marker. A marker that turns up later finds the item already failed, and is ignored. */

@@ -207,6 +207,12 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   repository name, any case; plain `status` is unchanged), by `GET …/{provider}/{owner}/{name}/checklist` (404 for a
   non-app repository) and by a "Setup" card in each repository's dashboard card. The Actions secret names are one list in
   `src/storage/tokens.ts` (`actionsSecretNames`), shared with product approval.
+- Watching production, storage (3b B1, migration 069): the factory-only read tokens `cloudflare_read` and `expo_read`
+  (token names only, not shared secrets, so never copied to a repository and not in the checklist's secret list; set in
+  Settings under "Watching production"), the marker fields `apiUrl`, `webUrl` and `databaseId` (a bad one is dropped, not
+  refused, as in the template) kept by `AppProductionStore.setAddresses` whenever a trusted marker carries them (a
+  missing field keeps its last good value), and `ProductionWatchStore` (`src/storage/production-watch.ts`): uptime
+  state that survives restarts, the logs cursor, error kinds seen, and usage warnings given.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

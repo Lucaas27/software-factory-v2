@@ -76,6 +76,20 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   },
 };
 
+type WatchToken = "cloudflare_read" | "expo_read";
+
+// The factory's own read-only tokens. They are never copied to a repository and no agent sees them.
+const watchLabels: Record<WatchToken, RowLabel> = {
+  cloudflare_read: {
+    title: "Cloudflare read token",
+    use: "Account Analytics: Read and Workers Observability: Read, nothing else.",
+  },
+  expo_read: {
+    title: "Expo read token",
+    use: "A robot token with the Viewer role.",
+  },
+};
+
 function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: () => void; label: RowLabel }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
@@ -243,6 +257,25 @@ export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[];
   );
 }
 
+/** The factory's read-only tokens for watching production, each with the exact permissions it needs. */
+export function WatchTokenList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+  return (
+    <section aria-label="Watching production" className="mt-6">
+      <h3 className="m-0 text-sm font-semibold">Watching production</h3>
+      <p className="m-0 text-xs text-muted-foreground">
+        Read-only, for the factory's own checks. Never copied to a repository, and no agent sees them.
+      </p>
+      <ul className="m-0 list-none p-0">
+        {tokens
+          .filter((token): token is TokenStatus & { name: WatchToken } => token.name in watchLabels)
+          .map((token) => (
+            <TokenRow key={token.name} token={token} onChanged={onChanged} label={watchLabels[token.name]} />
+          ))}
+      </ul>
+    </section>
+  );
+}
+
 // The factory's connections: Claude, GitHub and Bitbucket.
 export function TokensCard() {
   const [tokens, setTokens] = useState<TokenStatus[] | null>(null);
@@ -276,6 +309,7 @@ export function TokensCard() {
         {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
         {tokens && <TokenList tokens={tokens} onChanged={load} enabled={enabled} />}
         {tokens && <SharedSecretList tokens={tokens} onChanged={load} />}
+        {tokens && <WatchTokenList tokens={tokens} onChanged={load} />}
       </CardContent>
     </Card>
   );

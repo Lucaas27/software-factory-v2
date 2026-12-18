@@ -13,6 +13,10 @@ export type AppProduction = {
   setupStartedAt: string | null;
   // Comments with an id at or below this were there before the tap, so they are not its result.
   setupAfter: number;
+  // The public addresses and the D1 database ID, as the newest setup or release marker that carried them said.
+  apiUrl: string | null;
+  webUrl: string | null;
+  databaseId: string | null;
 };
 
 export type ProductionRelease = {
@@ -75,6 +79,9 @@ const productionRow = z.object({
   setup_sha: z.string().nullable(),
   setup_started_at: z.string().nullable(),
   setup_after: z.number().int(),
+  api_url: z.string().nullable(),
+  web_url: z.string().nullable(),
+  database_id: z.string().nullable(),
 });
 
 const releaseRow = z.object({
@@ -98,6 +105,18 @@ const releaseRow = z.object({
   restore_started_at: z.string().nullable(),
   restore_after: z.number().int(),
 });
+
+function toProduction(found: z.infer<typeof productionRow>): AppProduction {
+  return {
+    setupState: found.setup_state,
+    setupSha: found.setup_sha,
+    setupStartedAt: found.setup_started_at,
+    setupAfter: found.setup_after,
+    apiUrl: found.api_url,
+    webUrl: found.web_url,
+    databaseId: found.database_id,
+  };
+}
 
 function toRelease(value: unknown): ProductionRelease {
   const found = releaseRow.parse(value);
@@ -136,22 +155,46 @@ export class AppProductionStore {
   production(repositoryId: string): AppProduction {
     const value = this.db
       .prepare(
-        "SELECT setup_state, setup_sha, setup_started_at, setup_after FROM app_production WHERE repository_id = ?",
+        `SELECT setup_state, setup_sha, setup_started_at, setup_after, api_url, web_url, database_id
+         FROM app_production WHERE repository_id = ?`,
       )
       .get(repositoryId);
 
     if (!value) {
-      return { setupState: "none", setupSha: null, setupStartedAt: null, setupAfter: 0 };
+      return {
+        setupState: "none",
+        setupSha: null,
+        setupStartedAt: null,
+        setupAfter: 0,
+        apiUrl: null,
+        webUrl: null,
+        databaseId: null,
+      };
     }
 
-    const found = productionRow.parse(value);
+    return toProduction(productionRow.parse(value));
+  }
 
-    return {
-      setupState: found.setup_state,
-      setupSha: found.setup_sha,
-      setupStartedAt: found.setup_started_at,
-      setupAfter: found.setup_after,
-    };
+  /** Keeps the addresses a marker carried. A field the marker lacks keeps its last good value. */
+  setAddresses(
+    repositoryId: string,
+    addresses: { apiUrl?: string | undefined; webUrl?: string | undefined; databaseId?: string | undefined },
+    // Kept for the caller's record of when it looked; the columns themselves carry no time.
+    _at: string,
+  ): void {
+    if (!addresses.apiUrl && !addresses.webUrl && !addresses.databaseId) {
+      return;
+    }
+
+    this.db
+      .prepare(
+        `INSERT INTO app_production (repository_id, api_url, web_url, database_id) VALUES (?, ?, ?, ?)
+         ON CONFLICT (repository_id) DO UPDATE SET
+           api_url = COALESCE(excluded.api_url, app_production.api_url),
+           web_url = COALESCE(excluded.web_url, app_production.web_url),
+           database_id = COALESCE(excluded.database_id, app_production.database_id)`,
+      )
+      .run(repositoryId, addresses.apiUrl ?? null, addresses.webUrl ?? null, addresses.databaseId ?? null);
   }
 
   /**
@@ -475,16 +518,7 @@ export class AppProductionStore {
       .all()
       .map((value) => ({
         repositoryId: z.object({ repository_id: z.string() }).parse(value).repository_id,
-        ...(() => {
-          const found = productionRow.parse(value);
-
-          return {
-            setupState: found.setup_state,
-            setupSha: found.setup_sha,
-            setupStartedAt: found.setup_started_at,
-            setupAfter: found.setup_after,
-          };
-        })(),
+        ...toProduction(productionRow.parse(value)),
       }));
 
     return { releases, setups };
