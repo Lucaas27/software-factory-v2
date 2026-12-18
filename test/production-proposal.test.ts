@@ -6,6 +6,7 @@ import { describeMigrations, proposeReleases } from "../src/releases/production-
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { ProductionWatchStore } from "../src/storage/production-watch.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 
 const minute = 60_000;
@@ -23,8 +24,9 @@ function world(options: { repos?: number; titles?: string[]; files?: { path: str
   const repositories = new RepositoryStore(path);
   const apps = new AppReleaseStore(path);
   const production = new AppProductionStore(path);
+  const watch = new ProductionWatchStore(path);
   cleanups.push(() => {
-    for (const one of [repositories, apps, production]) one.close();
+    for (const one of [repositories, apps, production, watch]) one.close();
     rmSync(dir, { recursive: true, force: true });
   });
   const repos = Array.from({ length: options.repos ?? 1 }, (_, index) => {
@@ -52,6 +54,7 @@ function world(options: { repos?: number; titles?: string[]; files?: { path: str
     repositories: apps,
     goals: { doneGoalIds: () => state.done },
     production,
+    watch,
     github: {
       root: async () => sha("0"),
       compare: async (_o: string, name: string, from: string, to: string) => {
@@ -100,7 +103,7 @@ function world(options: { repos?: number; titles?: string[]; files?: { path: str
     for (const repository of repos) ok(commit, 15, repository);
   };
 
-  return { repos, state, deps, round, rows, ok, ready, production, apps };
+  return { repos, state, deps, round, rows, ok, ready, production, apps, watch };
 }
 
 test("a goal done after the first look, its commit ok on staging and quiet, is proposed once", async () => {
@@ -378,4 +381,39 @@ test("nothing is proposed while a release of the repository is running", async (
   w.production.finish(first!.id, { ok: true, kind: "none", deployed: true }, iso(171));
   await w.round(172);
   expect(w.rows()).toHaveLength(2);
+});
+
+test("a staging error kind first seen 30 minutes ago keeps the proposal waiting; one seen 90 minutes ago does not", async () => {
+  const w = world();
+  await w.ready();
+  // Staging is quiet from minute 80; a new staging kind at minute 50 is 30 minutes old then.
+  w.watch.recordKinds(
+    w.repos[0]!.id,
+    "staging",
+    [{ fingerprint: "s:boom", sample: "boom", count: 1 }],
+    base + 50 * minute,
+  );
+  await w.round(80);
+
+  expect(w.rows()).toEqual([]);
+
+  // At minute 140 the same kind is 90 minutes old: staging has been quiet long enough again.
+  await w.round(140);
+
+  expect(w.rows()).toHaveLength(1);
+});
+
+test("a production error kind does not hold a proposal", async () => {
+  const w = world();
+  await w.ready();
+  w.watch.recordKinds(
+    w.repos[0]!.id,
+    "production",
+    [{ fingerprint: "s:boom", sample: "boom", count: 1 }],
+    base + 60 * minute,
+  );
+  await w.round(80);
+  await w.round(90);
+
+  expect(w.rows()).toHaveLength(1);
 });

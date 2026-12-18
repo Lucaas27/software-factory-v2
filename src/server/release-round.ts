@@ -1,3 +1,4 @@
+import { cloudflareRead } from "../releases/cloudflare-read.ts";
 import { githubCommits } from "../releases/commits.ts";
 import { githubReleases } from "../releases/github.ts";
 import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
@@ -10,6 +11,7 @@ import { ProductionWatchStore } from "../storage/production-watch.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
@@ -17,7 +19,7 @@ import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts"
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
 // marks nothing, so nothing is lost: it follows the repository's commits from the root on once all three are there.
-// The uptime check needs only the owner and the bot token.
+// The uptime check needs only the owner and the bot token; the error check also needs the Cloudflare read token.
 
 export type ReleaseRound = { run: () => Promise<void>; close: () => void };
 
@@ -32,6 +34,8 @@ export function createReleaseRound(
     fetcher?: SlackFetch;
     /** Reaches the apps' production addresses; set only by tests. */
     uptimeFetcher?: typeof fetch;
+    /** Reaches Cloudflare's API with the read token; set only by tests. */
+    cloudflareFetcher?: typeof fetch;
     now?: () => number;
   },
 ): ReleaseRound {
@@ -43,6 +47,7 @@ export function createReleaseRound(
   const slack = new SlackStore(databasePath);
   const watch = new ProductionWatchStore(databasePath);
   const fetcher = options.fetcher ?? fetch;
+  const errors = errorsMemory();
   let running = false;
   let closed = false;
 
@@ -75,6 +80,28 @@ export function createReleaseRound(
             });
           } catch (error) {
             console.error(`[uptime] the uptime check failed: ${cause(error)}`);
+          }
+        }
+
+        // New kinds of error are read from Cloudflare with its own read token, not GitHub. Without the token, or while it
+        // is refused, this step is quiet; a refusal is logged once an hour per cause.
+        const cloudflareToken = tokens.read("cloudflare_read");
+
+        if (owner && bot && cloudflareToken) {
+          try {
+            await checkErrors({
+              production,
+              watch,
+              repositories,
+              read: cloudflareRead({ token: cloudflareToken, fetcher: options.cloudflareFetcher ?? fetch }),
+              memory: errors,
+              now: options.now ?? Date.now,
+              announce: async (_repository, text) => {
+                await postMessage(bot, owner, text, fetcher);
+              },
+            });
+          } catch (error) {
+            console.error(`[errors] the error check failed: ${cause(error)}`);
           }
         }
 
@@ -145,6 +172,7 @@ export function createReleaseRound(
             repositories: store,
             goals,
             production,
+            watch,
             github: reader,
             ...(options.now ? { now: options.now } : {}),
           });

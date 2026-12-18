@@ -19,7 +19,7 @@ afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
 });
 
-function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {}) {
+function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "factory-release-round-"));
   const path = join(dir, "factory.sqlite");
   const repositories = new RepositoryStore(path);
@@ -36,7 +36,10 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
   if (options.bot !== false) tokens.set("slack_bot", "xoxb-bot-token-1");
   if (options.publish !== false) tokens.set("github_publish", "gh-publish-token-1");
 
+  if (options.read === true) tokens.set("cloudflare_read", "cf-read-token-1");
+
   const log = {
+    cloudflare: [] as string[],
     commits: [] as { sha: string; title: string; committedAt: number }[],
     posts: [] as { channel: string; text: string; blocks: unknown }[],
     slackOk: true,
@@ -60,6 +63,30 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
         create: async (_o: string, _n: string, input: { tag: string }) => void log.tags.push(input.tag),
       }) as never,
     uptimeFetcher: (async () => new Response("", { status: 503 })) as typeof fetch,
+    cloudflareFetcher: (async (url: string | URL | Request) => {
+      log.cloudflare.push(String(url));
+
+      return String(url).endsWith("/accounts")
+        ? Response.json({ success: true, result: [{ id: "acc" }] })
+        : Response.json({
+            success: true,
+            result: {
+              calculations: [
+                {
+                  aggregates: [
+                    {
+                      count: 2,
+                      groups: [
+                        { key: "$metadata.service", value: "streaks-api-production" },
+                        { key: "$metadata.message", value: "boom 7" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+    }) as typeof fetch,
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
       if (!log.slackOk) return Response.json({ ok: false, error: log.slackError });
@@ -183,4 +210,37 @@ test("a message Slack will never take leaves the uptime state unrecorded", async
   cleanups.push(() => watch.close());
 
   expect(watch.uptime(repository.id, "api")).toMatchObject({ failures: 2, announcedDown: false });
+});
+
+function setUp(path: string, repositoryId: string) {
+  const production = new AppProductionStore(path);
+  cleanups.push(() => production.close());
+  production.setAddresses(repositoryId, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+  production.markSetupStarting(repositoryId, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+  production.markSetup(repositoryId, true);
+}
+
+test("new production errors are told without the GitHub publish token, and only once", async () => {
+  const { round, log, path, repository } = open({ read: true, publish: false });
+  setUp(path, repository.id);
+
+  await round.run();
+
+  expect(log.cloudflare.length).toBeGreaterThan(0);
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
+  expect(JSON.stringify(log.posts.at(-1)?.blocks)).toContain("boom 7 — 2 times (API)");
+
+  await round.run();
+
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
+});
+
+test("without the Cloudflare read token the error check is skipped and asks nothing", async () => {
+  const { round, log, path, repository } = open({ publish: false });
+  setUp(path, repository.id);
+
+  await round.run();
+
+  expect(log.cloudflare).toEqual([]);
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(0);
 });

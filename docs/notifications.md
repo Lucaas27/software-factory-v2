@@ -163,6 +163,31 @@ The message is posted first and recorded after. A post Slack refuses is tried ag
 "down" was; a recovery after a "down" that never went out is silent. The state is in the database, so a restart in the
 middle of an outage neither repeats "down" nor loses "back".
 
+## New kinds of production error (Slack)
+
+Every 15 minutes the factory reads each production app's Workers Logs through Cloudflare's telemetry API
+(`src/server/production-errors.ts` and `src/releases/cloudflare-read.ts`, in the release round; it needs the Slack owner
+and bot token and the factory-only `cloudflare_read` token, not GitHub). Without the read token the step is skipped.
+One query per app counts the error events of the app's four Workers (`<slug>-api-production`, `<slug>-web-production`
+and the two staging ones) by Worker and message, from the stored cursor (on the first run, from the setup time, at most 24
+hours back) to two minutes ago, which leaves room for Cloudflare's ingestion lag. An event is an error when its level is
+`error` or the invocation ended in an exception.
+
+A **kind** is the Worker plus the message with UUIDs, hex runs of 8 or more characters and digits replaced by `#`, cut to
+200 characters, so "user 12 not found" and "user 40 not found" are one kind. A phone report (the API's `/errors` line)
+is shown as "Phone: <message>".
+
+- **Production:** a kind this repository has not seen before is told in one message per app per check: "New errors in
+  <app> production." then up to 5 lines "<sample> — <count> times (API)" (or "(web)"), then "and N more kinds." Log text is
+  plain text on one line, cut at 200 characters, never markup. The same kind is never told again.
+- **Staging:** kinds are only recorded. A staging kind first seen less than 60 minutes ago keeps a release proposal
+  waiting, without a message (the quiet rule).
+- **Retries:** the cursor moves only after the kinds are recorded and the Slack post succeeded; a refused post is tried
+  again at the next 15-minute check from the same point. A message Slack will never take (for example `invalid_blocks`) is
+  logged once, its kinds are let go and the cursor moves on.
+- **Cloudflare refusing** (token revoked, a 429, a 5xx): every error check waits (5 minutes, or the 429's `Retry-After`),
+  the cause is logged once an hour, and nothing is posted. A fixed token carries on from the stored cursor.
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

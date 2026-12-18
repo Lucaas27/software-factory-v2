@@ -494,6 +494,33 @@ export function uptimeUpMessage(app: string, target: "api" | "web", minutes: num
   ]);
 }
 
+/** Text from the logs, made one plain line of at most 200 characters. It is shown as plain text, never as markup. */
+function logLine(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+/** New kinds of error in production: up to 5 with their counts, then how many more. The summary is fixed words. */
+export function newErrorsMessage(
+  app: string,
+  kinds: { sample: string; count: number; target: "api" | "web" }[],
+  more: number,
+): SlackText {
+  const lines = [
+    `New errors in ${app} production.`,
+    ...kinds.map(
+      (kind) =>
+        `${logLine(kind.sample)} — ${kind.count} ${kind.count === 1 ? "time" : "times"} (${kind.target === "api" ? "API" : "web"})`,
+    ),
+    ...(more > 0 ? [`and ${more} more ${more === 1 ? "kind" : "kinds"}.`] : []),
+  ];
+
+  return productionNote("New errors in production.", lines);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {

@@ -217,6 +217,11 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   outside the GitHub-token gate. `recordCheck` no longer marks "down" itself; `announceDown` and `announceUp` are called
   after the Slack post, so a refused post is retried and "back" never comes without "down". Migration 068 to 069 is
   tested with real stored token rows.
+- Watching production, errors (3b B3): `checkErrors` (`src/server/production-errors.ts`) and the read client
+  `cloudflareRead` (`src/releases/cloudflare-read.ts`: accounts, the telemetry query, GraphQL for B4) in the release
+  round, outside the GitHub-token gate, every 15 minutes by the stored cursor. New production kinds go to Slack; staging
+  kinds are recorded, and a staging kind under 60 minutes old holds back `proposeReleases`. The level and exception
+  filter keys are unproven (see the Unproven list).
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.
