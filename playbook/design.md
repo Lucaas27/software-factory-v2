@@ -30,6 +30,8 @@ brief.md answers these, in order, in plain words:
 
 Then list what is left out, so the person can ask for it.
 
+Set `repository.web` to true in the plan only when the product has a web app; otherwise leave it out.
+
 ## Checklist
 
 Check every screen against this list:

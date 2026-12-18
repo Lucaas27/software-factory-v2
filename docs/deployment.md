@@ -132,6 +132,8 @@ A token from before `workflow` was asked for still signs in and works for everyt
 `.github/workflows` (a new product's repository needs that): sign out and sign in with GitHub once more. The factory
 also copies shared secrets into a new repository's Actions secrets (sealed with libsodium, one put per secret) and
 starts its setup workflow; GitHub refusing either says to sign in again.
+The app template (`templates/app`) must be in the image: `src/server/app-template.ts` reads it when a new product is
+approved, so do not exclude that folder from the build.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
 an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 

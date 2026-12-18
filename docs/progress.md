@@ -146,3 +146,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - GitHub Actions secrets and workflow start (`src/scm/github-secrets.ts`): `putActionsSecrets` seals each value with
   libsodium against the repository key and puts it; `dispatchWorkflow` starts a workflow file. The sign-in already asks
   for `workflow`; an owner whose token lacks it signs in with GitHub once more before approving a new product.
+- App template renderer (`src/server/app-template.ts`): `renderTemplate` turns `templates/app` into the files of a new
+  repository, filling `{{name}}`, `{{slug}}`, `{{displayName}}`, `{{bundleId}}`, `{{owner}}` in text files, passing binary
+  files through unchanged, skipping ignored build output, and dropping `apps/web` and marked web-only lines unless the
+  plan's `repository.web` is true (default false).

@@ -19,7 +19,7 @@ import { executeOneJob } from "../src/workers/execution.ts";
 import { scratchRepository } from "../src/workers/local-repositories.ts";
 import { createLocalWorkspace, runGit } from "../src/workspaces/local.ts";
 
-const repository_ = { name: "side-quest", description: "Track side quests", private: true };
+const repository_ = { name: "side-quest", description: "Track side quests", private: true, web: false };
 const plan_ = {
   summary: "Set up the app, then add quests and sign-in.",
   repository: repository_,
