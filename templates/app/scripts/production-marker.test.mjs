@@ -115,3 +115,20 @@ test("an invalid database id is dropped", () => {
     assert.deepEqual(parseProductionMarker(raw), { step: "setup", ok: true }, String(bad));
   }
 });
+
+test("valid edge values are kept", () => {
+  const host = "a-b.".repeat(50);
+  assert.equal(host.length, 200);
+  const result = {
+    step: "setup",
+    ok: true,
+    apiUrl: `https://${host}`,
+    webUrl: "https://a-b.c-d.workers.dev",
+    databaseId: "0".repeat(36),
+  };
+  assert.deepEqual(parseProductionMarker(productionMarker(result)), result);
+  assert.equal(
+    parseProductionMarker(productionMarker({ step: "setup", ok: true, databaseId: "-".repeat(36) })).databaseId,
+    "-".repeat(36),
+  );
+});

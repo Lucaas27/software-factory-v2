@@ -732,7 +732,7 @@ test("staging.yml's api step warns instead of failing when the deploy prints no 
 
 test("setup-production.yml passes the database id and addresses to the marker job through outputs and env", () => {
   const { setup, marker } = docs["setup-production"].jobs;
-  assert.equal(setup.outputs.database_id, "${{ steps.resources.outputs.database_id }}");
+  assert.equal(setup.outputs.database_id, "${{ steps.database.outputs.database_id }}");
   assert.equal(setup.outputs.api_url, "${{ steps.api.outputs.url }}");
   assert.equal(setup.outputs.web_url, "${{ steps.web.outputs.url }}");
   const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
@@ -762,4 +762,20 @@ test("release.yml passes the addresses to the marker job through outputs and env
   assert.equal(build.env.WEB_URL, "${{ needs.release.outputs.web_url }}");
   for (const field of ["apiUrl", "webUrl"]) assert.match(build.run, new RegExp(field), field);
   assert.doesNotMatch(build.run, /\$\{\{/);
+});
+
+test("setup-production.yml: the database id has its own output step and created is written once, last", () => {
+  const { setup } = docs["setup-production"].jobs;
+  const ids = setup.steps.map((s) => s.id);
+  const resources = setup.steps.find((s) => s.id === "resources");
+  const database = setup.steps.find((s) => s.id === "database");
+  assert.ok(ids.indexOf("database") === ids.indexOf("resources") + 1, "right after the database and bucket step");
+  assert.match(database.if, /always\(\)/, "still runs when the bucket step failed");
+  assert.match(database.run, /echo "database_id=\$ID" >> "\$GITHUB_OUTPUT"/);
+  assert.equal((database.run.match(/>> "\$GITHUB_OUTPUT"/g) ?? []).length, 1);
+  const lines = resources.run.trimEnd().split("\n");
+  assert.equal(lines.at(-1), 'echo "created=$CREATED" >> "$GITHUB_OUTPUT"', "created is the last line");
+  const api = setup.steps.find((s) => s.id === "api");
+  assert.equal(api.env.DATABASE_ID, "${{ steps.database.outputs.database_id }}");
+  assert.doesNotMatch(api.run, /d1 list/);
 });
