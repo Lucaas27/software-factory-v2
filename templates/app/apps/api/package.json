@@ -1,0 +1,20 @@
+{
+  "name": "@app/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "@app/shared": "*",
+    "better-auth": "1.7.30",
+    "hono": "5.0.3"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "5.20261216.1",
+    "wrangler": "4.176.0"
+  }
+}
