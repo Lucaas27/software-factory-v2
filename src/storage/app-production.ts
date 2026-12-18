@@ -189,6 +189,17 @@ export class AppProductionStore {
     });
   }
 
+  /** True when a proposal for this commit is open, was declined or is running, so it is not proposed again. */
+  hasOpenProposal(repositoryId: string, sha: string): boolean {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM app_production_releases WHERE repository_id = ? AND sha = ? AND state IN ('proposed', 'declined', 'releasing') LIMIT 1",
+        )
+        .get(repositoryId, sha) !== undefined
+    );
+  }
+
   /** Starts the release. Only a proposal can be tapped, so a second tap gets null. */
   tap(id: string, at: string): ProductionRelease | null {
     const result = this.db

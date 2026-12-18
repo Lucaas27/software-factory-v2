@@ -167,9 +167,16 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   for the `factory-production` marker (steps setup, release, restore; tied to the template's
   `scripts/production-marker.mjs` by a test that runs the script; trusted only from `github-actions[bot]`), and
   `AppProductionStore` with each app's setup state and every proposed production release (one per goal, tapped once,
-  finished from its own marker, with the restore bookmark kept on the row). Nothing calls it yet. App repositories
+  finished from its own marker, with the restore bookmark kept on the row). App repositories
   refuse the automatic release setting (409 from the dashboard API; turning it off stays allowed) and
   `autoReleasing()` leaves them out.
+- Production proposals (`src/releases/production-proposal.ts`, run in the same minute round as the release watch, in its
+  own try): the watch records the newest announced ok staging commit with its announce time and the last failure
+  (`last_ok_sha`, `last_ok_at`, `last_failed_at`). A done goal gets one proposal when that commit has been announced
+  60 minutes and no failure came after it, unless it is already live or already proposed. The version, notes and
+  database change come from GitHub's compare between the last release (or the root commit) and the candidate, with
+  the added `apps/api/migrations/*.sql` read at the candidate; the factory composes them without a model. Commit
+  subjects are made plain; more than 100 commits say "and more".
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

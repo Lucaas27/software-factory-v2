@@ -18,11 +18,29 @@ const templateMarker = (result: object) =>
   execFileSync("node", [script, JSON.stringify(result)], { encoding: "utf8" }).trim();
 const marker = (result: object) => ({ author: BOT, bot: true, body: templateMarker(result) });
 
-type Repo = { id: string; owner: string; name: string; defaultBranch: string; releasedSha: string | null };
+type Repo = {
+  id: string;
+  owner: string;
+  name: string;
+  defaultBranch: string;
+  releasedSha: string | null;
+  lastOkSha?: string | null;
+  lastOkAt?: string | null;
+  lastFailedAt?: string | null;
+};
 
 function setup(options: { repositories?: Repo[] } = {}) {
   const repositories: Repo[] = options.repositories ?? [
-    { id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: "base" },
+    {
+      id: "r1",
+      owner: "acme",
+      name: "streaks",
+      defaultBranch: "main",
+      releasedSha: "base",
+      lastOkSha: null,
+      lastOkAt: null,
+      lastFailedAt: null,
+    },
   ];
   const state = {
     now: start,
@@ -35,12 +53,21 @@ function setup(options: { repositories?: Repo[] } = {}) {
   };
   const deps = {
     store: {
-      appRepositories: () => repositories.map((repository) => ({ ...repository })),
+      appRepositories: () =>
+        repositories.map((repository) => ({ lastOkSha: null, lastOkAt: null, lastFailedAt: null, ...repository })),
       markReleased: (id: string, sha: string) => {
         const repository = repositories.find((one) => one.id === id)!;
         repository.releasedSha = sha;
       },
       markApp: () => {},
+      markOk: (id: string, sha: string, at: string) => {
+        const repository = repositories.find((one) => one.id === id)!;
+        repository.lastOkSha = sha;
+        repository.lastOkAt = at;
+      },
+      markFailed: (id: string, at: string) => {
+        repositories.find((one) => one.id === id)!.lastFailedAt = at;
+      },
     },
     github: {
       commitsSince: async (_owner: string, name: string, _branch: string, since: string | null) => {
@@ -140,7 +167,16 @@ test("the newest bot marker wins when a commit has several comments", async () =
 test("a failed Slack post does not mark the commit, so it is tried again, and other repositories go on", async () => {
   const { state, deps, commit, repositories } = setup({
     repositories: [
-      { id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: "base" },
+      {
+        id: "r1",
+        owner: "acme",
+        name: "streaks",
+        defaultBranch: "main",
+        releasedSha: "base",
+        lastOkSha: null,
+        lastOkAt: null,
+        lastFailedAt: null,
+      },
       { id: "r2", owner: "acme", name: "habits", defaultBranch: "main", releasedSha: "base" },
     ],
   });
@@ -163,7 +199,16 @@ test("a failed Slack post does not mark the commit, so it is tried again, and ot
 test("one unreadable repository does not stop the others", async () => {
   const { state, deps, commit } = setup({
     repositories: [
-      { id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: "base" },
+      {
+        id: "r1",
+        owner: "acme",
+        name: "streaks",
+        defaultBranch: "main",
+        releasedSha: "base",
+        lastOkSha: null,
+        lastOkAt: null,
+        lastFailedAt: null,
+      },
       { id: "r2", owner: "acme", name: "habits", defaultBranch: "main", releasedSha: "base" },
     ],
   });
@@ -426,4 +471,70 @@ test("with no place kept, the reader walks from the root commit, and handles one
   expect((await run("empty")).found).toEqual([]);
   // GitHub no longer knows the root (a rewritten branch): only the newest commit.
   expect((await run("lost")).found).toEqual(["b2b2b2b2"]);
+});
+
+test("an announced ok marker is the candidate from the announce time, a failed or missing one is a failure", async () => {
+  const { state, deps, commit, repositories } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: add streaks", start - 5 * 60 * minute);
+  commit("streaks", "c2", "fix: count rest days");
+  state.comments.set("streaks:c1", [marker({ kind: "update", ok: true })]);
+  state.comments.set("streaks:c2", [marker({ kind: "update", ok: false, reason: "Build failed" })]);
+  state.now = start + 7 * minute;
+
+  await watchReleases(deps);
+
+  expect(repositories[0]).toMatchObject({
+    lastOkSha: "c1",
+    lastOkAt: new Date(start + 7 * minute).toISOString(),
+    lastFailedAt: new Date(start + 7 * minute).toISOString(),
+  });
+});
+
+test("a commit with no staging result counts as a failure", async () => {
+  const { state, deps, commit, repositories } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: add streaks", start - 80 * minute);
+
+  await watchReleases(deps);
+
+  expect(state.announced).toHaveLength(1);
+  expect(repositories[0]).toMatchObject({ lastOkSha: null, lastFailedAt: new Date(start).toISOString() });
+});
+
+test("the GitHub reader finds the root, compares with the first hundred commits and reads a file", async () => {
+  const requests: { path: string; accept: string }[] = [];
+  const fetcher = (async (url: URL | string, init?: RequestInit) => {
+    const path = String(url);
+    requests.push({ path, accept: String((init?.headers as Record<string, string>).Accept) });
+    if (path.includes("/compare/")) {
+      return Response.json({
+        total_commits: 130,
+        commits: [
+          { sha: "c1c1c1c1", commit: { message: "feat: one\n\nbody", committer: { date: "2026-12-18T10:00:00Z" } } },
+        ],
+        files: [{ filename: "apps/api/migrations/0002_a.sql", status: "added" }],
+      });
+    }
+    if (path.includes("/contents/")) return new Response("CREATE TABLE a (id TEXT);");
+    if (path.includes("page=3")) {
+      return Response.json([
+        { sha: "0a0a0a0a", commit: { message: "start", committer: { date: "2026-12-18T09:00:00Z" } } },
+      ]);
+    }
+    return new Response("[]", { headers: { link: '<https://api.github.com/x?per_page=1&page=3>; rel="last"' } });
+  }) as typeof fetch;
+  const github = githubCommits({ token: "t", fetcher });
+
+  expect(await github.root("acme", "streaks", "main")).toBe("0a0a0a0a");
+  expect(await github.compare("acme", "streaks", "0a0a0a0a", "c1c1c1c1")).toEqual({
+    commits: [{ sha: "c1c1c1c1", title: "feat: one" }],
+    files: [{ path: "apps/api/migrations/0002_a.sql", status: "added" }],
+    more: true,
+  });
+  expect(await github.file("acme", "streaks", "apps/api/migrations/0002_a.sql", "c1c1c1c1")).toBe(
+    "CREATE TABLE a (id TEXT);",
+  );
+  expect(requests.at(-1)?.accept).toBe("application/vnd.github.raw+json");
+  await expect(github.file("acme", "streaks", "../etc/passwd x", "c1c1c1c1")).rejects.toThrow();
 });

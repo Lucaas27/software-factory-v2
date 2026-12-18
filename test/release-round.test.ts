@@ -42,6 +42,9 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
     github: () => ({
       commitsSince: async (_o, _n, _b, since) =>
         since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
+      root: async () => null,
+      compare: async () => ({ commits: [], files: [], more: false }),
+      file: async () => "",
       comments: async () => [{ id: 1, author: "github-actions[bot]", bot: true, body: marker }],
     }),
     fetcher: async (_url, init) => {
@@ -73,7 +76,11 @@ test("what came after the root commit is posted to the owner once", async () => 
   expect(log.posts).toHaveLength(1);
   expect(log.posts[0]?.channel).toBe("U123");
   expect(JSON.stringify(log.posts[0])).toContain("Update on your phone within minutes");
-  expect(apps.appRepositories()[0]).toMatchObject({ id: repository.id, releasedSha: "bbbbbbb2" });
+  expect(apps.appRepositories()[0]).toMatchObject({
+    id: repository.id,
+    releasedSha: "bbbbbbb2",
+    lastOkSha: "bbbbbbb2",
+  });
 });
 
 test("a refused post leaves the commit unmarked, and the next round sends it", async () => {

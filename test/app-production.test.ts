@@ -8,6 +8,7 @@ import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { AuditStore } from "../src/storage/audit.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
 import { ReleaseStore } from "../src/storage/releases.ts";
 import { AppRepositoryAutoReleaseError, RepositoryStore } from "../src/storage/repositories.ts";
@@ -351,5 +352,52 @@ test("the dashboard answers 409 with a plain message when an app repository is s
   expect((await put({ autoRelease: false })).status).toBe(200);
   jobs.close();
   audit.close();
+  f.close();
+});
+
+test("a proposal that is open, declined or running blocks another for the same commit", () => {
+  const f = setup();
+  const first = f.store.propose(f.release("g1", 1));
+  expect(f.store.hasOpenProposal(f.app.id, sha(1))).toBe(true);
+  expect(f.store.hasOpenProposal(f.app.id, sha(2))).toBe(false);
+
+  f.store.decline(first!.id);
+  expect(f.store.hasOpenProposal(f.app.id, sha(1))).toBe(true);
+
+  // A later proposal supersedes the first, and a superseded commit is free again.
+  f.store.propose(f.release("g2", 2));
+  expect(f.store.hasOpenProposal(f.app.id, sha(2))).toBe(true);
+  f.close();
+});
+
+test("doneGoalIds lists only the repository's done goals", () => {
+  const f = setup();
+  const goals = new GoalStore(path);
+  const jobs = new JobStore(path);
+  const make = (title: string) => goals.create({ repositoryId: f.app.id, title, description: "d", provider: "claude" });
+  const done = make("done");
+  const running = make("running");
+  make("draft");
+  const db = openDatabase(path);
+  db.prepare("UPDATE goals SET state = 'approved' WHERE id IN (?, ?)").run(done.id, running.id);
+  for (const [goal, state] of [
+    [done.id, "done"],
+    [running.id, "queued"],
+  ] as const) {
+    const { job } = jobs.create({
+      repositoryId: f.app.id,
+      title: "t",
+      description: "",
+      provider: "claude",
+      workerId: null,
+    });
+    db.prepare("UPDATE jobs SET state = ?, goal_id = ? WHERE id = ?").run(state, goal, job.id);
+  }
+
+  expect(goals.doneGoalIds(f.app.id)).toEqual([done.id]);
+  expect(goals.doneGoalIds("11111111-1111-4111-8111-111111111111")).toEqual([]);
+  db.close();
+  jobs.close();
+  goals.close();
   f.close();
 });

@@ -32,7 +32,16 @@ test("only repositories marked as apps are listed, with the last announced commi
     apps.markApp(app.id);
     apps.markApp(app.id);
     expect(apps.appRepositories()).toEqual([
-      { id: app.id, owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null },
+      {
+        id: app.id,
+        owner: "acme",
+        name: "streaks",
+        defaultBranch: "main",
+        releasedSha: null,
+        lastOkSha: null,
+        lastOkAt: null,
+        lastFailedAt: null,
+      },
     ]);
 
     apps.markReleased(app.id, "abc123");
@@ -86,3 +95,18 @@ test("migration 067 adds the columns to a version 66 database, keeps rows, and r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("staging's last ok commit and last failure are kept", () =>
+  withStores(({ repositories, apps }) => {
+    const app = repositories.ensure(input("streaks"));
+    apps.markApp(app.id);
+
+    apps.markOk(app.id, "abc123", "2026-12-18T10:00:00.000Z");
+    apps.markFailed(app.id, "2026-12-18T11:00:00.000Z");
+
+    expect(apps.appRepositories()[0]).toMatchObject({
+      lastOkSha: "abc123",
+      lastOkAt: "2026-12-18T10:00:00.000Z",
+      lastFailedAt: "2026-12-18T11:00:00.000Z",
+    });
+  }));

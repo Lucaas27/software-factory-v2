@@ -28,6 +28,8 @@ export type ReleaseWatchDeps = {
   store: {
     appRepositories(): AppRepository[];
     markReleased(id: string, sha: string): void;
+    markOk(id: string, sha: string, at: string): void;
+    markFailed(id: string, at: string): void;
   };
   github: {
     commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
@@ -38,7 +40,7 @@ export type ReleaseWatchDeps = {
 };
 
 /** Only words that carry no token or body: GitHub's status words, Slack's error code, or the error's name. */
-function cause(error: unknown): string {
+export function cause(error: unknown): string {
   if (error instanceof SlackApiError) {
     return `Slack answered ${error.code}`;
   }
@@ -84,6 +86,13 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
 
     // Marked only once Slack has taken it, so a failed post is tried again.
     await deps.announce(repository, release);
+    // What the production proposal reads: the announce time counts, not the commit's own.
+    if (release.ok) {
+      deps.store.markOk(repository.id, commit.sha, new Date(now()).toISOString());
+    } else {
+      deps.store.markFailed(repository.id, new Date(now()).toISOString());
+    }
+
     deps.store.markReleased(repository.id, commit.sha);
   }
 }

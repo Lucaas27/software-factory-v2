@@ -1,7 +1,10 @@
 import { githubCommits } from "../releases/commits.ts";
+import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
 import { releaseMessage } from "../slack/messages.ts";
+import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
+import { GoalStore } from "../storage/goals.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
@@ -17,12 +20,14 @@ export function createReleaseRound(
   options: {
     secretKey?: Buffer;
     /** Reads commits and comments; set only by tests. */
-    github?: () => ReleaseWatchDeps["github"];
+    github?: () => ReleaseWatchDeps["github"] & ProposalDeps["github"];
     fetcher?: SlackFetch;
     now?: () => number;
   },
 ): ReleaseRound {
   const store = new AppReleaseStore(databasePath);
+  const production = new AppProductionStore(databasePath);
+  const goals = new GoalStore(databasePath);
   const tokens = new TokenStore(databasePath, { secretKey: options.secretKey });
   const slack = new SlackStore(databasePath);
   const fetcher = options.fetcher ?? fetch;
@@ -42,34 +47,53 @@ export function createReleaseRound(
         const bot = tokens.read("slack_bot");
         const token = tokens.read("github_publish");
 
-        if (!owner || !bot || !token) {
+        if (!token) {
           return;
         }
 
         const reader = options.github?.() ?? githubCommits({ token });
 
-        await watchReleases({
-          store,
-          github: reader,
-          ...(options.now ? { now: options.now } : {}),
-          announce: async (repository, release) => {
-            try {
-              await postMessage(
-                bot,
-                owner,
-                releaseMessage({ ...release, repository: `${repository.owner}/${repository.name}` }),
-                fetcher,
-              );
-            } catch (error) {
-              // A message Slack will never take would hold the commits behind it for good, so it is let go.
-              if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
-                throw error;
-              }
+        if (owner && bot) {
+          try {
+            await watchReleases({
+              store,
+              github: reader,
+              ...(options.now ? { now: options.now } : {}),
+              announce: async (repository, release) => {
+                try {
+                  await postMessage(
+                    bot,
+                    owner,
+                    releaseMessage({ ...release, repository: `${repository.owner}/${repository.name}` }),
+                    fetcher,
+                  );
+                } catch (error) {
+                  // A message Slack will never take would hold the commits behind it for good, so it is let go.
+                  if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
+                    throw error;
+                  }
 
-              console.error(`[release] Slack would not take a message: ${error.code}`);
-            }
-          },
-        });
+                  console.error(`[release] Slack would not take a message: ${error.code}`);
+                }
+              },
+            });
+          } catch {
+            console.error("[release] the staging watch failed");
+          }
+        }
+
+        // Its own try, so a failure here never stops the staging watcher on the next round (and the other way round).
+        try {
+          await proposeReleases({
+            repositories: store,
+            goals,
+            production,
+            github: reader,
+            ...(options.now ? { now: options.now } : {}),
+          });
+        } catch {
+          console.error("[release] the production proposals failed");
+        }
       } finally {
         running = false;
       }
@@ -77,7 +101,7 @@ export function createReleaseRound(
     close: () => {
       closed = true;
 
-      for (const one of [store, tokens, slack]) {
+      for (const one of [store, production, goals, tokens, slack]) {
         one.close();
       }
     },

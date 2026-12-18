@@ -842,9 +842,36 @@ function copyFixture(values: Partial<Record<TokenName, string>>) {
     },
   };
   const repositories = [
-    { id: "1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null },
-    { id: "2", owner: "acme", name: "habits", defaultBranch: "main", releasedSha: null },
-    { id: "3", owner: "acme", name: "notes", defaultBranch: "main", releasedSha: null },
+    {
+      id: "1",
+      owner: "acme",
+      name: "streaks",
+      defaultBranch: "main",
+      releasedSha: null,
+      lastOkSha: null,
+      lastOkAt: null,
+      lastFailedAt: null,
+    },
+    {
+      id: "2",
+      owner: "acme",
+      name: "habits",
+      defaultBranch: "main",
+      releasedSha: null,
+      lastOkSha: null,
+      lastOkAt: null,
+      lastFailedAt: null,
+    },
+    {
+      id: "3",
+      owner: "acme",
+      name: "notes",
+      defaultBranch: "main",
+      releasedSha: null,
+      lastOkSha: null,
+      lastOkAt: null,
+      lastFailedAt: null,
+    },
   ];
 
   return { puts, state, run: () => copySharedSecretsToApps({ app, apps: { appRepositories: () => repositories } }) };
