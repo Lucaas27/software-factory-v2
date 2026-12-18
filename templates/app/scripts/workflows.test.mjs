@@ -301,6 +301,14 @@ test("both production wrangler configs name the {{slug}} production resources", 
   assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
 });
 
+test("both api wrangler configs switch Workers Logs on", () => {
+  for (const f of ["wrangler.jsonc", "wrangler.production.jsonc"]) {
+    const api = readFileSync(new URL(`../apps/api/${f}`, import.meta.url), "utf8");
+    const config = parse(api.replace(/^\s*\/\/.*$/gm, ""));
+    assert.equal(config.observability?.enabled, true, f);
+  }
+});
+
 test("setup-production.yml deploys only on the run that created the database, or when redeploy is set", () => {
   const doc = docs["setup-production"];
   const { setup } = doc.jobs;

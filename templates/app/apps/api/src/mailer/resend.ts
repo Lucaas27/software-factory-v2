@@ -1,5 +1,10 @@
 import type { Mailer } from "./mailer.ts";
 
+// A header that is not a whole number becomes null.
+function quota(value: string | null): number | null {
+  return value !== null && /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
+}
+
 // Resend's shared test sender works on the free plan before a domain is verified.
 const DEFAULT_FROM = "onboarding@resend.dev";
 
@@ -17,6 +22,12 @@ export function createResendMailer(
       });
       // Status only: the response body could echo the key back.
       if (!res.ok) throw new Error(`resend_failed_${res.status}`);
+      // The factory reads this line from Workers Logs to warn before the free mail limit.
+      const daily = res.headers.get("x-resend-daily-quota");
+      const monthly = res.headers.get("x-resend-monthly-quota");
+      if (daily !== null || monthly !== null) {
+        console.log(JSON.stringify({ kind: "resend-quota", daily: quota(daily), monthly: quota(monthly) }));
+      }
     },
   };
 }

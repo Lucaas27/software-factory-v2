@@ -103,6 +103,10 @@ workspace's `typecheck` and `test`.
 
 `node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
 
+## Workers Logs
+
+Both API Worker configs set `"observability": {"enabled": true}`, so the factory can read errors from Workers Logs. The web Worker serves static assets only and has no script, so it is left alone. `POST /errors` takes phone error reports (JSON `message`, and optionally `stack`, `fatal`, `version`, `updateId`; at most 8 KB; 30 a minute per isolate) and logs one `phone-error` line. After each Resend send the mailer logs a `resend-quota` line from Resend's daily and monthly quota headers.
+
 ## Unproven
 
 These shapes come from the Wrangler and EAS CLI documentation and source, not from a real production release. Each reader

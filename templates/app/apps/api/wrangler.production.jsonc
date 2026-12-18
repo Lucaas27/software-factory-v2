@@ -4,6 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Workers Logs: the factory reads errors and mail quota from here.
+  "observability": { "enabled": true },
   "vars": {
     // Sign-in is switched off until the owner turns it on.
     "AUTH_ENABLED": "false"
