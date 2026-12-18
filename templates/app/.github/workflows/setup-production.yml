@@ -30,6 +30,9 @@ jobs:
     outputs:
       ok: ${{ steps.summary.outputs.ok }}
       reason: ${{ steps.summary.outputs.reason }}
+      database_id: ${{ steps.resources.outputs.database_id }}
+      api_url: ${{ steps.api.outputs.url }}
+      web_url: ${{ steps.web.outputs.url }} # web
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -78,8 +81,10 @@ jobs:
           else
             npx wrangler r2 bucket create "$BUCKET"
           fi
+          # The marker carries the database ID; a lookup that fails only leaves it out (the marker drops a bad one).
+          ID=$(npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB") || ID=""
           # Written once, at the end, so the output cannot hold two values.
-          echo "created=$CREATED" >> "$GITHUB_OUTPUT"
+          printf 'created=%s\ndatabase_id=%s\n' "$CREATED" "$ID" >> "$GITHUB_OUTPUT"
       - name: Deploy the API once, only on the run that created the database
         id: api
         shell: bash
@@ -101,7 +106,11 @@ jobs:
           CONFIG=apps/api/wrangler.production.tmp.jsonc
           sed "s/production-database-id/$ID/" apps/api/wrangler.production.jsonc > "$CONFIG"
           trap 'rm -f "$CONFIG"' EXIT
-          npx wrangler deploy --config "$CONFIG"
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          npx wrangler deploy --config "$CONFIG" 2>&1 | tee "$RUNNER_TEMP/api.log"
+          # The address is for the marker only: when it is not printed the field is left out, the run does not fail.
+          URL=$(node scripts/release-facts.mjs worker-url "$API" < "$RUNNER_TEMP/api.log") || URL=""
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Set the Worker secrets
         id: secrets
         shell: bash
@@ -136,7 +145,10 @@ jobs:
             exit 0 # web
           fi # web
           npm run build -w @app/web # web
-          (cd apps/web && npx wrangler deploy --config wrangler.production.jsonc) # web
+          (cd apps/web && npx wrangler deploy --config wrangler.production.jsonc 2>&1 | tee "$RUNNER_TEMP/web.log") # web
+          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
+          URL=$(node scripts/release-facts.mjs worker-url "$WEB" < "$RUNNER_TEMP/web.log") || URL="" # web
+          echo "url=$URL" >> "$GITHUB_OUTPUT" # web
       - name: Note a cancellation
         if: cancelled()
         run: echo "CANCELLED=true" >> "$GITHUB_ENV"
@@ -192,6 +204,9 @@ jobs:
           OK: ${{ needs.setup.outputs.ok }}
           REASON: ${{ needs.setup.outputs.reason }}
           MARKER_SHA: ${{ inputs.marker_sha }}
+          DATABASE_ID: ${{ needs.setup.outputs.database_id }}
+          API_URL: ${{ needs.setup.outputs.api_url }}
+          WEB_URL: ${{ needs.setup.outputs.web_url }} # web
         run: |
           # Without a full commit hash there is no commit to leave the marker on.
           [[ "$MARKER_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "marker_sha is not a full commit hash, so no marker can be posted."; exit 1; }
@@ -201,7 +216,7 @@ jobs:
             REASON="The setup run stopped before it could report."
             if [ "$SETUP_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
-          RESULT=$(jq -nc --arg ok "$OK" --arg reason "$REASON" '{step: "setup", ok: ($ok == "true")} + (if $reason != "" then {reason: $reason} else {} end)')
+          RESULT=$(jq -nc --arg ok "$OK" --arg reason "$REASON" --arg db "$DATABASE_ID" --arg api "$API_URL" --arg web "${WEB_URL:-}" '{step: "setup", ok: ($ok == "true")} + (if $reason != "" then {reason: $reason} else {} end) + (if $db != "" then {databaseId: $db} else {} end) + (if $api != "" then {apiUrl: $api} else {} end) + (if $web != "" then {webUrl: $web} else {} end)')
           # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
           MARKER=$(node scripts/production-marker.mjs "$RESULT")
           echo "marker=$MARKER" >> "$GITHUB_OUTPUT"

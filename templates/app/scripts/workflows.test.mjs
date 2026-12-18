@@ -729,3 +729,37 @@ test("staging.yml's api step warns instead of failing when the deploy prints no 
   assert.match(api.run, /::warning::The staging API address was not printed/);
   assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/);
 });
+
+test("setup-production.yml passes the database id and addresses to the marker job through outputs and env", () => {
+  const { setup, marker } = docs["setup-production"].jobs;
+  assert.equal(setup.outputs.database_id, "${{ steps.resources.outputs.database_id }}");
+  assert.equal(setup.outputs.api_url, "${{ steps.api.outputs.url }}");
+  assert.equal(setup.outputs.web_url, "${{ steps.web.outputs.url }}");
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  assert.equal(build.env.DATABASE_ID, "${{ needs.setup.outputs.database_id }}");
+  assert.equal(build.env.API_URL, "${{ needs.setup.outputs.api_url }}");
+  assert.equal(build.env.WEB_URL, "${{ needs.setup.outputs.web_url }}");
+  for (const field of ["databaseId", "apiUrl", "webUrl"]) assert.match(build.run, new RegExp(field), field);
+  // A missing address on the deploying run is not a failure.
+  const api = docs["setup-production"].jobs.setup.steps.find((s) => s.id === "api");
+  assert.match(api.run, /worker-url "\$API"/);
+  assert.doesNotMatch(api.run.split("worker-url")[1], /exit 1/);
+  for (const step of steps(docs["setup-production"])) {
+    assert.doesNotMatch(step.run ?? "", /\$\{\{/, "no expression inside run:");
+  }
+});
+
+test("release.yml passes the addresses to the marker job through outputs and env, on failure too", () => {
+  const { release: rel, marker } = release.jobs;
+  assert.equal(rel.outputs.api_url, "${{ steps.summary.outputs.api_url }}");
+  assert.equal(rel.outputs.web_url, "${{ steps.summary.outputs.web_url }}");
+  assert.equal(stepOf("summary").if, "always()");
+  assert.equal(stepOf("summary").env.API_URL, "${{ steps.api.outputs.url }}");
+  assert.equal(stepOf("summary").env.WEB_URL, "${{ steps.web.outputs.url }}");
+  assert.match(stepOf("summary").run, /echo "api_url=\$API_URL"/);
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  assert.equal(build.env.API_URL, "${{ needs.release.outputs.api_url }}");
+  assert.equal(build.env.WEB_URL, "${{ needs.release.outputs.web_url }}");
+  for (const field of ["apiUrl", "webUrl"]) assert.match(build.run, new RegExp(field), field);
+  assert.doesNotMatch(build.run, /\$\{\{/);
+});

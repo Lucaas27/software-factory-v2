@@ -101,7 +101,7 @@ workspace's `typecheck` and `test`.
 
 ## Production marker
 
-`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The last marker in a comment wins.
 
 ## Workers Logs
 

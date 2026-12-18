@@ -34,6 +34,8 @@ jobs:
       fingerprint: ${{ steps.summary.outputs.fingerprint }}
       bookmark: ${{ steps.summary.outputs.bookmark }}
       bookmark_at: ${{ steps.summary.outputs.bookmark_at }}
+      api_url: ${{ steps.summary.outputs.api_url }}
+      web_url: ${{ steps.summary.outputs.web_url }} # web
     steps:
       - name: Check the inputs
         id: validate
@@ -281,6 +283,8 @@ jobs:
           BOOKMARK: ${{ steps.restore.outputs.bookmark }}
           BOOKMARK_AT: ${{ steps.restore.outputs.bookmark_at }}
           VERSION: ${{ inputs.version }}
+          API_URL: ${{ steps.api.outputs.url }}
+          WEB_URL: ${{ steps.web.outputs.url }} # web
         run: |
           OK=false
           REASON=""
@@ -337,6 +341,9 @@ jobs:
           echo "fingerprint=$OUT_FP" >> "$GITHUB_OUTPUT"
           echo "bookmark=$OUT_BOOKMARK" >> "$GITHUB_OUTPUT"
           echo "bookmark_at=$OUT_BOOKMARK_AT" >> "$GITHUB_OUTPUT"
+          # Whatever the deploy steps printed, even when the release failed after that.
+          echo "api_url=$API_URL" >> "$GITHUB_OUTPUT"
+          echo "web_url=${WEB_URL:-}" >> "$GITHUB_OUTPUT" # web
   marker:
     # Posts the one marker comment. It runs no install step and only the small scripts it needs.
     needs: release
@@ -366,6 +373,8 @@ jobs:
           FINGERPRINT: ${{ needs.release.outputs.fingerprint }}
           BOOKMARK: ${{ needs.release.outputs.bookmark }}
           BOOKMARK_AT: ${{ needs.release.outputs.bookmark_at }}
+          API_URL: ${{ needs.release.outputs.api_url }}
+          WEB_URL: ${{ needs.release.outputs.web_url }} # web
           SHA: ${{ inputs.sha }}
           VERSION: ${{ inputs.version }}
         run: |
@@ -379,7 +388,7 @@ jobs:
             REASON="The release run stopped before it could report."
             if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
-          RESULT=$(jq -nc --arg ok "$OK" --arg kind "${KIND:-none}" --arg version "$VERSION" --arg reason "$REASON" --arg rb "$ROLLED_BACK" --arg dep "$DEPLOYED" --arg fp "$FINGERPRINT" --arg bookmark "$BOOKMARK" --arg at "$BOOKMARK_AT" '{step: "release", ok: ($ok == "true"), kind: $kind} + (if $version != "" then {version: $version} else {} end) + (if $rb != "" then {rolledBack: ($rb == "true")} else {} end) + (if $dep != "" then {deployed: ($dep == "true")} else {} end) + (if $bookmark != "" then {bookmark: $bookmark} else {} end) + (if $at != "" then {bookmarkAt: $at} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
+          RESULT=$(jq -nc --arg ok "$OK" --arg kind "${KIND:-none}" --arg version "$VERSION" --arg reason "$REASON" --arg rb "$ROLLED_BACK" --arg dep "$DEPLOYED" --arg fp "$FINGERPRINT" --arg bookmark "$BOOKMARK" --arg at "$BOOKMARK_AT" --arg api "$API_URL" --arg web "${WEB_URL:-}" '{step: "release", ok: ($ok == "true"), kind: $kind} + (if $version != "" then {version: $version} else {} end) + (if $rb != "" then {rolledBack: ($rb == "true")} else {} end) + (if $dep != "" then {deployed: ($dep == "true")} else {} end) + (if $bookmark != "" then {bookmark: $bookmark} else {} end) + (if $at != "" then {bookmarkAt: $at} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end) + (if $api != "" then {apiUrl: $api} else {} end) + (if $web != "" then {webUrl: $web} else {} end)')
           # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
           MARKER=$(node scripts/production-marker.mjs "$RESULT")
           echo "marker=$MARKER" >> "$GITHUB_OUTPUT"

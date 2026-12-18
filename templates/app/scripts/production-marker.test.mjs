@@ -79,3 +79,39 @@ test("the command prints usage, not a stack, on invalid JSON", async () => {
   assert.match(result.stderr, /usage: production-marker\.mjs/);
   assert.equal(result.stderr.includes("    at "), false);
 });
+
+const DB = "0b6b9c1e-3f4a-4d2b-8c7e-123456789abc";
+test("the addresses and database id round trip", () => {
+  const result = {
+    step: "setup",
+    ok: true,
+    apiUrl: "https://shop-api-production.me.workers.dev",
+    webUrl: "https://shop-web-production.me.workers.dev",
+    databaseId: DB,
+  };
+  assert.deepEqual(parseProductionMarker(productionMarker(result)), result);
+});
+test("an invalid address is dropped and the marker still stands", () => {
+  for (const bad of [
+    "http://a.workers.dev",
+    "https://a.workers.dev/x",
+    "https://a.workers.dev:8443",
+    "https://a.workers.dev/",
+    "https://A.workers.dev",
+    "https://",
+    `https://${"a".repeat(201)}`,
+    42,
+    null,
+  ]) {
+    const line = productionMarker({ step: "release", ok: false, reason: "r", apiUrl: bad, webUrl: bad });
+    assert.deepEqual(parseProductionMarker(line), { step: "release", ok: false, reason: "r" }, String(bad));
+    const raw = `<!-- factory-production ${JSON.stringify({ step: "release", ok: true, apiUrl: bad })} -->`;
+    assert.deepEqual(parseProductionMarker(raw), { step: "release", ok: true }, String(bad));
+  }
+});
+test("an invalid database id is dropped", () => {
+  for (const bad of ["abc", `${DB}0`, DB.toUpperCase(), 7, ""]) {
+    const raw = `<!-- factory-production ${JSON.stringify({ step: "setup", ok: true, databaseId: bad })} -->`;
+    assert.deepEqual(parseProductionMarker(raw), { step: "setup", ok: true }, String(bad));
+  }
+});
