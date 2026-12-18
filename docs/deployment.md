@@ -134,6 +134,16 @@ also copies shared secrets into a new repository's Actions secrets (sealed with 
 starts its setup workflow; GitHub refusing either says to sign in again.
 The app template (`templates/app`) must be in the image: `src/server/app-template.ts` reads it when a new product is
 approved, so do not exclude that folder from the build.
+Approving a new product (not one for an existing repository) first checks that the Cloudflare and Expo tokens are set
+and that GitHub lists `workflow` among the account token's scopes (one call to `GET /user`; a fine-grained token that
+lists none is not refused). It then creates the repository, sets its playbook from `playbook/app.md`, copies the shared
+secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when set `RESEND_API_KEY`,
+`APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER`), commits the rendered template with
+`design/` in one commit, and starts `setup-staging.yml`. A failure before the commit can be approved again: the
+repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
+the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
+`.staging`) to create in App Store Connect before the first phone build; secrets never appear in Slack or the audit
+log, which names only the secrets.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
 an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 

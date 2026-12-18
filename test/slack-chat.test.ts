@@ -795,6 +795,29 @@ test("a question from a new product's planner reaches the owner", () => {
   expect(f.slack.unposted()).toMatchObject([{ kind: "question", question: "Who is it for?" }]);
 });
 
+test("Approve on a new app says the name and both bundle IDs to create in App Store Connect, and a failed staging start", async () => {
+  const f = open();
+  const { version } = designed(f);
+  const [pending] = version();
+  f.deps.approveProduct = async () => ({
+    goalIds: ["g1", "g2"],
+    repository: { owner: "acme", name: "streaks" },
+    app: {
+      displayName: "Streaks",
+      bundleId: "app.acme.streaks",
+      stagingBundleId: "app.acme.streaks.staging",
+      warning: "GitHub could not start setup-staging.yml (404). Start it from GitHub.",
+    },
+  });
+  await f.click(pending.ref, owner, "approve_brief");
+  const text = f.said.at(-1)!.text;
+  expect(text).toContain("Created acme/streaks");
+  expect(text).toContain('the name "Streaks"');
+  expect(text).toContain("app.acme.streaks (production)");
+  expect(text).toContain("app.acme.streaks.staging (staging)");
+  expect(text).toContain("Warning: the staging setup did not start. GitHub could not start setup-staging.yml (404).");
+});
+
 test("Approve on a design creates the repository with the design, then starts the goals", async () => {
   const f = open();
   const { goal, version } = designed(f);

@@ -103,6 +103,11 @@ function applyWebMarkers(content: string, web: boolean): string {
   return lines.join("\n");
 }
 
+/** The name as the template shows it: one line, trimmed. The same cleaning `renderTemplate` applies. */
+export function appDisplayName(value: string): string {
+  return displayNameShape.parse(value);
+}
+
 export type RenderInput = { directory: string; owner: string; name: string; displayName: string; web: boolean };
 
 /** The template's files with placeholders filled. Binary files are passed through unchanged. */

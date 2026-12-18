@@ -150,3 +150,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   repository, filling `{{name}}`, `{{slug}}`, `{{displayName}}`, `{{bundleId}}`, `{{owner}}` in text files, passing binary
   files through unchanged, skipping ignored build output, and dropping `apps/web` and marked web-only lines unless the
   plan's `repository.web` is true (default false).
+- Approval creates the app (`src/server/product-approval.ts`): for a new product with the app wiring, approval first
+  refuses when the Cloudflare or Expo token is missing or the GitHub token lacks `workflow`, then sets the repository
+  playbook, copies the shared secrets, commits the template plus `design/` (design files win duplicate paths) and
+  starts `setup-staging.yml` (a failed start is a warning). The result and the Slack message carry the app name and
+  both bundle IDs. Existing-repository approval is unchanged.

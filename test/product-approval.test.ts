@@ -5,11 +5,18 @@ import { NEW_PROJECT_ID, type ProjectRepository } from "../src/goals/new-project
 import { designMissing, goalPlan, ProductApprovalError } from "../src/goals/plan.ts";
 import { CommitError, type CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
+import { ActionsSecretError } from "../src/scm/github-secrets.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
-import { approveProduct, type ProductApprovalDeps } from "../src/server/product-approval.ts";
+import {
+  approveProduct,
+  githubApp,
+  type ProductApp,
+  type ProductApprovalDeps,
+} from "../src/server/product-approval.ts";
 import { DesignStore } from "../src/storage/designs.ts";
 import { GoalStateError } from "../src/storage/goals.ts";
 import { applyDecision } from "../src/storage/lead-apply.ts";
+import type { TokenName } from "../src/storage/tokens.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
 
@@ -51,12 +58,16 @@ function open() {
   const commits: CommitInput[] = [];
   const fail: { create?: Error; commit?: Error } = {};
   const logged: string[] = [];
+  const auditLog: { action: string; summary: string }[] = [];
   const deps: ProductApprovalDeps = {
     goals: f.goals,
     designs,
     repositories: f.repositories,
     lead: f.lead,
-    log: (entry) => void logged.push(entry.action),
+    log: (entry) => {
+      logged.push(entry.action);
+      auditLog.push({ action: entry.action, summary: entry.summary });
+    },
     createRepository: async (repository) => {
       calls.push("create");
       if (fail.create) throw fail.create;
@@ -98,7 +109,60 @@ function open() {
     return goal;
   };
 
-  return { ...f, designs, deps, calls, created, commits, fail, logged, product };
+  return { ...f, designs, deps, calls, created, commits, fail, logged, product, auditLog };
+}
+
+/** Fakes for what a new product's app needs: shared secrets, the template, GitHub's secrets and workflow calls. */
+function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, string>> = {}) {
+  const values: Partial<Record<TokenName, string>> = {
+    cloudflare: "cf-secret-value",
+    expo: "expo-secret-value",
+    resend: "resend-secret-value",
+    ...set,
+  };
+  const state = {
+    scopes: ["repo", "workflow"] as string[] | undefined,
+    scopeChecks: 0,
+    puts: [] as { owner: string; name: string; secrets: Record<string, string> }[],
+    dispatched: [] as { owner: string; name: string; workflow: string; ref: string }[],
+    renders: [] as { owner: string; name: string; displayName: string; web: boolean }[],
+    failPut: null as Error | null,
+    failDispatch: null as Error | null,
+  };
+  const app: ProductApp = {
+    shared: {
+      missing: () => (["cloudflare", "expo"] as TokenName[]).filter((name) => values[name] === undefined),
+      read: (name) => values[name],
+    },
+    scopes: async () => {
+      f.calls.push("scopes");
+      state.scopeChecks += 1;
+      return state.scopes;
+    },
+    appFiles: async (input) => {
+      f.calls.push("render");
+      state.renders.push(input);
+      return [
+        { path: ".github/workflows/staging.yml", bytes: page("name: staging") },
+        { path: "README.md", bytes: page("template readme") },
+        // The template ships no design/, but a design path must win if it ever does.
+        { path: "design/index.html", bytes: page("template placeholder") },
+      ];
+    },
+    putSecrets: async (input) => {
+      f.calls.push("putSecrets");
+      if (state.failPut) throw state.failPut;
+      state.puts.push(input);
+    },
+    dispatch: async (input) => {
+      f.calls.push("dispatch");
+      if (state.failDispatch) throw state.failDispatch;
+      state.dispatched.push(input);
+    },
+    playbook: async () => "App rules.",
+  };
+  f.deps.app = app;
+  return state;
 }
 
 test("a new product: a public repository with the lead on, the design committed, then its goals", async () => {
@@ -115,7 +179,7 @@ test("a new product: a public repository with the lead on, the design committed,
 
   const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
 
-  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false }]);
+  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false, web: false }]);
   const repository = f.repositories.list().find((one) => one.name === "streaks")!;
   expect(repository).toMatchObject({ provider: "github", owner: "acme", lead: true, deliveryMode: "auto_merge" });
   // Saved before the commit, so a retry does not create the repository again.
@@ -376,7 +440,7 @@ test("the dashboard approves a design the same way", async () => {
 
   expect(response.status).toBe(200);
   expect(((await response.json()) as { goalIds: string[] }).goalIds).toHaveLength(4);
-  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false }]);
+  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false, web: false }]);
   expect(f.calls).toEqual(["create", "commit"]);
   expect(f.designs.latest(goal.id)).toBeNull();
 });
@@ -402,4 +466,251 @@ test("the dashboard says in plain words when the design could not be committed",
   expect(response.status).toBe(409);
   expect(JSON.stringify(await response.json())).toContain("GitHub could not save the files (500). Try again.");
   expect(f.goals.get(goal.id)?.state).toBe("draft");
+});
+
+// The app template: new products only.
+
+test("a new product with a missing shared secret is refused before anything is created", async () => {
+  const f = open();
+  const state = withApp(f, { expo: undefined });
+  const goal = f.product("new");
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toThrow(
+    new ProductApprovalError("Add the Expo token in Settings → Shared by every app, then approve."),
+  );
+
+  expect(f.calls).toEqual([]);
+  expect(state.scopeChecks).toBe(0);
+  expect(f.goals.get(goal.id)?.repositoryId).toBe(NEW_PROJECT_ID);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+});
+
+test("both missing secrets are named", async () => {
+  const f = open();
+  withApp(f, { cloudflare: undefined, expo: undefined });
+  const goal = f.product("new");
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toThrow(
+    "Add the Cloudflare token and the Expo token in Settings → Shared by every app, then approve.",
+  );
+  expect(f.calls).toEqual([]);
+});
+
+test("a token without the workflow scope is refused before anything is created", async () => {
+  const f = open();
+  const state = withApp(f);
+  state.scopes = ["repo"];
+  const goal = f.product("new");
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toThrow(
+    new ProductApprovalError(
+      "GitHub's token for this account cannot change workflows. Sign out, sign in with GitHub again, then approve.",
+    ),
+  );
+  expect(f.calls).toEqual(["scopes"]);
+});
+
+test("a token whose scopes GitHub does not list (a fine-grained token) is not refused", async () => {
+  const f = open();
+  const state = withApp(f);
+  state.scopes = undefined;
+  const goal = f.product("new");
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("a new product gets the template, its secrets and its staging setup, in order", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.product("new");
+  // What exists when the secrets go up: the repository, saved on the goal, with the lead on and its playbook set.
+  let atSecrets: object = {};
+  const put = f.deps.app!.putSecrets;
+  f.deps.app!.putSecrets = async (input) => {
+    const saved = f.goals.get(goal.id)?.repositoryId;
+    const repository = f.repositories.get(saved!);
+    atSecrets = {
+      saved: saved !== NEW_PROJECT_ID,
+      lead: repository?.lead,
+      playbook: repository?.playbook,
+      commits: f.commits.length,
+    };
+    return put(input);
+  };
+  let stateAtDispatch = "";
+  const dispatch = f.deps.app!.dispatch;
+  f.deps.app!.dispatch = async (input) => {
+    stateAtDispatch = `${f.goals.get(goal.id)?.state}/${f.commits.length}`;
+    return dispatch(input);
+  };
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.calls).toEqual(["scopes", "create", "render", "putSecrets", "commit", "dispatch"]);
+  expect(atSecrets).toEqual({ saved: true, lead: true, playbook: "App rules.", commits: 0 });
+  // The workflow starts once the files are on the branch, before the goals are approved.
+  expect(stateAtDispatch).toBe("draft/1");
+  expect(state.renders).toEqual([{ owner: "acme", name: "streaks", displayName: "Streaks", web: false }]);
+  // Optional secrets are copied only when set; the Apple trio was not.
+  expect(state.puts).toEqual([
+    {
+      owner: "acme",
+      name: "streaks",
+      secrets: {
+        CLOUDFLARE_API_TOKEN: "cf-secret-value",
+        EXPO_TOKEN: "expo-secret-value",
+        RESEND_API_KEY: "resend-secret-value",
+      },
+    },
+  ]);
+  expect(f.commits).toHaveLength(1);
+  const paths = f.commits[0]!.files.map((file) => file.path);
+  expect(paths).toContain(".github/workflows/staging.yml");
+  expect(paths).toContain("README.md");
+  expect(paths).toContain("design/index.html");
+  expect(paths).toContain("design/today.html");
+  expect(new Set(paths).size).toBe(paths.length);
+  // The stored design wins a duplicate path.
+  const index = f.commits[0]!.files.find((file) => file.path === "design/index.html")!;
+  expect(new TextDecoder().decode(index.bytes)).toBe("<p>Run</p>");
+  expect(state.dispatched).toEqual([{ owner: "acme", name: "streaks", workflow: "setup-staging.yml", ref: "main" }]);
+  expect(result.app).toEqual({
+    displayName: "Streaks",
+    bundleId: "app.acme.streaks",
+    stagingBundleId: "app.acme.streaks.staging",
+  });
+  expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("the Apple secrets are copied when they are set", async () => {
+  const f = open();
+  const state = withApp(f, {
+    app_store_connect_key: "key-secret-value",
+    app_store_connect_key_id: "keyid-secret-value",
+    app_store_connect_issuer: "issuer-secret-value",
+  });
+  const goal = f.product("new");
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(Object.keys(state.puts[0]!.secrets).sort()).toEqual([
+    "APP_STORE_CONNECT_ISSUER",
+    "APP_STORE_CONNECT_KEY",
+    "APP_STORE_CONNECT_KEY_ID",
+    "CLOUDFLARE_API_TOKEN",
+    "EXPO_TOKEN",
+    "RESEND_API_KEY",
+  ]);
+});
+
+test("the plan's web flag reaches the template, and a name with dots and capitals gets a valid bundle ID", async () => {
+  const f = open();
+  const state = withApp(f);
+  const named = { ...plan, repository: { ...plan.repository, name: "My.Streaks-App", web: true } };
+  const goal = f.product("new", { written: named });
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(named));
+
+  expect(state.renders[0]).toMatchObject({ name: "My.Streaks-App", web: true });
+  expect(result.app).toMatchObject({
+    bundleId: "app.acme.mystreaksapp",
+    stagingBundleId: "app.acme.mystreaksapp.staging",
+  });
+});
+
+test("the audit names the secrets and never a value", async () => {
+  const f = open();
+  withApp(f);
+  const goal = f.product("new");
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  const entry = f.auditLog.find((one) => one.action === "app.secrets_copied");
+  expect(entry?.summary).toContain("CLOUDFLARE_API_TOKEN");
+  expect(entry?.summary).toContain("EXPO_TOKEN");
+  expect(JSON.stringify(f.auditLog)).not.toMatch(/secret-value/);
+});
+
+test("a retry after the secrets failed creates no second repository and sends them all again", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.product("new");
+  state.failPut = new ActionsSecretError(
+    "GitHub did not allow this. Sign out, sign in with GitHub again, then try again.",
+    ["repo"],
+    ["CLOUDFLARE_API_TOKEN"],
+  );
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toBeInstanceOf(ProductApprovalError);
+  expect(f.goals.get(goal.id)?.state).toBe("draft");
+  expect(f.commits).toHaveLength(0);
+  expect(f.goals.get(goal.id)?.repositoryId).not.toBe(NEW_PROJECT_ID);
+
+  state.failPut = null;
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.calls.filter((call) => call === "create")).toHaveLength(1);
+  expect(Object.keys(state.puts[0]!.secrets)).toHaveLength(3);
+  expect(f.created).toHaveLength(1);
+  expect(f.commits).toHaveLength(1);
+  expect(result.app?.bundleId).toBe("app.acme.streaks");
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("the secrets failure says what to do, never a value", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.product("new");
+  state.failPut = new ActionsSecretError("GitHub could not save the secret EXPO_TOKEN (500). Try again.", undefined, [
+    "CLOUDFLARE_API_TOKEN",
+  ]);
+
+  const error = await approveProduct(f.deps, goal.id, goalPlan.parse(plan)).catch((caught) => caught);
+
+  expect(error).toBeInstanceOf(ProductApprovalError);
+  expect(error.message).toContain("GitHub could not save the secret EXPO_TOKEN (500). Try again.");
+  expect(error.message).toContain("Approve again");
+  expect(error.message).not.toMatch(/secret-value/);
+});
+
+test("a setup workflow that could not start is a warning, and the approval stands", async () => {
+  const f = open();
+  const state = withApp(f);
+  state.failDispatch = new ActionsSecretError("GitHub could not start setup-staging.yml (404).");
+  const goal = f.product("new");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+  expect(result.app?.warning).toContain("GitHub could not start setup-staging.yml (404).");
+  expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("an existing repository's approval gets no template, no secrets and no checks", async () => {
+  const f = open();
+  const state = withApp(f, { cloudflare: undefined });
+  const goal = f.product("existing");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(existingPlan));
+
+  expect(f.calls).toEqual(["commit"]);
+  expect(state.scopeChecks).toBe(0);
+  expect(state.puts).toEqual([]);
+  expect(result.app).toBeUndefined();
+});
+
+test("the real scope check asks GitHub once with the account token and reads x-oauth-scopes", async () => {
+  const seen: { url: string; authorization: string | null }[] = [];
+  const reply = (headers: Record<string, string>): typeof fetch =>
+    (async (url, init) => {
+      seen.push({ url: String(url), authorization: new Headers(init?.headers).get("authorization") });
+      return new Response("{}", { status: 200, headers });
+    }) as typeof fetch;
+  const tokens = { read: (name: TokenName) => (name === "github_account" ? "gho_account" : undefined) };
+
+  expect(await githubApp(tokens, reply({ "x-oauth-scopes": "repo, workflow" })).scopes()).toEqual(["repo", "workflow"]);
+  expect(await githubApp(tokens, reply({})).scopes()).toBeUndefined();
+  expect(seen[0]).toEqual({ url: "https://api.github.com/user", authorization: "Bearer gho_account" });
 });
