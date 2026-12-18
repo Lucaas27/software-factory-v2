@@ -395,7 +395,7 @@ export function githubProjects(tokens: Pick<TokenStore, "read">, fetcher: typeof
 }
 
 /** The owner's token, from signing in with GitHub. It needs `repo` and `workflow`. */
-function accountToken(tokens: Pick<TokenStore, "read">): string {
+export function accountToken(tokens: Pick<TokenStore, "read">): string {
   const token = tokens.read("github_account");
 
   if (!token) {

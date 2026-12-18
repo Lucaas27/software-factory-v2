@@ -4,7 +4,9 @@ import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
+import { ActionsSecretError } from "../scm/github-secrets.ts";
 import type { Approved } from "../server/product-approval.ts";
+import type { AppProductionStore } from "../storage/app-production.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
@@ -16,6 +18,31 @@ import { lookGoal, type SlackStore } from "../storage/slack.ts";
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
 // and each event once.
 
+/** What the production buttons use: the store, and the two GitHub calls, made with the owner's sign-in token. */
+export type ProductionDeps = {
+  store: Pick<
+    AppProductionStore,
+    | "get"
+    | "production"
+    | "tap"
+    | "untap"
+    | "decline"
+    | "markSetupStarting"
+    | "cancelSetup"
+    | "startRestore"
+    | "cancelRestore"
+  >;
+  /** The newest commit of the branch. */
+  head(target: { owner: string; name: string; branch: string }): Promise<string>;
+  dispatch(input: {
+    owner: string;
+    name: string;
+    workflow: string;
+    ref: string;
+    inputs?: Record<string, string>;
+  }): Promise<void>;
+};
+
 export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
@@ -23,6 +50,8 @@ export type SlackDeps = {
   goals: Pick<GoalStore, "addFix" | "create" | "latestPlan" | "lookedRight" | "say">;
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
+  /** Without it the production buttons say they are not available. */
+  production?: ProductionDeps;
   /** The one approval of a product, shared with the dashboard. */
   approveProduct(goalId: string, plan: GoalPlan): Promise<Approved>;
   log(entry: AuditRecord): void;
@@ -57,7 +86,15 @@ const clickEvent = z.object({
     message: z.object({ ts: z.string() }),
     actions: z.tuple([
       z.object({
-        action_id: z.enum(["allow", "approve_brief", "looks_right"]),
+        action_id: z.enum([
+          "allow",
+          "approve_brief",
+          "looks_right",
+          "release",
+          "not_yet",
+          "set_up_production",
+          "restore_database",
+        ]),
         value: z.string(),
         action_ts: z.string(),
       }),
@@ -174,7 +211,9 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
           ? attempt(() => allow(deps, value))
           : action_id === "looks_right"
             ? attempt(() => looksRight(deps, value))
-            : await approveBrief(deps, value),
+            : action_id === "approve_brief"
+              ? await approveBrief(deps, value)
+              : await productionAction(deps, action_id, value),
         message.ts,
       );
     }
@@ -296,6 +335,137 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
   }
 }
 
+const notStarted = (what: string, error: unknown) =>
+  // Only the sentences written for the owner are repeated; anything else may hold more than they should see.
+  `That didn't work, so ${what} was not started. ${error instanceof ActionsSecretError ? `${error.message} ` : ""}`;
+
+/**
+ * The production buttons. Each one changes the stored state first, in one guarded statement, so a second tap starts
+ * nothing, and then starts the workflow. When GitHub does not start it, the state is put back for another tap.
+ */
+async function productionAction(deps: SlackDeps, action: string, id: string): Promise<string> {
+  const production = deps.production;
+  const release = production?.store.get(id);
+
+  if (!production) {
+    return "Production is not available here. Open the dashboard.";
+  }
+  if (!release) {
+    return already;
+  }
+
+  const repository = deps.repositories.list().find((one) => one.id === release.repositoryId);
+
+  if (!repository) {
+    return "I can't find that app's repository any more, so nothing was changed.";
+  }
+
+  const where = { owner: repository.owner, name: repository.name };
+  const at = new Date((deps.now ?? Date.now)()).toISOString();
+  const app = `${repository.name} v${release.version}`;
+  const entry = (what: string, summary: string) =>
+    deps.log({ action: `production.${what}`, summary, repositoryId: repository.id });
+
+  try {
+    if (action === "not_yet") {
+      if (release.state !== "proposed") {
+        return already;
+      }
+
+      production.store.decline(id);
+      entry("declined", `Said not yet to releasing ${app} to production from Slack`);
+
+      return "Fine. I'll propose again after the next goal.";
+    }
+
+    if (action === "release") {
+      if (production.store.production(repository.id).setupState !== "done") {
+        return "Production is not set up yet. Tap Set up production first.";
+      }
+      if (!production.store.tap(id, at)) {
+        return already;
+      }
+
+      try {
+        await production.dispatch({
+          ...where,
+          workflow: "release.yml",
+          ref: repository.defaultBranch,
+          inputs: { sha: release.sha, version: release.version },
+        });
+      } catch (error) {
+        production.store.untap(id);
+        entry("release_failed", `Could not start the release of ${app} from Slack`);
+
+        return `${notStarted("the release", error)}The proposal is still there: tap Release again.`;
+      }
+
+      entry("release_started", `Started the release of ${app} to production from Slack`);
+
+      return `Releasing v${release.version}. I'll tell you how it went.`;
+    }
+
+    if (action === "set_up_production") {
+      if (release.state !== "proposed") {
+        return already;
+      }
+
+      // Read just before the tap is recorded: setup posts its marker on this commit.
+      const marker = await production.head({ ...where, branch: repository.defaultBranch });
+
+      if (!production.store.markSetupStarting(repository.id, marker, at)) {
+        return "Production setup has already started.";
+      }
+
+      try {
+        await production.dispatch({
+          ...where,
+          workflow: "setup-production.yml",
+          ref: repository.defaultBranch,
+          inputs: { marker_sha: marker },
+        });
+      } catch (error) {
+        production.store.cancelSetup(repository.id, marker);
+        entry("setup_failed", `Could not start production setup for ${repository.name} from Slack`);
+
+        return `${notStarted("production setup", error)}Tap Set up production again.`;
+      }
+
+      entry("setup_started", `Started production setup for ${repository.name} from Slack`);
+
+      return "Setting up production. I'll post the release again when it's ready.";
+    }
+
+    // The bookmark and commit come only from the release's own marker, never from the click.
+    const restore = production.store.startRestore(id, at);
+
+    if (!restore) {
+      return already;
+    }
+
+    try {
+      await production.dispatch({
+        ...where,
+        workflow: "restore-database.yml",
+        ref: repository.defaultBranch,
+        inputs: { bookmark: restore.bookmark, sha: restore.sha },
+      });
+    } catch (error) {
+      production.store.cancelRestore(id);
+      entry("restore_failed", `Could not start the database restore for ${app} from Slack`);
+
+      return `${notStarted("the restore", error)}Tap Restore database again.`;
+    }
+
+    entry("restore_started", `Started the database restore for ${app} from Slack`);
+
+    return "Restoring the database. I'll tell you how it went.";
+  } catch (error) {
+    // Reading the newest commit failed, or the store did: nothing was recorded.
+    return `${notStarted(action === "set_up_production" ? "production setup" : "that", error)}Tap the button again.`;
+  }
+}
+
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
 
 function answer(deps: SlackDeps, channel: string, thread: string, text: string): string {
@@ -309,6 +479,10 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
   if (about.kind === "notice") {
     return "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+  }
+
+  if (about.kind === "production") {
+    return "This is answered with the buttons on it. Tap Release or Not yet, or Set up production first if that is what it offers.";
   }
 
   if (about.kind === "brief") {

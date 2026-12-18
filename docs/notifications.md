@@ -84,6 +84,25 @@ Saving a shared secret in Settings also puts the ones that are set into every ap
 key entered after a product exists reaches it. If a repository refuses, the save still stands and the response names
 the repository and the reason, never a value.
 
+## Releasing to production (Slack)
+
+When a goal is done and staging has been quiet, the factory posts "<App> v<version> is ready for production." with the
+changes (the first ten, then "and N more"), the database change, and a link to the commit. The title and notes are
+plain text; only the link is markup. If staging has moved on, the message says "Staging has newer commits; Release
+still sends this one." The buttons:
+
+- **Release** starts the app's `release.yml` for exactly that commit and version. A second tap, or a tap on a proposal
+  that was declined or replaced by a newer one, starts nothing and says so. If GitHub does not start it, the proposal
+  is put back and the message says so.
+- **Set up production** replaces Release while production is not set up. It starts `setup-production.yml` on the
+  default branch's newest commit, once. When setup succeeds the same proposal is posted again with Release.
+- **Not yet** declines the proposal; the next goal brings a new one.
+- **Restore database** (offered after a failed release) starts `restore-database.yml` with the restore point stored
+  from that release's own marker, never from anything typed or clicked.
+
+Only the saved owner's clicks count, each once. The buttons use the GitHub sign-in token; nothing secret is sent to
+Slack, and the audit log names the app, version and action only.
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

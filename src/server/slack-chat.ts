@@ -1,6 +1,6 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
-import { handleSlack, type SlackDeps } from "../slack/handle.ts";
+import { handleSlack, type ProductionDeps, type SlackDeps } from "../slack/handle.ts";
 import {
   briefMessage,
   designFailedMessage,
@@ -8,11 +8,13 @@ import {
   itemMessage,
   lookMessage,
   noticeMessage,
+  proposalMessage,
   replyMessage,
   type SlackText,
   settledMessage,
 } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
+import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { DesignStore } from "../storage/designs.ts";
@@ -24,6 +26,7 @@ import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
+import { githubProduction } from "./production-actions.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
@@ -48,6 +51,8 @@ export function createSlackChat(
     open?: (url: string) => SocketLike;
     // What approving a product does on GitHub. Tests answer for it.
     projects?: ProductProjects;
+    // What the production buttons do on GitHub. Tests answer for it.
+    production?: Pick<ProductionDeps, "head" | "dispatch">;
   },
 ): SlackChat {
   const fetcher = options.fetcher ?? fetch;
@@ -63,7 +68,9 @@ export function createSlackChat(
   const audit = new AuditStore(databasePath);
   const designs = new DesignStore(databasePath);
   const appReleases = new AppReleaseStore(databasePath);
+  const appProduction = new AppProductionStore(databasePath);
   const projects = options.projects ?? githubProjects(tokens);
+  const production = options.production ?? githubProduction(tokens);
   let socket: SlackSocket | null = null;
   let running = false;
   let closed = false;
@@ -102,6 +109,7 @@ export function createSlackChat(
     goals,
     repositories,
     settings,
+    production: { store: appProduction, ...production },
     approveProduct: (goalId, plan) =>
       approveProduct(
         {
@@ -173,7 +181,9 @@ export function createSlackChat(
                 ? lookMessage(pending, origin)
                 : pending.kind === "design_failed"
                   ? designFailedMessage(pending, origin)
-                  : itemMessage(pending, origin);
+                  : pending.kind === "production"
+                    ? proposalMessage(pending)
+                    : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {
@@ -252,7 +262,19 @@ export function createSlackChat(
     close: () => {
       closed = true;
       socket?.stop();
-      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit, designs, appReleases]) {
+      for (const store of [
+        slack,
+        tokens,
+        jobs,
+        lead,
+        goals,
+        repositories,
+        settings,
+        audit,
+        designs,
+        appReleases,
+        appProduction,
+      ]) {
         store.close();
       }
     },

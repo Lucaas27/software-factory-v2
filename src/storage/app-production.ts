@@ -141,6 +141,18 @@ export class AppProductionStore {
     return result.changes > 0;
   }
 
+  /** Setup could not be started on GitHub: back to not started. Applies only to the start that was recorded. */
+  cancelSetup(repositoryId: string, sha: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE app_production SET setup_state = 'none', setup_sha = NULL, setup_started_at = NULL
+         WHERE repository_id = ? AND setup_state = 'starting' AND setup_sha = ?`,
+      )
+      .run(repositoryId, sha);
+
+    return result.changes > 0;
+  }
+
   /** Records setup's result. It only applies while setup is running. */
   markSetup(repositoryId: string, ok: boolean): void {
     this.db
@@ -254,6 +266,18 @@ export class AppProductionStore {
     return result.changes > 0 ? this.get(id) : null;
   }
 
+  /** The release could not be started on GitHub: it can be tapped again. Applies only while no marker was recorded. */
+  untap(id: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE app_production_releases SET state = 'proposed', tapped_at = NULL
+         WHERE id = ? AND state = 'releasing' AND finished_at IS NULL AND bookmark IS NULL`,
+      )
+      .run(id);
+
+    return result.changes > 0;
+  }
+
   decline(id: string): void {
     this.db
       .prepare("UPDATE app_production_releases SET state = 'declined' WHERE id = ? AND state = 'proposed'")
@@ -301,24 +325,26 @@ export class AppProductionStore {
 
   /** The bookmark and sha to restore, from this release's own marker. Null unless a restore is offered. */
   startRestore(id: string, at: string): { bookmark: string; sha: string } | null {
-    return inTransaction(this.db, () => {
-      const value = this.db
-        .prepare(
-          "SELECT bookmark, sha FROM app_production_releases WHERE id = ? AND restore_state = 'offered' AND bookmark IS NOT NULL",
-        )
-        .get(id);
+    // One guarded statement, so two taps cannot both start it.
+    const value = this.db
+      .prepare(
+        `UPDATE app_production_releases SET restore_state = 'restoring', restore_started_at = ?
+         WHERE id = ? AND restore_state = 'offered' AND bookmark IS NOT NULL RETURNING bookmark, sha`,
+      )
+      .get(at, id);
 
-      if (!value) {
-        return null;
-      }
+    return value ? z.object({ bookmark: z.string(), sha: z.string() }).parse(value) : null;
+  }
 
-      const found = z.object({ bookmark: z.string(), sha: z.string() }).parse(value);
-      this.db
-        .prepare("UPDATE app_production_releases SET restore_state = 'restoring', restore_started_at = ? WHERE id = ?")
-        .run(at, id);
+  /** The restore could not be started on GitHub: it is offered again. Applies only while no result was recorded. */
+  cancelRestore(id: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE app_production_releases SET restore_state = 'offered', restore_started_at = NULL WHERE id = ? AND restore_state = 'restoring'",
+      )
+      .run(id);
 
-      return found;
-    });
+    return result.changes > 0;
   }
 
   finishRestore(id: string, ok: boolean): void {

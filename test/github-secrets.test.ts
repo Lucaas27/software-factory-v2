@@ -1,6 +1,6 @@
 import sodium from "libsodium-wrappers";
 import { expect, test } from "vitest";
-import { ActionsSecretError, dispatchWorkflow, putActionsSecrets } from "../src/scm/github-secrets.ts";
+import { ActionsSecretError, branchHead, dispatchWorkflow, putActionsSecrets } from "../src/scm/github-secrets.ts";
 
 type Call = {
   method: string;
@@ -344,4 +344,48 @@ test.each([
     "C",
   ]);
   for (const text of [token, ...Object.values(secrets)]) expect((failure as Error).message).not.toContain(text);
+});
+
+test("a workflow is started with its inputs in the body", async () => {
+  const github = fakeGitHub();
+  await dispatchWorkflow(
+    { ...input, workflow: "release.yml", ref: "main", inputs: { sha: "a".repeat(40), version: "1.2.0" } },
+    token,
+    github.fetcher,
+  );
+  expect(github.calls[0]?.body).toEqual({ ref: "main", inputs: { sha: "a".repeat(40), version: "1.2.0" } });
+});
+
+test("an input with a bad key, a long value or a value that is not a string is refused before any call", async () => {
+  const bad: unknown[] = [
+    { "Bad-Key": "x" },
+    { "": "x" },
+    { [`${"a".repeat(33)}`]: "x" },
+    { sha: "x".repeat(201) },
+    { sha: 1 },
+  ];
+  for (const inputs of bad) {
+    const github = fakeGitHub();
+    await expect(
+      dispatchWorkflow(
+        { ...input, workflow: "release.yml", ref: "main", inputs: inputs as Record<string, string> },
+        token,
+        github.fetcher,
+      ),
+    ).rejects.toBeInstanceOf(ActionsSecretError);
+    expect(github.calls).toEqual([]);
+  }
+});
+
+test("the newest commit of a branch is read with the sign-in token", async () => {
+  const head = "b".repeat(40);
+  const urls: string[] = [];
+  const fetcher = (async (request: string | URL | Request, init?: RequestInit) => {
+    urls.push(`${init?.method} ${String(request)}`);
+    return Response.json({ sha: head });
+  }) as typeof fetch;
+  await expect(branchHead({ ...input, branch: "main" }, token, fetcher)).resolves.toBe(head);
+  expect(urls).toEqual([`GET ${api}/commits/main`]);
+  const odd = (async () => Response.json({ sha: "nope" })) as unknown as typeof fetch;
+  await expect(branchHead({ ...input, branch: "main" }, token, odd)).rejects.toBeInstanceOf(ActionsSecretError);
 });

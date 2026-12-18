@@ -315,6 +315,101 @@ export function designFailedMessage(pending: SlackPending, origin?: string): Sla
   return message(headline, blocks);
 }
 
+const proposalShows = z.object({
+  repository: z.string(),
+  version: z.string(),
+  notes: z.string(),
+  databaseChange: z.string(),
+  sha: z.string(),
+  lastOkSha: z.string().nullable(),
+});
+const proposalChangesMax = 10;
+
+/** The change lines of release notes: their bullets, without the markdown around them. */
+function changeLines(notes: string): string[] {
+  return notes
+    .split("\n")
+    .map((text) => /^\s*[*-]\s+(.*\S)\s*$/.exec(text)?.[1])
+    .filter((text): text is string => text !== undefined);
+}
+
+/**
+ * A release is ready for production. The title, the notes and the database change come from commits and migrations,
+ * so they are plain text; only the commit link is markup. Its ref says which button it offers: `<id>:setup` offers
+ * Set up production, `<id>:release` offers Release.
+ */
+export function proposalMessage(pending: SlackPending): SlackText {
+  const shows = proposalShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const offersRelease = pending.ref.endsWith(":release");
+  const changes = changeLines(shows.notes);
+  const listed = changes.slice(0, proposalChangesMax).map((change) => `• ${change}`);
+  const more = changes.length - listed.length;
+  const blocks: Block[] = [
+    section(`${pending.title} v${shows.version} is ready for production.`),
+    section(
+      listed.length
+        ? `What changed:\n${listed.join("\n")}${more > 0 ? `\nand ${more} more` : ""}`
+        : "What changed: nothing listed.",
+    ),
+    section("Staging ran this commit without problems."),
+    section(`Database: ${shows.databaseChange}`),
+  ];
+
+  if (shows.lastOkSha && shows.lastOkSha !== shows.sha) {
+    blocks.push(section("Staging has newer commits; Release still sends this one."));
+  }
+
+  // Both come from the database; a commit link is only made from what has the shape of one.
+  if (/^[0-9a-f]{7,64}$/.test(shows.sha) && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(shows.repository)) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<https://github.com/${shows.repository}/commit/${shows.sha}|Commit>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  const label = offersRelease ? "Release" : "Set up production";
+  blocks.push(
+    {
+      type: "context",
+      elements: [
+        plain(
+          offersRelease ? "Tap Release or Not yet." : "Production is not set up yet. Tap Set up production or Not yet.",
+        ),
+      ],
+    },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: offersRelease ? "release" : "set_up_production",
+          style: "primary",
+          text: plain(label),
+          value: id,
+          confirm: {
+            title: plain(offersRelease ? `Release v${shows.version}?` : "Set up production?"),
+            text: plain(
+              offersRelease
+                ? "It goes live for everyone. If its checks fail, the previous version is put back."
+                : "This creates the production Worker, database and bucket, once.",
+            ),
+            confirm: plain(label),
+            deny: plain("Cancel"),
+          },
+        },
+        { type: "button", action_id: "not_yet", text: plain("Not yet"), value: id },
+      ],
+    },
+  );
+
+  return message("A release is ready for production.", blocks);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {
@@ -371,7 +466,9 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
         ? lookMessage(shown, origin)
         : shown.kind === "design_failed"
           ? designFailedMessage(shown, origin)
-          : itemMessage(shown, origin);
+          : shown.kind === "production"
+            ? proposalMessage(shown)
+            : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

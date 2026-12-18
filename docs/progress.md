@@ -180,6 +180,15 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   version, notes and database change come from GitHub's compare (up to 1000 commits) between the last release (or
   the root commit) and the candidate, with the added `apps/api/migrations/*.sql` read at the candidate; no model is
   asked. Subjects are made plain; what could not be read is said ("and more", "More changes were not checked.").
+- Production buttons (`src/slack/handle.ts`, `src/server/production-actions.ts`): a proposal is posted once as a `production`
+  Slack message (ref `<release id>:setup` or `:release`, so Set up production and Release are separate messages and
+  setup finishing posts the Release one without a schema change; later result and restore messages are new phases of
+  the same ref). **Release** taps the row (once), dispatches `release.yml` with `sha` and `version` from the stored
+  row, and puts the row back to `proposed` if GitHub refuses. **Set up production** reads the default branch head,
+  records it with `markSetupStarting` and dispatches `setup-production.yml` with `marker_sha` (never `redeploy`).
+  **Restore database** takes the bookmark and commit only from the release row (one guarded `UPDATE ... RETURNING`).
+  **Not yet** declines. They use the sign-in token that starts staging's setup; a click is obeyed once, only from the
+  saved owner, and only while the proposal is still tappable. `dispatchWorkflow` takes validated `inputs`.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

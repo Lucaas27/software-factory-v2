@@ -414,3 +414,43 @@ test("doneGoalIds lists only the repository's done goals", () => {
   goals.close();
   f.close();
 });
+
+test("a release that could not be started goes back to proposed, only while no marker was recorded", () => {
+  const f = setup();
+  const id = f.store.propose(f.release("g1"))?.id ?? "";
+
+  // Not tapped yet: nothing to put back.
+  expect(f.store.untap(id)).toBe(false);
+  f.store.tap(id, t1);
+  expect(f.store.untap(id)).toBe(true);
+  expect(f.store.get(id)).toMatchObject({ state: "proposed", tappedAt: null });
+  expect(f.store.tap(id, t1)).not.toBeNull();
+  f.store.finish(id, { ok: true, kind: "none" }, t1);
+  expect(f.store.untap(id)).toBe(false);
+  expect(f.store.get(id)?.state).toBe("released");
+  f.close();
+});
+
+test("a restore that could not be started is offered again, and a setup that could not be started is undone", () => {
+  const f = setup();
+  const id = f.store.propose(f.release("g1"))?.id ?? "";
+  f.store.tap(id, t0);
+  f.store.finish(id, { ok: false, bookmark: "0000-abc", bookmarkAt: t0 }, t1);
+  expect(f.store.cancelRestore(id)).toBe(false);
+  f.store.offerRestore(id);
+  f.store.startRestore(id, t1);
+  expect(f.store.cancelRestore(id)).toBe(true);
+  expect(f.store.get(id)?.restoreState).toBe("offered");
+  expect(f.store.startRestore(id, t1)).toEqual({ bookmark: "0000-abc", sha: sha(1) });
+  f.store.finishRestore(id, true);
+  expect(f.store.cancelRestore(id)).toBe(false);
+
+  expect(f.store.markSetupStarting(f.app.id, sha(3), t0)).toBe(true);
+  expect(f.store.cancelSetup(f.app.id, sha(4))).toBe(false);
+  expect(f.store.cancelSetup(f.app.id, sha(3))).toBe(true);
+  expect(f.store.production(f.app.id)).toMatchObject({ setupState: "none", setupSha: null });
+  expect(f.store.markSetupStarting(f.app.id, sha(5), t1)).toBe(true);
+  f.store.markSetup(f.app.id, true);
+  expect(f.store.cancelSetup(f.app.id, sha(5))).toBe(false);
+  f.close();
+});

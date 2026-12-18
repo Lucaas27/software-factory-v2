@@ -131,7 +131,7 @@ export async function putActionsSecrets(
 
 /** Starts a workflow that has a `workflow_dispatch` trigger; GitHub answers 204 and nothing else. */
 export async function dispatchWorkflow(
-  input: { owner: string; name: string; workflow: string; ref: string },
+  input: { owner: string; name: string; workflow: string; ref: string; inputs?: Record<string, string> },
   token: string,
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
@@ -142,9 +142,16 @@ export async function dispatchWorkflow(
     throw new ActionsSecretError("The branch to run the workflow on is not a valid name.");
   }
 
+  for (const [key, value] of Object.entries(input.inputs ?? {})) {
+    if (!/^[a-z_]{1,32}$/.test(key) || typeof value !== "string" || value.length > 200) {
+      throw new ActionsSecretError("A workflow input has a name or a value GitHub should not be sent.");
+    }
+  }
+
   const base = repositoryUrl(input.owner, input.name);
   const response = await call(fetcher, token, "POST", `${base}/actions/workflows/${input.workflow}/dispatches`, {
     ref: input.ref,
+    ...(input.inputs ? { inputs: input.inputs } : {}),
   });
   if (response.status === 404 || response.status === 422) {
     // Unlike the secrets calls, here GitHub says "not found" or "unprocessable" for a missing file or branch too.
@@ -153,4 +160,30 @@ export async function dispatchWorkflow(
     );
   }
   if (response.status !== 204) throw refused(response, `start ${input.workflow}`);
+}
+
+/** The commit a branch points at now. Read just before a setup run, which posts its marker on it. */
+export async function branchHead(
+  input: { owner: string; name: string; branch: string },
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Promise<string> {
+  if (!/^[A-Za-z0-9._/-]{1,255}$/.test(input.branch)) {
+    throw new ActionsSecretError("The branch to read is not a valid name.");
+  }
+
+  const response = await call(
+    fetcher,
+    token,
+    "GET",
+    `${repositoryUrl(input.owner, input.name)}/commits/${encodeURIComponent(input.branch)}`,
+  );
+  if (!response.ok) throw refused(response, "read the newest commit");
+
+  const found = z
+    .object({ sha: z.string().regex(/^[0-9a-f]{40}$/) })
+    .safeParse(await response.json().catch(() => null));
+  if (!found.success) throw new ActionsSecretError("GitHub's newest commit could not be read. Try again.");
+
+  return found.data.sha;
 }
