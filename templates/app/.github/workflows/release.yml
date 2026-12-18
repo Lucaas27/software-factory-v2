@@ -378,7 +378,9 @@ jobs:
             if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
           RESULT=$(jq -nc --arg ok "$OK" --arg kind "${KIND:-none}" --arg version "$VERSION" --arg reason "$REASON" --arg rb "$ROLLED_BACK" --arg dep "$DEPLOYED" --arg fp "$FINGERPRINT" --arg bookmark "$BOOKMARK" --arg at "$BOOKMARK_AT" '{step: "release", ok: ($ok == "true"), kind: $kind} + (if $version != "" then {version: $version} else {} end) + (if $rb != "" then {rolledBack: ($rb == "true")} else {} end) + (if $dep != "" then {deployed: ($dep == "true")} else {} end) + (if $bookmark != "" then {bookmark: $bookmark} else {} end) + (if $at != "" then {bookmarkAt: $at} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
-          echo "marker=$(node scripts/production-marker.mjs "$RESULT")" >> "$GITHUB_OUTPUT"
+          # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
+          MARKER=$(node scripts/production-marker.mjs "$RESULT")
+          echo "marker=$MARKER" >> "$GITHUB_OUTPUT"
       - name: Post the marker on the commit
         env:
           GH_TOKEN: ${{ github.token }}

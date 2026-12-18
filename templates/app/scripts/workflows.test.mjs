@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
@@ -553,4 +553,13 @@ test("release.yml summary reasons cover every step that can stop the run", () =>
   assert.ok(run.indexOf("$VALIDATE") < run.indexOf("$CHECKOUT"));
   assert.ok(run.indexOf("$RESTORE") < run.indexOf("$MIGRATE"));
   assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE_FAILED"));
+});
+
+test("no workflow hides a failing command inside an output echo", () => {
+  for (const file of readdirSync(new URL("../.github/workflows/", import.meta.url))) {
+    const text = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
+    for (const line of text.split("\n").filter((l) => /GITHUB_OUTPUT/.test(l))) {
+      assert.doesNotMatch(line, /echo "[^"]*\$\(/, `${file}: ${line.trim()}`);
+    }
+  }
 });

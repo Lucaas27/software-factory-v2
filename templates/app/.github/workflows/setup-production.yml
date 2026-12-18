@@ -199,7 +199,9 @@ jobs:
             if [ "$SETUP_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
           RESULT=$(jq -nc --arg ok "$OK" --arg reason "$REASON" '{step: "setup", ok: ($ok == "true")} + (if $reason != "" then {reason: $reason} else {} end)')
-          echo "marker=$(node scripts/production-marker.mjs "$RESULT")" >> "$GITHUB_OUTPUT"
+          # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
+          MARKER=$(node scripts/production-marker.mjs "$RESULT")
+          echo "marker=$MARKER" >> "$GITHUB_OUTPUT"
       - name: Post the marker on the commit
         env:
           GH_TOKEN: ${{ github.token }}
