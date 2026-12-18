@@ -144,8 +144,9 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Shared secrets: Settings has a group "Shared by every app" (Cloudflare and Expo tokens required; Resend key and the
   App Store Connect key, key ID and issuer ID optional). Stored sealed like other tokens; migration 066 allows the names.
 - GitHub Actions secrets and workflow start (`src/scm/github-secrets.ts`): `putActionsSecrets` seals each value with
-  libsodium against the repository key and puts it; `dispatchWorkflow` starts a workflow file. The sign-in already asks
-  for `workflow`; an owner whose token lacks it signs in with GitHub once more before approving a new product.
+  libsodium against the repository key and puts it; `dispatchWorkflow` starts a workflow file. The sign-in has asked
+  for the `workflow` scope since an earlier change, so nothing new is asked. A token from before that still signs in
+  but cannot push workflow files, and approving a new product says to sign in again.
 - App template renderer (`src/server/app-template.ts`): `renderTemplate` turns `templates/app` into the files of a new
   repository, filling `{{name}}`, `{{slug}}`, `{{displayName}}`, `{{bundleId}}`, `{{owner}}` in text files, passing binary
   files through unchanged, skipping ignored build output, and dropping `apps/web` and marked web-only lines unless the
@@ -154,11 +155,21 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   refuses when the Cloudflare or Expo token is missing or the GitHub token lacks `workflow`, then sets the repository
   playbook, copies the shared secrets, commits the template plus `design/` (design files win duplicate paths) and
   starts `setup-staging.yml` (a failed start is a warning). The result and the Slack message carry the app name and
-  both bundle IDs. Existing-repository approval is unchanged.
+  both bundle IDs (letters and digits only in each dot-separated part, so one ID is valid on iOS and Android).
+  Existing-repository approval is unchanged.
 - Release watch (`src/server/release-watch.ts`, `release-round.ts`, migration 067): every minute, each app repository's
   new commits are read with their marker comments (trusted only from `github-actions[bot]`; the parser copy in
   `src/releases/marker.ts` is tied to the template's by a test) and told to Slack once, oldest first. Approval marks
   a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
   repository.
-- Open: a failed copy of shared secrets after a Settings save is returned as `copyFailed` and written to the audit log,
-  but the dashboard does not show it yet.
+- Template docs: `templates/app/README.md` (placeholders, layout, workflows) and `playbook/app.md`; the release path is
+  described in `docs/HANDOFF.md`, `docs/deployment.md` and `docs/notifications.md`.
+
+### Deferred items
+
+- `copyFailed` (a failed copy of shared secrets after a Settings save) is returned and written to the audit log, but the
+  dashboard does not show it yet.
+- The apps' third-party GitHub Actions are pinned by version tag; pinning them to commit SHAs is a later hardening pass.
+- `test/goals.test.ts` "a question is answered without touching the plan" is a known flaky test; it needs its own fix
+  (run it alone before looking for a cause, never loosen it).
+- What has not been run for real is listed under "Proven and unproven" in `docs/HANDOFF.md`.
