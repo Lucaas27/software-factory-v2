@@ -147,6 +147,22 @@ settled message lost its buttons, the proposal's message row is cleared so it is
 Only the saved owner's clicks count, each once. The buttons use the GitHub sign-in token; nothing secret is sent to
 Slack, and the audit log names the app, version and action only.
 
+## Production uptime (Slack)
+
+Every minute the factory checks each app whose production setup is done and whose API address is known
+(`src/server/production-uptime.ts`, in the release round; it needs only the Slack owner and bot token, not GitHub).
+`GET <api>/health` must answer 200 with `{"ok":true}`; for a web app `GET <web>/` must answer 200. Each check times out
+after 10 seconds and a redirect is a failure. Two failures in a row mean down. Both messages go to the owner's direct
+message:
+
+- **Down:** "<app> production is down. The API (or The web app) has not answered for 2 minutes: status 503." The reason
+  is "status <code>", "timed out" or "could not connect".
+- **Back:** "<app> production is back. The API answers again after <N> minutes."
+
+The message is posted first and recorded after. A post Slack refuses is tried again next minute; "back" is only sent when
+"down" was; a recovery after a "down" that never went out is silent. The state is in the database, so a restart in the
+middle of an outage neither repeats "down" nor loses "back".
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

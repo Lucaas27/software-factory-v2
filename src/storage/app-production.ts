@@ -524,6 +524,23 @@ export class AppProductionStore {
     return { releases, setups };
   }
 
+  /** The apps whose production is set up and whose API address is known, with the addresses to check. */
+  watchable(): { repositoryId: string; apiUrl: string; webUrl: string | null }[] {
+    return this.db
+      .prepare(
+        `SELECT repository_id, api_url, web_url FROM app_production
+         WHERE setup_state = 'done' AND api_url IS NOT NULL ORDER BY repository_id`,
+      )
+      .all()
+      .map((value) => {
+        const row = z
+          .object({ repository_id: z.string(), api_url: z.string(), web_url: z.string().nullable() })
+          .parse(value);
+
+        return { repositoryId: row.repository_id, apiUrl: row.api_url, webUrl: row.web_url };
+      });
+  }
+
   /** The newest release that went live. */
   lastReleased(repositoryId: string): ProductionRelease | null {
     const value = this.db

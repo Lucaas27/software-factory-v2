@@ -41,23 +41,38 @@ function use<T>(run: (store: ProductionWatchStore) => T): T {
   }
 }
 
-test("a failed check is down only on the second failure in a row, announced once", () => {
+test("a failed check says down on the second failure, and again until the post is recorded as sent", () => {
   expect(use((s) => s.uptime("r1", "api"))).toBeNull();
   expect(use((s) => s.recordCheck("r1", "api", false, t0))).toEqual({ wentDown: false, cameUp: false });
   expect(use((s) => s.recordCheck("r1", "api", false, t0 + minute))).toEqual({ wentDown: true, cameUp: false });
-  expect(use((s) => s.recordCheck("r1", "api", false, t0 + 2 * minute))).toEqual({ wentDown: false, cameUp: false });
-  expect(use((s) => s.uptime("r1", "api"))).toMatchObject({ failures: 3, announcedDown: true });
+  // The post failed, so nothing was recorded: the next minute says it again.
+  expect(use((s) => s.recordCheck("r1", "api", false, t0 + 2 * minute))).toEqual({ wentDown: true, cameUp: false });
+  expect(use((s) => s.uptime("r1", "api"))).toMatchObject({ failures: 3, announcedDown: false });
+  use((s) => s.announceDown("r1", "api", t0 + 2 * minute));
+  expect(use((s) => s.recordCheck("r1", "api", false, t0 + 3 * minute))).toEqual({ wentDown: false, cameUp: false });
+  expect(use((s) => s.uptime("r1", "api"))).toMatchObject({ failures: 4, announcedDown: true });
 });
 
-test("one success after an announced down says it is back, with how long it was down", () => {
+test("one success after an announced down says it is back until that post is recorded", () => {
   use((s) => s.recordCheck("r1", "api", false, t0));
   use((s) => s.recordCheck("r1", "api", false, t0 + minute));
-  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 5 * minute))).toEqual({
+  use((s) => s.announceDown("r1", "api", t0 + minute));
+  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 6 * minute))).toEqual({
     wentDown: false,
     cameUp: true,
-    downFor: 5 * minute,
+    downFor: 6 * minute,
   });
-  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 6 * minute))).toEqual({ wentDown: false, cameUp: false });
+  // The post failed: the state is kept, so the next minute says it again.
+  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 7 * minute))).toMatchObject({ cameUp: true });
+  use((s) => s.announceUp("r1", "api"));
+  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 8 * minute))).toEqual({ wentDown: false, cameUp: false });
+  expect(use((s) => s.uptime("r1", "api"))).toMatchObject({ failures: 0, downSince: null, announcedDown: false });
+});
+
+test("a recovery after a down that was never announced is silent and resets the state", () => {
+  use((s) => s.recordCheck("r1", "api", false, t0));
+  expect(use((s) => s.recordCheck("r1", "api", false, t0 + minute))).toMatchObject({ wentDown: true });
+  expect(use((s) => s.recordCheck("r1", "api", true, t0 + 2 * minute))).toEqual({ wentDown: false, cameUp: false });
   expect(use((s) => s.uptime("r1", "api"))).toMatchObject({ failures: 0, downSince: null, announcedDown: false });
 });
 

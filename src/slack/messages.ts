@@ -475,6 +475,25 @@ export function productionNote(summary: string, lines: string[], repository: str
   return message(summary, blocks);
 }
 
+/** Production stopped answering. The summary is fixed words; the app name and reason go in a plain-text line. */
+export function uptimeDownMessage(app: string, target: "api" | "web", reason: string): SlackText {
+  const words = target === "api" ? "The API" : "The web app";
+
+  return productionNote("Production is down.", [
+    `${app} production is down. ${words} has not answered for 2 minutes: ${reason.slice(0, 200)}.`,
+  ]);
+}
+
+/** Production answers again, after `minutes` minutes. */
+export function uptimeUpMessage(app: string, target: "api" | "web", minutes: number): SlackText {
+  const words = target === "api" ? "The API" : "The web app";
+  const long = Math.max(1, Math.round(minutes));
+
+  return productionNote("Production is back.", [
+    `${app} production is back. ${words} answers again after ${long} ${long === 1 ? "minute" : "minutes"}.`,
+  ]);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {

@@ -57,6 +57,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
       ({
         create: async (_o: string, _n: string, input: { tag: string }) => void log.tags.push(input.tag),
       }) as never,
+    uptimeFetcher: (async () => new Response("", { status: 503 })) as typeof fetch,
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
       if (!log.slackOk) return Response.json({ ok: false, error: "ratelimited" });
@@ -140,4 +141,26 @@ test("the round tells the owner how a tapped production release went", async () 
   expect(production.get(proposal.id)?.state).toBe("released");
   expect(log.tags).toEqual(["v1.0.0"]);
   expect(log.posts.filter((post) => JSON.stringify(post).includes("v1.0.0 is live."))).toHaveLength(1);
+});
+
+test("production down is told without a GitHub token, and not without the owner or the bot token", async () => {
+  for (const [options, told] of [
+    [{ publish: false }, 1],
+    [{}, 1],
+    [{ owner: false }, 0],
+    [{ bot: false }, 0],
+  ] as const) {
+    const { round, log, path, repository } = open(options);
+    const production = new AppProductionStore(path);
+    cleanups.push(() => production.close());
+    production.setAddresses(repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+    production.markSetupStarting(repository.id, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+    production.markSetup(repository.id, true);
+
+    await round.run();
+    await round.run();
+    await round.run();
+
+    expect([options, log.posts.filter((post) => post.text === "Production is down.").length]).toEqual([options, told]);
+  }
 });

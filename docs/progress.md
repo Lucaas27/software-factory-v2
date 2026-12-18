@@ -213,6 +213,10 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   refused, as in the template) kept by `AppProductionStore.setAddresses` whenever a trusted marker carries them (a
   missing field keeps its last good value), and `ProductionWatchStore` (`src/storage/production-watch.ts`): uptime
   state that survives restarts, the logs cursor, error kinds seen, and usage warnings given.
+- Watching production, uptime (3b B2): `checkUptime` (`src/server/production-uptime.ts`) in the minute release round,
+  outside the GitHub-token gate. `recordCheck` no longer marks "down" itself; `announceDown` and `announceUp` are called
+  after the Slack post, so a refused post is retried and "back" never comes without "down". Migration 068 to 069 is
+  tested with real stored token rows.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

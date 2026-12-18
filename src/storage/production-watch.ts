@@ -47,8 +47,10 @@ export class ProductionWatchStore {
   }
 
   /**
-   * Notes one check. The second failure in a row means down, said once. The first success after that means back up,
-   * with how long it was down. Everything is kept in the database, so a restart in the middle loses nothing.
+   * Notes one check and says what to tell. The second failure in a row means down, and it keeps saying so until
+   * `announceDown` records that the post went out. A success after an announced down says back up the same way, until
+   * `announceUp`. A success when "down" was never announced resets quietly. All of it is in the database, so a
+   * restart in the middle loses nothing.
    */
   recordCheck(
     repositoryId: string,
@@ -60,8 +62,12 @@ export class ProductionWatchStore {
       const before = this.uptime(repositoryId, target);
 
       if (ok) {
-        const cameUp = before?.announcedDown === true;
-        const downFor = cameUp && before.downSince !== null ? Math.max(0, at - before.downSince) : undefined;
+        if (before?.announcedDown === true) {
+          const downFor = before.downSince !== null ? Math.max(0, at - before.downSince) : undefined;
+
+          // Kept as it is until announceUp, so a refused post is tried again next minute.
+          return { wentDown: false, cameUp: true, ...(downFor === undefined ? {} : { downFor }) };
+        }
 
         this.db
           .prepare(
@@ -72,25 +78,39 @@ export class ProductionWatchStore {
           )
           .run(repositoryId, target, at);
 
-        return { wentDown: false, cameUp, ...(downFor === undefined ? {} : { downFor }) };
+        return { wentDown: false, cameUp: false };
       }
 
       const failures = (before?.failures ?? 0) + 1;
       const downSince = before?.downSince ?? at;
-      const wentDown = failures >= 2 && before?.announcedDown !== true;
 
       this.db
         .prepare(
           `INSERT INTO production_uptime (repository_id, target, failures, down_since, announced_down, checked_at)
-           VALUES (?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, 0, ?)
            ON CONFLICT (repository_id, target) DO UPDATE
-             SET failures = excluded.failures, down_since = excluded.down_since,
-               announced_down = excluded.announced_down, checked_at = excluded.checked_at`,
+             SET failures = excluded.failures, down_since = excluded.down_since, checked_at = excluded.checked_at`,
         )
-        .run(repositoryId, target, failures, downSince, wentDown || before?.announcedDown ? 1 : 0, at);
+        .run(repositoryId, target, failures, downSince, at);
 
-      return { wentDown, cameUp: false };
+      return { wentDown: failures >= 2 && before?.announcedDown !== true, cameUp: false };
     });
+  }
+
+  /** Records that "down" reached Slack. Called only after the post succeeded. */
+  announceDown(repositoryId: string, target: UptimeTarget, at: number): void {
+    this.db
+      .prepare("UPDATE production_uptime SET announced_down = 1, checked_at = ? WHERE repository_id = ? AND target = ?")
+      .run(at, repositoryId, target);
+  }
+
+  /** Records that "back up" reached Slack, and starts the check afresh. Called only after the post succeeded. */
+  announceUp(repositoryId: string, target: UptimeTarget): void {
+    this.db
+      .prepare(
+        "UPDATE production_uptime SET failures = 0, down_since = NULL, announced_down = 0 WHERE repository_id = ? AND target = ?",
+      )
+      .run(repositoryId, target);
   }
 
   cursor(repositoryId: string, stage: WatchStage): number | null {
