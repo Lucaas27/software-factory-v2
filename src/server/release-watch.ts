@@ -4,10 +4,11 @@ import { SlackApiError } from "../slack/client.ts";
 import type { AppRepository } from "../storage/app-releases.ts";
 
 // Tells Slack what each merge to an app repository did on the phone. A commit is announced once, oldest first, as soon
-// as the staging workflow has left its marker or, failing that, once it is half an hour old. A repository's last
+// as the staging workflow has left its marker or, failing that, once it is 75 minutes old. A repository's last
 // announced commit is its place in the list, so a commit that cannot be announced yet holds back the ones after it.
 
-const waitMs = 30 * 60_000;
+// Longer than the staging workflow's 60-minute job limit, so a slow run is not reported as missing.
+const waitMs = 75 * 60_000;
 
 export type ReleaseCommit = { sha: string; title: string; committedAt: number };
 export type RepoComment = { id?: number; author: string; bot?: boolean; body: string };

@@ -88,19 +88,19 @@ test("each new commit is announced once, oldest first, and not again", async () 
   expect(state.announced).toHaveLength(2);
 });
 
-test("a commit without a marker waits until it is 30 minutes old, and it holds back the ones after it", async () => {
+test("a commit without a marker waits until it is 75 minutes old, and it holds back the ones after it", async () => {
   const { state, deps, commit, repositories } = setup();
   commit("streaks", "base", "start");
   commit("streaks", "c1", "feat: one", start);
   commit("streaks", "c2", "feat: two", start);
   state.comments.set("streaks:c2", [marker({ kind: "update", ok: true })]);
 
-  state.now = start + 29 * minute;
+  state.now = start + 74 * minute;
   await watchReleases(deps);
   expect(state.announced).toEqual([]);
   expect(repositories[0]?.releasedSha).toBe("base");
 
-  state.now = start + 31 * minute;
+  state.now = start + 76 * minute;
   await watchReleases(deps);
   expect(state.announced.map((one) => one.sha)).toEqual(["c1", "c2"]);
   expect(state.announced[0]?.release).toMatchObject({ noResult: true, ok: false });
@@ -119,7 +119,7 @@ test("a marker from anyone but the Actions bot is ignored, even a forged one", a
   await watchReleases(deps);
   expect(state.announced).toEqual([]);
 
-  state.now = start + 31 * minute;
+  state.now = start + 76 * minute;
   await watchReleases(deps);
   expect(state.announced[0]?.release).toMatchObject({ noResult: true });
 });
