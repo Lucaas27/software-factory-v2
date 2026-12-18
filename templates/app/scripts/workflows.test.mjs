@@ -267,10 +267,10 @@ test("setup-production.yml posts its marker on marker_sha, from a job with no in
 test("setup-production.yml touches only production names and configs", () => {
   const run = commands(docs["setup-production"]);
   assert.doesNotMatch(run, /staging/);
-  for (const line of run.split("\n").filter((l) => /wrangler (deploy|d1 create|r2 bucket create|secret)/.test(l))) {
-    assert.match(line, /production|\$DB|\$BUCKET|\$API|\$CONFIG|\$ID/, line);
+  for (const line of run.split("\n").filter((l) => /wrangler (deploy\b|d1 create|r2 bucket create|secret)/.test(l))) {
+    assert.match(line, /production|\$DB|\$BUCKET|\$API|\$WEB|\$CONFIG|\$ID/, line);
   }
-  for (const line of run.split("\n").filter((l) => /wrangler deploy/.test(l))) {
+  for (const line of run.split("\n").filter((l) => /wrangler deploy\b(?!ments)/.test(l))) {
     assert.match(line, /--config (wrangler\.production\.jsonc|"\$CONFIG")/, line);
   }
   assert.match(run, /names\.mjs worker "\{\{slug\}\}" production/);
@@ -290,4 +290,30 @@ test("both production wrangler configs name the {{slug}} production resources", 
   assert.match(web, /"name": "\{\{slug\}\}-web-production"/);
   assert.doesNotMatch(web, /staging/);
   assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
+});
+
+test("setup-production.yml deploys a Worker only when it does not exist yet, and still sets secrets", () => {
+  const { setup } = docs["setup-production"].jobs;
+  const api = setup.steps.find((s) => s.id === "api");
+  assert.match(api.run, /wrangler deployments list --name "\$API" --json/);
+  assert.match(api.run, /if [^\n]*deployments list/);
+  assert.match(api.run, /already exists/);
+  const web = setup.steps.find((s) => s.id === "web");
+  assert.match(web.run, /wrangler deployments list --name "\$WEB" --json/);
+  assert.match(web.run, /already exists/);
+  const secrets = setup.steps.find((s) => s.id === "secrets");
+  assert.equal(secrets.if, undefined, "secrets are set whether or not the deploy ran");
+  assert.match(secrets.run, /secret put BETTER_AUTH_SECRET/);
+});
+
+test("setup-production.yml reasons cover checkout, node and install, so they are not misread", () => {
+  const { setup } = docs["setup-production"].jobs;
+  const ids = new Set(setup.steps.map((s) => s.id));
+  for (const id of ["checkout", "node", "install"]) assert.ok(ids.has(id), `step ${id} has an id`);
+  const summary = setup.steps.find((s) => s.id === "summary");
+  const text = JSON.stringify(summary.env);
+  for (const id of ["checkout", "node", "install"]) assert.match(text, new RegExp(`steps\\.${id}\\.outcome`));
+  const run = summary.run;
+  assert.ok(run.indexOf("$CHECKOUT") < run.indexOf("$VALIDATE"), "checkout is checked before validate");
+  assert.ok(run.indexOf("$INSTALL") < run.indexOf("$RESOURCES"), "install is checked before the database");
 });

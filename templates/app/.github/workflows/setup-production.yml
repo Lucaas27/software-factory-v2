@@ -26,6 +26,7 @@ jobs:
       reason: ${{ steps.summary.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -40,10 +41,12 @@ jobs:
           # Production only ever comes from the main branch.
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "This run is not on the main branch."; exit 1; }
       - uses: actions/setup-node@v4
+        id: node
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        id: install
       - name: Create the database and bucket when missing
         id: resources
         shell: bash
@@ -64,12 +67,20 @@ jobs:
           else
             npx wrangler r2 bucket create "$BUCKET"
           fi
-      - name: Deploy the API once
+      - name: Deploy the API once, only when it does not exist yet
         id: api
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          # A second run must not put the main branch on production: only a release does that, with its restore point,
+          # migrations, live checks and rollback. A Worker with no deployment, or a lookup that fails, counts as missing.
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          HAS='import fs from "node:fs"; const list = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(Array.isArray(list) && list.length > 0 ? 0 : 1)'
+          if npx wrangler deployments list --name "$API" --json 2> /dev/null | node --input-type=module -e "$HAS"; then
+            echo "Worker $API already exists, so it is left as it is."
+            exit 0
+          fi
           # Deploying first means the Worker exists, so listing its secrets below can only fail for a real reason.
           DB=$(node scripts/names.mjs worker "{{slug}}" production)
           ID=$(npx wrangler d1 list --json | node --input-type=module -e 'import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)' "$DB")
@@ -99,12 +110,18 @@ jobs:
           else
             echo "RESEND_API_KEY is not set; email stays switched off."
           fi
-      - name: Build and deploy the web app # web
+      - name: Build and deploy the web app, only when it does not exist yet # web
         id: web # web
         shell: bash # web
         env: # web
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
         run: | # web
+          WEB=$(node scripts/names.mjs worker "{{slug}}" web-production) # web
+          HAS='import fs from "node:fs"; const list = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(Array.isArray(list) && list.length > 0 ? 0 : 1)' # web
+          if npx wrangler deployments list --name "$WEB" --json 2> /dev/null | node --input-type=module -e "$HAS"; then # web
+            echo "Worker $WEB already exists, so it is left as it is." # web
+            exit 0 # web
+          fi # web
           npm run build -w @app/web # web
           (cd apps/web && npx wrangler deploy --config wrangler.production.jsonc) # web
       - name: Note a cancellation
@@ -114,7 +131,10 @@ jobs:
         id: summary
         if: always()
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           VALIDATE: ${{ steps.validate.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
           RESOURCES: ${{ steps.resources.outcome }}
           API: ${{ steps.api.outcome }}
           SECRETS: ${{ steps.secrets.outcome }}
@@ -124,7 +144,9 @@ jobs:
           REASON=""
           # Reasons are fixed sentences; logs never go into the comment.
           if [ "${CANCELLED:-}" = true ]; then REASON="The run was cancelled before it finished."
+          elif [ "$CHECKOUT" != success ]; then REASON="Fetching the repository failed."
           elif [ "$VALIDATE" != success ]; then REASON="The commit to mark is not on the main branch, so nothing was set up."
+          elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed."
           elif [ "$RESOURCES" != success ]; then REASON="Creating the production database or bucket failed."
           elif [ "$API" != success ]; then REASON="Deploying the production API failed."
           elif [ "$SECRETS" != success ]; then REASON="Setting the production secrets failed."
