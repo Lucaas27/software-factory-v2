@@ -1,7 +1,8 @@
 // Structure rules: features never import each other's files, and only
 // apps/api touches the D1 binding or SQL files.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { posix } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const SKIP = new Set(["node_modules", "dist", ".expo", ".wrangler"]);
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
@@ -23,8 +24,10 @@ export function findStructureProblems(files) {
       const line = text.slice(0, match.index + match[0].lastIndexOf(spec)).split("\n").length;
       const report = (message) => problems.push({ path, line, message });
       const target = spec.startsWith(".") ? posix.join(posix.dirname(path), spec) : spec;
+      const resolved = target.split("?")[0];
 
-      if (ownFeature && spec.startsWith(".")) {
+      if (ownFeature) {
+        // Relative paths are resolved; aliases and package paths are read as written.
         const other = featureOf(`${target}/`);
         if (other && other !== ownFeature) {
           report(`feature "${ownFeature}" imports feature "${other}" (${spec}); share it through packages/shared`);
@@ -32,7 +35,7 @@ export function findStructureProblems(files) {
       }
       if (outsideApi) {
         if (spec === "cloudflare:workers") report("only apps/api may use the D1 binding (cloudflare:workers)");
-        else if (target.includes("/migrations/") || target.endsWith(".sql")) {
+        else if (/(?:^|\/)migrations(?:\/|$)/.test(resolved) || resolved.endsWith(".sql")) {
           report(`only apps/api may use SQL or migrations (${spec})`);
         }
       }
@@ -50,7 +53,7 @@ function collect(dir, out) {
   }
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const files = [];
   for (const root of ["apps", "packages"]) {
     try {
@@ -58,6 +61,10 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
+  }
+  if (files.length === 0) {
+    console.error("check-structure: no source files found under apps/ or packages/; run it from the repository root");
+    process.exit(1);
   }
   const problems = findStructureProblems(files);
   for (const p of problems) console.error(`${p.path}:${p.line} ${p.message}`);

@@ -34,3 +34,7 @@ simply matches nothing when `apps/web` is absent.
 
 Each workspace owns its `typecheck` and `test` scripts. The root `check` runs Biome, then every
 workspace's `typecheck` and `test`.
+
+## Structure check
+
+`npm run check` refuses an import into another feature's folder, both by relative path (`../other/x.ts`) and through an alias or package path (`@/features/other/x`). Share code through `packages/shared`. Only `apps/api` may use the D1 binding or SQL files.
