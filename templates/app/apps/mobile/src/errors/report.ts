@@ -47,8 +47,13 @@ export async function reportError(error: unknown, options: ReportOptions): Promi
   }
 }
 
+// A hot reload runs the layout again; chaining a second handler would report every error twice.
+let installed = false;
+
 // Reports first, then hands the error to the handler that was there before, so the red box and the crash still happen.
 export function installErrorReporting(options: InstallOptions): void {
+  if (installed) return;
+  installed = true;
   const errorUtils = options.errorUtils ?? ErrorUtils;
   const previous = errorUtils.getGlobalHandler();
   errorUtils.setGlobalHandler((error, isFatal) => {

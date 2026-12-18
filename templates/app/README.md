@@ -109,7 +109,7 @@ Both API Worker configs set `"observability": {"enabled": true}`, so the factory
 
 ## Phone errors
 
-The phone app reports its JavaScript errors (`apps/mobile/src/errors/report.ts`) to its own API's `/errors` route: the global handler is chained, and the root layout exports an Expo Router `ErrorBoundary`. The API address comes from `EXPO_PUBLIC_API_URL`, which `staging.yml` and `release.yml` set from the API deploy step in the env of the `eas update` step, so an update bakes it into the bundle. When it is absent (development, or a store build before its first update; EAS cloud builds do not get the runner's env) nothing is reported. So a build-only release reports errors only after its next update.
+The phone app reports its JavaScript errors (`apps/mobile/src/errors/report.ts`) to its own API's `/errors` route: the global handler is chained, and the root layout exports an Expo Router `ErrorBoundary`. The API address comes from `EXPO_PUBLIC_API_URL`, which `staging.yml` and `release.yml` set from the API deploy step in the env of the `eas update` step, so an update bakes it into the bundle. When it is absent (development, or a store build before its first update; EAS cloud builds do not get the runner's env) nothing is reported. So a build-only release reports errors only after its next update. In `staging.yml` a deploy that does not print the API address only warns (the address is left empty and the phone does not report); `release.yml` still fails, because its live checks need the address.
 
 ## Unproven
 

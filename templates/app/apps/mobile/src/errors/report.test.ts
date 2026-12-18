@@ -87,3 +87,15 @@ test("installErrorReporting reports, then calls the previous handler", async () 
     fatal: true,
   });
 });
+
+test("a second install does not chain a second handler", () => {
+  let fresh: typeof import("./report") | undefined;
+  jest.isolateModules(() => {
+    fresh = require("./report");
+  });
+  const set = jest.fn();
+  const errorUtils = { getGlobalHandler: () => jest.fn(), setGlobalHandler: set };
+  fresh?.installErrorReporting({ ...base, errorUtils });
+  fresh?.installErrorReporting({ ...base, errorUtils });
+  expect(set).toHaveBeenCalledTimes(1);
+});

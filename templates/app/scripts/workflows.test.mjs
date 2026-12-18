@@ -721,3 +721,11 @@ test("both eas update steps get the API address from the deploy step's output, t
     assert.ok(job.steps.indexOf(api) < job.steps.indexOf(step), `${n}.yml api deploys before the update`);
   }
 });
+
+test("staging.yml's api step warns instead of failing when the deploy prints no address", () => {
+  const api = docs.staging.jobs.release.steps.find((s) => s.id === "api");
+  assert.doesNotMatch(api.run, /exit 1[^\n]*\n[^\n]*url=/, "no exit 1 right before the url output");
+  assert.doesNotMatch(api.run, /address was not printed[^\n]*exit 1/);
+  assert.match(api.run, /::warning::The staging API address was not printed/);
+  assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/);
+});
