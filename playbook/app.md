@@ -32,14 +32,16 @@ every job. The factory's rules on plain language and on never writing secrets st
 - The apps have a developer screen with fake data and a way to jump to any state of a screen (empty, loading, full,
   error). Keep it working: when you add a screen, add its states there.
 - The developer screens are for development and staging only. They are left out of production builds. The fake data
-  generators are in `@app/shared/dev`, which is dev-only: production code never imports it.
+  generators are in `@app/shared/dev`. Reach it only through the `devEnabled()` check (jump-to-state) or from the
+  developer screen, and never use it for real data. It is left out of production web bundles.
 
 ## Build what was approved
 
 - `design/` holds the approved mockups and tokens. Build screens to match them: same layout, wording, colours and
   spacing. Take colours and sizes from the tokens, not from numbers typed into a screen.
 - Do not change anything in `design/`. If a screen cannot be built as drawn, say so in your notes and ask.
-- Put screenshots of what you built beside the matching mockups in the pull request.
+- Save a screenshot of each screen you built as `after-<screen>.png`, so it can be set beside the mockup
+  `design/shots/<screen>.png`.
 
 ## Data lives on the phone first
 

@@ -119,7 +119,7 @@ is no longer a draft) is the same 404 `not_found`.
 - `GET /decisions`, `POST /decisions`, `POST /decisions/{id}/archive`: decisions and notes. Agents read the newest
   (up to 24 KB) on every job; archived entries are left out.
 - `GET /playbooks`: the built-in playbooks: the factory's, the design playbook the planner follows when it designs a
-  product, and the pinned references for `feat` and `fix` jobs.
+  product, the app playbook for jobs in app repositories, and the pinned references for `feat` and `fix` jobs.
 - `GET /source/{repositoryId}?branch=&path=`: read-only view of the local worker's clone.
 - `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `lead`, `worker`, `factory`).
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`

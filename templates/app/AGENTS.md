@@ -11,7 +11,7 @@ are the same.
 - Data shapes only in `packages/shared`, with zod.
 - The database only in `apps/api`, through numbered migrations that only add.
 - No import of another feature's files. Share through `packages/shared` or `packages/ui`.
-- The developer screens exist and are left out of production. `@app/shared/dev` is dev-only.
+- The developer screens exist and are left out of production. `@app/shared/dev` is reached only through `devEnabled()` or the dev screen, never for real data.
 - Build to `design/` and match the approved mockups. Never change `design/`.
 - Data on the phone first: goal 1 uses sample data and no API calls.
 - Run `npm run check` before you finish. It must pass.

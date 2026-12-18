@@ -28,6 +28,10 @@ test("the app playbook states the hard rules in a short text", async () => {
   ]) {
     expect(app, phrase).toContain(phrase);
   }
+  // Feature code reaches @app/shared/dev behind devEnabled(), so the text must not say production never imports it.
+  expect(app).not.toMatch(/production code never imports/i);
+  expect(app).toContain("devEnabled()");
+  expect(app).toContain("after-<screen>.png");
   expect(await readAppPlaybook(join(tmpdir(), "missing-playbooks"))).toBe("");
 });
 
@@ -44,6 +48,8 @@ test("the app playbook is listed with the built-in playbooks", async () => {
 test("the template's AGENTS.md is short and names the same rules", () => {
   const agents = readFileSync(join(process.cwd(), "templates/app/AGENTS.md"), "utf8");
   expect(agents.split("\n").length).toBeLessThanOrEqual(50);
+  expect(agents).not.toMatch(/dev-only/i);
+  expect(agents).toContain("devEnabled()");
   for (const phrase of [
     "failing test",
     "design/",
