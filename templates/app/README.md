@@ -73,3 +73,11 @@ workspace's `typecheck` and `test`.
 ## Structure check
 
 `npm run check` refuses an import into another feature's folder, both by relative path (`../other/x.ts`) and through an alias or package path (`@/features/other/x`). Share code through `packages/shared`. Only `apps/api` may use the D1 binding or SQL files.
+
+## Migrations only add
+
+`npm run check` runs `scripts/check-migrations.mjs` over `apps/api/migrations/*.sql`. It allows `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `ALTER TABLE ... ADD COLUMN` and `INSERT` (seed rows). Anything else (drop, rename, delete, update) fails with the file and line. Remove or rename in a later release, once no running code uses the old shape. Comments and string literals are ignored.
+
+## Production marker
+
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
