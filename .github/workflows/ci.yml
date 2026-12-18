@@ -43,6 +43,22 @@ jobs:
         env:
           NEXT_TELEMETRY_DISABLED: "1"
 
+  template:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: templates/app/package-lock.json
+      - name: Install and check the app template
+        run: cd templates/app && npm ci --no-audit --ignore-scripts && npm run check
+
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 15

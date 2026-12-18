@@ -14,7 +14,7 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 - Online SQLite backup with integrity check (`scripts/backup.mjs`).
 - Removed: Compose, Caddy, Docker images, remote workers (config file, enrolment, worker list) and the private npm
   registry. One server runs one built-in worker.
-- CI: lint, typecheck, tests, build, smoke test, image builds, secret scan, PR-title check.
+- CI: lint, typecheck, tests, build, smoke test, image builds, secret scan, PR-title check, and a `template` job that installs and checks `templates/app`.
 
 ## Running jobs
 
@@ -137,3 +137,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".
 - `scripts/deploy.sh` does the whole deploy: backup first, then the update, then checks of the worker, the gateway and
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
+- App playbook (`playbook/app.md`, shown on the Playbooks page as "App playbook") and the same rules in short form in
+  the template's `AGENTS.md`. The lead sends back a pull request that changes code with no test change in a repository
+  whose playbook is set, unless the title starts with `docs:` or `style:`. CI has a `template` job that installs and
+  checks `templates/app`.
