@@ -28,6 +28,7 @@ export type ProductionDeps = {
     | "tap"
     | "untap"
     | "decline"
+    | "stepRunning"
     | "markSetupStarting"
     | "cancelSetup"
     | "startRestore"
@@ -35,8 +36,6 @@ export type ProductionDeps = {
   >;
   /** The highest comment id on a commit now (0 when none), read when a step is tapped. Throws when GitHub cannot be read. */
   baseline(target: { owner: string; name: string; sha: string }): Promise<number>;
-  /** The newest commit of the branch. */
-  head(target: { owner: string; name: string; branch: string }): Promise<string>;
   dispatch(input: {
     owner: string;
     name: string;
@@ -369,6 +368,15 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
   const where = { owner: repository.owner, name: repository.name };
   const at = new Date((deps.now ?? Date.now)()).toISOString();
   const app = `${repository.name} v${release.version}`;
+  // A refused tap is either already dealt with, or held back by another step still running for this app.
+  const busyOr = (repositoryId: string, offered: "proposed" | "offered") => {
+    const now = production.store.get(id);
+    const waiting = offered === "proposed" ? now?.state === "proposed" : now?.restoreState === "offered";
+
+    return waiting && production.store.stepRunning(repositoryId)
+      ? `Another production step is still running for ${repository.name}. Wait for its result.`
+      : already;
+  };
   const entry = (what: string, summary: string) =>
     deps.log({ action: `production.${what}`, summary, repositoryId: repository.id });
 
@@ -389,7 +397,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
         return "Production is not set up yet. Tap Set up production first.";
       }
       if (!production.store.tap(id, at)) {
-        return already;
+        return busyOr(release.repositoryId, "proposed");
       }
 
       try {
@@ -420,8 +428,8 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
         return "Production is already set up.";
       }
 
-      // Read just before the tap is recorded: setup posts its marker on this commit.
-      const marker = await production.head({ ...where, branch: repository.defaultBranch });
+      // Setup deploys the proposal's own commit, which has passed staging, and posts its marker on it.
+      const marker = release.sha;
       // Without it an earlier try's marker on the same commit would be read as this run's result.
       const after = await production.baseline({ ...where, sha: marker });
 
@@ -457,7 +465,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
     const restore = production.store.startRestore(id, at, after);
 
     if (!restore) {
-      return already;
+      return busyOr(release.repositoryId, "offered");
     }
 
     try {
@@ -649,7 +657,8 @@ async function appStatus(deps: SlackDeps, wanted: string): Promise<string> {
   return [
     `${app.name}: what it still needs before production`,
     ...items.map(
-      (entry) => `• ${stateWords[entry.state]}: ${entry.item}${entry.detail ? ` (${plainTitle(entry.detail)})` : ""}`,
+      (entry) =>
+        `• ${stateWords[entry.state]}: ${entry.item}${entry.detail ? ` (${plainTitle(entry.detail, 400)})` : ""}`,
     ),
   ].join("\n");
 }
@@ -673,4 +682,4 @@ const numbered = (number: number | null, title: string) =>
   `${number === null ? "" : `#${number} `}${plainTitle(title)}`;
 
 // Titles can come from an issue someone else wrote; these are the characters Slack reads as markup.
-const plainTitle = (title: string) => title.replace(/[<>&]/g, " ").slice(0, 120);
+const plainTitle = (title: string, max = 120) => title.replace(/[<>&]/g, " ").slice(0, max);

@@ -1175,6 +1175,18 @@ test("status <app> shows the app's checklist, matched by repository name in any 
   expect(asked).toHaveLength(1);
 });
 
+test("status <app> keeps a long checklist detail, so the Settings link in it is not cut", async () => {
+  const f = open();
+  const detail =
+    "Add APP_STORE_CONNECT_KEY, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER in Settings → Shared by every app (/settings). It is needed for the first phone build.";
+  f.deps.checklist = {
+    apps: () => [{ id: "r9", owner: "acme", name: "bakery", defaultBranch: "main" }],
+    run: async () => [{ item: "App Store Connect key is set", state: "owner", detail }],
+  };
+  await f.message("status bakery");
+  expect(f.said.at(-1)?.text).toContain("Settings → Shared by every app (/settings)");
+});
+
 test("status <app> for an unknown app lists the app repositories", async () => {
   const f = open();
   f.deps.checklist = {

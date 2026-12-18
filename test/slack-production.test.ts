@@ -5,13 +5,13 @@ import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import { proposalMessage, settledMessage } from "../src/slack/messages.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
+import { openDatabase } from "../src/storage/database.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
 
 const owner = "U0OWNER";
 const sha = (c: string) => c.repeat(40);
-const head = sha("9");
 const at = "2026-12-18T10:00:00.000Z";
 const stores: { close(): void }[] = [];
 afterEach(() => {
@@ -46,7 +46,7 @@ function world(options: { setUp?: boolean; notes?: string; lastOk?: string } = {
   const dispatched: { owner: string; name: string; workflow: string; ref: string; inputs?: Record<string, string> }[] =
     [];
   const said: { channel: string; thread?: string; text: string }[] = [];
-  const github = { fail: null as Error | null, headFails: false, baselineFails: false, baseline: 7 };
+  const github = { fail: null as Error | null, baselineFails: false, baseline: 7 };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -62,10 +62,6 @@ function world(options: { setUp?: boolean; notes?: string; lastOk?: string } = {
     say: async (channel, text, thread) => void said.push({ channel, text, ...(thread ? { thread } : {}) }),
     production: {
       store,
-      head: async () => {
-        if (github.headFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
-        return head;
-      },
       baseline: async () => {
         if (github.baselineFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
         return github.baseline;
@@ -269,14 +265,14 @@ test("Release is refused while production is not set up", async () => {
   expect(f.store.get(f.release.id)?.state).toBe("proposed");
 });
 
-test("Set up production starts setup-production.yml once, on the commit it read just before", async () => {
+test("Set up production starts setup-production.yml once, on the proposal's own commit", async () => {
   const f = world();
   await f.click("set_up_production");
   expect(f.dispatched).toEqual([
-    { owner: "acme", name: "shop", workflow: "setup-production.yml", ref: "main", inputs: { marker_sha: head } },
+    { owner: "acme", name: "shop", workflow: "setup-production.yml", ref: "main", inputs: { marker_sha: sha("1") } },
   ]);
   expect(f.dispatched[0]?.inputs).not.toHaveProperty("redeploy");
-  expect(f.store.production(f.repository.id)).toMatchObject({ setupState: "starting", setupSha: head });
+  expect(f.store.production(f.repository.id)).toMatchObject({ setupState: "starting", setupSha: sha("1") });
   expect(f.said[0]?.text).toBe("Setting up production. I'll post the release again when it's ready.");
   // The release itself stays tappable once setup is done.
   expect(f.store.get(f.release.id)?.state).toBe("proposed");
@@ -292,11 +288,11 @@ test("a setup that could not be started can be tapped again", async () => {
   expect(f.store.production(f.repository.id).setupState).toBe("none");
   expect(f.said[0]?.text).toContain("was not started");
   f.github.fail = null;
-  f.github.headFails = true;
+  f.github.baselineFails = true;
   await f.click("set_up_production");
   expect(f.store.production(f.repository.id).setupState).toBe("none");
   expect(f.dispatched).toHaveLength(1);
-  f.github.headFails = false;
+  f.github.baselineFails = false;
   await f.click("set_up_production");
   expect(f.store.production(f.repository.id).setupState).toBe("starting");
 });
@@ -313,7 +309,6 @@ test("Restore database uses the bookmark and commit stored with the release, onc
   const f = world({ setUp: true });
   f.store.tap(f.release.id, at);
   f.store.finish(f.release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at }, at);
-  f.store.offerRestore(f.release.id);
   await f.click("restore_database");
   expect(f.dispatched).toEqual([
     {
@@ -341,8 +336,7 @@ test("a restore is not started for a release with nothing offered, whatever the 
 test("a restore that could not be started is offered again", async () => {
   const f = world({ setUp: true });
   f.store.tap(f.release.id, at);
-  f.store.finish(f.release.id, { ok: false, bookmark: "0000-abc", bookmarkAt: at }, at);
-  f.store.offerRestore(f.release.id);
+  f.store.finish(f.release.id, { ok: false, deployed: false, bookmark: "0000-abc", bookmarkAt: at }, at);
   f.github.fail = new ActionsSecretError("GitHub could not be reached. Try again.");
   await f.click("restore_database");
   expect(f.store.get(f.release.id)?.restoreState).toBe("offered");
@@ -425,9 +419,9 @@ test("a dispatch that could not be reached says a run may have started", async (
   f.github.fail = new ActionsSecretError("GitHub could not be reached. Try again.");
   await f.click("release");
   expect(f.said[0]?.text).toContain("A run may already have started, so check GitHub before tapping again.");
-  // Reading the newest commit started nothing, so that message does not say it.
+  // Reading the comments started nothing, so that message does not say it.
   const g = world();
-  g.github.headFails = true;
+  g.github.baselineFails = true;
   await g.click("set_up_production");
   expect(g.said[0]?.text).not.toContain("may already have started");
 });
@@ -468,7 +462,6 @@ test("a setup or restore tap whose baseline cannot be read is refused and dispat
   const g = world({ setUp: true });
   g.store.tap(g.release.id, at);
   g.store.finish(g.release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at }, at);
-  g.store.offerRestore(g.release.id);
   g.github.baselineFails = true;
   await g.click("restore_database");
   expect(g.dispatched).toEqual([]);
@@ -483,7 +476,99 @@ test("the baseline read at the tap is stored with the setup and the restore", as
   const g = world({ setUp: true });
   g.store.tap(g.release.id, at);
   g.store.finish(g.release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at }, at);
-  g.store.offerRestore(g.release.id);
   await g.click("restore_database");
   expect(g.store.get(g.release.id)?.restoreAfter).toBe(7);
+});
+
+test("Release is refused while another release of the app is running, and Restore while a release runs", async () => {
+  const f = world({ setUp: true });
+  await f.click("release");
+  expect(f.dispatched).toHaveLength(1);
+
+  const second = f.store.propose({
+    repositoryId: f.repository.id,
+    goalId: "g2",
+    sha: sha("2"),
+    version: "1.3.0",
+    notes: "### Features\n* more\n",
+    databaseChange: "No database change.",
+    at,
+  })!;
+  await f.click("release", second.id);
+  expect(f.dispatched).toHaveLength(1);
+  expect(f.store.get(second.id)?.state).toBe("proposed");
+  expect(f.said[1]?.text).toBe("Another production step is still running for shop. Wait for its result.");
+  // The first release ends: the second can now be tapped.
+  f.store.finish(f.release.id, { ok: true, kind: "none" }, at);
+  await f.click("release", second.id);
+  expect(f.dispatched).toHaveLength(2);
+});
+
+test("Restore database is refused while a release of the app runs", async () => {
+  const f = world({ setUp: true });
+  f.store.tap(f.release.id, at);
+  f.store.finish(
+    f.release.id,
+    { ok: false, rolledBack: true, deployed: false, bookmark: "0000-abc", bookmarkAt: at },
+    at,
+  );
+  expect(f.store.get(f.release.id)?.restoreState).toBe("offered");
+  // A restore of another release is running, so this one has to wait.
+  const other = f.store.propose({
+    repositoryId: f.repository.id,
+    goalId: "g2",
+    sha: sha("2"),
+    version: "1.3.0",
+    notes: "",
+    databaseChange: "No database change.",
+    at,
+  })!;
+  const db = openDatabase(f.path);
+  db.prepare("UPDATE app_production_releases SET state = 'releasing' WHERE id = ?").run(other.id);
+  db.close();
+  await f.click("restore_database");
+  expect(f.dispatched).toEqual([]);
+  expect(f.said[0]?.text).toBe("Another production step is still running for shop. Wait for its result.");
+  expect(f.store.get(f.release.id)?.restoreState).toBe("offered");
+});
+
+test("Release is refused while setup is starting", async () => {
+  const f = world({ setUp: true });
+  const db = openDatabase(f.path);
+  db.prepare("UPDATE app_production SET setup_state = 'starting'").run();
+  db.close();
+  expect(f.store.tap(f.release.id, at)).toBeNull();
+  await f.click("release");
+  expect(f.dispatched).toEqual([]);
+});
+
+test("Restore database is not started after a newer release was tapped", async () => {
+  const f = world({ setUp: true });
+  f.store.tap(f.release.id, at);
+  f.store.finish(
+    f.release.id,
+    { ok: false, rolledBack: true, deployed: false, bookmark: "0000-abc", bookmarkAt: at },
+    at,
+  );
+  const newer = f.store.propose({
+    repositoryId: f.repository.id,
+    goalId: "g2",
+    sha: sha("2"),
+    version: "1.3.0",
+    notes: "",
+    databaseChange: "No database change.",
+    at,
+  })!;
+  await f.click("release", newer.id);
+  await f.click("restore_database");
+  expect(f.dispatched.map((one) => one.workflow)).toEqual(["release.yml"]);
+  expect(f.said[1]?.text).toContain("already dealt with");
+});
+
+test("the Set up production confirm says what is put up, and that Release comes after", () => {
+  const f = world();
+  const [pending] = f.slack.unposted();
+  expect(texts(proposalMessage(pending!))).toContain(
+    "This creates the production Worker, database and bucket, once, and puts up the proposed version. Tap Release after it to run its database changes and make it live.",
+  );
 });

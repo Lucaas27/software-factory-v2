@@ -18,6 +18,8 @@ export type ProposalDeps = {
   production: {
     lastReleased(repositoryId: string): { sha: string; version: string } | null;
     hasSha(repositoryId: string, sha: string): boolean;
+    /** True while a release of the repository is running, so the last released version is not yet the newest. */
+    releasing(repositoryId: string): boolean;
     recordDoneGoals(repositoryId: string, goalIds: readonly string[], now: number): void;
     triggerGoal(repositoryId: string): { goalId: string; seenAt: number } | null;
     propose(input: {
@@ -231,6 +233,11 @@ function isQuiet(repository: AppRepository, now: number): boolean {
 async function proposeFor(deps: ProposalDeps, repository: AppRepository, now: number): Promise<void> {
   // Every round notes the goals that are done, so a goal's finishing time is known even before staging is quiet.
   deps.production.recordDoneGoals(repository.id, deps.goals.doneGoalIds(repository.id), now);
+
+  // A release in flight is not "last released" yet, so a proposal now would take its version number.
+  if (deps.production.releasing(repository.id)) {
+    return;
+  }
 
   const candidate = repository.lastOkSha;
   const trigger = deps.production.triggerGoal(repository.id);

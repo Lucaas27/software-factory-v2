@@ -236,7 +236,6 @@ test("a restore uses only the bookmark stored from the release's own marker, and
   f.store.tap(id, t0);
   // No bookmark was recorded, so nothing can be offered.
   f.store.finish(id, { ok: false, reason: "failed before migrating" }, t1);
-  expect(f.store.offerRestore(id)).toBe(false);
   expect(f.store.startRestore(id, t1)).toBeNull();
 
   const other = f.store.propose(f.release("g2", 2));
@@ -247,9 +246,7 @@ test("a restore uses only the bookmark stored from the release's own marker, and
     { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: "2026-12-18T10:30:00.000Z" },
     t1,
   );
-  // Not offered yet.
-  expect(f.store.startRestore(otherId, t1)).toBeNull();
-  expect(f.store.offerRestore(otherId)).toBe(true);
+  // Finishing a release that was put back offers the restore.
   expect(f.store.get(otherId)?.restoreState).toBe("offered");
 
   expect(f.store.startRestore(otherId, t1)).toEqual({ bookmark: "0000-abc", sha: sha(2) });
@@ -260,7 +257,6 @@ test("a restore uses only the bookmark stored from the release's own marker, and
   f.store.finishRestore(otherId, true);
   expect(f.store.get(otherId)?.restoreState).toBe("restored");
   expect(f.store.open().releases).toEqual([]);
-  expect(f.store.offerRestore(otherId)).toBe(false);
   f.close();
 });
 
@@ -268,8 +264,7 @@ test("a failed restore is recorded as failed", () => {
   const f = setup();
   const id = f.store.propose(f.release("g1"))?.id ?? "";
   f.store.tap(id, t0);
-  f.store.finish(id, { ok: false, bookmark: "0000-abc", bookmarkAt: "2026-12-18T10:30:00.000Z" }, t1);
-  f.store.offerRestore(id);
+  f.store.finish(id, { ok: false, deployed: false, bookmark: "0000-abc", bookmarkAt: "2026-12-18T10:30:00.000Z" }, t1);
   f.store.finishRestore(id, true);
   expect(f.store.get(id)?.restoreState).toBe("offered");
   f.store.startRestore(id, t1);
@@ -445,9 +440,8 @@ test("a restore that could not be started is offered again, and a setup that cou
   const f = setup();
   const id = f.store.propose(f.release("g1"))?.id ?? "";
   f.store.tap(id, t0);
-  f.store.finish(id, { ok: false, bookmark: "0000-abc", bookmarkAt: t0 }, t1);
+  f.store.finish(id, { ok: false, deployed: false, bookmark: "0000-abc", bookmarkAt: t0 }, t1);
   expect(f.store.cancelRestore(id)).toBe(false);
-  f.store.offerRestore(id);
   f.store.startRestore(id, t1);
   expect(f.store.cancelRestore(id)).toBe(true);
   expect(f.store.get(id)?.restoreState).toBe("offered");
@@ -462,5 +456,119 @@ test("a restore that could not be started is offered again, and a setup that cou
   expect(f.store.markSetupStarting(f.app.id, sha(5), t1)).toBe(true);
   f.store.markSetup(f.app.id, true);
   expect(f.store.cancelSetup(f.app.id, sha(5))).toBe(false);
+  f.close();
+});
+
+// One production step at a time per repository.
+function offered(f: ReturnType<typeof setup>, n: number) {
+  const id = f.store.propose(f.release(`g${n}`, n))?.id ?? "";
+  f.store.tap(id, t0);
+  f.store.finish(id, { ok: false, rolledBack: true, deployed: false, bookmark: `0000-b${n}`, bookmarkAt: t0 }, t1);
+
+  return id;
+}
+
+test("a release cannot be tapped while another release of the repository is releasing", () => {
+  const f = setup();
+  const first = f.store.propose(f.release("g1", 1))?.id ?? "";
+  f.store.tap(first, t0);
+  const second = f.store.propose(f.release("g2", 2))?.id ?? "";
+
+  expect(f.store.tap(second, t1)).toBeNull();
+  expect(f.store.get(second)).toMatchObject({ state: "proposed", tappedAt: null });
+  f.store.finish(first, { ok: true, kind: "none" }, t1);
+  expect(f.store.tap(second, t1)).toMatchObject({ state: "releasing" });
+  f.close();
+});
+
+test("another repository's release does not hold a tap back", () => {
+  const f = setup();
+  const other = f.repositories.ensure({ provider: "github", owner: "acme", name: "notes", defaultBranch: "main" });
+  f.apps.markApp(other.id);
+  const first = f.store.propose(f.release("g1", 1))?.id ?? "";
+  f.store.tap(first, t0);
+  const there = f.store.propose({ ...f.release("g2", 2), repositoryId: other.id })?.id ?? "";
+
+  expect(f.store.tap(there, t1)).toMatchObject({ state: "releasing" });
+  f.close();
+});
+
+test("a release cannot be tapped while a restore runs, or while setup is starting", () => {
+  const f = setup();
+  const failed = offered(f, 1);
+  expect(f.store.startRestore(failed, t1)).not.toBeNull();
+  const next = f.store.propose(f.release("g2", 2))?.id ?? "";
+  expect(f.store.tap(next, t1)).toBeNull();
+  f.store.finishRestore(failed, true);
+  expect(f.store.tap(next, t1)).not.toBeNull();
+  f.store.finish(next, { ok: true, kind: "none" }, t1);
+
+  const third = f.store.propose(f.release("g3", 3))?.id ?? "";
+  expect(f.store.markSetupStarting(f.app.id, sha(7), t1)).toBe(true);
+  expect(f.store.tap(third, t1)).toBeNull();
+  f.store.markSetup(f.app.id, true);
+  expect(f.store.tap(third, t1)).not.toBeNull();
+  f.close();
+});
+
+test("a restore cannot start while a release is releasing or a restore is running", () => {
+  const f = setup();
+  const first = offered(f, 1);
+  // A release of this repository is running (forced here, as if the offer had been left over).
+  const second = f.store.propose(f.release("g2", 2))?.id ?? "";
+  const db = openDatabase(path);
+  db.prepare("UPDATE app_production_releases SET state = 'releasing' WHERE id = ?").run(second);
+  expect(f.store.startRestore(first, t1)).toBeNull();
+  expect(f.store.get(first)?.restoreState).toBe("offered");
+  db.prepare("UPDATE app_production_releases SET state = 'proposed' WHERE id = ?").run(second);
+  expect(f.store.startRestore(first, t1)).not.toBeNull();
+  db.close();
+  f.close();
+});
+
+test("tapping a newer release withdraws the older restore offers, and a restore refuses after a later tap", () => {
+  const f = setup();
+  const old = offered(f, 1);
+  const newer = f.store.propose(f.release("g2", 2))?.id ?? "";
+  f.store.tap(newer, "2026-12-18T12:00:00.000Z");
+  expect(f.store.get(old)?.restoreState).toBe("none");
+  expect(f.store.startRestore(old, t1)).toBeNull();
+  f.store.finish(newer, { ok: true, kind: "none" }, t1);
+
+  // Even if the offer were back, a release tapped later blocks the restore.
+  const db = openDatabase(path);
+  db.prepare("UPDATE app_production_releases SET restore_state = 'offered' WHERE id = ?").run(old);
+  db.close();
+  expect(f.store.startRestore(old, t1)).toBeNull();
+  f.close();
+});
+
+test("finish offers the restore in the same statement, only when rolled back or nothing was deployed", () => {
+  const f = setup();
+  const run = (n: number, result: Parameters<AppProductionStore["finish"]>[1]) => {
+    const id = f.store.propose(f.release(`g${n}`, n))?.id ?? "";
+    f.store.tap(id, t0);
+    f.store.finish(id, result, t1);
+
+    return f.store.get(id)?.restoreState;
+  };
+  const mark = { bookmark: "0000-abc", bookmarkAt: t0 };
+
+  expect(run(1, { ok: false, rolledBack: true, deployed: false, ...mark })).toBe("offered");
+  expect(run(2, { ok: false, rolledBack: false, deployed: true, ...mark })).toBe("none");
+  expect(run(3, { ok: false, deployed: false, ...mark })).toBe("offered");
+  expect(run(4, { ok: false, rolledBack: false, deployed: false, ...mark })).toBe("offered");
+  expect(run(5, { ok: false, deployed: false })).toBe("none");
+  expect(run(6, { ok: true, kind: "none", deployed: true, ...mark })).toBe("none");
+  f.close();
+});
+
+test("a release that could not be started becomes superseded when a newer proposal exists", () => {
+  const f = setup();
+  const first = f.store.propose(f.release("g1", 1))?.id ?? "";
+  f.store.tap(first, t0);
+  f.store.propose(f.release("g2", 2));
+  expect(f.store.untap(first)).toBe(true);
+  expect(f.store.get(first)).toMatchObject({ state: "superseded", tappedAt: null });
   f.close();
 });

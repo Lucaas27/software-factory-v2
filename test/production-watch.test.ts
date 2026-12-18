@@ -140,8 +140,10 @@ test("a build says it was uploaded; kind none shows the marker's reason", async 
   const w = world();
   const build = w.tapped(1);
   w.marked(build, { step: "release", ok: true, kind: "build", deployed: true });
-  const none = w.tapped(2, w.app, "1.2.1");
-  w.marked(none, { step: "release", ok: true, kind: "none", deployed: true, reason: "No phone change." });
+  // One production step at a time per app, so the second release is another app's.
+  const notes = w.make("notes");
+  const none = w.tapped(2, notes, "1.2.1");
+  w.marked(none, { step: "release", ok: true, kind: "none", deployed: true, reason: "No phone change." }, notes);
   await w.round();
   expect(w.shown()).toContain("Uploaded to App Store Connect.");
   expect(w.shown()).toContain("No phone change.");
@@ -178,8 +180,9 @@ test("a rollback is announced, and the restore is offered only when migrations r
     bookmarkAt: "2026-12-18T10:05:00.000Z",
     reason: "The live check failed.",
   });
-  const without = w.tapped(2, w.app, "1.2.1");
-  w.marked(without, { step: "release", ok: false, rolledBack: true, deployed: false });
+  const notes = w.make("notes");
+  const without = w.tapped(2, notes, "1.2.1");
+  w.marked(without, { step: "release", ok: false, rolledBack: true, deployed: false }, notes);
   await w.round();
   expect(w.store.get(withBookmark.id)).toMatchObject({ state: "rolled_back", restoreState: "offered" });
   expect(w.store.get(without.id)).toMatchObject({ state: "rolled_back", restoreState: "none" });
@@ -210,27 +213,36 @@ test("a failure before deploying changes nothing in production, and offers a res
   const w = world();
   const plain = w.tapped(1);
   w.marked(plain, { step: "release", ok: false, deployed: false, reason: "The commit is not on main." });
-  const migrated = w.tapped(2, w.app, "1.2.1");
-  w.marked(migrated, {
-    step: "release",
-    ok: false,
-    deployed: false,
-    bookmark: "0000-def",
-    bookmarkAt: "2026-12-18T10:06:00.000Z",
-    reason: "The deploy step failed.",
-  });
+  const notes = w.make("notes");
+  const migrated = w.tapped(2, notes, "1.2.1");
+  w.marked(
+    migrated,
+    {
+      step: "release",
+      ok: false,
+      deployed: false,
+      bookmark: "0000-def",
+      bookmarkAt: "2026-12-18T10:06:00.000Z",
+      reason: "The deploy step failed.",
+    },
+    notes,
+  );
   await w.round();
   expect(w.store.get(plain.id)).toMatchObject({ state: "failed", restoreState: "none" });
   expect(w.store.get(migrated.id)).toMatchObject({ state: "failed", restoreState: "offered" });
-  expect(w.shown()).toContain("Nothing changed in production.");
+  expect(w.shown()).toContain("v1.2.0 did not go out. Nothing changed in production.");
   expect(w.shown()).toContain("The commit is not on main.");
+  // After migrations ran, it must not claim that nothing changed.
+  expect(w.shown()).toContain(
+    "v1.2.1 did not go out. The database migrations ran (or partly ran); a restore is offered next.",
+  );
+  expect(w.shown()).not.toContain("v1.2.1 did not go out. Nothing changed");
 });
 
 test("a restore says the database is back, or why it is not", async () => {
   const w = world();
   const release = w.tapped();
   w.store.finish(release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at(5) }, at(6));
-  w.store.offerRestore(release.id);
   w.store.startRestore(release.id, at(7));
   w.marked(release, { step: "restore", ok: true, bookmark: "0000-abc", bookmarkAt: "2026-12-18T10:05:00.000Z" });
   await w.round();
@@ -239,7 +251,6 @@ test("a restore says the database is back, or why it is not", async () => {
 
   const bad = w.tapped(2, w.app, "1.2.1");
   w.store.finish(bad.id, { ok: false, rolledBack: true, bookmark: "0000-xyz", bookmarkAt: at(5) }, at(6));
-  w.store.offerRestore(bad.id);
   w.store.startRestore(bad.id, at(7));
   w.marked(bad, { step: "restore", ok: false, reason: "The restore was refused." });
   await w.round();
@@ -279,7 +290,6 @@ test("no result 75 minutes after the tap fails a restore", async () => {
   const w = world();
   const release = w.tapped();
   w.store.finish(release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at(5) }, at(6));
-  w.store.offerRestore(release.id);
   w.store.startRestore(release.id, at(10));
   w.state.now = t0 + 84 * minute;
   await w.round();
@@ -352,7 +362,6 @@ test("the restore offer message is its own phase: posted once, and settled when 
   const w = world();
   const release = w.tapped();
   w.store.finish(release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at(5) }, at(6));
-  w.store.offerRestore(release.id);
   const [offer] = w.slack.unposted();
   expect(offer).toMatchObject({ kind: "production", ref: `${release.id}:restore` });
   w.slack.posted({ kind: "production", ref: `${release.id}:restore`, channel: "D1", ts: "2.2" });
@@ -397,7 +406,6 @@ test("a restore does not read a marker that was there before its tap, only a new
   const w = world();
   const release = w.tapped();
   w.store.finish(release.id, { ok: false, rolledBack: true, bookmark: "0000-abc", bookmarkAt: at(5) }, at(6));
-  w.store.offerRestore(release.id);
   w.marked(release, { step: "restore", ok: false, reason: "An earlier try failed." });
   w.store.startRestore(release.id, at(7), 1);
   await w.round();
@@ -409,4 +417,59 @@ test("a restore does not read a marker that was there before its tap, only a new
   await w.round();
   expect(w.store.get(release.id)?.restoreState).toBe("restored");
   expect(w.shown()).toContain("The database is back to 2026-12-18 10:05 UTC.");
+});
+
+test("a rollback message says the previous version was put back once, not twice", async () => {
+  const w = world();
+  const release = w.tapped();
+  w.marked(release, {
+    step: "release",
+    ok: false,
+    rolledBack: true,
+    deployed: false,
+    reason: "A live check failed after the release. The previous version was put back.",
+  });
+  await w.round();
+  const text = w.shown();
+  expect(text.match(/put back/g)).toHaveLength(1);
+  expect(text).toContain("A live check failed after the release.");
+});
+
+test("a restore is not offered when the rollback failed and the new code may be live", async () => {
+  const w = world();
+  const release = w.tapped();
+  w.marked(release, {
+    step: "release",
+    ok: false,
+    rolledBack: false,
+    deployed: true,
+    bookmark: "0000-abc",
+    bookmarkAt: "2026-12-18T10:05:00.000Z",
+    reason: "A live check failed after the release. The previous version could not be put back.",
+  });
+  await w.round();
+  expect(w.store.get(release.id)).toMatchObject({ state: "failed", restoreState: "none" });
+  expect(w.slack.unposted()).toEqual([]);
+  expect(w.shown()).not.toContain("The previous version could not be put back.");
+});
+
+test("a restore offer is withdrawn, and its message settled, when a newer release is tapped", async () => {
+  const w = world();
+  const old = w.tapped(1);
+  w.marked(old, {
+    step: "release",
+    ok: false,
+    rolledBack: true,
+    deployed: false,
+    bookmark: "0000-abc",
+    bookmarkAt: "2026-12-18T10:05:00.000Z",
+  });
+  await w.round();
+  expect(w.store.get(old.id)?.restoreState).toBe("offered");
+  w.slack.posted({ kind: "production", ref: `${old.id}:restore`, channel: "D1", ts: "3.3" });
+  expect(w.slack.settled()).toEqual([]);
+
+  w.tapped(2, w.app, "1.2.1");
+  expect(w.store.get(old.id)?.restoreState).toBe("none");
+  expect(w.slack.settled()).toMatchObject([{ ref: `${old.id}:restore`, outcome: "This no longer waits for you." }]);
 });

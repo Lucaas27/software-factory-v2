@@ -54,7 +54,7 @@ export function createSlackChat(
     // What approving a product does on GitHub. Tests answer for it.
     projects?: ProductProjects;
     // What the production buttons do on GitHub. Tests answer for it.
-    production?: Pick<ProductionDeps, "head" | "baseline" | "dispatch">;
+    production?: Pick<ProductionDeps, "baseline" | "dispatch">;
     // What the setup checklist reads on GitHub. Tests answer for it.
     checklist?: ChecklistGithub;
   },

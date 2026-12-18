@@ -2,7 +2,6 @@ import type { ChecklistGithub } from "../releases/app-checklist.ts";
 import { githubCommits } from "../releases/commits.ts";
 import {
   ActionsSecretError,
-  branchHead,
   dispatchWorkflow,
   latestWorkflowRun,
   listActionsSecretNames,
@@ -15,8 +14,6 @@ import { accountToken } from "./product-approval.ts";
 
 export function githubProduction(tokens: Pick<TokenStore, "read">, fetcher: typeof fetch = fetch) {
   return {
-    head: (target: { owner: string; name: string; branch: string }) =>
-      branchHead(target, accountToken(tokens), fetcher),
     baseline: async (target: { owner: string; name: string; sha: string }) => {
       try {
         const found = await githubCommits({ token: accountToken(tokens), fetcher }).comments(

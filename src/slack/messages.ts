@@ -401,7 +401,7 @@ export function proposalMessage(pending: SlackPending): SlackText {
             text: plain(
               offersRelease
                 ? "It goes live for everyone. If its checks fail, the previous version is put back."
-                : "This creates the production Worker, database and bucket, once.",
+                : "This creates the production Worker, database and bucket, once, and puts up the proposed version. Tap Release after it to run its database changes and make it live.",
             ),
             confirm: plain(label),
             deny: plain("Cancel"),

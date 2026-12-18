@@ -359,3 +359,23 @@ test("describeMigrations", () => {
     "Adds the table weird. Deletes nothing.",
   );
 });
+
+test("nothing is proposed while a release of the repository is running", async () => {
+  const w = world();
+  await w.ready();
+  await w.round(80);
+  const [first] = w.rows();
+  expect(first).toBeDefined();
+  w.production.tap(first!.id, iso(80));
+
+  // A newer goal finishes and staging is quiet again, but the release is still running.
+  w.state.done = ["g1", "g2"];
+  await w.round(90);
+  w.ok(sha("b"), 95);
+  await w.round(170);
+  expect(w.rows()).toHaveLength(1);
+
+  w.production.finish(first!.id, { ok: true, kind: "none", deployed: true }, iso(171));
+  await w.round(172);
+  expect(w.rows()).toHaveLength(2);
+});

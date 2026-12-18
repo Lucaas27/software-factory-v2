@@ -59,6 +59,17 @@ export type FinishResult = {
   reason?: string;
 };
 
+/** A release marker's restore point is safe to offer only when the old version is back, or nothing was deployed. */
+export function restoreIsSafe(result: FinishResult): boolean {
+  return Boolean(result.bookmark) && (result.rolledBack === true || result.deployed === false);
+}
+
+// No release or restore of the repository is running, and its setup is not starting. `repository` is an SQL expression.
+const noStepRunning = (repository: string) => `NOT EXISTS (
+  SELECT 1 FROM app_production_releases o WHERE o.repository_id = ${repository}
+    AND (o.state = 'releasing' OR o.restore_state = 'restoring')
+  UNION ALL SELECT 1 FROM app_production p WHERE p.repository_id = ${repository} AND p.setup_state = 'starting')`;
+
 const productionRow = z.object({
   setup_state: z.enum(["none", "starting", "done", "failed"]),
   setup_sha: z.string().nullable(),
@@ -301,25 +312,63 @@ export class AppProductionStore {
     return { goalId: found.goal_id, seenAt: found.seen_at };
   }
 
-  /** Starts the release. Only a proposal can be tapped, so a second tap gets null. */
+  /**
+   * Starts the release. Only a proposal can be tapped, so a second tap gets null. It also gets null while any other
+   * production step of the repository is running (a release, a restore, or setup starting): GitHub queues those and
+   * cancels all but one waiting run, and a restore queued behind a release would undo that release's migrations.
+   * Tapping a release withdraws the restore offers of older releases, since their bookmarks no longer fit.
+   */
   tap(id: string, at: string): ProductionRelease | null {
-    const result = this.db
-      .prepare(
-        "UPDATE app_production_releases SET state = 'releasing', tapped_at = ? WHERE id = ? AND state = 'proposed'",
-      )
-      .run(at, id);
+    return inTransaction(this.db, () => {
+      const result = this.db
+        .prepare(
+          `UPDATE app_production_releases SET state = 'releasing', tapped_at = ?
+           WHERE id = ? AND state = 'proposed' AND ${noStepRunning("app_production_releases.repository_id")}`,
+        )
+        .run(at, id);
 
-    return result.changes > 0 ? this.get(id) : null;
+      if (result.changes === 0) {
+        return null;
+      }
+
+      this.db
+        .prepare(
+          `UPDATE app_production_releases SET restore_state = 'none'
+           WHERE id <> ? AND restore_state = 'offered'
+             AND repository_id = (SELECT repository_id FROM app_production_releases WHERE id = ?)`,
+        )
+        .run(id, id);
+
+      return this.get(id);
+    });
+  }
+
+  /** True while a release of the repository is running. */
+  releasing(repositoryId: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM app_production_releases WHERE repository_id = ? AND state = 'releasing' LIMIT 1")
+        .get(repositoryId) !== undefined
+    );
+  }
+
+  /** True while a release or restore of the repository is running, or its setup is starting. */
+  stepRunning(repositoryId: string): boolean {
+    return this.db.prepare(`SELECT 1 WHERE NOT ${noStepRunning("?")}`).get(repositoryId, repositoryId) !== undefined;
   }
 
   /** The release could not be started on GitHub: it can be tapped again. Applies only while no marker was recorded. */
   untap(id: string): boolean {
     const result = this.db
       .prepare(
-        `UPDATE app_production_releases SET state = 'proposed', tapped_at = NULL
+        // A newer proposal made meanwhile has taken its place, so two proposals are not left open.
+        `UPDATE app_production_releases SET tapped_at = NULL,
+           state = CASE WHEN EXISTS (SELECT 1 FROM app_production_releases n
+             WHERE n.repository_id = app_production_releases.repository_id AND n.state = 'proposed' AND n.id <> ?)
+             THEN 'superseded' ELSE 'proposed' END
          WHERE id = ? AND state = 'releasing' AND finished_at IS NULL AND bookmark IS NULL`,
       )
-      .run(id);
+      .run(id, id);
 
     if (result.changes > 0) {
       this.forgetMessages({ sql: "SELECT ? || ':release'", params: [id] });
@@ -348,10 +397,14 @@ export class AppProductionStore {
           ? "released"
           : "failed";
 
+    // Offered in the same statement, so a crash cannot lose the offer.
+    const offer = state !== "released" && restoreIsSafe(result);
+
     this.db
       .prepare(
         `UPDATE app_production_releases
-         SET state = ?, finished_at = ?, kind = ?, deployed = ?, bookmark = ?, bookmark_at = ?, reason = ?
+         SET state = ?, finished_at = ?, kind = ?, deployed = ?, bookmark = ?, bookmark_at = ?, reason = ?,
+           restore_state = CASE WHEN ? = 1 AND restore_state = 'none' THEN 'offered' ELSE restore_state END
          WHERE id = ? AND state = 'releasing'`,
       )
       .run(
@@ -362,30 +415,26 @@ export class AppProductionStore {
         result.bookmark ?? null,
         result.bookmarkAt ?? null,
         result.reason ?? null,
+        offer ? 1 : 0,
         id,
       );
   }
 
-  /** Offers the database restore. False when the release has no bookmark of its own or is not finished. */
-  offerRestore(id: string): boolean {
-    const result = this.db
-      .prepare(
-        `UPDATE app_production_releases SET restore_state = 'offered'
-         WHERE id = ? AND restore_state = 'none' AND bookmark IS NOT NULL
-           AND state IN ('released', 'rolled_back', 'failed')`,
-      )
-      .run(id);
-
-    return result.changes > 0;
-  }
-
-  /** The bookmark and sha to restore, from this release's own marker. Null unless a restore is offered. */
+  /**
+   * The bookmark and sha to restore, from this release's own marker. Null unless a restore is offered, no other step
+   * of the repository is running, and no later release was tapped (its migrations would be undone).
+   */
   startRestore(id: string, at: string, after = 0): { bookmark: string; sha: string } | null {
     // One guarded statement, so two taps cannot both start it.
     const value = this.db
       .prepare(
         `UPDATE app_production_releases SET restore_state = 'restoring', restore_started_at = ?, restore_after = ?
-         WHERE id = ? AND restore_state = 'offered' AND bookmark IS NOT NULL RETURNING bookmark, sha`,
+         WHERE id = ? AND restore_state = 'offered' AND bookmark IS NOT NULL
+           AND ${noStepRunning("app_production_releases.repository_id")}
+           AND NOT EXISTS (SELECT 1 FROM app_production_releases later
+             WHERE later.repository_id = app_production_releases.repository_id AND later.id <> app_production_releases.id
+               AND later.tapped_at IS NOT NULL AND later.tapped_at > app_production_releases.tapped_at)
+         RETURNING bookmark, sha`,
       )
       .get(at, after, id);
 

@@ -1,6 +1,6 @@
 import { lastProductionMarker, type ProductionMarker, type ProductionStep } from "../releases/production-marker.ts";
 import { productionNote, readableTime, type SlackText } from "../slack/messages.ts";
-import type { AppProductionStore, ProductionRelease } from "../storage/app-production.ts";
+import { type AppProductionStore, type ProductionRelease, restoreIsSafe } from "../storage/app-production.ts";
 import { cause, type RepoComment } from "./release-watch.ts";
 
 // Reads the `factory-production` markers the app's production workflows leave on a commit and tells Slack how each
@@ -14,7 +14,7 @@ const noResult = (workflow: string) => `No result from the ${workflow} workflow;
 type Repository = { id: string; owner: string; name: string };
 
 export type ProductionWatchDeps = {
-  production: Pick<AppProductionStore, "open" | "finish" | "offerRestore" | "finishRestore" | "markSetup">;
+  production: Pick<AppProductionStore, "open" | "finish" | "finishRestore" | "markSetup">;
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
   /** Makes the GitHub release `v<version>` at a commit. */
@@ -206,8 +206,13 @@ async function watchRelease(
   const at = new Date(now).toISOString();
   // The API and web app are live: a success, or only the phone step failed after the live check passed.
   const live = marker.ok || (marker.deployed === true && marker.rolledBack === undefined);
-  // A restore point exists only when migrations ran, which is the only time a restore means anything.
-  const offersRestore = !live && Boolean(marker.bookmark);
+  // A restore point exists only when migrations ran. It is offered (by finish) only when the old version is back or
+  // nothing was deployed; with new code possibly live, an old schema under it would make things worse.
+  const offersRestore = !live && restoreIsSafe(result);
+  // The marker ends its reason with a sentence about the rollback, which the message already says in its own words.
+  const rollbackSentence =
+    / ?The previous version (was put back|could not be put back)\.$| ?There was no previous version to put back\.$/;
+  const why = marker.reason ? [marker.reason.replace(rollbackSentence, "")].filter(Boolean) : [];
 
   if (live) {
     const lines = [
@@ -227,17 +232,14 @@ async function watchRelease(
     await deps.post(
       productionNote("A release failed its live check.", [
         `${version} failed its live check, so the previous version was put back. The database was not restored.`,
-        ...(marker.reason ? [marker.reason] : []),
+        ...why,
       ]),
     );
   } else if (marker.rolledBack === false) {
     await deps.post(
       productionNote(
         "Production could not be put back.",
-        [
-          `${version} failed, and production could not be put back to the previous version. Check GitHub now.`,
-          ...(marker.reason ? [marker.reason] : []),
-        ],
+        [`${version} failed, and production could not be put back to the previous version. Check GitHub now.`, ...why],
         name(repository),
       ),
     );
@@ -246,20 +248,18 @@ async function watchRelease(
       productionNote(
         "A release failed.",
         [
-          `${version} did not go out. Nothing changed in production.`,
+          marker.bookmark
+            ? `${version} did not go out. The database migrations ran (or partly ran)${offersRestore ? "; a restore is offered next" : ""}.`
+            : `${version} did not go out. Nothing changed in production.`,
           ...(marker.reason ? [marker.reason] : []),
-          ...(offersRestore ? ["Its database changes were applied; a restore is offered next."] : []),
         ],
         name(repository),
       ),
     );
   }
 
+  // The restore is offered by finish itself, in the same statement.
   deps.production.finish(release.id, result, at);
-
-  if (offersRestore) {
-    deps.production.offerRestore(release.id);
-  }
 }
 
 /** A tag that cannot be made is only logged: the release is live whether or not GitHub lists it. */
