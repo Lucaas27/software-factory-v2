@@ -90,5 +90,10 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
     console.error("usage: production-marker.mjs '<json result>'");
     process.exit(2);
   }
-  console.log(productionMarker(JSON.parse(json)));
+  try {
+    console.log(productionMarker(JSON.parse(json)));
+  } catch (error) {
+    console.error(error instanceof SyntaxError ? "usage: production-marker.mjs '<json result>'" : error.message);
+    process.exit(error instanceof SyntaxError ? 2 : 1);
+  }
 }

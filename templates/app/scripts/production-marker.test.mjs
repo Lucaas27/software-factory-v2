@@ -68,3 +68,12 @@ test("the last marker in the text wins", () => {
 test("is not confused with a staging marker", () => {
   assert.equal(parseProductionMarker('<!-- factory-release {"kind":"none","ok":true} -->'), null);
 });
+
+test("the command prints usage, not a stack, on invalid JSON", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("./production-marker.mjs", import.meta.url).pathname;
+  const result = spawnSync(process.execPath, [script, "{nope"], { encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /usage: production-marker\.mjs/);
+  assert.equal(result.stderr.includes("    at "), false);
+});

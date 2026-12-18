@@ -25,6 +25,14 @@ test("rename, drop column, delete and update fail", () => {
     "REPLACE INTO a VALUES (1);",
     "CREATE TRIGGER t AFTER INSERT ON a BEGIN SELECT 1; END;",
     "CREATE TABLE a (b); DROP TABLE a",
+    "INSERT OR REPLACE INTO a (id) VALUES ('1');",
+    "INSERT OR ABORT INTO a (id) VALUES ('1');",
+    "INSERT OR ROLLBACK INTO a (id) VALUES ('1');",
+    "INSERT OR FAIL INTO a (id) VALUES ('1');",
+    "INSERT INTO a (id) VALUES ('1') ON CONFLICT (id) DO UPDATE SET id = 2;",
+    "insert into a (id) values ('1') on conflict do\n update set id = 2",
+    "CREATE TABLE a ([x'] TEXT); DROP TABLE b; CREATE TABLE c ([y'] TEXT);",
+    "CREATE TABLE a (`x'` TEXT); DROP TABLE b; CREATE TABLE c (`y'` TEXT);",
   ]) {
     assert.ok(problems(sql).length >= 1, sql);
   }
@@ -39,6 +47,11 @@ test("adding tables, columns, indexes and seed rows passes", () => {
     "CREATE UNIQUE INDEX i ON a (id);",
     "INSERT INTO a (id) VALUES ('1');",
     "INSERT OR IGNORE INTO a (id) VALUES ('1');",
+    "INSERT INTO a (id) VALUES ('DO UPDATE');",
+    "INSERT INTO a (id) VALUES (1) ON CONFLICT DO NOTHING;",
+    "CREATE TABLE a ([it's] TEXT);",
+    "CREATE TABLE a (`it's` TEXT);",
+    "ALTER TABLE a ADD COLUMN [it's; x] TEXT;",
     "  \n\n",
   ]) {
     assert.deepEqual(problems(sql), [], sql);
@@ -66,6 +79,13 @@ test("each bad statement in a multi-statement file is reported with its own line
     [2, 4],
   );
 });
+test("CRLF files report the right line", () => {
+  const found = problems("CREATE TABLE a (b);\r\n\r\nDROP TABLE a;\r\n");
+  assert.deepEqual(
+    found.map((p) => p.line),
+    [3],
+  );
+});
 test("an unterminated string or comment is a problem", () => {
   assert.equal(problems("INSERT INTO a VALUES ('x);").length, 1);
   assert.equal(problems("CREATE TABLE a (b); /* never closed").length, 1);
@@ -85,6 +105,11 @@ test("the command exits 1 and prints file:line", () => {
   const result = run(dir);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /0002_x\.sql:3: DROP TABLE a/);
+});
+test("files ending in .SQL are checked too", () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrations-"));
+  writeFileSync(join(dir, "0001_X.SQL"), "DROP TABLE a;\n");
+  assert.equal(run(dir).status, 1);
 });
 test("a missing directory fails", () => {
   assert.equal(run(join(tmpdir(), "no-such-migrations-dir")).status, 1);

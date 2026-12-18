@@ -8,7 +8,8 @@ const ALLOWED = [
   /^CREATE\s+TABLE\b/i,
   /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i,
   /^ALTER\s+TABLE\s+\S+\s+ADD\s+COLUMN\b/i,
-  /^INSERT\b/i,
+  // Plain inserts only: OR REPLACE and the like, or ON CONFLICT ... DO UPDATE, change existing rows.
+  /^INSERT\s+(?:OR\s+IGNORE\s+)?INTO\b(?!.*\bDO\s+UPDATE\b)/i,
 ];
 
 // Splits SQL into statements with comments and string contents blanked out, so a ";" or a
@@ -50,6 +51,14 @@ function statements(sql) {
       if (j >= sql.length) unterminated = { line, what: "string" };
       add(`${ch}${ch}`);
       i = j + 1;
+    } else if (ch === "[") {
+      // A bracketed identifier ends at "]" and has no escape.
+      const close = sql.indexOf("]", i + 1);
+      const stop = close === -1 ? sql.length : close + 1;
+      if (close === -1) unterminated = { line, what: "identifier" };
+      for (const c of sql.slice(i, stop)) if (c === "\n") line++;
+      add("[]");
+      i = stop;
     } else if (ch === ";") {
       end();
       i++;
@@ -84,7 +93,7 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   let names;
   try {
     names = readdirSync(dir)
-      .filter((name) => name.endsWith(".sql"))
+      .filter((name) => name.toLowerCase().endsWith(".sql"))
       .sort();
   } catch (error) {
     console.error(`check-migrations: cannot read ${dir}: ${error.code ?? error.message}`);
