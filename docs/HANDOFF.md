@@ -82,7 +82,12 @@ watch; nothing below has run for real.
   not been run.
 - The format of `wrangler r2 bucket list` output, which the setup workflow parses.
 - `CLOUDFLARE_ACCOUNT_ID`: a token that covers several accounts needs it set.
-- The EAS project id placeholder and the EAS update URL placeholder in `app.config.ts` are not filled in by anything yet.
+- The EAS project id placeholder and the EAS update URL placeholder in `app.config.ts` stay an owner step (the
+  approval message and the template README say how); nothing fills them in.
+- `setup-staging.yml` starting `staging.yml` with `gh workflow run` and the job's `GITHUB_TOKEN` (`actions: write`) has
+  not run for real.
+- Prerequisites on the Cloudflare account: R2 enabled once (setup fails at the bucket step otherwise) and room under the
+  free-plan Worker and D1 limits for each new product. Web products are off until the owner asks for one.
 - iOS credentials run non-interactively: the `EXPO_ASC_*` env names, the base64 key contract, and the 60-minute timeout
   against the free-tier build queue are all unchecked.
 - The factory CI `template` job has not run in CI. `--ignore-scripts` skips the `workerd` and `esbuild` install

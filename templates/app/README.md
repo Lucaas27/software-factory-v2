@@ -15,15 +15,34 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
 
 ## Workflows
 
-- `ci.yml`: on every pull request, `npm run check` and a check that tests changed with the code.
-- `setup-staging.yml`: run by hand once (safe to repeat) after the factory creates the repository; makes the staging
-  database, bucket and Worker secrets.
-- `staging.yml`: on every merge to the main branch, checks, deploys staging, then ships an Expo update or, when native
-  code changed, a TestFlight build. It leaves one marker comment on the commit; the factory reads it and tells Slack.
+- `ci.yml`: on every pull request, `npm run check` and a check that tests changed with the code. It uses no secret, so
+  a pull request never reaches one; there are no per-pull-request web previews until secrets can be limited to an
+  environment.
+- `setup-staging.yml`: started by the factory once after it creates the repository (safe to run again by hand); makes
+  the staging database, bucket and Worker secrets, deploys the API once, then starts `staging.yml`.
+- `staging.yml`: on every merge to the main branch (and when `setup-staging.yml` starts it), checks, deploys staging,
+  then ships an Expo update or, when native code changed, a TestFlight build. It leaves one marker comment on the
+  commit; the factory reads it and tells Slack. The very first run can fail at the API step if setup has not finished;
+  the run `setup-staging.yml` starts at its end replaces it.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
 and Expo tokens come from the factory's shared secrets; the App Store Connect key is optional until a phone build is wanted.
+
+## First phone build
+
+The phone app needs an Expo project, and the factory does not make one. Until you do, the update URL in
+`apps/mobile/app.config.ts` is a placeholder and the first phone release fails with a plain message.
+
+1. Sign in to Expo (`npx eas-cli login`) and, in this repository, run `npx eas-cli init`. It creates the project on
+   expo.dev. You can also create the project on expo.dev yourself.
+2. Put the project ID in `apps/mobile/app.config.ts`: replace `EAS_PROJECT_ID_PLACEHOLDER` in the update URL and add it as
+   `extra.eas.projectId`.
+3. Create the app in App Store Connect with the name and the two bundle IDs (production, and the same with `.staging`)
+   the approval message gave.
+4. Merge the change. The next staging run builds the app and sends it to TestFlight.
+
+The first status message in Slack may report a failure until these steps are done.
 
 ## Placeholders
 

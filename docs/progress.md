@@ -161,7 +161,11 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   new commits are read with their marker comments (trusted only from `github-actions[bot]`; the parser copy in
   `src/releases/marker.ts` is tied to the template's by a test) and told to Slack once, oldest first. Approval marks
   a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
-  repository.
+  repository. A commit with no marker is reported as "no staging result" after 75 minutes, longer than the staging
+  workflow's 60-minute job limit.
+- The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
+  keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
+  fail the repository's format check. Setup starts `staging.yml` as its last step.
 - Template docs: `templates/app/README.md` (placeholders, layout, workflows) and `playbook/app.md`; the release path is
   described in `docs/HANDOFF.md`, `docs/deployment.md` and `docs/notifications.md`.
 
@@ -169,6 +173,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 
 - `copyFailed` (a failed copy of shared secrets after a Settings save) is returned and written to the audit log, but the
   dashboard does not show it yet.
+- Per-pull-request web previews were removed from the template's CI so no secret reaches pull-request code. They can
+  return when secrets can be limited to an environment that pull requests cannot use.
 - The apps' third-party GitHub Actions are pinned by version tag; pinning them to commit SHAs is a later hardening pass.
 - `test/goals.test.ts` "a question is answered without touching the plan" is a known flaky test; it needs its own fix
   (run it alone before looking for a cause, never loosen it).

@@ -143,7 +143,15 @@ secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when
 repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
 the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
 `.staging`) to create in App Store Connect before the first phone build; secrets never appear in Slack or the audit
-log, which names only the secrets. After that the factory reads each app repository's merges with the publish token and tells the Slack
+log, which names only the secrets. The message also asks the owner to create the Expo project for the app
+(`npx eas-cli init` in the new repository, or on expo.dev) and put its project ID in `apps/mobile/app.config.ts`
+before the first phone build; the factory does not do this, and the first status message may report a failure until it
+is done (the template README has the steps under "First phone build").
+Before approving a product, in your Cloudflare account: enable R2 once (it is free to start, but the account may ask for
+a payment method), or setup fails at the bucket step. The free plan also limits how many Workers and D1 databases an
+account can hold, so setup for a later product can stop once a limit is reached; check the current limits in the
+Cloudflare dashboard before adding many products. Web apps are off until you ask for one (`repository.web` defaults to
+false and the planner never sets it), and a pull request gets no web preview, because the CI workflow holds no secret. After that the factory reads each app repository's merges with the publish token and tells the Slack
 owner what they did on the phone (see `docs/notifications.md`); no extra setting is needed. Saving a shared secret in Settings
 afterwards copies it into every app repository too.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
