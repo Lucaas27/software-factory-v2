@@ -131,7 +131,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
   const app = goal.design === "new" ? deps.app : undefined;
 
   if (app) {
-    await checkBeforeCreating(app);
+    await checkBeforeCreating(app, goal.title, plan.repository?.name);
   }
 
   let repositoryId = goal.repositoryId;
@@ -242,7 +242,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
 }
 
 /** Everything a new product's app needs is checked here, before the first call that creates anything. */
-async function checkBeforeCreating(app: ProductApp): Promise<void> {
+async function checkBeforeCreating(app: ProductApp, title: string, repositoryName: string | undefined): Promise<void> {
   const missing = app.shared
     .missing()
     .filter((name): name is SharedName => sharedSecretNames.includes(name as SharedName));
@@ -252,7 +252,24 @@ async function checkBeforeCreating(app: ProductApp): Promise<void> {
     throw new ProductApprovalError(`Add ${labels} in Settings → Shared by every app, then approve.`);
   }
 
-  const scopes = await app.scopes();
+  // The name and IDs are worked out here, so a title the app cannot carry stops the approval before a repository exists.
+  try {
+    appDisplayName(title);
+    bundleId("owner", repositoryName ?? "app");
+  } catch {
+    throw new ProductApprovalError(
+      "The product's name is too long or empty for the app (up to 100 characters on one line). Rename or shorten the product, then approve.",
+    );
+  }
+
+  let scopes: string[] | undefined;
+
+  try {
+    scopes = await app.scopes();
+  } catch (error) {
+    if (error instanceof ProductApprovalError) throw error;
+    throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
+  }
 
   // A fine-grained token lists no scopes; GitHub then decides at the first call that needs one.
   if (scopes && !(scopes.includes("repo") && scopes.includes("workflow"))) {
@@ -344,16 +361,33 @@ export function githubApp(tokens: Pick<TokenStore, "read">, fetcher: typeof fetc
   return {
     shared: { missing: () => missingSharedSecrets(tokens), read: (name) => tokens.read(name) },
     scopes: async () => {
-      const response = await fetcher("https://api.github.com/user", {
-        headers: {
-          authorization: `Bearer ${accountToken(tokens)}`,
-          accept: "application/vnd.github+json",
-          "x-github-api-version": "2022-11-28",
-        },
-      });
+      const token = tokens.read("github_account");
+
+      if (!token) {
+        throw new ProductApprovalError(`GitHub has no sign-in for this account. ${signInAgain}`);
+      }
+
+      let response: Response;
+
+      try {
+        response = await fetcher("https://api.github.com/user", {
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+          },
+        });
+      } catch {
+        throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
+      }
 
       if (response.status === 401) {
         throw new ProductApprovalError(`GitHub did not accept the token for this account. ${signInAgain}`);
+      }
+
+      // Only a 2xx without the header is a fine-grained token; anything else is not an answer.
+      if (!response.ok) {
+        throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
       }
 
       const header = response.headers.get("x-oauth-scopes");

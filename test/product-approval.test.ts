@@ -10,6 +10,7 @@ import { createAdminApi } from "../src/server/admin/api.ts";
 import {
   approveProduct,
   githubApp,
+  githubProjects,
   type ProductApp,
   type ProductApprovalDeps,
 } from "../src/server/product-approval.ts";
@@ -713,4 +714,83 @@ test("the real scope check asks GitHub once with the account token and reads x-o
   expect(await githubApp(tokens, reply({ "x-oauth-scopes": "repo, workflow" })).scopes()).toEqual(["repo", "workflow"]);
   expect(await githubApp(tokens, reply({})).scopes()).toBeUndefined();
   expect(seen[0]).toEqual({ url: "https://api.github.com/user", authorization: "Bearer gho_account" });
+});
+
+test("a product name too long for the app is refused before anything is created, and before GitHub is asked", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.goals.create({
+    repositoryId: NEW_PROJECT_ID,
+    title: "A".repeat(150),
+    description: "Long",
+    provider: "claude",
+    product: true,
+    design: "new",
+  });
+  f.writePlan(goal.id, plan);
+  const stored = f.goals.latestPlan(goal.id)!;
+  for (const path of [...requiredDesignFiles, ...screens]) {
+    f.designs.stage(goal.id, stored.jobId, stored.generation, path, page(path === "tokens.json" ? "{}" : "<p>x</p>"));
+  }
+  f.designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+
+  const error = await approveProduct(f.deps, goal.id, goalPlan.parse(plan)).catch((caught) => caught);
+
+  expect(error).toBeInstanceOf(ProductApprovalError);
+  expect(error.message).toMatch(/shorten|rename/i);
+  expect(f.calls).toEqual([]);
+  expect(state.scopeChecks).toBe(0);
+});
+
+test("the scope check says plainly when there is no sign-in, GitHub refuses it or cannot be reached", async () => {
+  const token = { read: (name: TokenName) => (name === "github_account" ? "gho_account" : undefined) };
+  const answer = (status: number): typeof fetch => (async () => new Response("{}", { status })) as typeof fetch;
+  const down: typeof fetch = (async () => {
+    throw new TypeError("fetch failed");
+  }) as typeof fetch;
+  const cases: [string, ReturnType<typeof githubApp>, RegExp][] = [
+    ["no token", githubApp({ read: () => undefined }, answer(200)), /sign in with GitHub again/i],
+    ["401", githubApp(token, answer(401)), /sign in with GitHub again/i],
+    ["500", githubApp(token, answer(500)), /could not be reached/i],
+    ["403", githubApp(token, answer(403)), /could not be reached/i],
+    ["network", githubApp(token, down), /could not be reached/i],
+  ];
+
+  for (const [, app, words] of cases) {
+    const f = open();
+    f.deps.app = { ...withAppShared(f), scopes: app.scopes };
+    const goal = f.product("new");
+    const error = await approveProduct(f.deps, goal.id, goalPlan.parse(plan)).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ProductApprovalError);
+    expect(error.message).toMatch(words);
+    expect(f.calls).toEqual([]);
+  }
+});
+
+function withAppShared(f: ReturnType<typeof open>): ProductApp {
+  withApp(f);
+  return f.deps.app!;
+}
+
+test("the production wiring includes the app, so a forgotten spread cannot downgrade approval", () => {
+  expect(githubProjects({ read: () => undefined }).app).toBeDefined();
+});
+
+test("a retry after the commit failed (secrets already put) creates one repository in all", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.product("new");
+  f.fail.commit = new CommitError("GitHub could not save the files (500). Try again.");
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toBeInstanceOf(ProductApprovalError);
+  expect(state.puts).toHaveLength(1);
+
+  delete f.fail.commit;
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.created).toHaveLength(1);
+  expect(f.calls.filter((call) => call === "create")).toHaveLength(1);
+  expect(state.puts).toHaveLength(2);
+  expect(result.app?.bundleId).toBe("app.acme.streaks");
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
 });
