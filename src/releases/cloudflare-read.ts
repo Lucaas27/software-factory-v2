@@ -244,7 +244,8 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
               { key: "$metadata.service", operation: "in", type: "string", value: query.scripts.join(",") },
               { key: "$metadata.message", operation: "includes", type: "string", value: "resend-quota" },
             ],
-            limit: 50,
+            // A busy app must not push a quiet app's line out of the answer.
+            limit: 500,
           },
         }),
       );

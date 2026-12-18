@@ -96,6 +96,9 @@ function world() {
     graphqlCalls: [] as { query: string; variables: Record<string, unknown> }[],
     quotaQueries: [] as { scripts: string[]; from: number; to: number }[],
     readError: null as Error | null,
+    /** A query containing this text is refused with this error. */
+    refuse: null as { text: string; error: Error } | null,
+    quotaError: null as Error | null,
     expo: { updatesMau: 0, builds: 0 } as { updatesMau?: number; builds?: number } | Error,
     postError: null as Error | null,
     sent: [] as SlackText[],
@@ -107,10 +110,12 @@ function world() {
     graphql: async (query: string, variables: Record<string, unknown>) => {
       state.graphqlCalls.push({ query, variables });
       if (state.readError) throw state.readError;
+      if (state.refuse && query.includes(state.refuse.text)) throw state.refuse.error;
       return state.data;
     },
     quotaLines: async (_account: string, query: { scripts: string[]; from: number; to: number }) => {
       state.quotaQueries.push(query);
+      if (state.quotaError) throw state.quotaError;
       return state.quota;
     },
   };
@@ -204,7 +209,8 @@ test("R2 warns at 55 percent with the line that it bills", async () => {
   expect(text).toContain("R2 charges past its free amount, so this one can cost money.");
   expect(text).toContain("R2 storage is at 55%");
   expect(text).toContain("5.5 of 10 GB");
-  expect(text).toContain("$0.0185 per GB-month");
+  expect(text).toContain("$0.015 per GB-month");
+  expect(text).toContain("rising to $0.0185 for new subscriptions from 2027-01-01");
   expect(text).toContain("prices checked 2026-12-18");
   expect(text).toContain("https://developers.cloudflare.com/r2/pricing/");
 });
@@ -240,7 +246,7 @@ test("after a restart the same period does not warn again; the next day does", a
   w.state.now += 3 * hour;
   await w.round();
   expect(w.state.sent).toHaveLength(1);
-  expect(w.state.graphqlCalls).toHaveLength(1);
+  expect(w.state.graphqlCalls).toHaveLength(5);
 
   w.state.now += day;
   await w.round();
@@ -268,17 +274,19 @@ test("nothing runs before 01:00 UTC, and then it runs once", async () => {
   w.state.now = Date.parse("2026-12-18T01:00:00.000Z");
   await w.round();
   await w.round();
-  expect(w.state.graphqlCalls).toHaveLength(1);
+  expect(w.state.graphqlCalls).toHaveLength(5);
 });
 
-test("the GraphQL request asks for yesterday UTC and the month so far", async () => {
+test("each dataset is asked for on its own, with yesterday UTC and the month so far", async () => {
   const w = world();
   w.make("streaks");
   w.state.now = Date.parse("2027-01-01T03:00:00.000Z");
   await w.round();
 
-  expect(w.state.graphqlCalls).toHaveLength(1);
-  expect(w.state.graphqlCalls[0]?.variables).toMatchObject({
+  expect(w.state.graphqlCalls).toHaveLength(5);
+  const variables = Object.assign({}, ...w.state.graphqlCalls.map((call) => call.variables));
+
+  expect(variables).toMatchObject({
     accountTag: "acc",
     day: "2026-12-31",
     dayStart: "2026-12-31T00:00:00Z",
@@ -286,7 +294,6 @@ test("the GraphQL request asks for yesterday UTC and the month so far", async ()
     monthStart: "2027-01-01T00:00:00Z",
     now: "2027-01-01T03:00:00Z",
   });
-  const query = w.state.graphqlCalls[0]?.query ?? "";
 
   for (const name of [
     "workersInvocationsAdaptive",
@@ -295,7 +302,7 @@ test("the GraphQL request asks for yesterday UTC and the month so far", async ()
     "r2StorageAdaptiveGroups",
     "r2OperationsAdaptiveGroups",
   ]) {
-    expect(query).toContain(name);
+    expect(w.state.graphqlCalls.filter((call) => call.query.includes(name))).toHaveLength(1);
   }
 });
 
@@ -305,7 +312,9 @@ test("on the first of a month the monthly R2 count is the new month's, not the o
   w.state.now = Date.parse("2026-12-18T02:00:00.000Z");
   await w.round();
 
-  expect(w.state.graphqlCalls[0]?.variables.monthStart).toBe("2026-12-01T00:00:00Z");
+  expect(w.state.graphqlCalls.find((call) => "monthStart" in call.variables)?.variables.monthStart).toBe(
+    "2026-12-01T00:00:00Z",
+  );
 });
 
 test("the top three apps are named by Worker, bucket and database, the rest are other", async () => {
@@ -377,12 +386,33 @@ test("Resend comes from the newest quota line of each app; null fields are ignor
   expect(w.state.quotaQueries[0]?.from).toBe(t0 - 7 * day);
 });
 
-test("a Resend count from before today or this month is not used", async () => {
+test("the daily Resend count is yesterday's newest one, and warns for yesterday", async () => {
   const w = world();
   w.make("streaks");
   w.state.now = Date.parse("2027-01-01T02:00:00.000Z");
   w.state.quota = [
-    { script: "streaks-api-production", timestamp: Date.parse("2026-12-31T22:00:00.000Z"), daily: 99, monthly: 2_900 },
+    // Today's first hour: not yesterday's total.
+    { script: "streaks-api-production", timestamp: Date.parse("2027-01-01T00:30:00.000Z"), daily: 3, monthly: 3 },
+    { script: "streaks-api-production", timestamp: Date.parse("2026-12-31T22:00:00.000Z"), daily: 85, monthly: 2_900 },
+    { script: "streaks-api-production", timestamp: Date.parse("2026-12-30T22:00:00.000Z"), daily: 99, monthly: 2_950 },
+  ];
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(w.state.sent).toHaveLength(1);
+  expect(text).toContain("Resend emails today is at 85% of the free limit (85 of 100 emails a day)");
+  // The monthly count of December is not January's.
+  expect(text).not.toContain("Resend emails this month");
+  expect(w.watch.warned("resend_daily", "2026-12-31", 70)).toBe(true);
+});
+
+test("a quota line from before yesterday is not used for the daily count", async () => {
+  const w = world();
+  w.make("streaks");
+  w.state.now = Date.parse("2027-01-01T02:00:00.000Z");
+  w.state.quota = [
+    { script: "streaks-api-production", timestamp: Date.parse("2026-12-30T22:00:00.000Z"), daily: 99, monthly: 1 },
   ];
   await w.round();
 
@@ -461,7 +491,7 @@ test("with no production app at all, nothing is read and nothing is posted", asy
   expect(w.state.graphqlCalls).toHaveLength(0);
 });
 
-test("a refused post keeps the warnings unrecorded, so the next day tells them", async () => {
+test("a refused post is asked again next minute, and the warning is recorded only once it is posted", async () => {
   const w = world();
   w.make("streaks");
   w.state.data = graphqlData({ workers: [["streaks-api-production", 80_000]] });
@@ -471,7 +501,147 @@ test("a refused post keeps the warnings unrecorded, so the next day tells them",
   expect(w.watch.warned("workers_requests", "2026-12-17", 70)).toBe(false);
 
   w.state.postError = null;
+  w.state.now += 60_000;
+  await w.round();
+  expect(w.state.sent).toHaveLength(1);
+  expect(w.watch.warned("workers_requests", "2026-12-17", 70)).toBe(true);
+
+  w.state.now += 60_000;
+  await w.round();
+  expect(w.state.sent).toHaveLength(1);
+});
+
+test("after three refused posts in a day the day is let go, and the next day tries again", async () => {
+  const w = world();
+  w.make("streaks");
+  w.state.data = graphqlData({ workers: [["streaks-api-production", 80_000]] });
+  w.state.postError = new Error("slack down");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+  for (let i = 0; i < 5; i++) {
+    await w.round();
+    w.state.now += 60_000;
+  }
+
+  expect(w.state.graphqlCalls).toHaveLength(15);
+
+  w.state.postError = null;
   w.state.now += day;
   await w.round();
   expect(w.state.sent).toHaveLength(1);
+});
+
+test("a dataset Cloudflare refuses loses only its own metrics, and Resend still reads", async () => {
+  const w = world();
+  w.make("streaks");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.data = graphqlData({ workers: [["streaks-api-production", 80_000]] });
+  w.state.refuse = { text: "d1AnalyticsAdaptiveGroups", error: new CloudflareReadError("refused") };
+  w.state.quota = [{ script: "streaks-api-production", timestamp: t0 - hour, daily: null, monthly: 2_700 }];
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(text).toContain("Workers requests is at 80%");
+  expect(text).toContain("Resend emails this month is at 90%");
+  expect(text).toContain("Could not read: D1 rows read, D1 rows written.");
+  expect(w.state.graphqlCalls).toHaveLength(5);
+});
+
+test("a Resend query that fails loses only the Resend metrics", async () => {
+  const w = world();
+  w.make("streaks");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.data = graphqlData({ workers: [["streaks-api-production", 80_000]] });
+  w.state.quotaError = new CloudflareReadError("refused");
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(text).toContain("Workers requests is at 80%");
+  expect(text).toContain("Could not read: Resend emails today, Resend emails this month.");
+});
+
+test("a 429 stops the rest of today's Cloudflare questions, Resend's too", async () => {
+  const w = world();
+  w.make("streaks");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.data = graphqlData({ workers: [["streaks-api-production", 80_000]] });
+  w.state.refuse = { text: "d1AnalyticsAdaptiveGroups", error: new CloudflareReadError("wait", 60) };
+  await w.round();
+
+  // workers (ok), d1Rows (429); then nothing more is asked.
+  expect(w.state.graphqlCalls).toHaveLength(2);
+  expect(w.state.quotaQueries).toHaveLength(0);
+
+  const text = words(w.state.sent[0]);
+
+  expect(text).toContain("Workers requests is at 80%");
+  expect(text).toContain("Could not read: D1 rows read, D1 rows written, D1 storage, R2 storage");
+  expect(text).toContain("Resend emails today");
+});
+
+test("Expo is not split among apps: no 'Most of it' line", async () => {
+  const w = world();
+  w.make("streaks");
+  w.state.expo = { updatesMau: 750, builds: 3 };
+  await w.round();
+
+  expect(words(w.state.sent[0])).not.toContain("Most of it");
+});
+
+test("an unknown R2 operation is logged once and not counted", async () => {
+  const w = world();
+  w.make("streaks");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.data = graphqlData({
+    r2Ops: [
+      ["SomethingNew", "streaks-production-files", 5_000_000],
+      ["DeleteObject", "streaks-production-files", 5_000_000],
+    ],
+  });
+  await w.round();
+
+  expect(log.mock.calls.filter((call) => String(call[0]).includes("SomethingNew"))).toHaveLength(1);
+  expect(log.mock.calls.filter((call) => String(call[0]).includes("DeleteObject"))).toHaveLength(0);
+  expect(w.state.sent).toHaveLength(0);
+});
+
+// A monthly metric on fixed days of one month: the rules for levels within a period.
+function monthly(w: ReturnType<typeof world>, operations: number, dayOfMonth: number) {
+  w.state.now = Date.parse(`2026-12-${String(dayOfMonth).padStart(2, "0")}T02:00:00.000Z`);
+  w.state.data = graphqlData({ r2Ops: [["PutObject", "streaks-production-files", operations]] });
+
+  return w.round();
+}
+
+test("70 then 75 percent in one month is one message", async () => {
+  const w = world();
+  w.make("streaks");
+  await monthly(w, 700_000, 10);
+  await monthly(w, 750_000, 11);
+
+  expect(w.state.sent).toHaveLength(1);
+});
+
+test("70 then 90 percent in one month is two messages in all", async () => {
+  const w = world();
+  w.make("streaks");
+  await monthly(w, 700_000, 10);
+  await monthly(w, 900_000, 11);
+  await monthly(w, 950_000, 12);
+
+  expect(w.state.sent).toHaveLength(2);
+  expect(words(w.state.sent[0])).toContain("is at 70%");
+  expect(words(w.state.sent[1])).toContain("is at 90%");
+});
+
+test("90 told, then 75 percent, gives no 70 warning", async () => {
+  const w = world();
+  w.make("streaks");
+  await monthly(w, 900_000, 10);
+  await monthly(w, 750_000, 11);
+
+  expect(w.state.sent).toHaveLength(1);
+  expect(w.watch.warned("r2_class_a", "2026-12", 70)).toBe(false);
 });

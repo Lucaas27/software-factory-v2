@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { QuotaLine } from "../releases/cloudflare-read.ts";
-import { type FreeLimit, freeLimits, r2ClassA, r2ClassB } from "../releases/free-limits.ts";
+import { CloudflareReadError, type QuotaLine } from "../releases/cloudflare-read.ts";
+import { type FreeLimit, freeLimits, r2ClassA, r2ClassB, r2FreeOperations } from "../releases/free-limits.ts";
 import { type UsageWarning, usageMessage } from "../slack/messages.ts";
 import type { AppProductionStore } from "../storage/app-production.ts";
 import type { ProductionWatchStore } from "../storage/production-watch.ts";
@@ -20,6 +20,7 @@ const topApps = 3;
 const nameMax = 60;
 // The day gate is a row in the warnings table that no real metric uses.
 const gateMetric = "usage_check";
+const tryMetric = "usage_check_try";
 
 type Repository = { id: string; name: string };
 
@@ -42,32 +43,46 @@ export type UsageDeps = {
   announce: (text: ReturnType<typeof usageMessage>) => Promise<void>;
 };
 
-const query = `query Usage($accountTag: string!, $day: Date!, $today: Date!, $dayStart: Time!, $dayEnd: Time!, $monthStart: Time!, $now: Time!) {
-  viewer {
-    accounts(filter: { accountTag: $accountTag }) {
-      workers: workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $dayStart, datetime_lt: $dayEnd }) {
-        sum { requests }
-        dimensions { scriptName }
-      }
-      d1Rows: d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $day, date_leq: $day }) {
-        sum { rowsRead rowsWritten }
-        dimensions { databaseId }
-      }
-      d1Storage: d1StorageAdaptiveGroups(limit: 10000, filter: { date_geq: $day, date_leq: $today }) {
-        max { databaseSizeBytes }
-        dimensions { databaseId }
-      }
-      r2Storage: r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $dayStart, datetime_leq: $now }) {
-        max { payloadSize }
-        dimensions { bucketName }
-      }
-      r2Ops: r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $monthStart, datetime_leq: $now }) {
-        sum { requests }
-        dimensions { actionType bucketName }
-      }
-    }
-  }
-}`;
+// One query per dataset, so a field Cloudflare refuses loses only its own metrics. Each declares only the variables it uses.
+const wrap = (declared: string, field: string) =>
+  `query Usage($accountTag: string!, ${declared}) { viewer { accounts(filter: { accountTag: $accountTag }) { ${field} } } }`;
+const groupQueries = {
+  workers: {
+    vars: ["dayStart", "dayEnd"],
+    query: wrap(
+      "$dayStart: Time!, $dayEnd: Time!",
+      "workers: workersInvocationsAdaptive(limit: 10000, filter: { datetime_geq: $dayStart, datetime_lt: $dayEnd }) { sum { requests } dimensions { scriptName } }",
+    ),
+  },
+  d1Rows: {
+    vars: ["day"],
+    query: wrap(
+      "$day: Date!",
+      "d1Rows: d1AnalyticsAdaptiveGroups(limit: 10000, filter: { date_geq: $day, date_leq: $day }) { sum { rowsRead rowsWritten } dimensions { databaseId } }",
+    ),
+  },
+  d1Storage: {
+    vars: ["day", "today"],
+    query: wrap(
+      "$day: Date!, $today: Date!",
+      "d1Storage: d1StorageAdaptiveGroups(limit: 10000, filter: { date_geq: $day, date_leq: $today }) { max { databaseSizeBytes } dimensions { databaseId } }",
+    ),
+  },
+  r2Storage: {
+    vars: ["dayStart", "now"],
+    query: wrap(
+      "$dayStart: Time!, $now: Time!",
+      "r2Storage: r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $dayStart, datetime_leq: $now }) { max { payloadSize } dimensions { bucketName } }",
+    ),
+  },
+  r2Ops: {
+    vars: ["monthStart", "now"],
+    query: wrap(
+      "$monthStart: Time!, $now: Time!",
+      "r2Ops: r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $monthStart, datetime_leq: $now }) { sum { requests } dimensions { actionType bucketName } }",
+    ),
+  },
+} as const;
 
 const num = z.number().finite().nonnegative();
 const groups = {
@@ -118,10 +133,6 @@ function reading(byApp: Map<string, number>): Reading {
 
 /** The period a metric is warned for: its day, its month, and for a level that stays, the month it was seen in. */
 function periodOf(limit: FreeLimit, now: number): string {
-  if (limit.metric === "resend_daily") {
-    return dateOf(now);
-  }
-
   return limit.period === "day" ? dateOf(now - dayMs) : dateOf(now).slice(0, 7);
 }
 
@@ -157,9 +168,6 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
     return;
   }
 
-  // The day is spent as soon as the reads start: a refusal is told once, not asked again every minute.
-  deps.watch.recordWarning(gateMetric, today, 0, now);
-
   // Which app a Worker, a bucket or a database belongs to, by the template's own names.
   const owners = new Map<string, string>();
 
@@ -181,86 +189,129 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
   const unreadable = new Set<string>();
   const extraUnreadable: string[] = [];
 
+  const markUnreadable = (metrics: readonly string[]) => {
+    for (const metric of metrics) {
+      unreadable.add(metric);
+      readings.delete(metric);
+    }
+  };
+
+  // Folds the rows of one dataset into its metrics: per app, and for storage the highest day counts once.
+  function fold(name: keyof typeof groups, rows: Row[]): void {
+    const maps = new Map<string, Map<string, number>>(groupMetrics[name].map((metric) => [metric, new Map()]));
+    const into = (metric: string) => maps.get(metric) as Map<string, number>;
+    const peaks = new Map<string, number>();
+    const unknownActions = new Set<string>();
+
+    for (const row of rows) {
+      const d = row.dimensions;
+
+      if (name === "workers") {
+        add(into("workers_requests"), ownerOf(d.scriptName as string), row.sum?.requests ?? 0);
+      } else if (name === "d1Rows") {
+        add(into("d1_rows_read"), ownerOf(d.databaseId as string), row.sum?.rowsRead ?? 0);
+        add(into("d1_rows_written"), ownerOf(d.databaseId as string), row.sum?.rowsWritten ?? 0);
+      } else if (name === "d1Storage" || name === "r2Storage") {
+        const key = (name === "d1Storage" ? d.databaseId : d.bucketName) as string;
+        const value = (name === "d1Storage" ? row.max?.databaseSizeBytes : row.max?.payloadSize) ?? 0;
+
+        peaks.set(key, Math.max(peaks.get(key) ?? 0, value));
+      } else if (r2ClassA.has(d.actionType as string)) {
+        add(into("r2_class_a"), ownerOf(d.bucketName as string), row.sum?.requests ?? 0);
+      } else if (r2ClassB.has(d.actionType as string)) {
+        add(into("r2_class_b"), ownerOf(d.bucketName as string), row.sum?.requests ?? 0);
+      } else if (!r2FreeOperations.has(d.actionType as string)) {
+        unknownActions.add(d.actionType as string);
+      }
+    }
+
+    for (const [key, value] of peaks) {
+      add(into(groupMetrics[name][0] as string), ownerOf(key), value);
+    }
+
+    // The check runs once a day, so this is logged once a day.
+    if (unknownActions.size > 0) {
+      console.error(`[usage] R2 operations not counted, unknown to the price table: ${[...unknownActions].join(", ")}`);
+    }
+
+    for (const [metric, map] of maps) {
+      readings.set(metric, reading(map));
+    }
+  }
+
   async function readCloudflare(cloudflare: NonNullable<UsageDeps["cloudflare"]>): Promise<void> {
     const dayStart = Math.floor(now / dayMs) * dayMs - dayMs;
     const month = new Date(now);
     const monthStart = Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1);
-    const account = await cloudflare.account();
-    const data = accountsData.safeParse(
-      await cloudflare.graphql(query, {
-        accountTag: account,
-        day: dateOf(dayStart),
-        today,
-        dayStart: timeOf(dayStart),
-        dayEnd: timeOf(dayStart + dayMs),
-        monthStart: timeOf(monthStart),
-        now: timeOf(now),
-      }),
-    );
-    const found = data.success ? (data.data.viewer.accounts[0] as Record<string, unknown>) : {};
+    const variables: Record<string, unknown> = {
+      accountTag: "",
+      day: dateOf(dayStart),
+      today,
+      dayStart: timeOf(dayStart),
+      dayEnd: timeOf(dayStart + dayMs),
+      monthStart: timeOf(monthStart),
+      now: timeOf(now),
+    };
+    let account: string;
 
-    for (const [name, schema] of Object.entries(groups) as [keyof typeof groups, z.ZodType][]) {
-      const parsed = schema.safeParse(found[name]);
+    try {
+      account = await cloudflare.account();
+    } catch (error) {
+      console.error(`[usage] Cloudflare usage could not be read: ${cause(error)}`);
+      markUnreadable([...Object.values(groupMetrics).flat(), ...resendMetrics]);
 
-      if (!parsed.success) {
-        for (const metric of groupMetrics[name]) {
-          unreadable.add(metric);
-        }
+      return;
+    }
+
+    variables.accountTag = account;
+    // A 429 ends today's Cloudflare questions: asking on would only be refused again.
+    let stopped = false;
+    const refused = (error: unknown) => {
+      stopped = error instanceof CloudflareReadError && error.retryAfter !== undefined;
+    };
+
+    for (const name of Object.keys(groupQueries) as (keyof typeof groupQueries)[]) {
+      if (stopped) {
+        markUnreadable(groupMetrics[name]);
 
         continue;
       }
 
-      const maps = new Map<string, Map<string, number>>();
-      const into = (metric: string) => {
-        const map = maps.get(metric) ?? new Map<string, number>();
-        maps.set(metric, map);
+      const { query, vars } = groupQueries[name];
 
-        return map;
-      };
-      // A storage level is a peak: the highest of the days asked for, not their sum.
-      const peak = (metric: string, key: string, value: number) => {
-        const map = into(metric);
-        map.set(key, Math.max(map.get(key) ?? 0, value));
-      };
+      try {
+        const answer = accountsData.safeParse(
+          await cloudflare.graphql(query, {
+            accountTag: account,
+            ...Object.fromEntries(vars.map((v) => [v, variables[v]])),
+          }),
+        );
+        const parsed = groups[name].safeParse(
+          answer.success ? (answer.data.viewer.accounts[0] as Record<string, unknown>)[name] : undefined,
+        );
 
-      for (const row of parsed.data as Row[]) {
-        const d = row.dimensions;
+        if (!parsed.success) {
+          markUnreadable(groupMetrics[name]);
 
-        if (name === "workers") {
-          add(into("workers_requests"), ownerOf(d.scriptName as string), row.sum?.requests ?? 0);
-        } else if (name === "d1Rows") {
-          add(into("d1_rows_read"), ownerOf(d.databaseId as string), row.sum?.rowsRead ?? 0);
-          add(into("d1_rows_written"), ownerOf(d.databaseId as string), row.sum?.rowsWritten ?? 0);
-        } else if (name === "d1Storage") {
-          peak("d1_storage", d.databaseId as string, row.max?.databaseSizeBytes ?? 0);
-        } else if (name === "r2Storage") {
-          peak("r2_storage", d.bucketName as string, row.max?.payloadSize ?? 0);
-        } else if (r2ClassA.has(d.actionType as string)) {
-          add(into("r2_class_a"), ownerOf(d.bucketName as string), row.sum?.requests ?? 0);
-        } else if (r2ClassB.has(d.actionType as string)) {
-          add(into("r2_class_b"), ownerOf(d.bucketName as string), row.sum?.requests ?? 0);
+          continue;
         }
-      }
 
-      for (const metric of groupMetrics[name]) {
-        const map = maps.get(metric) ?? new Map<string, number>();
-
-        // Storage was kept per database or bucket so the highest day counts once; it is told by owner now.
-        if (name === "d1Storage" || name === "r2Storage") {
-          const byOwner = new Map<string, number>();
-
-          for (const [key, value] of map) {
-            add(byOwner, ownerOf(key), value);
-          }
-
-          readings.set(metric, reading(byOwner));
-        } else {
-          readings.set(metric, reading(map));
-        }
+        fold(name, parsed.data as Row[]);
+      } catch (error) {
+        console.error(`[usage] ${name} could not be read: ${cause(error)}`);
+        markUnreadable(groupMetrics[name]);
+        refused(error);
       }
     }
 
-    // Resend: the newest quota line of each app's API, ignoring a count from an earlier day or month.
+    if (stopped) {
+      markUnreadable(resendMetrics);
+
+      return;
+    }
+
+    // Resend: the newest quota line of each app's API. Yesterday's last daily count is the day's total; a monthly
+    // count from an earlier month is not used.
     try {
       const lines = await cloudflare.quotaLines(account, {
         scripts: apps.map((app) => workerName(app.slug, "api-production")),
@@ -268,7 +319,6 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
         to: now,
       });
       const names = new Map(apps.map((app) => [workerName(app.slug, "api-production"), app.name]));
-      const dayFrom = Math.floor(now / dayMs) * dayMs;
       const daily = new Map<string, number>();
       const monthly = new Map<string, number>();
 
@@ -280,7 +330,7 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
           continue;
         }
 
-        if (line.daily !== null && line.timestamp >= dayFrom && !daily.has(app)) {
+        if (line.daily !== null && line.timestamp >= dayStart && line.timestamp < dayStart + dayMs && !daily.has(app)) {
           daily.set(app, line.daily);
         }
 
@@ -298,28 +348,16 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
           readings.set(metric, { used: Math.max(...map.values()), byApp: map });
         }
       }
-    } catch {
-      for (const metric of resendMetrics) {
-        unreadable.add(metric);
-      }
+    } catch (error) {
+      console.error(`[usage] Resend quota could not be read: ${cause(error)}`);
+      markUnreadable(resendMetrics);
     }
   }
 
   if (deps.cloudflare) {
-    try {
-      await readCloudflare(deps.cloudflare);
-    } catch (error) {
-      console.error(`[usage] Cloudflare usage could not be read: ${cause(error)}`);
-
-      for (const metric of [...Object.values(groupMetrics).flat(), ...resendMetrics]) {
-        unreadable.add(metric);
-        readings.delete(metric);
-      }
-    }
+    await readCloudflare(deps.cloudflare);
   } else {
-    for (const metric of [...Object.values(groupMetrics).flat(), ...resendMetrics]) {
-      unreadable.add(metric);
-    }
+    markUnreadable([...Object.values(groupMetrics).flat(), ...resendMetrics]);
   }
 
   // Without an Expo token the checklist already says so; only a token that fails is listed here.
@@ -332,7 +370,8 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
         ["expo_builds", usage.builds],
       ] as const) {
         if (typeof value === "number") {
-          readings.set(metric, reading(new Map([["other", value]])));
+          // Expo counts the whole account, so no app is named.
+          readings.set(metric, { used: value, byApp: new Map() });
         } else {
           unreadable.add(metric);
         }
@@ -353,9 +392,8 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
       continue;
     }
 
-    const percent = (found.used / limit.limit) * 100;
     const levels = limit.bills ? [50, 70, 90] : [70, 90];
-    const reached = levels.filter((level) => percent >= level).at(-1);
+    const reached = levels.filter((level) => found.used * 100 >= level * limit.limit).at(-1);
     const period = periodOf(limit, now);
 
     // Warn at the highest level reached, unless that level or a higher one was already told for this period.
@@ -372,7 +410,7 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
 
     warnings.push({
       words: limit.words,
-      percent: Math.floor(percent),
+      percent: Math.floor((found.used * 100) / limit.limit),
       used: show(found.used, limit),
       limit: `${show(limit.limit, limit)} ${limit.unit}`,
       per: limit.period === "day" ? "a day" : limit.period === "month" ? "a month" : "",
@@ -392,17 +430,29 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
   ];
 
   if (warnings.length === 0 && missing.length === 0) {
+    deps.watch.recordWarning(gateMetric, today, 0, now);
+
     return;
   }
 
   try {
     await deps.announce(usageMessage(warnings, missing));
   } catch (error) {
-    // Nothing is recorded, so the next day's check tells what is still true then.
     console.error(`[usage] could not tell Slack about usage: ${cause(error)}`);
+
+    // Slack may be down for a while: the next minute asks again, up to three tries a day, then the day is let go.
+    const tries = [1, 2].find((n) => !deps.watch.warned(tryMetric, today, n)) ?? 3;
+
+    deps.watch.recordWarning(tryMetric, today, tries, now);
+
+    if (tries >= 3) {
+      deps.watch.recordWarning(gateMetric, today, 0, now);
+    }
 
     return;
   }
+
+  deps.watch.recordWarning(gateMetric, today, 0, now);
 
   for (const one of toRecord) {
     deps.watch.recordWarning(one.metric, one.period, one.level, now);

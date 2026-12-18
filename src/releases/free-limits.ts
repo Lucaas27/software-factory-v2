@@ -28,7 +28,7 @@ const r2Link = "https://developers.cloudflare.com/r2/pricing/";
 const d1Upgrade =
   "Workers Paid, $5 a month, which includes 25 billion rows read and 50 million rows written a month and 5 GB of storage, then $0.001 per million rows read, $1.00 per million rows written and $0.75 per GB-month";
 const r2Bills =
-  "R2 charges $0.0185 per GB-month of Standard storage, $4.50 per million Class A operations (writes and lists) and $0.36 per million Class B operations (reads) past the free amount";
+  "R2 charges $0.015 per GB-month of Standard storage (rising to $0.0185 for new subscriptions from 2027-01-01), $4.50 per million Class A operations (writes and lists) and $0.36 per million Class B operations (reads) past the free amount";
 
 export const freeLimits: readonly FreeLimit[] = [
   {
@@ -209,3 +209,6 @@ export const r2ClassB: ReadonlySet<string> = new Set([
   "GetBucketCors",
   "GetBucketLifecycleConfiguration",
 ]);
+
+// Free operations: they are not counted, and so they are not worth a log line either.
+export const r2FreeOperations: ReadonlySet<string> = new Set(["DeleteObject", "DeleteBucket", "AbortMultipartUpload"]);

@@ -202,6 +202,7 @@ test("quotaLines asks the events view for resend-quota lines and returns them ne
   const body = JSON.parse(String(w.calls[0]?.init.body));
 
   expect(body.view).toBe("events");
+  expect(body.parameters.limit).toBe(500);
   expect(JSON.stringify(body.parameters.filters)).toContain("resend-quota");
 });
 
