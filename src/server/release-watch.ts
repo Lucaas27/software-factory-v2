@@ -1,3 +1,5 @@
+import { CloudflareReadError } from "../releases/cloudflare-read.ts";
+import { ExpoReadError } from "../releases/expo-read.ts";
 import { ReleasePublishError } from "../releases/github.ts";
 import { lastReleaseMarker } from "../releases/marker.ts";
 import { SlackApiError } from "../slack/client.ts";
@@ -45,7 +47,12 @@ export function cause(error: unknown): string {
     return `Slack answered ${error.code}`;
   }
 
-  return error instanceof ReleasePublishError ? error.message : error instanceof Error ? error.name : "unknown error";
+  // These carry fixed sentences that never hold a token or an address.
+  return error instanceof ReleasePublishError || error instanceof CloudflareReadError || error instanceof ExpoReadError
+    ? error.message
+    : error instanceof Error
+      ? error.name
+      : "unknown error";
 }
 
 export async function watchReleases(deps: ReleaseWatchDeps): Promise<void> {

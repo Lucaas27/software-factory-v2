@@ -1,6 +1,7 @@
 import { type ChangeType, parseHeader } from "../delivery/conventional.ts";
 import { cause } from "../server/release-watch.ts";
 import type { AppRepository } from "../storage/app-releases.ts";
+import type { ProductionWatchStore } from "../storage/production-watch.ts";
 import { bumpFor, nextVersion, type ReleaseItem, releaseNotes } from "./plan.ts";
 
 // Proposes a production release once a goal is done and staging has been quiet. The factory composes it from facts (the
@@ -47,6 +48,8 @@ export type ProposalDeps = {
     }>;
     file(owner: string, name: string, path: string, sha: string): Promise<string>;
   };
+  /** Staging errors: a kind first seen within the quiet time keeps a proposal waiting. */
+  watch: Pick<ProductionWatchStore, "newStagingKindSince">;
   now?: () => number;
 };
 
@@ -236,6 +239,11 @@ async function proposeFor(deps: ProposalDeps, repository: AppRepository, now: nu
 
   // A release in flight is not "last released" yet, so a proposal now would take its version number.
   if (deps.production.releasing(repository.id)) {
+    return;
+  }
+
+  // A new kind of error on staging within the quiet time is a failure of the quiet rule: nothing is said, it waits.
+  if (deps.watch.newStagingKindSince(repository.id, now - quietMs)) {
     return;
   }
 

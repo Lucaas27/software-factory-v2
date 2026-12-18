@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { createAuth } from "./auth/auth.ts";
+import { errorsRoute } from "./features/errors/errors.route.ts";
 import { healthRoute } from "./features/health/health.route.ts";
 import type { Mailer } from "./mailer/mailer.ts";
 import { createResendMailer } from "./mailer/resend.ts";
@@ -28,7 +29,10 @@ export function createApp(env: Cloudflare.Env) {
     },
     google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
   });
-  return new Hono().route("/", healthRoute).all("/api/auth/*", (c) => auth.handler(c.req.raw));
+  return new Hono()
+    .route("/", healthRoute)
+    .route("/", errorsRoute)
+    .all("/api/auth/*", (c) => auth.handler(c.req.raw));
 }
 
 export default {

@@ -101,7 +101,15 @@ workspace's `typecheck` and `test`.
 
 ## Production marker
 
-`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). The last marker in a comment wins.
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The last marker in a comment wins.
+
+## Workers Logs
+
+Both API Worker configs set `"observability": {"enabled": true}`, so the factory can read errors from Workers Logs. The web Worker serves static assets only and has no script, so it is left alone. `POST /errors` takes phone error reports (JSON `message`, and optionally `stack`, `fatal`, `version`, `updateId`; at most 8 KB; 30 a minute per isolate, and every request counts toward that cap, valid or not) and logs one `phone-error` line. The route has no login, so anyone who knows the API address can add a bounded line of plain text (at most 200 characters, 5 lines a message, one Slack message per app per 15 minutes) to the owner's Slack; it is never markup. After each Resend send the mailer logs a `resend-quota` line from Resend's daily and monthly quota headers.
+
+## Phone errors
+
+The phone app reports its JavaScript errors (`apps/mobile/src/errors/report.ts`) to its own API's `/errors` route: the global handler is chained, and the root layout exports an Expo Router `ErrorBoundary`. The API address comes from `EXPO_PUBLIC_API_URL`, which `staging.yml` and `release.yml` set from the API deploy step in the env of the `eas update` step, so an update bakes it into the bundle. When it is absent (development, or a store build before its first update; EAS cloud builds do not get the runner's env) nothing is reported. So a build-only release reports errors only after its next update. In `staging.yml` a deploy that does not print the API address only warns (the address is left empty and the phone does not report); `release.yml` still fails, because its live checks need the address.
 
 ## Unproven
 
@@ -129,3 +137,40 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   runs it with `--json`, which skips the prompt, and requires the JSON result's `bookmark` to equal the bookmark asked for
   (`restoredBookmark` in `scripts/release-facts.mjs`); that field name is read from Wrangler's source and is unproven
   against a real restore. Any other answer fails the step with a fixed sentence.
+
+### Watching production
+
+The factory reads this app's Workers Logs and the account's usage with its own read-only tokens. These have not run
+against a real account (the same list is in the factory's `docs/HANDOFF.md`):
+
+- The telemetry query's filter keys: `$metadata.level` equal to `error` and `$workers.outcome` equal to `exception`. If
+  neither key matches, no error is ever seen and nothing says so. The answer shape (`result.calculations[0].aggregates`
+  with `count` and `groups`), the group limit of 100, and that a `$metadata.message` group may be null (counted as "(no
+  message)") are from the documentation, not seen live.
+- `GET /accounts` with a token that has only Account Analytics Read and Workers Observability Read: it may need more, or
+  refuse. The factory then cannot find the account and every Cloudflare read fails with a fixed sentence.
+- The Cloudflare GraphQL fields: `d1AnalyticsAdaptiveGroups` with `rowsRead` and `rowsWritten`,
+  `d1StorageAdaptiveGroups` with `databaseSizeBytes`, `workersInvocationsAdaptive` with `scriptName`, the R2 datasets,
+  and the variable types `Date!` and `Time!`. A wrong field fails only its own dataset (each has its own query), and that
+  dataset's metrics are listed as "Could not read". Whether the token also needs R2 or D1 permissions is not known.
+- The GraphQL account variable is declared `$accountTag: string!` (lowercase `string`); whether Cloudflare accepts that
+  spelling for its `String!` type is unproven. If not, every Cloudflare usage read fails and is listed as "Could not read".
+- Workers Logs' free daily allowance, and that logging stops (and does not bill) past it. If it stops, errors after that
+  point are not seen that day.
+- The Resend quota headers (`x-resend-daily-quota`, `x-resend-monthly-quota`): the template logs them only when they
+  are whole numbers, and reads them as the count used. Their real value format, whether they are team-wide, and whether
+  a day without a send gives no line, are unknown. The events view the factory reads them with (filter on `resend-quota`,
+  `result.events.events[]`) is also unproven, and so is its order: the factory asks only for yesterday (00:00 to 00:00
+  UTC) so a full answer of 500 events cannot hide the day, logs when an answer is full, and asks for 7 days only when
+  yesterday has no line, for the monthly count.
+- Expo's GraphQL usage query (`meActor { accounts }`, then `account.byId.usageMetrics.byBillingPeriod`, metrics
+  `UNIQUE_UPDATERS` and `BUILDS`), copied from eas-cli: whether a robot with the Viewer role may read it. When it cannot,
+  the checklist item fails and the daily message says "Could not read: Expo usage".
+- `ErrorUtils` and unhandled promise rejections on Hermes: the phone chains the global handler and exports an Expo
+  Router `ErrorBoundary`, but whether Hermes sends rejected promises through the handler is not confirmed, so some
+  phone errors may not be reported.
+- The phone report appears in Workers Logs as the JSON line the API writes (`phone-error`), and Worker names are assumed
+  to be `<slug>-api-<stage>` and `<slug>-web-<stage>` from the repository name.
+- R2 and D1 storage readings are a peak over yesterday and today, not a GB-month average. R2 bills by average, so the
+  warning level can run ahead of the bill.
+- Whether a Workers dataset limit of 10,000 groups truncates a very large account (it is not logged).

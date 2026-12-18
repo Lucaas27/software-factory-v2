@@ -301,6 +301,14 @@ test("both production wrangler configs name the {{slug}} production resources", 
   assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
 });
 
+test("both api wrangler configs switch Workers Logs on", () => {
+  for (const f of ["wrangler.jsonc", "wrangler.production.jsonc"]) {
+    const api = readFileSync(new URL(`../apps/api/${f}`, import.meta.url), "utf8");
+    const config = parse(api.replace(/^\s*\/\/.*$/gm, ""));
+    assert.equal(config.observability?.enabled, true, f);
+  }
+});
+
 test("setup-production.yml deploys only on the run that created the database, or when redeploy is set", () => {
   const doc = docs["setup-production"];
   const { setup } = doc.jobs;
@@ -696,4 +704,78 @@ test("restore-database.yml notes a cancellation just before the summary, and the
   assert.equal(res.steps[at].if, "always()");
   assert.equal(res["timeout-minutes"], 20);
   assert.equal(restore.jobs.marker["timeout-minutes"], 10);
+});
+
+test("both eas update steps get the API address from the deploy step's output, through env", () => {
+  for (const [n, id] of [
+    ["staging", "phone"],
+    ["release", "phone_update"],
+  ]) {
+    const job = Object.values(docs[n].jobs).find((j) => (j.steps ?? []).some((s) => s.id === id));
+    const step = job.steps.find((s) => s.id === id);
+    assert.match(step.run, /eas-cli update/, `${n}.yml ${id}`);
+    assert.equal(step.env.EXPO_PUBLIC_API_URL, "${{ steps.api.outputs.url }}", `${n}.yml ${id}`);
+    const api = job.steps.find((s) => s.id === "api");
+    assert.match(api.run, /release-facts\.mjs worker-url/, `${n}.yml api step prints its address`);
+    assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/, `${n}.yml api step sets the url output`);
+    assert.ok(job.steps.indexOf(api) < job.steps.indexOf(step), `${n}.yml api deploys before the update`);
+  }
+});
+
+test("staging.yml's api step warns instead of failing when the deploy prints no address", () => {
+  const api = docs.staging.jobs.release.steps.find((s) => s.id === "api");
+  assert.doesNotMatch(api.run, /exit 1[^\n]*\n[^\n]*url=/, "no exit 1 right before the url output");
+  assert.doesNotMatch(api.run, /address was not printed[^\n]*exit 1/);
+  assert.match(api.run, /::warning::The staging API address was not printed/);
+  assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/);
+});
+
+test("setup-production.yml passes the database id and addresses to the marker job through outputs and env", () => {
+  const { setup, marker } = docs["setup-production"].jobs;
+  assert.equal(setup.outputs.database_id, "${{ steps.database.outputs.database_id }}");
+  assert.equal(setup.outputs.api_url, "${{ steps.api.outputs.url }}");
+  assert.equal(setup.outputs.web_url, "${{ steps.web.outputs.url }}");
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  assert.equal(build.env.DATABASE_ID, "${{ needs.setup.outputs.database_id }}");
+  assert.equal(build.env.API_URL, "${{ needs.setup.outputs.api_url }}");
+  assert.equal(build.env.WEB_URL, "${{ needs.setup.outputs.web_url }}");
+  for (const field of ["databaseId", "apiUrl", "webUrl"]) assert.match(build.run, new RegExp(field), field);
+  // A missing address on the deploying run is not a failure.
+  const api = docs["setup-production"].jobs.setup.steps.find((s) => s.id === "api");
+  assert.match(api.run, /worker-url "\$API"/);
+  assert.doesNotMatch(api.run.split("worker-url")[1], /exit 1/);
+  for (const step of steps(docs["setup-production"])) {
+    assert.doesNotMatch(step.run ?? "", /\$\{\{/, "no expression inside run:");
+  }
+});
+
+test("release.yml passes the addresses to the marker job through outputs and env, on failure too", () => {
+  const { release: rel, marker } = release.jobs;
+  assert.equal(rel.outputs.api_url, "${{ steps.summary.outputs.api_url }}");
+  assert.equal(rel.outputs.web_url, "${{ steps.summary.outputs.web_url }}");
+  assert.equal(stepOf("summary").if, "always()");
+  assert.equal(stepOf("summary").env.API_URL, "${{ steps.api.outputs.url }}");
+  assert.equal(stepOf("summary").env.WEB_URL, "${{ steps.web.outputs.url }}");
+  assert.match(stepOf("summary").run, /echo "api_url=\$API_URL"/);
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  assert.equal(build.env.API_URL, "${{ needs.release.outputs.api_url }}");
+  assert.equal(build.env.WEB_URL, "${{ needs.release.outputs.web_url }}");
+  for (const field of ["apiUrl", "webUrl"]) assert.match(build.run, new RegExp(field), field);
+  assert.doesNotMatch(build.run, /\$\{\{/);
+});
+
+test("setup-production.yml: the database id has its own output step and created is written once, last", () => {
+  const { setup } = docs["setup-production"].jobs;
+  const ids = setup.steps.map((s) => s.id);
+  const resources = setup.steps.find((s) => s.id === "resources");
+  const database = setup.steps.find((s) => s.id === "database");
+  assert.ok(ids.indexOf("database") === ids.indexOf("resources") + 1, "right after the database and bucket step");
+  assert.match(database.if, /always\(\)/, "still runs when the bucket step failed");
+  assert.match(database.run, /echo "database_id=\$ID" >> "\$GITHUB_OUTPUT"/);
+  assert.equal((database.run.match(/>> "\$GITHUB_OUTPUT"/g) ?? []).length, 1);
+  const lines = resources.run.trimEnd().split("\n");
+  assert.equal(lines.at(-1), 'echo "created=$CREATED" >> "$GITHUB_OUTPUT"', "created is the last line");
+  const api = setup.steps.find((s) => s.id === "api");
+  assert.equal(api.env.DATABASE_ID, "${{ steps.database.outputs.database_id }}");
+  assert.doesNotMatch(api.run, /d1 list/);
 });

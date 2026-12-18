@@ -1,4 +1,6 @@
+import { cloudflareRead } from "../releases/cloudflare-read.ts";
 import { githubCommits } from "../releases/commits.ts";
+import { expoRead } from "../releases/expo-read.ts";
 import { githubReleases } from "../releases/github.ts";
 import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
@@ -6,17 +8,29 @@ import { releaseMessage } from "../slack/messages.ts";
 import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
 import { GoalStore } from "../storage/goals.ts";
+import { ProductionWatchStore } from "../storage/production-watch.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { checkErrors, errorsMemory } from "./production-errors.ts";
+import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { checkUsage } from "./usage-check.ts";
 
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
 // marks nothing, so nothing is lost: it follows the repository's commits from the root on once all three are there.
+// The uptime check needs only the owner and the bot token; the error check also needs the Cloudflare read token.
+// The error and usage checks call Cloudflare and Expo, which can be slow, so each runs on its own: a round starts it
+// without waiting, and skips it while its last run is still going. A slow answer never delays the uptime check.
 
-export type ReleaseRound = { run: () => Promise<void>; close: () => void };
+export type ReleaseRound = {
+  run: () => Promise<void>;
+  /** Resolves when the error and usage steps that a round started have finished; for tests. */
+  idle: () => Promise<void>;
+  close: () => void;
+};
 
 export function createReleaseRound(
   databasePath: string,
@@ -27,6 +41,12 @@ export function createReleaseRound(
     /** Makes GitHub releases; set only by tests. */
     releases?: () => ReturnType<typeof githubReleases>;
     fetcher?: SlackFetch;
+    /** Reaches the apps' production addresses; set only by tests. */
+    uptimeFetcher?: typeof fetch;
+    /** Reaches Cloudflare's API with the read token; set only by tests. */
+    cloudflareFetcher?: typeof fetch;
+    /** Reaches Expo's API with the read token; set only by tests. */
+    expoFetcher?: typeof fetch;
     now?: () => number;
   },
 ): ReleaseRound {
@@ -36,9 +56,37 @@ export function createReleaseRound(
   const repositories = new RepositoryStore(databasePath);
   const tokens = new TokenStore(databasePath, { secretKey: options.secretKey });
   const slack = new SlackStore(databasePath);
+  const watch = new ProductionWatchStore(databasePath);
   const fetcher = options.fetcher ?? fetch;
+  const errors = errorsMemory();
   let running = false;
   let closed = false;
+  // The steps a round started and did not wait for, each with its own in-progress flag.
+  const background = new Set<Promise<void>>();
+  const inProgress = new Set<string>();
+  const start = (name: string, step: () => Promise<void>) => {
+    if (closed || inProgress.has(name)) {
+      return;
+    }
+
+    inProgress.add(name);
+
+    const done: Promise<void> = (async () => {
+      try {
+        await step();
+      } catch (error) {
+        // A store closed under a step by shutdown is not worth a line.
+        if (!closed) {
+          console.error(`[${name}] the ${name} check failed: ${cause(error)}`);
+        }
+      } finally {
+        inProgress.delete(name);
+      }
+    })();
+
+    background.add(done);
+    void done.then(() => background.delete(done));
+  };
 
   return {
     run: async () => {
@@ -53,6 +101,77 @@ export function createReleaseRound(
         const bot = tokens.read("slack_bot");
         const token = tokens.read("github_publish");
 
+        // The uptime check reads no GitHub, so it runs whenever Slack can be told, with or without the publish token.
+        if (owner && bot) {
+          try {
+            await checkUptime({
+              production,
+              watch,
+              repositories,
+              fetcher: options.uptimeFetcher ?? fetch,
+              now: options.now ?? Date.now,
+              // A post Slack never takes is not caught here: the state stays unrecorded and silent, and the cause is logged.
+              announce: async (_repository, text) => {
+                await postMessage(bot, owner, text, fetcher);
+              },
+            });
+          } catch (error) {
+            console.error(`[uptime] the uptime check failed: ${cause(error)}`);
+          }
+        }
+
+        // New kinds of error are read from Cloudflare with its own read token, not GitHub. Without the token, or while it
+        // is refused, this step is quiet; a refusal is logged once an hour per cause.
+        const cloudflareToken = tokens.read("cloudflare_read");
+
+        if (owner && bot && cloudflareToken) {
+          start("errors", () =>
+            checkErrors({
+              production,
+              watch,
+              repositories,
+              read: cloudflareRead({ token: cloudflareToken, fetcher: options.cloudflareFetcher ?? fetch }),
+              memory: errors,
+              now: options.now ?? Date.now,
+              announce: async (_repository, text) => {
+                await postMessage(bot, owner, text, fetcher);
+              },
+            }),
+          );
+        }
+
+        // The daily usage check: Cloudflare's own numbers (read token), Resend's through Workers Logs, Expo's with its read
+        // token. It runs without either token and lists what it could not read.
+        if (owner && bot) {
+          const expoToken = tokens.read("expo_read");
+
+          start("usage", () =>
+            checkUsage({
+              production,
+              watch,
+              repositories,
+              cloudflare: cloudflareToken
+                ? cloudflareRead({ token: cloudflareToken, fetcher: options.cloudflareFetcher ?? fetch })
+                : undefined,
+              expo: expoToken ? expoRead({ token: expoToken, fetcher: options.expoFetcher ?? fetch }) : undefined,
+              now: options.now ?? Date.now,
+              announce: async (text) => {
+                try {
+                  await postMessage(bot, owner, text, fetcher);
+                } catch (error) {
+                  // A message Slack will never take is let go, once logged; any other failure is logged by the caller.
+                  if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
+                    throw error;
+                  }
+
+                  console.error(`[usage] Slack would not take a message: ${error.code}`);
+                }
+              },
+            }),
+          );
+        }
+
+        // Everything below reads GitHub.
         if (!token) {
           return;
         }
@@ -119,6 +238,7 @@ export function createReleaseRound(
             repositories: store,
             goals,
             production,
+            watch,
             github: reader,
             ...(options.now ? { now: options.now } : {}),
           });
@@ -129,10 +249,16 @@ export function createReleaseRound(
         running = false;
       }
     },
+    idle: async () => {
+      while (background.size > 0) {
+        await Promise.allSettled([...background]);
+      }
+    },
     close: () => {
+      // Steps still running find their stores closed, fail inside their own try, and stay quiet.
       closed = true;
 
-      for (const one of [store, production, goals, repositories, tokens, slack]) {
+      for (const one of [store, production, goals, repositories, tokens, slack, watch]) {
         one.close();
       }
     },

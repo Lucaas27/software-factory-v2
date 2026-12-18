@@ -9,6 +9,9 @@ const FINGERPRINT_MAX = 128;
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 const BOOKMARK = /^[A-Za-z0-9-]{1,128}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+// Public https addresses only: no path, port or trailing slash.
+const ADDRESS = /^https:\/\/[a-z0-9.-]{1,200}$/;
+const DATABASE_ID = /^[0-9a-f-]{36}$/;
 // [^\n\r] rather than "." so U+2028 and U+2029 do not stop the match.
 const LINE = /<!-- factory-production (\{[^\n\r]*?\}) -->/g;
 
@@ -58,6 +61,12 @@ function check(result) {
     }
     out.fingerprint = result.fingerprint;
   }
+  // Unlike the fields above, a bad address or database id is left out rather than failing the marker, so a problem
+  // with one of them can never hide the result of a release.
+  for (const key of ["apiUrl", "webUrl"]) {
+    if (typeof result[key] === "string" && ADDRESS.test(result[key])) out[key] = result[key];
+  }
+  if (typeof result.databaseId === "string" && DATABASE_ID.test(result.databaseId)) out.databaseId = result.databaseId;
   return out;
 }
 

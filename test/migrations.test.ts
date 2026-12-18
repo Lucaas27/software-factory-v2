@@ -27,3 +27,54 @@ test("a new database ends at the current version, and reopening it changes nothi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("version 68 to latest keeps the stored token rows exactly, and the two read tokens become allowed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrations-"));
+
+  try {
+    const path = join(dir, "factory.sqlite");
+    // A database as version 68 leaves it: the old stored_tokens CHECK, no watching tables, no address columns.
+    const old = openDatabase(path);
+    old.exec(`
+      DROP TABLE stored_tokens;
+      CREATE TABLE stored_tokens (
+        name TEXT PRIMARY KEY CHECK (name IN (
+          'claude_oauth', 'codex_api_key', 'copilot_token', 'github_account', 'github_read', 'github_publish',
+          'bitbucket_publish', 'slack_bot', 'slack_app', 'cloudflare', 'expo', 'resend', 'app_store_connect_key',
+          'app_store_connect_key_id', 'app_store_connect_issuer'
+        )),
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES
+        ('slack_bot', 'sealed-one', '…abcd', 1766000000000),
+        ('cloudflare', 'sealed-two', '…wxyz', 1766000123456);
+      DROP TABLE production_uptime;
+      DROP TABLE production_error_kinds;
+      DROP TABLE production_watch_cursor;
+      DROP TABLE usage_warnings;
+      ALTER TABLE app_production DROP COLUMN api_url;
+      ALTER TABLE app_production DROP COLUMN web_url;
+      ALTER TABLE app_production DROP COLUMN database_id;
+      PRAGMA user_version = 68;
+    `);
+    expect(() => old.exec("INSERT INTO stored_tokens VALUES ('cloudflare_read', 'x', 'y', 1)")).toThrow();
+    old.close();
+
+    const upgraded = openDatabase(path);
+    try {
+      expect(upgraded.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
+      expect(upgraded.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens ORDER BY name").all()).toEqual([
+        { name: "cloudflare", sealed: "sealed-two", hint: "…wxyz", updated_at: 1766000123456 },
+        { name: "slack_bot", sealed: "sealed-one", hint: "…abcd", updated_at: 1766000000000 },
+      ]);
+      upgraded.exec("INSERT INTO stored_tokens VALUES ('cloudflare_read', 'x', 'y', 1), ('expo_read', 'x', 'y', 1)");
+      expect(upgraded.prepare("SELECT count(*) AS n FROM stored_tokens").get()).toMatchObject({ n: 4 });
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

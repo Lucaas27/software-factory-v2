@@ -473,3 +473,31 @@ test("a restore offer is withdrawn, and its message settled, when a newer releas
   expect(w.store.get(old.id)?.restoreState).toBe("none");
   expect(w.slack.settled()).toMatchObject([{ ref: `${old.id}:restore`, outcome: "This no longer waits for you." }]);
 });
+
+test("addresses and the database id from a marker are stored, and a later marker without them leaves them alone", async () => {
+  const w = world();
+  const release = w.tapped(1);
+  w.marked(release, {
+    step: "release",
+    ok: false,
+    reason: "health failed",
+    apiUrl: "https://api.example.com",
+    webUrl: "https://web.example.com",
+    databaseId: "0123abcd-0123-4abc-8def-0123456789ab",
+  });
+  await w.round();
+  expect(w.store.production(w.app.id)).toMatchObject({
+    apiUrl: "https://api.example.com",
+    webUrl: "https://web.example.com",
+    databaseId: "0123abcd-0123-4abc-8def-0123456789ab",
+  });
+
+  const next = w.tapped(2);
+  w.marked(next, { step: "release", ok: true, apiUrl: "https://api2.example.com" });
+  await w.round();
+  expect(w.store.production(w.app.id)).toMatchObject({
+    apiUrl: "https://api2.example.com",
+    webUrl: "https://web.example.com",
+    databaseId: "0123abcd-0123-4abc-8def-0123456789ab",
+  });
+});

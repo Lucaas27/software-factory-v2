@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest";
 import { createReleaseRound } from "../src/server/release-round.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
+import { ProductionWatchStore } from "../src/storage/production-watch.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
@@ -18,7 +19,9 @@ afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
 });
 
-function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {}) {
+function open(
+  options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean; now?: number; hang?: boolean } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "factory-release-round-"));
   const path = join(dir, "factory.sqlite");
   const repositories = new RepositoryStore(path);
@@ -35,14 +38,20 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
   if (options.bot !== false) tokens.set("slack_bot", "xoxb-bot-token-1");
   if (options.publish !== false) tokens.set("github_publish", "gh-publish-token-1");
 
+  if (options.read === true) tokens.set("cloudflare_read", "cf-read-token-1");
+
   const log = {
+    cloudflare: [] as string[],
+    uptime: 0,
     commits: [] as { sha: string; title: string; committedAt: number }[],
     posts: [] as { channel: string; text: string; blocks: unknown }[],
     slackOk: true,
+    slackError: "ratelimited",
     tags: [] as string[],
   };
   const round = createReleaseRound(path, {
     secretKey: key,
+    ...(options.now === undefined ? {} : { now: () => options.now as number }),
     github: () => ({
       commitsSince: async (_o, _n, _b, since) =>
         since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
@@ -57,9 +66,43 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
       ({
         create: async (_o: string, _n: string, input: { tag: string }) => void log.tags.push(input.tag),
       }) as never,
+    uptimeFetcher: (async () => {
+      log.uptime += 1;
+
+      return new Response("", { status: 503 });
+    }) as typeof fetch,
+    cloudflareFetcher: (async (url: string | URL | Request) => {
+      log.cloudflare.push(String(url));
+
+      // A Cloudflare that never answers.
+      if (options.hang) {
+        return new Promise<Response>(() => undefined);
+      }
+
+      return String(url).endsWith("/accounts")
+        ? Response.json({ success: true, result: [{ id: "acc" }] })
+        : Response.json({
+            success: true,
+            result: {
+              calculations: [
+                {
+                  aggregates: [
+                    {
+                      count: 2,
+                      groups: [
+                        { key: "$metadata.service", value: "streaks-api-production" },
+                        { key: "$metadata.message", value: "boom 7" },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+    }) as typeof fetch,
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
-      if (!log.slackOk) return Response.json({ ok: false, error: "ratelimited" });
+      if (!log.slackOk) return Response.json({ ok: false, error: log.slackError });
       log.posts.push(body);
       return Response.json({ ok: true, channel: "D1", ts: "1.1" });
     },
@@ -140,4 +183,125 @@ test("the round tells the owner how a tapped production release went", async () 
   expect(production.get(proposal.id)?.state).toBe("released");
   expect(log.tags).toEqual(["v1.0.0"]);
   expect(log.posts.filter((post) => JSON.stringify(post).includes("v1.0.0 is live."))).toHaveLength(1);
+});
+
+test("production down is told without a GitHub token, and not without the owner or the bot token", async () => {
+  for (const [options, told] of [
+    [{ publish: false }, 1],
+    [{}, 1],
+    [{ owner: false }, 0],
+    [{ bot: false }, 0],
+  ] as const) {
+    const { round, log, path, repository } = open(options);
+    const production = new AppProductionStore(path);
+    cleanups.push(() => production.close());
+    production.setAddresses(repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+    production.markSetupStarting(repository.id, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+    production.markSetup(repository.id, true);
+
+    await round.run();
+    await round.run();
+    await round.run();
+
+    expect([options, log.posts.filter((post) => post.text === "Production is down.").length]).toEqual([options, told]);
+  }
+});
+
+test("a message Slack will never take leaves the uptime state unrecorded", async () => {
+  const { round, log, path, repository } = open();
+  const production = new AppProductionStore(path);
+  cleanups.push(() => production.close());
+  production.setAddresses(repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+  production.markSetupStarting(repository.id, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+  production.markSetup(repository.id, true);
+  log.slackOk = false;
+  log.slackError = "msg_too_long";
+
+  await round.run();
+  await round.run();
+  const watch = new ProductionWatchStore(path);
+  cleanups.push(() => watch.close());
+
+  expect(watch.uptime(repository.id, "api")).toMatchObject({ failures: 2, announcedDown: false });
+});
+
+function setUp(path: string, repositoryId: string) {
+  const production = new AppProductionStore(path);
+  cleanups.push(() => production.close());
+  production.setAddresses(repositoryId, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+  production.markSetupStarting(repositoryId, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+  production.markSetup(repositoryId, true);
+}
+
+test("new production errors are told without the GitHub publish token, and only once", async () => {
+  const { round, log, path, repository } = open({ read: true, publish: false });
+  setUp(path, repository.id);
+
+  await round.run();
+  await round.idle();
+
+  expect(log.cloudflare.length).toBeGreaterThan(0);
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
+  expect(JSON.stringify(log.posts.find((post) => post.text === "New errors in production.")?.blocks)).toContain(
+    "boom 7 — 2 times (API)",
+  );
+
+  await round.run();
+  await round.idle();
+
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
+});
+
+test("without the Cloudflare read token the error check is skipped and asks nothing", async () => {
+  const { round, log, path, repository } = open({ publish: false });
+  setUp(path, repository.id);
+
+  await round.run();
+
+  expect(log.cloudflare).toEqual([]);
+  expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(0);
+});
+
+test("the daily usage check runs in the round without GitHub, and tells Slack once a day", async () => {
+  const w = open({ publish: false, read: true, now: Date.parse("2026-12-18T02:00:00.000Z") });
+  const production = new AppProductionStore(w.path);
+  cleanups.push(() => production.close());
+  production.setAddresses(w.repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T00:00:00.000Z");
+  production.markSetupStarting(w.repository.id, "a".repeat(40), "2026-12-01T00:00:00.000Z");
+  production.markSetup(w.repository.id, true);
+
+  await w.round.run();
+  await w.round.idle();
+  await w.round.run();
+  await w.round.idle();
+
+  // Cloudflare's stub does not answer the analytics question, so what could not be read is told, once.
+  const usage = w.log.posts.filter((post) => post.text === "Usage could not be fully read.");
+
+  expect(usage).toHaveLength(1);
+  expect(JSON.stringify(usage[0]?.blocks)).toContain("Could not read: Workers requests");
+});
+
+test("a usage or error check that never answers does not stop the next minute's uptime check", async () => {
+  const w = open({ publish: false, read: true, hang: true, now: Date.parse("2026-12-18T02:00:00.000Z") });
+  const production = new AppProductionStore(w.path);
+  cleanups.push(() => production.close());
+  production.setAddresses(w.repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T00:00:00.000Z");
+  production.markSetupStarting(w.repository.id, "a".repeat(40), "2026-12-01T00:00:00.000Z");
+  production.markSetup(w.repository.id, true);
+
+  await w.round.run();
+
+  const first = w.log.uptime;
+  const asked = w.log.cloudflare.length;
+
+  expect(first).toBeGreaterThan(0);
+  // Errors and usage are both waiting on Cloudflare; each asked its first question.
+  expect(asked).toBeGreaterThan(0);
+
+  await w.round.run();
+
+  expect(w.log.uptime).toBeGreaterThan(first);
+  // The steps still running were skipped, not started again.
+  expect(w.log.cloudflare).toHaveLength(asked);
 });

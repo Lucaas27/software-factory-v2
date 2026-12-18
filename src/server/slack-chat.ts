@@ -23,12 +23,13 @@ import { DesignStore } from "../storage/designs.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { LeadStore } from "../storage/lead.ts";
+import { ProductionWatchStore } from "../storage/production-watch.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
-import { githubChecklist, githubProduction } from "./production-actions.ts";
+import { githubChecklist, githubProduction, watchingChecklist } from "./production-actions.ts";
 
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
@@ -73,6 +74,7 @@ export function createSlackChat(
   const designs = new DesignStore(databasePath);
   const appReleases = new AppReleaseStore(databasePath);
   const appProduction = new AppProductionStore(databasePath);
+  const watch = new ProductionWatchStore(databasePath);
   const projects = options.projects ?? githubProjects(tokens);
   const production = options.production ?? githubProduction(tokens);
   const checklist = options.checklist ?? githubChecklist(tokens);
@@ -117,7 +119,7 @@ export function createSlackChat(
     production: { store: appProduction, ...production },
     checklist: {
       apps: () => appReleases.appRepositories(),
-      run: (repository) => appChecklist(repository, checklist, appProduction),
+      run: (repository) => appChecklist(repository, checklist, appProduction, watchingChecklist(tokens, watch)),
     },
     approveProduct: (goalId, plan) =>
       approveProduct(
@@ -285,6 +287,7 @@ export function createSlackChat(
         designs,
         appReleases,
         appProduction,
+        watch,
       ]) {
         store.close();
       }

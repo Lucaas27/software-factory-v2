@@ -127,3 +127,33 @@ test("only the Actions bot is believed, newest first wins, and the step filters"
   expect(lastProductionMarker([marker({ step: "release", ok: true }, 1)], "restore")).toBeNull();
   expect(lastProductionMarker([marker({ step: "setup", ok: true }, 1)], "setup")).toEqual({ step: "setup", ok: true });
 });
+
+test("the production addresses and database id are read back, and bad ones are dropped without hiding the result", () => {
+  const good = {
+    step: "setup",
+    ok: true,
+    apiUrl: "https://api.streaks.workers.dev",
+    webUrl: "https://streaks.pages.dev",
+    databaseId: "0123abcd-0123-4abc-8def-0123456789ab",
+  };
+
+  expect(parseProductionMarker(templateMarker(good))).toEqual(good);
+
+  const wrap = (value: object) => `<!-- factory-production ${JSON.stringify(value)} -->`;
+  const bad = {
+    step: "release",
+    ok: true,
+    apiUrl: "http://api.example.com",
+    webUrl: "https://example.com/path",
+    databaseId: "not-an-id",
+  };
+
+  expect(parseProductionMarker(wrap(bad))).toEqual({ step: "release", ok: true });
+  expect(parseProductionMarker(templateMarker(bad))).toEqual({ step: "release", ok: true });
+  expect(parseProductionMarker(wrap({ step: "release", ok: true, apiUrl: 5 }))).toEqual({ step: "release", ok: true });
+  // The same pattern on both sides.
+  expect(parseProductionMarker(wrap({ step: "release", ok: true, apiUrl: `https://${"a".repeat(201)}` }))).toEqual({
+    step: "release",
+    ok: true,
+  });
+});

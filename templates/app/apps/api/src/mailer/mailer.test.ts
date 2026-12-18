@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeMailer } from "./fake.ts";
 import { createResendMailer } from "./resend.ts";
 
@@ -13,6 +13,8 @@ describe("fake mailer", () => {
 });
 
 describe("resend mailer", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("posts to Resend with the bearer key", async () => {
     const fetcher = vi.fn(async () => new Response("{}", { status: 200 }));
     await createResendMailer("re_secret_key", fetcher as unknown as typeof fetch, "App <app@example.com>").send(
@@ -49,6 +51,30 @@ describe("resend mailer", () => {
     expect(String(error?.message)).not.toContain("re_secret_key");
     expect(String(error?.message)).toContain("401");
     for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain("re_secret_key");
-    vi.restoreAllMocks();
+  });
+
+  it("logs Resend's quota headers as one resend-quota line", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fetcher = vi.fn(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "x-resend-daily-quota": "12", "x-resend-monthly-quota": "340" },
+        }),
+    );
+    await createResendMailer("re_secret_key", fetcher as unknown as typeof fetch).send(message);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(log.mock.calls[0]?.[0] as string)).toEqual({ kind: "resend-quota", daily: 12, monthly: 340 });
+  });
+
+  it("logs null for a header that is not an integer, and nothing when both are missing", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const odd = vi.fn(async () => new Response("{}", { status: 200, headers: { "x-resend-daily-quota": "lots" } }));
+    await createResendMailer("k", odd as unknown as typeof fetch).send(message);
+    expect(JSON.parse(log.mock.calls[0]?.[0] as string)).toEqual({ kind: "resend-quota", daily: null, monthly: null });
+    log.mockClear();
+    const none = vi.fn(async () => new Response("{}", { status: 200 }));
+    await createResendMailer("k", none as unknown as typeof fetch).send(message);
+    expect(log).not.toHaveBeenCalled();
   });
 });

@@ -609,7 +609,9 @@ export type TokenName =
   | "resend"
   | "app_store_connect_key"
   | "app_store_connect_key_id"
-  | "app_store_connect_issuer";
+  | "app_store_connect_issuer"
+  | "cloudflare_read"
+  | "expo_read";
 export type TokenStatus = {
   name: TokenName;
   source: "environment" | "settings" | "sign-in" | null;
@@ -637,6 +639,8 @@ function isTokenStatus(value: unknown): value is TokenStatus {
       "app_store_connect_key",
       "app_store_connect_key_id",
       "app_store_connect_issuer",
+      "cloudflare_read",
+      "expo_read",
     ].includes(value.name) &&
     (value.source === null || value.source === "settings" || value.source === "sign-in") &&
     (value.hint === null || typeof value.hint === "string") &&

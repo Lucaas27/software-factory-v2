@@ -34,6 +34,10 @@ every job. The factory's rules on plain language and on never writing secrets st
   `wrangler.production.jsonc`, and never read or set the secrets they use (Cloudflare, Expo, App Store Connect, the
   sign-in secret). The lead stops any pull request that changes those files until the owner allows it, so say so in
   your notes.
+- Keep the `/errors` route and the phone's error reporting (`apps/mobile/src/errors`) in place. Production errors reach the
+  owner through them. Use `console.error` only for real errors: the factory turns each new kind of error line into a
+  Slack message, so a `console.error` for something expected, or that carries a changing value, becomes noise. Use
+  `console.log` or `console.warn` for the rest.
 - Database changes only add: a new table, a new column or a new index. `npm run check` refuses a drop, a rename, a delete
   or an update, and names the file and line. Removing or renaming is not supported for now: ask the owner instead.
 

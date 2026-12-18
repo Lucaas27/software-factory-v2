@@ -26,6 +26,9 @@ const tokenNames = [
   "app_store_connect_key",
   "app_store_connect_key_id",
   "app_store_connect_issuer",
+  // The factory's own read-only tokens for watching production. Not shared: never copied to a repository.
+  "cloudflare_read",
+  "expo_read",
 ] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);

@@ -207,6 +207,34 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   repository name, any case; plain `status` is unchanged), by `GET …/{provider}/{owner}/{name}/checklist` (404 for a
   non-app repository) and by a "Setup" card in each repository's dashboard card. The Actions secret names are one list in
   `src/storage/tokens.ts` (`actionsSecretNames`), shared with product approval.
+- Watching production, storage (3b B1, migration 069): the factory-only read tokens `cloudflare_read` and `expo_read`
+  (token names only, not shared secrets, so never copied to a repository and not in the checklist's secret list; set in
+  Settings under "Watching production"), the marker fields `apiUrl`, `webUrl` and `databaseId` (a bad one is dropped, not
+  refused, as in the template) kept by `AppProductionStore.setAddresses` whenever a trusted marker carries them (a
+  missing field keeps its last good value), and `ProductionWatchStore` (`src/storage/production-watch.ts`): uptime
+  state that survives restarts, the logs cursor, error kinds seen, and usage warnings given.
+- Watching production, uptime (3b B2): `checkUptime` (`src/server/production-uptime.ts`) in the minute release round,
+  outside the GitHub-token gate. `recordCheck` no longer marks "down" itself; `announceDown` and `announceUp` are called
+  after the Slack post, so a refused post is retried and "back" never comes without "down". Migration 068 to 069 is
+  tested with real stored token rows.
+- Watching production, errors (3b B3): `checkErrors` (`src/server/production-errors.ts`) and the read client
+  `cloudflareRead` (`src/releases/cloudflare-read.ts`: accounts, the telemetry query, GraphQL for B4) in the release
+  round, outside the GitHub-token gate, every 15 minutes by the stored cursor. New production kinds go to Slack; staging
+  kinds are recorded, and a staging kind under 60 minutes old holds back `proposeReleases`. The level and exception
+  filter keys are unproven (see the Unproven list).
+- Watching production, usage (3b B4): `checkUsage` (`src/server/usage-check.ts`) once per UTC day after 01:00 in the
+  release round (the day is a row in `usage_warnings`), reading Cloudflare GraphQL, Resend's `resend-quota` lines
+  (`cloudflareRead.quotaLines`) and Expo (`expoRead`, `src/releases/expo-read.ts`). Limits and prices live in
+  `src/releases/free-limits.ts`, checked 2026-12-18. One message, no buttons; R2 also warns at 50% because it bills. The
+  Expo query, the telemetry events view and several GraphQL fields are unproven (see the Unproven list).
+- Watching production, checklist and docs (3b B5): the checklist has ten items. "Production is being watched" (the
+  API address is known and the last uptime check of the API, from `ProductionWatchStore.uptime`, passed), "The
+  Cloudflare read token works" (calls `account()`) and "The Expo read token works" (calls `usage()`, passes when at least
+  one number comes back) are read live, like the others; a missing token is `owner` with a hint naming Settings,
+  "Watching production". `watchingChecklist` (`src/server/production-actions.ts`) holds the tokens inside the closures:
+  no value is requested or returned. Docs: every new Slack message quoted in `notifications.md`, the owner steps for the
+  two tokens in `deployment.md`, the unproven list in `HANDOFF.md` and the template README, the playbook rule that
+  `console.error` is for real errors only.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.
@@ -224,3 +252,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - `test/goals.test.ts` "a question is answered without touching the plan" is a known flaky test; it needs its own fix
   (run it alone before looking for a cause, never loosen it).
 - What has not been run for real is listed under "Proven and unproven" in `docs/HANDOFF.md`.
+- Watching production, final fix wave: each D1 database is watched against its own 500 MB free limit (`d1_database_size:<database ID>`,
+  named by app) beside the account's 5 GB; the Resend count is read from yesterday's window first (7 days only for the monthly
+  count when yesterday is empty) and a full answer is logged; the error and usage steps run on their own in-progress flags so uptime
+  is never delayed; no Cloudflare read token means nothing is posted daily; `cause()` knows `ExpoReadError`; the Slack chat closes
+  its production-watch store; docs drift fixed.

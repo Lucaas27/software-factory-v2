@@ -475,6 +475,100 @@ export function productionNote(summary: string, lines: string[], repository: str
   return message(summary, blocks);
 }
 
+/** Production stopped answering. The summary is fixed words; the app name and reason go in a plain-text line. */
+export function uptimeDownMessage(app: string, target: "api" | "web", reason: string): SlackText {
+  const words = target === "api" ? "The API" : "The web app";
+
+  return productionNote("Production is down.", [
+    `${app} production is down. ${words} has not answered for 2 minutes: ${reason.slice(0, 200)}.`,
+  ]);
+}
+
+/** Production answers again, after `minutes` minutes. */
+export function uptimeUpMessage(app: string, target: "api" | "web", minutes: number): SlackText {
+  const words = target === "api" ? "The API" : "The web app";
+  const long = Math.max(1, Math.round(minutes));
+
+  return productionNote("Production is back.", [
+    `${app} production is back. ${words} answers again after ${long} ${long === 1 ? "minute" : "minutes"}.`,
+  ]);
+}
+
+/** Text from the logs, made one plain line of at most 200 characters. It is shown as plain text, never as markup. */
+function logLine(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+/** New kinds of error in production: up to 5 with their counts, then how many more. The summary is fixed words. */
+export function newErrorsMessage(
+  app: string,
+  kinds: { sample: string; count: number; target: "api" | "web" }[],
+  more: number,
+): SlackText {
+  const lines = [
+    `New errors in ${app} production.`,
+    ...kinds.map(
+      (kind) =>
+        `${logLine(kind.sample)} — ${kind.count} ${kind.count === 1 ? "time" : "times"} (${kind.target === "api" ? "API" : "web"})`,
+    ),
+    ...(more > 0 ? [`and ${more} more ${more === 1 ? "kind" : "kinds"}.`] : []),
+  ];
+
+  return productionNote("New errors in production.", lines);
+}
+
+/** What the daily usage check says about one metric that has reached a warning level. All of it is the factory's own words. */
+export type UsageWarning = {
+  words: string;
+  percent: number;
+  used: string;
+  limit: string;
+  /** "a day", "a month" or empty. */
+  per: string;
+  top: { name: string; share: number }[];
+  atLimit: string;
+  upgrade: string;
+  checked: string;
+  link: string;
+  bills: boolean;
+};
+
+/**
+ * One message a day with every metric that nears its free limit, then what could not be read. It only suggests: no
+ * button, and nothing here changes a plan. App names come from repositories, so they are plain text like the rest.
+ */
+export function usageMessage(warnings: readonly UsageWarning[], unreadable: readonly string[]): SlackText {
+  const lines = warnings.map((one) => {
+    const most =
+      one.top.length > 0 ? ` Most of it: ${one.top.map((app) => `${app.name} ${app.share}%`).join(", ")}.` : "";
+
+    return [
+      one.bills ? "R2 charges past its free amount, so this one can cost money. " : "",
+      `${one.words} is at ${one.percent}% of the free limit (${one.used} of ${one.limit}${one.per ? ` ${one.per}` : ""}).`,
+      most,
+      ` At the limit: ${one.atLimit}.`,
+      ` Upgrade: ${one.upgrade} (prices checked ${one.checked}, ${one.link}).`,
+    ].join("");
+  });
+
+  if (unreadable.length > 0) {
+    lines.push(`Could not read: ${unreadable.join(", ")}.`);
+  }
+
+  if (warnings.length > 0) {
+    lines.push("Nothing has been changed. Tell me if you want to upgrade.");
+  }
+
+  return message(
+    warnings.length > 0 ? "An app is nearing a free limit." : "Usage could not be fully read.",
+    lines.map((line) => section(line.slice(0, sectionMax))),
+  );
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {

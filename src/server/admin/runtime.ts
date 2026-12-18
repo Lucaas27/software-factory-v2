@@ -20,6 +20,7 @@ import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { LeadStore } from "../../storage/lead.ts";
 import { LimitStore } from "../../storage/limits.ts";
 import { StorageMaintenance } from "../../storage/maintenance.ts";
+import { ProductionWatchStore } from "../../storage/production-watch.ts";
 import { ReleaseStore } from "../../storage/releases.ts";
 import { RepositoryStore } from "../../storage/repositories.ts";
 import { RepositorySecretStore } from "../../storage/repository-secrets.ts";
@@ -32,7 +33,7 @@ import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
 import { copySharedSecretsToApps, githubApp, githubProjects } from "../product-approval.ts";
-import { githubChecklist } from "../production-actions.ts";
+import { githubChecklist, watchingChecklist } from "../production-actions.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -117,13 +118,19 @@ function adminApi(): AdminApi {
         const appReleases = new AppReleaseStore(databasePath);
         const app = githubApp(storedTokens);
         const appProduction = new AppProductionStore(databasePath);
+        const watch = new ProductionWatchStore(databasePath);
 
         return {
           appReleases,
           checklist: {
             isApp: (id: string) => appReleases.isApp(id),
             run: (repository: { id: string; owner: string; name: string; defaultBranch: string }) =>
-              appChecklist(repository, githubChecklist(storedTokens), appProduction),
+              appChecklist(
+                repository,
+                githubChecklist(storedTokens),
+                appProduction,
+                watchingChecklist(storedTokens, watch),
+              ),
           },
           // A shared secret saved in Settings reaches the apps that already exist.
           copySharedSecrets: () => copySharedSecretsToApps({ app, apps: appReleases }),

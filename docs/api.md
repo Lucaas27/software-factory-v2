@@ -16,7 +16,7 @@ Lists take `limit` (1–100, default 50) and `cursor`; they answer `{ items, nex
 | `PUT /repositories/{provider}/{owner}/{name}` | Register or change one. Accepts `defaultBranch`, `deliveryMode` (`inherit`, `manual`, `open_pr`, `auto_merge`), `checks` (up to 10 shell commands that must pass before Review), `playbook` (up to 20,000 characters; empty removes it), `enabled`, `autoRelease` (GitHub only), `lead` (`{ enabled, agent? }`; 409 `lead_unavailable` unless the repository is on GitHub and merges by itself). Repeating is safe; a different branch for the same repository is a 409. |
 | `DELETE /repositories/{provider}/{owner}/{name}` | Take it out (204). 409 `repository_busy` while jobs are unfinished; finished work is archived, drafts are cancelled, nothing is deleted. Adding it again brings it back. |
 | `GET/PUT …/{provider}/{owner}/{name}/secrets` | The repository's secret names; PUT `{ name, value, hosts?, inBody? }` sets one (up to 20; 409 `secret_limit`). `hosts` has the factory keep the value and send it only there, `null` gives it to the agent, left out keeps what it was; 409 `protection_unavailable` without sign-in and an agent user, 400 `protection_too_short` with fewer than 8 letters or digits after any prefix. Answers `{ names, protections }`; values are never returned. 409 `secrets_not_configured` without a secret key. |
-| `GET …/{provider}/{owner}/{name}/checklist` | An app repository's setup checklist, checked against GitHub on each call: `{ items: [{ item, state, detail? }] }`, seven items in order. `state` is `done`, `owner` (you have to act), `factory` (the factory is on it or waits) or `failed`; an item GitHub cannot be read for is `failed` and the rest are still shown. Only secret names are read, never values. 404 `not_found` for a repository that did not start from the app template. |
+| `GET …/{provider}/{owner}/{name}/checklist` | An app repository's setup checklist, checked against GitHub on each call: `{ items: [{ item, state, detail? }] }`, ten items in order. `state` is `done`, `owner` (you have to act), `factory` (the factory is on it or waits) or `failed`; an item GitHub cannot be read for is `failed` and the rest are still shown. Only secret names are read, never values. 404 `not_found` for a repository that did not start from the app template. |
 | `DELETE …/secrets/{secret}` | Remove one; answers with the names left. |
 | `GET/PUT …/{provider}/{owner}/{name}/connections` | Which tools of which connections the repository's jobs may use: `[{ id, name, tools, allowed }]`; PUT `{ choices: [{ connectionId, tools }] }` replaces what is ticked. |
 | `GET …/github/{owner}/{name}/issues` | Newest 50 open issues, with the `jobId` of any already imported. |
@@ -145,7 +145,8 @@ is no longer a draft) is the same 404 `not_found`.
 - `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`, `bitbucket_publish`,
   the sign-in ones and the secrets shared by every app: `cloudflare`, `expo`, `resend`, `app_store_connect_key`
   (base64 of the .p8 file, up to 4,096 characters; others up to 1,024), `app_store_connect_key_id`,
-  `app_store_connect_issuer`). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
+  `app_store_connect_issuer`), and the factory's own read-only tokens for watching production, `cloudflare_read` and `expo_read`
+  (never copied to a repository). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
 - `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST

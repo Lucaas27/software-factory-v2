@@ -10,6 +10,7 @@ import { AuditStore } from "../src/storage/audit.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { JobStore } from "../src/storage/jobs.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { ReleaseStore } from "../src/storage/releases.ts";
 import { AppRepositoryAutoReleaseError, RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
@@ -65,6 +66,9 @@ test("setup starts once, is recorded with the sha, and ends done or failed", () 
     setupSha: null,
     setupStartedAt: null,
     setupAfter: 0,
+    apiUrl: null,
+    webUrl: null,
+    databaseId: null,
   });
   expect(f.store.markSetupStarting(f.app.id, sha(1), t0)).toBe(true);
   expect(f.store.markSetupStarting(f.app.id, sha(2), t1)).toBe(false);
@@ -73,6 +77,9 @@ test("setup starts once, is recorded with the sha, and ends done or failed", () 
     setupSha: sha(1),
     setupStartedAt: t0,
     setupAfter: 0,
+    apiUrl: null,
+    webUrl: null,
+    databaseId: null,
   });
   expect(f.store.open().setups).toHaveLength(1);
 
@@ -292,7 +299,7 @@ test("migration 068 upgrades a version 67 database, keeps rows, and runs twice w
   old.close();
 
   const first = openDatabase(path);
-  expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
+  expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
   expect(
     first.prepare("SELECT last_ok_sha, last_ok_at, last_failed_at FROM repositories WHERE id = 'r1'").get(),
   ).toMatchObject({
@@ -306,7 +313,7 @@ test("migration 068 upgrades a version 67 database, keeps rows, and runs twice w
 
   // From 67 again: everything exists, so nothing is added or dropped twice.
   const second = openDatabase(path);
-  expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
+  expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
   expect(second.prepare("SELECT repository_id FROM app_production").all()).toHaveLength(1);
   expect(second.prepare("SELECT name FROM repositories").all()).toHaveLength(1);
   second.close();

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 
 function withStores(run: (stores: { path: string; repositories: RepositoryStore; apps: AppReleaseStore }) => void) {
@@ -78,7 +79,7 @@ test("migration 067 adds the columns to a version 66 database, keeps rows, and r
     old.close();
 
     const first = openDatabase(path);
-    expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
+    expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
     expect(first.prepare("SELECT app_template, released_sha FROM repositories WHERE id = 'r1'").get()).toMatchObject({
       app_template: 0,
       released_sha: null,
@@ -88,7 +89,7 @@ test("migration 067 adds the columns to a version 66 database, keeps rows, and r
 
     // Run again from 66: the columns exist, so nothing is added twice.
     const second = openDatabase(path);
-    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
+    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
     expect(second.prepare("SELECT name FROM repositories").all()).toHaveLength(1);
     second.close();
   } finally {
