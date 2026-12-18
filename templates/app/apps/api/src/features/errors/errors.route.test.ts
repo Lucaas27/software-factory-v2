@@ -61,4 +61,45 @@ describe("POST /errors", () => {
     expect(await res.text()).toBe("");
     expect(spy).toHaveBeenCalledTimes(30);
   });
+
+  it("answers 413 for a 9 KB streamed body with no Content-Length", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("x".repeat(9 * 1024)));
+        controller.close();
+      },
+    });
+    const res = await errorsRoute.request(
+      new Request("http://x/errors", { method: "POST", body: stream, duplex: "half" } as RequestInit),
+    );
+    expect(res.status).toBe(413);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("answers 413 when Content-Length understates a larger body", async () => {
+    const res = await errorsRoute.request("/errors", {
+      method: "POST",
+      headers: { "content-length": "10" },
+      body: JSON.stringify({ message: "x".repeat(9 * 1024) }),
+    });
+    expect(res.status).toBe(413);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("accepts a body of exactly 8192 bytes", async () => {
+    const pad = 8192 - JSON.stringify({ message: "", stack: "" }).length;
+    const body = JSON.stringify({ message: "m", stack: "s".repeat(pad - 1) });
+    expect(new TextEncoder().encode(body).length).toBe(8192);
+    expect((await post(body)).status).toBe(204);
+  });
+
+  it("answers 400 for an empty message", async () => {
+    expect((await post(JSON.stringify({ message: "" }))).status).toBe(400);
+  });
+
+  it("counts bad requests toward the cap: 30 bad ones, then a valid one gets 429", async () => {
+    for (let i = 0; i < 30; i++) expect((await post("{nope")).status).toBe(400);
+    expect((await post(JSON.stringify({ message: "e" }))).status).toBe(429);
+    expect(spy).not.toHaveBeenCalled();
+  });
 });

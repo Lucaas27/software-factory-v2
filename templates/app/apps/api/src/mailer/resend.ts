@@ -2,7 +2,9 @@ import type { Mailer } from "./mailer.ts";
 
 // A header that is not a whole number becomes null.
 function quota(value: string | null): number | null {
-  return value !== null && /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  const n = Number(value.trim());
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 // Resend's shared test sender works on the free plan before a domain is verified.

@@ -105,7 +105,7 @@ workspace's `typecheck` and `test`.
 
 ## Workers Logs
 
-Both API Worker configs set `"observability": {"enabled": true}`, so the factory can read errors from Workers Logs. The web Worker serves static assets only and has no script, so it is left alone. `POST /errors` takes phone error reports (JSON `message`, and optionally `stack`, `fatal`, `version`, `updateId`; at most 8 KB; 30 a minute per isolate) and logs one `phone-error` line. After each Resend send the mailer logs a `resend-quota` line from Resend's daily and monthly quota headers.
+Both API Worker configs set `"observability": {"enabled": true}`, so the factory can read errors from Workers Logs. The web Worker serves static assets only and has no script, so it is left alone. `POST /errors` takes phone error reports (JSON `message`, and optionally `stack`, `fatal`, `version`, `updateId`; at most 8 KB; 30 a minute per isolate, and every request counts toward that cap, valid or not) and logs one `phone-error` line. After each Resend send the mailer logs a `resend-quota` line from Resend's daily and monthly quota headers.
 
 ## Unproven
 
