@@ -1,4 +1,4 @@
-import { CloudflareReadError, type ErrorCount } from "../releases/cloudflare-read.ts";
+import { CloudflareReadError, type ErrorCount, telemetryLimit } from "../releases/cloudflare-read.ts";
 import { neverSent, SlackApiError } from "../slack/client.ts";
 import { newErrorsMessage, type SlackText } from "../slack/messages.ts";
 import type { AppProductionStore } from "../storage/app-production.ts";
@@ -142,7 +142,8 @@ async function checkApp(deps: ErrorsDeps, repository: Repository, now: number): 
   }
 
   const setup = Date.parse(deps.production.production(repository.id).setupStartedAt ?? "");
-  const from = stored ?? Math.max(Number.isNaN(setup) ? 0 : setup, to - firstLookBackMs);
+  // Every run is held to 24 hours back, so a long outage cannot leave a window Cloudflare refuses for good.
+  const from = Math.max(stored ?? (Number.isNaN(setup) ? 0 : setup), to - firstLookBackMs);
 
   if (from >= to) {
     return;
@@ -162,6 +163,16 @@ async function checkApp(deps: ErrorsDeps, repository: Repository, now: number): 
     to,
   });
   const counts = { production: new Map<string, ErrorKind>(), staging: new Map<string, ErrorKind>() };
+  // The real Worker of each kind seen in this window; older kinds are told apart by their fingerprint's start.
+  const scripts = new Map<string, string>();
+
+  if (found.length >= telemetryLimit) {
+    logOnce(
+      memory,
+      now,
+      `[errors] ${repository.owner}/${repository.name} filled the answer: some kinds may be missing`,
+    );
+  }
 
   for (const one of found) {
     const stage = stages.production.includes(one.script)
@@ -182,12 +193,20 @@ async function checkApp(deps: ErrorsDeps, repository: Repository, now: number): 
       known.count += one.count;
     } else {
       counts[stage].set(key, { fingerprint: key, sample, count: one.count });
+      scripts.set(key, one.script);
     }
   }
 
   // The kinds are recorded first: what is known stays known even if the post below fails.
   watch.recordKinds(repository.id, "staging", [...counts.staging.values()], now);
   watch.recordKinds(repository.id, "production", [...counts.production.values()], now);
+
+  const webScript = stages.production[1] as string;
+  const isWeb = (key: string) => {
+    const script = scripts.get(key);
+
+    return script !== undefined ? script === webScript : key.startsWith(fingerprint(webScript, ""));
+  };
 
   // Told from the stored list, so kinds a refused post left behind are told with the next one.
   const waiting = watch.unannounced(repository.id, "production");
@@ -197,7 +216,7 @@ async function checkApp(deps: ErrorsDeps, repository: Repository, now: number): 
       sample: kind.sample,
       // The window's count when it has one; a retry would otherwise show the stored count twice over.
       count: counts.production.get(kind.fingerprint)?.count ?? kind.count,
-      target: kind.fingerprint.split(":")[0]?.includes("-web-") ? ("web" as const) : ("api" as const),
+      target: isWeb(kind.fingerprint) ? ("web" as const) : ("api" as const),
     }));
 
     try {

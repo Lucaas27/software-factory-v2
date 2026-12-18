@@ -363,3 +363,35 @@ test("a 429 waits for its retryAfter and is not retried in a loop", async () => 
   await w.next(2);
   expect(w.state.queries).toHaveLength(1);
 });
+
+test("a cursor 10 days old reads only the last 24 hours and moves on", async () => {
+  const w = world();
+  const repository = w.make("streaks");
+  w.watch.setCursor(repository.id, "production", t0 - 10 * 24 * 60 * minute);
+  await w.round();
+
+  expect(w.state.queries[0]?.from).toBe(t0 - 2 * minute - 24 * 60 * minute);
+  expect(w.watch.cursor(repository.id, "production")).toBe(t0 - 2 * minute);
+});
+
+test("a web error is told as web even when the app name has digits", async () => {
+  const w = world();
+  w.make("app2");
+  w.state.found = [prod("app2-web", "render broke", 2)];
+  await w.round();
+
+  expect(words(w.state.sent[0]?.text as SlackText)).toContain("(web)");
+});
+
+test("an answer as long as the limit is logged once an hour", async () => {
+  const w = world();
+  w.make("streaks");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.found = Array.from({ length: 100 }, (_, i) =>
+    prod("streaks-api", `k${String.fromCharCode(97 + (i % 26))}${"x".repeat(i)}`),
+  );
+  await w.round();
+  await w.next();
+
+  expect(log.mock.calls.filter((c) => String(c[0]).includes("may be missing"))).toHaveLength(1);
+});

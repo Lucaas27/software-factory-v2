@@ -172,3 +172,10 @@ test("graphql posts the query with its variables and returns the data", async ()
   const bad = client(() => Response.json({ data: null, errors: [{ message: "nope" }] }));
   await expect(bad.read.graphql("q", {})).rejects.toThrow(CloudflareReadError);
 });
+
+test("a very long Retry-After is capped at an hour", async () => {
+  const w = client(() => new Response("", { status: 429, headers: { "retry-after": "999999" } }));
+  const error = (await w.read.account().catch((e: unknown) => e)) as CloudflareReadError;
+
+  expect(error.retryAfter).toBe(3600);
+});

@@ -9,6 +9,10 @@ const base = "https://api.cloudflare.com/client/v4";
 const timeoutMs = 30_000;
 // A 429 without a usable Retry-After still waits this long.
 const defaultRetryAfter = 60;
+// A longer wait than this is not believed: error watching would stay dead for hours on one odd header.
+const maxRetryAfter = 3_600;
+/** The most groups one query returns. An answer this long may have left kinds out. */
+export const telemetryLimit = 100;
 
 export class CloudflareReadError extends Error {
   /** Seconds to wait, set on a 429. */
@@ -76,7 +80,7 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
 
       throw new CloudflareReadError(
         "Cloudflare asked to wait before the next question.",
-        Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : defaultRetryAfter,
+        Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), maxRetryAfter) : defaultRetryAfter,
       );
     }
 
@@ -146,7 +150,7 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
                 ],
               },
             ],
-            limit: 100,
+            limit: telemetryLimit,
           },
         }),
       );
