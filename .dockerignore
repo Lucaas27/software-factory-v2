@@ -10,3 +10,4 @@ docs
 .env.*
 *.env
 .worker-commit
+templates/**/node_modules
