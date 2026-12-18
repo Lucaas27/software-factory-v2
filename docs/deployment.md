@@ -143,7 +143,9 @@ secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when
 repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
 the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
 `.staging`) to create in App Store Connect before the first phone build; secrets never appear in Slack or the audit
-log, which names only the secrets.
+log, which names only the secrets. After that the factory reads each app repository's merges with the publish token and tells the Slack
+owner what they did on the phone (see `docs/notifications.md`); no extra setting is needed. Saving a shared secret in Settings
+afterwards copies it into every app repository too.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
 an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 

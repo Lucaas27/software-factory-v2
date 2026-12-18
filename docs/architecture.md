@@ -30,7 +30,7 @@ flowchart LR
 | Source control | GitHub and Bitbucket Cloud adapters: read issues, create repositories, open and merge pull requests, publish releases. | `src/scm`, `src/releases` |
 | Knowledge | Decisions and notes the agents write and read, and the playbooks that shape every prompt. | `src/knowledge`, `playbook/` |
 | Auth | GitHub OAuth or OIDC with an allowlist, hashed session tokens, worker credentials, and local mode (no sign-in on loopback). | `src/auth`, `src/server/auth` |
-| Background upkeep | One in-process loop: expire leases, merge and conflict checks, phase starts, automatic releases, storage trimming. | `src/server/claim-maintenance.ts` |
+| Background upkeep | One in-process loop: expire leases, merge and conflict checks, phase starts, automatic releases, storage trimming, and (every minute) the release watch that tells Slack what each merge to an app repository did on the phone (`src/server/release-watch.ts`, `release-round.ts`). | `src/server/claim-maintenance.ts` |
 
 ## How a request becomes code
 

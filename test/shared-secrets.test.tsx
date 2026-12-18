@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { SharedSecretList } from "../src/components/settings/tokens-card";
 import { openDatabase } from "../src/storage/database.ts";
+import { currentVersion } from "../src/storage/migrations/index.ts";
 import {
   missingSharedSecrets,
   requiredSharedSecrets,
@@ -123,7 +124,7 @@ test("migration 066 keeps stored tokens, allows the new names, and is a no-op th
     expect(
       (second.prepare("SELECT sql FROM sqlite_master WHERE name = 'stored_tokens'").get() as { sql: string }).sql,
     ).toContain("app_store_connect_issuer");
-    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 66 });
+    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: currentVersion });
     second.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -155,3 +155,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   playbook, copies the shared secrets, commits the template plus `design/` (design files win duplicate paths) and
   starts `setup-staging.yml` (a failed start is a warning). The result and the Slack message carry the app name and
   both bundle IDs. Existing-repository approval is unchanged.
+- Release watch (`src/server/release-watch.ts`, `release-round.ts`, migration 067): every minute, each app repository's
+  new commits are read with their marker comments (trusted only from `github-actions[bot]`; the parser copy in
+  `src/releases/marker.ts` is tied to the template's by a test) and told to Slack once, oldest first. Approval marks
+  a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
+  repository.

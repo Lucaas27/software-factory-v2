@@ -1,0 +1,88 @@
+import { lastReleaseMarker } from "../releases/marker.ts";
+import type { AppRepository } from "../storage/app-releases.ts";
+
+// Tells Slack what each merge to an app repository did on the phone. A commit is announced once, oldest first, as soon
+// as the staging workflow has left its marker or, failing that, once it is half an hour old. A repository's last
+// announced commit is its place in the list, so a commit that cannot be announced yet holds back the ones after it.
+
+const waitMs = 30 * 60_000;
+
+export type ReleaseCommit = { sha: string; title: string; committedAt: number };
+export type RepoComment = { id?: number; author: string; body: string };
+
+/** What Slack is told about one commit. `noResult` is a commit no staging run reported on. */
+export type Release = {
+  sha: string;
+  title: string;
+  kind: "update" | "build" | "none";
+  ok: boolean;
+  preview?: string;
+  reason?: string;
+  noResult?: boolean;
+};
+
+export type ReleaseWatchDeps = {
+  store: {
+    appRepositories(): AppRepository[];
+    markReleased(id: string, sha: string): void;
+  };
+  github: {
+    commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
+    comments(owner: string, name: string, sha: string): Promise<RepoComment[]>;
+  };
+  announce(repository: AppRepository, release: Release): Promise<void>;
+  now?: () => number;
+};
+
+export async function watchReleases(deps: ReleaseWatchDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+
+  for (const repository of deps.store.appRepositories()) {
+    try {
+      await watchRepository(deps, repository, now);
+    } catch {
+      // One repository's trouble (GitHub, Slack) must not hold up the others; it is tried again next round.
+      console.error(`[release] could not follow ${repository.owner}/${repository.name}`);
+    }
+  }
+}
+
+async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository, now: () => number): Promise<void> {
+  const { owner, name, defaultBranch } = repository;
+  const commits = await deps.github.commitsSince(owner, name, defaultBranch, repository.releasedSha);
+
+  if (repository.releasedSha === null) {
+    // The first time, the history before now is not news: start from the newest commit.
+    const head = commits.at(-1);
+
+    if (head) {
+      deps.store.markReleased(repository.id, head.sha);
+    }
+
+    return;
+  }
+
+  for (const commit of commits) {
+    const marker = lastReleaseMarker(await deps.github.comments(owner, name, commit.sha));
+
+    if (!marker && now() - commit.committedAt < waitMs) {
+      // Its staging run may still be going; the commits after it wait their turn.
+      return;
+    }
+
+    const release: Release = marker
+      ? {
+          sha: commit.sha,
+          title: commit.title,
+          kind: marker.kind,
+          ok: marker.ok,
+          ...(marker.preview ? { preview: marker.preview } : {}),
+          ...(marker.reason ? { reason: marker.reason } : {}),
+        }
+      : { sha: commit.sha, title: commit.title, kind: "none", ok: false, noResult: true };
+
+    // Marked only once Slack has taken it, so a failed post is tried again.
+    await deps.announce(repository, release);
+    deps.store.markReleased(repository.id, commit.sha);
+  }
+}

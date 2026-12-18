@@ -17,6 +17,7 @@ import { GithubRenewal } from "./github-renewal.ts";
 import { createLeadRound } from "./lead-round.ts";
 import { mergePendingPullRequests } from "./merge-pending.ts";
 import { type MergeChecker, markMergedDependencies } from "./merge-watch.ts";
+import { createReleaseRound } from "./release-round.ts";
 import { createSlackChat } from "./slack-chat.ts";
 
 const maintenanceKey = Symbol.for("software-factory.claim-maintenance");
@@ -37,6 +38,8 @@ const notifyEveryMs = 5_000;
 const leadEveryMs = 5_000;
 // What waits for the owner is sent to Slack this often, where the Slack chat is set up.
 const chatEveryMs = 5_000;
+// What merges to app repositories did on the phone is told to Slack this often.
+const releaseWatchEveryMs = 60_000;
 // A GitHub sign-in that runs out is renewed before it does; this is how often that is looked at.
 const renewEveryMs = 5 * 60 * 1_000;
 
@@ -117,6 +120,14 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       console.error("The Slack chat's round failed");
     }
   };
+  const releaseWatch = createReleaseRound(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
+  const releaseWatchRound = async () => {
+    try {
+      await releaseWatch.run();
+    } catch {
+      console.error("The release watch's round failed");
+    }
+  };
   const checker = mergeChecker ?? publisher;
   let checking = false;
   let round = 0;
@@ -181,6 +192,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     renewal?.close();
     lead.close();
     chat.close();
+    releaseWatch.close();
     tokens?.close();
     notifications.close();
     goals.close();
@@ -313,6 +325,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
 
   let leadTimer: ReturnType<typeof setInterval>;
   let chatTimer: ReturnType<typeof setInterval>;
+  let releaseWatchTimer: ReturnType<typeof setInterval>;
   let timer: ReturnType<typeof setInterval>;
   let renewTimer: ReturnType<typeof setInterval>;
   let mergeTimer: ReturnType<typeof setInterval>;
@@ -336,6 +349,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     leadTimer.unref();
     chatTimer = setInterval(() => void chatRound(), chatEveryMs);
     chatTimer.unref();
+    releaseWatchTimer = setInterval(() => void releaseWatchRound(), releaseWatchEveryMs);
+    releaseWatchTimer.unref();
     tidyTimer = setInterval(tidy, tidyEveryMs);
     tidyTimer.unref();
     releaseTimer = setInterval(() => void releaseRound(), releaseEveryMs);
@@ -363,6 +378,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
         clearInterval(mergeTimer);
         clearInterval(leadTimer);
         clearInterval(chatTimer);
+        clearInterval(releaseWatchTimer);
         clearInterval(tidyTimer);
         clearInterval(releaseTimer);
         clearInterval(activityTimer);

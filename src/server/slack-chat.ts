@@ -1,5 +1,5 @@
 import { readTrustedOrigin } from "../notifications/slack.ts";
-import { postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
+import { neverSent, postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
 import { handleSlack, type SlackDeps } from "../slack/handle.ts";
 import {
   briefMessage,
@@ -13,6 +13,7 @@ import {
   settledMessage,
 } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
+import { AppReleaseStore } from "../storage/app-releases.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { DesignStore } from "../storage/designs.ts";
 import { GoalStore } from "../storage/goals.ts";
@@ -27,8 +28,6 @@ import { approveProduct, githubProjects, type ProductProjects } from "./product-
 // The Slack chat's loop on the dashboard's server: keeps the connection open, sends the owner what waits for them and
 // marks messages whose question has been dealt with. It does nothing until both tokens and the owner are saved.
 
-// Slack's words for a message it will not take, however often it is sent.
-const neverSent = new Set(["invalid_blocks", "invalid_blocks_format", "msg_too_long", "invalid_arguments"]);
 const neverChanged = new Set([
   ...neverSent,
   "message_not_found",
@@ -63,6 +62,7 @@ export function createSlackChat(
   const settings = new SettingsStore(databasePath);
   const audit = new AuditStore(databasePath);
   const designs = new DesignStore(databasePath);
+  const appReleases = new AppReleaseStore(databasePath);
   const projects = options.projects ?? githubProjects(tokens);
   let socket: SlackSocket | null = null;
   let running = false;
@@ -109,6 +109,7 @@ export function createSlackChat(
           designs,
           repositories,
           lead,
+          apps: appReleases,
           log,
           createRepository: projects.create,
           ...(projects.app ? { app: projects.app } : {}),
@@ -251,7 +252,7 @@ export function createSlackChat(
     close: () => {
       closed = true;
       socket?.stop();
-      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit, designs]) {
+      for (const store of [slack, tokens, jobs, lead, goals, repositories, settings, audit, designs, appReleases]) {
         store.close();
       }
     },

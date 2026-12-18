@@ -382,3 +382,63 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
     ),
   );
 }
+
+const releaseTitleMax = 200;
+
+/** What a merge to an app repository did on the phone. The title is a commit's, so it is shown as plain text only. */
+export function releaseMessage(release: {
+  title: string;
+  kind: "update" | "build" | "none";
+  ok: boolean;
+  preview?: string;
+  reason?: string;
+  noResult?: boolean;
+  /** "owner/name", shown beside the title. */
+  repository?: string;
+  /** With a repository, the commit the message is about, linked. */
+  sha?: string;
+}): SlackText {
+  const fixed = release.noResult
+    ? "No staging result for this change. Check the repository's Actions tab. Your phone stays on the last good version."
+    : !release.ok
+      ? "Staging failed. Your phone stays on the last good version."
+      : release.kind === "update"
+        ? "Update on your phone within minutes."
+        : release.kind === "build"
+          ? "A new TestFlight build is coming; Apple processing takes a while."
+          : "Staging is up to date. Nothing changed on your phone.";
+  const reason = release.reason
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.\s]+$/, "");
+  // The reason comes from the repository, so it sits in a plain-text block like the title.
+  const words =
+    !release.noResult && !release.ok && reason
+      ? `Staging failed: ${reason}. Your phone stays on the last good version.`
+      : fixed;
+  const title = release.title.replace(/\s+/g, " ").trim();
+  const shownTitle = title.length > releaseTitleMax ? `${title.slice(0, releaseTitleMax - 1)}…` : title;
+  const blocks: Block[] = [
+    section(words),
+    section(`${release.repository ? `${release.repository}: ` : ""}${shownTitle}`),
+  ];
+  const links: string[] = [];
+
+  if (release.preview) {
+    // A bar would end the link's address early, and the angle brackets would end the markup.
+    const address = new URL(release.preview).href.replace(/[|<>]/g, (char) => encodeURIComponent(char));
+
+    links.push(`<${address}|Preview>`);
+  }
+
+  if (release.repository && release.sha && /^[0-9a-f]{7,64}$/.test(release.sha)) {
+    links.push(`<https://github.com/${release.repository}/commit/${release.sha}|Commit>`);
+  }
+
+  if (links.length) {
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: links.join("  "), verbatim: true } });
+  }
+
+  // Fixed words only: Slack reads this field as markup.
+  return message(fixed, blocks);
+}

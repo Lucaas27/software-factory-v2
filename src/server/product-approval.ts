@@ -5,6 +5,7 @@ import { readAppPlaybook } from "../playbook/files.ts";
 import { CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
 import { ActionsSecretError, dispatchWorkflow, putActionsSecrets } from "../scm/github-secrets.ts";
+import type { AppReleaseStore } from "../storage/app-releases.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { DesignStore } from "../storage/designs.ts";
 import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
@@ -49,6 +50,8 @@ export type ProductApprovalDeps = {
   designs: Pick<DesignStore, "files" | "remove">;
   repositories: Pick<RepositoryStore, "get" | "ensure" | "setDeliveryMode" | "setPlaybook">;
   lead: Pick<LeadStore, "setRepository">;
+  /** Marks a new product's repository as an app, so its merges are followed and told to Slack. */
+  apps?: Pick<AppReleaseStore, "markApp">;
   log(entry: AuditRecord): void;
   createRepository: ProductProjects["create"];
   commit: ProductProjects["commit"];
@@ -175,6 +178,8 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     if (app) {
       const where = { owner: repository.owner, name: repository.name };
       const displayName = appDisplayName(goal.title);
+      // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
+      deps.apps?.markApp(repositoryId);
       const template = await app.appFiles({ ...where, displayName, web: plan.repository?.web === true });
       deps.repositories.setPlaybook(repositoryId, await app.playbook());
       await copySecrets(deps, app, where, repositoryId);
@@ -277,8 +282,8 @@ async function checkBeforeCreating(app: ProductApp, title: string, repositoryNam
   }
 }
 
-/** Puts every shared secret that is set into the app repository. A put overwrites, so a retry sends them all again. */
-async function copySecrets(deps: ProductApprovalDeps, app: ProductApp, where: Repo, repositoryId: string) {
+/** The shared secrets that are set, under the names the app repository's workflows read them by. */
+function setSharedSecrets(app: Pick<ProductApp, "shared">): Record<string, string> {
   const secrets: Record<string, string> = {};
 
   for (const name of sharedSecretNames) {
@@ -288,6 +293,13 @@ async function copySecrets(deps: ProductApprovalDeps, app: ProductApp, where: Re
       secrets[actionsSecretNames[name]] = value;
     }
   }
+
+  return secrets;
+}
+
+/** Puts every shared secret that is set into the app repository. A put overwrites, so a retry sends them all again. */
+async function copySecrets(deps: ProductApprovalDeps, app: ProductApp, where: Repo, repositoryId: string) {
+  const secrets = setSharedSecrets(app);
 
   try {
     await app.putSecrets({ ...where, secrets });
@@ -305,6 +317,43 @@ async function copySecrets(deps: ProductApprovalDeps, app: ProductApp, where: Re
     summary: `Copied ${Object.keys(secrets).join(", ")} into ${where.owner}/${where.name}'s Actions secrets`,
     repositoryId,
   });
+}
+
+export type SecretsCopied = {
+  copied: string[];
+  /** Where it failed and why, in words that carry no secret. */
+  failed: { repository: string; reason: string }[];
+};
+
+/**
+ * Saving a shared secret in Settings sends the ones that are set to every app repository, so a key entered after a
+ * product exists reaches it. One repository failing does not stop the others, and nothing here undoes the save.
+ */
+export async function copySharedSecretsToApps(deps: {
+  app: Pick<ProductApp, "shared" | "putSecrets">;
+  apps: Pick<AppReleaseStore, "appRepositories">;
+}): Promise<SecretsCopied> {
+  const secrets = setSharedSecrets(deps.app);
+  const result: SecretsCopied = { copied: [], failed: [] };
+
+  if (Object.keys(secrets).length === 0) {
+    return result;
+  }
+
+  for (const { owner, name } of deps.apps.appRepositories()) {
+    try {
+      await deps.app.putSecrets({ owner, name, secrets });
+      result.copied.push(`${owner}/${name}`);
+    } catch (error) {
+      // An ActionsSecretError's words never hold a value; anything else is not repeated.
+      result.failed.push({
+        repository: `${owner}/${name}`,
+        reason: error instanceof ActionsSecretError ? error.message : "GitHub did not answer.",
+      });
+    }
+  }
+
+  return result;
 }
 
 /** Starts the staging setup. A failure is a warning for the owner, not a refusal: the files are already committed. */

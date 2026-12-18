@@ -9,6 +9,7 @@ import { ActionsSecretError } from "../src/scm/github-secrets.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import {
   approveProduct,
+  copySharedSecretsToApps,
   githubApp,
   githubProjects,
   type ProductApp,
@@ -59,12 +60,14 @@ function open() {
   const commits: CommitInput[] = [];
   const fail: { create?: Error; commit?: Error } = {};
   const logged: string[] = [];
+  const marked: string[] = [];
   const auditLog: { action: string; summary: string }[] = [];
   const deps: ProductApprovalDeps = {
     goals: f.goals,
     designs,
     repositories: f.repositories,
     lead: f.lead,
+    apps: { markApp: (id) => marked.push(id) },
     log: (entry) => {
       logged.push(entry.action);
       auditLog.push({ action: entry.action, summary: entry.summary });
@@ -110,7 +113,7 @@ function open() {
     return goal;
   };
 
-  return { ...f, designs, deps, calls, created, commits, fail, logged, product, auditLog };
+  return { ...f, designs, deps, calls, created, commits, fail, logged, marked, product, auditLog };
 }
 
 /** Fakes for what a new product's app needs: shared secrets, the template, GitHub's secrets and workflow calls. */
@@ -793,4 +796,87 @@ test("a retry after the commit failed (secrets already put) creates one reposito
   expect(state.puts).toHaveLength(2);
   expect(result.app?.bundleId).toBe("app.acme.streaks");
   expect(f.goals.get(goal.id)?.state).toBe("approved");
+});
+
+test("a new product's repository is marked as an app before its files are committed, and again on a retry", async () => {
+  const f = open();
+  withApp(f);
+  const goal = f.product("new");
+  let markedAtCommit: string[] | undefined;
+  const commit = f.deps.commit;
+  f.deps.commit = async (input) => {
+    markedAtCommit ??= [...f.marked];
+    return commit(input);
+  };
+  f.fail.commit = new CommitError("GitHub could not save the files (500). Try again.");
+
+  await expect(approveProduct(f.deps, goal.id, goalPlan.parse(plan))).rejects.toBeInstanceOf(ProductApprovalError);
+  delete f.fail.commit;
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  const repository = f.repositories.list().find((one) => one.name === "streaks")!;
+  expect(f.marked).toEqual([repository.id, repository.id]);
+  expect(markedAtCommit).toEqual([repository.id]);
+});
+
+test("a repository the factory already had, and a product without the app wiring, are not marked", async () => {
+  const f = open();
+  withApp(f);
+  await approveProduct(f.deps, f.product("existing").id, goalPlan.parse(existingPlan));
+
+  const bare = open();
+  await approveProduct(bare.deps, bare.product("new").id, goalPlan.parse(plan));
+
+  expect([f.marked, bare.marked]).toEqual([[], []]);
+});
+
+function copyFixture(values: Partial<Record<TokenName, string>>) {
+  const puts: { owner: string; name: string; secrets: Record<string, string> }[] = [];
+  const state = { failFor: new Set<string>(), unexpected: new Set<string>() };
+  const app = {
+    shared: { missing: () => [] as TokenName[], read: (name: TokenName) => values[name] },
+    putSecrets: async (input: { owner: string; name: string; secrets: Record<string, string> }) => {
+      if (state.failFor.has(input.name)) throw new ActionsSecretError("GitHub did not allow this. Sign in again.");
+      if (state.unexpected.has(input.name)) throw new Error(`boom ${Object.values(input.secrets).join(",")}`);
+      puts.push(input);
+    },
+  };
+  const repositories = [
+    { id: "1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null },
+    { id: "2", owner: "acme", name: "habits", defaultBranch: "main", releasedSha: null },
+    { id: "3", owner: "acme", name: "notes", defaultBranch: "main", releasedSha: null },
+  ];
+
+  return { puts, state, run: () => copySharedSecretsToApps({ app, apps: { appRepositories: () => repositories } }) };
+}
+
+test("saving a shared secret copies every set one to every app repository", async () => {
+  const c = copyFixture({ cloudflare: "cf-value-1", expo: "expo-value-2", app_store_connect_key_id: "kid-3" });
+
+  expect(await c.run()).toEqual({ copied: ["acme/streaks", "acme/habits", "acme/notes"], failed: [] });
+  expect(c.puts).toHaveLength(3);
+  expect(c.puts[0]?.secrets).toEqual({
+    CLOUDFLARE_API_TOKEN: "cf-value-1",
+    EXPO_TOKEN: "expo-value-2",
+    APP_STORE_CONNECT_KEY_ID: "kid-3",
+  });
+});
+
+test("a failure on one repository is reported by name and reason, never a value, and the others still get them", async () => {
+  const c = copyFixture({ cloudflare: "cf-value-1", expo: "expo-value-2" });
+  c.state.failFor.add("habits");
+  c.state.unexpected.add("notes");
+
+  const result = await c.run();
+
+  expect(result.copied).toEqual(["acme/streaks"]);
+  expect(result.failed.map((one) => one.repository)).toEqual(["acme/habits", "acme/notes"]);
+  expect(JSON.stringify(result)).not.toContain("-value-");
+  expect(result.failed[0]?.reason).toContain("Sign in again");
+});
+
+test("with no shared secret set, or no app repository, nothing is sent", async () => {
+  const none = copyFixture({});
+  expect(await none.run()).toEqual({ copied: [], failed: [] });
+  expect(none.puts).toEqual([]);
 });
