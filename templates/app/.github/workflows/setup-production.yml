@@ -1,12 +1,13 @@
 # Run once per product, only when the owner taps Set up production (safe to run again): makes the production database and
-# bucket, deploys the API (and the web app) once, sets the Worker secrets, and leaves a marker on marker_sha.
+# bucket, deploys the API (and the web app) once from marker_sha (the version the owner was shown, which has passed
+# staging), sets the Worker secrets, and leaves a marker on marker_sha. The database changes and going live are Release's.
 # Lines ending in "# web" are dropped when the product has no web app.
 name: Set up production
 on:
   workflow_dispatch:
     inputs:
       marker_sha:
-        description: The main-branch commit that gets the result marker
+        description: The main-branch commit that is set up, deployed once, and gets the result marker
         required: true
         type: string
       redeploy:
@@ -45,6 +46,8 @@ jobs:
           git merge-base --is-ancestor "$MARKER_SHA" origin/main || { echo "marker_sha is not on the main branch."; exit 1; }
           # Production only ever comes from the main branch.
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "This run is not on the main branch."; exit 1; }
+          # Everything after this builds and deploys the checked commit, not whatever main's newest commit is.
+          git checkout --detach "$MARKER_SHA"
       - uses: actions/setup-node@v4
         id: node
         with:
@@ -85,7 +88,7 @@ jobs:
           CREATED: ${{ steps.resources.outputs.created }}
           REDEPLOY: ${{ inputs.redeploy }}
         run: |
-          # A second run must not put the main branch on production: only a release does that, with its restore point,
+          # A second run must not put a version on production: only a release does that, with its restore point,
           # migrations, live checks and rollback. The owner can force the first deploy with redeploy.
           if [ "$CREATED" != true ] && [ "$REDEPLOY" != true ]; then
             echo "The database already existed, so the API is left as it is. Use Release to deploy."

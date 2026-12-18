@@ -245,6 +245,10 @@ test("setup-production.yml validates marker_sha first, through env, with full hi
   assert.equal(first.env.MARKER_SHA, "${{ inputs.marker_sha }}");
   assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
   assert.match(first.run, /git merge-base --is-ancestor "\$MARKER_SHA" origin\/main/);
+  // The run then works on marker_sha, so the version that is deployed is the one that was checked and proposed.
+  assert.match(first.run, /git checkout --detach "\$MARKER_SHA"/);
+  assert.ok(first.run.indexOf("is-ancestor") < first.run.indexOf("checkout --detach"), "check before checking out");
+  assert.doesNotMatch(first.run, /checkout[^\n]*GITHUB_SHA/);
   for (const step of steps(docs["setup-production"])) {
     assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, "inputs reach run scripts through env only");
   }
