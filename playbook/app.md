@@ -27,6 +27,16 @@ every job. The factory's rules on plain language and on never writing secrets st
   `packages/shared` (or `packages/ui` for visual pieces).
 - Better Auth is used only behind the app's own `auth` module, and email only through `mailer`.
 
+## Production
+
+- Production is reached only by the owner's taps in Slack: Set up production, Release and Restore database. Never run,
+  change or start `setup-production.yml`, `release.yml` or `restore-database.yml`, never change an app's
+  `wrangler.production.jsonc`, and never read or set the secrets they use (Cloudflare, Expo, App Store Connect, the
+  sign-in secret). The lead stops any pull request that changes those files until the owner allows it, so say so in
+  your notes.
+- Database changes only add: a new table, a new column or a new index. `npm run check` refuses a drop, a rename, a delete
+  or an update, and names the file and line. Removing or renaming is not supported for now: ask the owner instead.
+
 ## The developer screens
 
 - The apps have a developer screen with fake data and a way to jump to any state of a screen (empty, loading, full,

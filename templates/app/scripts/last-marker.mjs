@@ -2,6 +2,7 @@
 // Actions bot count, because anyone can comment on a public repository.
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { parseProductionMarker } from "./production-marker.mjs";
 import { parseReleaseMarker } from "./release-marker.mjs";
 
 const BOT = "github-actions[bot]";
@@ -22,6 +23,18 @@ export function lastMarker(comments, { exclude, only, needFingerprint } = {}) {
   return found;
 }
 
+// The last successful production release that carries a fingerprint: what the phone app was last built from.
+export function lastProductionMarker(comments) {
+  const ordered = [...comments].sort((a, b) => a.id - b.id);
+  let found = null;
+  for (const comment of ordered) {
+    if (comment.login !== BOT) continue;
+    const marker = parseProductionMarker(comment.body ?? "");
+    if (marker?.step === "release" && marker.ok && marker.fingerprint) found = marker;
+  }
+  return found;
+}
+
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const args = process.argv.slice(2);
   const option = (name) => {
@@ -33,10 +46,12 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
     .split("\n")
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line));
-  const found = lastMarker(comments, {
-    exclude: option("--exclude"),
-    only: option("--only"),
-    needFingerprint: args.includes("--need-fingerprint"),
-  });
+  const found = args.includes("--production")
+    ? lastProductionMarker(comments)
+    : lastMarker(comments, {
+        exclude: option("--exclude"),
+        only: option("--only"),
+        needFingerprint: args.includes("--need-fingerprint"),
+      });
   if (found) console.log(JSON.stringify(found));
 }

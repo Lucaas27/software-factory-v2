@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { createReleaseRound } from "../src/server/release-round.ts";
+import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SlackStore } from "../src/storage/slack.ts";
@@ -10,6 +11,8 @@ import { TokenStore } from "../src/storage/tokens.ts";
 
 const key = Buffer.alloc(32, 3);
 const marker = '<!-- factory-release {"kind":"update","ok":true,"preview":"https://p.example/x"} -->';
+const productionMarker =
+  '<!-- factory-production {"step":"release","ok":true,"kind":"update","deployed":true,"version":"1.0.0"} -->';
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
@@ -36,14 +39,24 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
     commits: [] as { sha: string; title: string; committedAt: number }[],
     posts: [] as { channel: string; text: string; blocks: unknown }[],
     slackOk: true,
+    tags: [] as string[],
   };
   const round = createReleaseRound(path, {
     secretKey: key,
     github: () => ({
       commitsSince: async (_o, _n, _b, since) =>
         since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
-      comments: async () => [{ id: 1, author: "github-actions[bot]", bot: true, body: marker }],
+      root: async () => null,
+      compare: async () => ({ commits: [], files: [], more: false, moreFiles: false }),
+      file: async () => "",
+      comments: async (_o, _n, sha) => [
+        { id: 1, author: "github-actions[bot]", bot: true, body: sha === "f".repeat(40) ? productionMarker : marker },
+      ],
     }),
+    releases: () =>
+      ({
+        create: async (_o: string, _n: string, input: { tag: string }) => void log.tags.push(input.tag),
+      }) as never,
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
       if (!log.slackOk) return Response.json({ ok: false, error: "ratelimited" });
@@ -53,7 +66,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
   });
   cleanups.push(() => round.close());
 
-  return { apps, repository, round, log };
+  return { apps, repository, round, log, path };
 }
 
 const commit = (sha: string, title: string) => ({ sha, title, committedAt: Date.now() });
@@ -73,7 +86,11 @@ test("what came after the root commit is posted to the owner once", async () => 
   expect(log.posts).toHaveLength(1);
   expect(log.posts[0]?.channel).toBe("U123");
   expect(JSON.stringify(log.posts[0])).toContain("Update on your phone within minutes");
-  expect(apps.appRepositories()[0]).toMatchObject({ id: repository.id, releasedSha: "bbbbbbb2" });
+  expect(apps.appRepositories()[0]).toMatchObject({
+    id: repository.id,
+    releasedSha: "bbbbbbb2",
+    lastOkSha: "bbbbbbb2",
+  });
 });
 
 test("a refused post leaves the commit unmarked, and the next round sends it", async () => {
@@ -100,4 +117,27 @@ test("without a Slack owner, a bot token or a GitHub token nothing is read or ma
 
     expect([missing, apps.appRepositories()[0]?.releasedSha]).toEqual([missing, null]);
   }
+});
+
+test("the round tells the owner how a tapped production release went", async () => {
+  const { round, log, repository, path } = open();
+  const production = new AppProductionStore(path);
+  cleanups.push(() => production.close());
+  const proposal = production.propose({
+    repositoryId: repository.id,
+    goalId: "g1",
+    sha: "f".repeat(40),
+    version: "1.0.0",
+    notes: "### Features\n* add streaks\n",
+    databaseChange: "No database change.",
+    at: new Date().toISOString(),
+  })!;
+  production.tap(proposal.id, new Date().toISOString());
+
+  await round.run();
+  await round.run();
+
+  expect(production.get(proposal.id)?.state).toBe("released");
+  expect(log.tags).toEqual(["v1.0.0"]);
+  expect(log.posts.filter((post) => JSON.stringify(post).includes("v1.0.0 is live."))).toHaveLength(1);
 });

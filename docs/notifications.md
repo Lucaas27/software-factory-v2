@@ -84,6 +84,69 @@ Saving a shared secret in Settings also puts the ones that are set into every ap
 key entered after a product exists reaches it. If a repository refuses, the save still stands and the response names
 the repository and the reason, never a value.
 
+## Releasing to production (Slack)
+
+When a goal is done and staging has been quiet, the factory posts "<App> v<version> is ready for production." with the
+changes (the first ten, then "and N more"), the database change, and a link to the commit. The title and notes are
+plain text; only the link is markup. If staging has moved on, the message says "Staging has newer commits; Release
+still sends this one." The buttons:
+
+- **Release** starts the app's `release.yml` for exactly that commit and version. A second tap, or a tap on a proposal
+  that was declined or replaced by a newer one, starts nothing and says so. Only one production step runs per app at a
+  time: while a release or restore of that app runs (or its setup is starting), Release and Restore database answer
+  "Another production step is still running for <app>. Wait for its result." and start nothing. No new proposal is made
+  while a release of the app runs. If GitHub does not start it, the proposal
+  is put back and the message says so.
+- **Set up production** replaces Release while production is not set up. It starts `setup-production.yml` on the
+  proposal's own commit (the one that passed staging), once: it creates the production Worker, database and bucket and
+  puts that version up, with no database changes and no live check. Its confirm says: "This creates the production
+  Worker, database and bucket, once, and puts up the proposed version. Tap Release after it to run its database
+  changes and make it live." When setup succeeds the same proposal is posted again with Release.
+- **Not yet** declines the proposal; the next goal brings a new one.
+- **Restore database** (offered after a failed release whose migrations ran) starts `restore-database.yml` with the
+  restore point stored from that release's own marker, never from anything typed or clicked. It is offered only when
+  the previous version was put back or nothing was deployed; it is not offered when the rollback failed and the new
+  code may still be live. The offer is withdrawn (its message shows "This no longer waits for you.") as soon as a
+  newer release of the app is tapped, and a restore is refused after a later release was tapped, because it would
+  also undo that release's database changes.
+
+The production watcher (`src/server/production-watch.ts`, in the minute release round) reads each `factory-production`
+marker, from the Actions bot only, on the commit the tap recorded. These are all the production messages, as they read:
+
+- **The proposal:** "<App> v<version> is ready for production." with the changes, the database change and a link to the
+  commit, and the buttons above. While production is not set up it carries **Set up production** instead of **Release**.
+- **Release went live:** "v1.2.0 is live." and what phones get ("Phones get it as an update within minutes." or
+  "Uploaded to App Store Connect."). If the API and web app are live but the phone step failed, it still says "is live",
+  adds the marker's reason (the phones stay on the last version) and counts as released. The phone is never rolled back:
+  it ships only after the live check passes.
+- **Release failed its live check:** "v1.2.0 failed its live check, so the previous version was put back. The database
+  was not restored." This is about the API and web app only; the phone had not been touched yet.
+- **Release failed and could not be put back:** "v1.2.0 failed, and production could not be put back to the previous
+  version. Check GitHub now." It links to the repository's Actions page.
+- **Release failed before deploying:** "v1.2.0 did not go out. Nothing changed in production." When the migration step
+  had started, it says instead "v1.2.0 did not go out. The database migrations ran (or partly ran); a restore is offered
+  next." (the last part only when a restore is offered).
+- **The restore offer** ("Restore database", its own message, ref `<release id>:restore`): only when the marker carried
+  a restore point (migrations ran) and the previous version was put back or nothing was deployed. It says it would undo everything written since that time, in UTC.
+- **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
+  failed." with the reason.
+- **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."
+  A successful setup posts nothing of its own: the proposal is posted again with Release.
+- **No result:** 75 minutes after the tap (setup start, restore start) with no marker, the step is marked failed and
+  the message says "No result from the <workflow> workflow; check it on GitHub." (`setup`, `release` or
+  `restore-database`). A release with no result is titled "A release has no result." A marker that arrives after that is
+  ignored: the item is no longer open.
+- **The checklist:** `status <app>` in a direct message (the app is matched by repository name, any case) answers
+  "<app>: what it still needs before production" and one line per item: Done, Needs you, Factory or Failed, then the item
+  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same seven items are in the dashboard's Setup card.
+
+A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
+A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a
+settled message lost its buttons, the proposal's message row is cleared so it is posted again with buttons.
+
+Only the saved owner's clicks count, each once. The buttons use the GitHub sign-in token; nothing secret is sent to
+Slack, and the audit log names the app, version and action only.
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

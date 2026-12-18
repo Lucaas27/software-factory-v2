@@ -87,3 +87,29 @@ test.each([
   const found = stopMatches([{ path, previousPath, patch: "" }], new Set()).map((match) => match.stop);
   expect(found.sort()).toEqual(expected);
 });
+
+test.each([
+  [
+    "a push trigger added to release.yml",
+    ".github/workflows/release.yml",
+    added("on:", "  push:", "    branches: [main]"),
+  ],
+  ["setup-production.yml", ".github/workflows/setup-production.yml", added("name: Set up")],
+  [
+    "restore-database.yml in a template",
+    "templates/app/.github/workflows/restore-database.yml",
+    added("name: Restore"),
+  ],
+  ["a production Worker setting", "apps/api/wrangler.production.jsonc", added('"name": "x"')],
+  ["a production Worker setting in a template", "templates/app/apps/web/wrangler.production.jsonc", added('"a": 1')],
+  ["a production workflow that could not be read", ".github/workflows/release.yml", null],
+  ["a production workflow that was only changed", ".github/workflows/release.yml", "@@ -1 +1 @@\n-a: 1\n+a: 2"],
+])("a change to %s is stopped as a release", (_name, path, patch) => {
+  expect(stops(path, patch)).toContain("release");
+});
+
+test("other workflows and Worker settings are not stopped by the production file rule", () => {
+  expect(stops(".github/workflows/ci.yml", added("name: CI"))).toEqual([]);
+  expect(stops("apps/api/wrangler.jsonc", added('"name": "x"'))).toEqual([]);
+  expect(stops("docs/release.yml", added("a: 1"))).toEqual([]);
+});

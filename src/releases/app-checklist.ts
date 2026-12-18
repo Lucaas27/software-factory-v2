@@ -1,0 +1,208 @@
+import { ActionsSecretError } from "../scm/github-secrets.ts";
+import type { AppProduction, ProductionRelease } from "../storage/app-production.ts";
+import { actionsSecretNames, requiredSharedSecrets } from "../storage/tokens.ts";
+import { ReleasePublishError } from "./github.ts";
+import { lastReleaseMarker } from "./marker.ts";
+import { lastProductionMarker } from "./production-marker.ts";
+
+// What an app repository still lacks before it can go to production, worked out from GitHub on every call and never
+// from memory. The one thing read from the factory's own database is the newest release's state, which the factory owns.
+// Only secret names are read: GitHub never sends their values and nothing here asks for them.
+
+export type ChecklistItem = {
+  item: string;
+  /** done: nothing to do. owner: the owner has to act. factory: the factory is on it or waits for a trigger. failed: it went wrong or could not be read. */
+  state: "done" | "owner" | "factory" | "failed";
+  detail?: string;
+};
+
+type Comment = { id?: number; author: string; bot?: boolean; body: string };
+
+export type ChecklistGithub = {
+  /** Names of the Actions secrets. */
+  secretNames(owner: string, name: string): Promise<string[]>;
+  /** The newest commits of a branch, newest first. */
+  recentCommits(owner: string, name: string, branch: string, limit: number): Promise<{ sha: string }[]>;
+  file(owner: string, name: string, path: string, commit: string): Promise<string>;
+  /** The newest run of a workflow file, or null when it never ran. */
+  latestRun(
+    owner: string,
+    name: string,
+    workflow: string,
+  ): Promise<{ status: string; conclusion: string | null } | null>;
+  comments(owner: string, name: string, commit: string): Promise<Comment[]>;
+};
+
+export type ChecklistStore = {
+  production(repositoryId: string): AppProduction;
+  latestRelease(repositoryId: string): ProductionRelease | null;
+};
+
+type Repository = { id: string; owner: string; name: string; defaultBranch: string };
+
+const settingsLink = "Settings → Shared by every app (/settings)";
+const placeholder = "EAS_PROJECT_ID_PLACEHOLDER";
+const appConfig = "apps/mobile/app.config.ts";
+// How far back a staging result is looked for, since the newest commit may not have been run yet.
+const stagingLookback = 5;
+const ascNames = [
+  actionsSecretNames.app_store_connect_key,
+  actionsSecretNames.app_store_connect_key_id,
+  actionsSecretNames.app_store_connect_issuer,
+];
+const requiredNames = requiredSharedSecrets.map((name) => actionsSecretNames[name]);
+
+// Only these errors carry plain words; anything else may hold a header or a body, so it is not shown.
+function words(error: unknown): string {
+  return error instanceof ReleasePublishError || error instanceof ActionsSecretError
+    ? error.message
+    : "GitHub could not be reached.";
+}
+
+/** Each item is checked on its own, so one that cannot be read does not hide the others. */
+export async function appChecklist(
+  repository: Repository,
+  github: ChecklistGithub,
+  store: ChecklistStore,
+): Promise<ChecklistItem[]> {
+  const { owner, name } = repository;
+  const once = <T>(read: () => Promise<T>) => {
+    let started: Promise<T> | undefined;
+
+    return () => {
+      started ??= read();
+
+      return started;
+    };
+  };
+  const secrets = once(() => github.secretNames(owner, name));
+  const recent = once(() => github.recentCommits(owner, name, repository.defaultBranch, stagingLookback));
+  const check = async (item: string, read: () => Promise<Omit<ChecklistItem, "item">>): Promise<ChecklistItem> => {
+    try {
+      return { item, ...(await read()) };
+    } catch (error) {
+      return { item, state: "failed", detail: words(error) };
+    }
+  };
+
+  return [
+    await check("Shared secrets are set", async () => {
+      const set = await secrets();
+      const missing = requiredNames.filter((secret) => !set.includes(secret));
+
+      return missing.length === 0
+        ? { state: "done" }
+        : { state: "owner", detail: `Add ${missing.join(", ")} in ${settingsLink}, then they are copied to the app.` };
+    }),
+    await check("Expo project ID is filled in", async () => {
+      const head = (await recent())[0];
+
+      if (!head) {
+        return { state: "factory", detail: "The repository has no commits yet." };
+      }
+
+      return (await github.file(owner, name, appConfig, head.sha)).includes(placeholder)
+        ? {
+            state: "owner",
+            detail: `Put the Expo project ID in ${appConfig} (run npx eas-cli init, or create it on expo.dev).`,
+          }
+        : { state: "done" };
+    }),
+    await check("Staging is set up", async () => {
+      const run = await github.latestRun(owner, name, "setup-staging.yml");
+
+      if (!run) {
+        return { state: "factory", detail: "The staging setup has not run yet." };
+      }
+
+      if (run.status !== "completed") {
+        return { state: "factory", detail: "The staging setup is running." };
+      }
+
+      return run.conclusion === "success"
+        ? { state: "done" }
+        : {
+            state: "failed",
+            detail: `The last staging setup run ended with ${run.conclusion ?? "no result"}. Check it on GitHub.`,
+          };
+    }),
+    await check("Staging works", async () => {
+      for (const commit of await recent()) {
+        const marker = lastReleaseMarker(await github.comments(owner, name, commit.sha));
+
+        if (marker) {
+          return marker.ok
+            ? { state: "done" }
+            : { state: "failed", detail: marker.reason ?? "The last staging run failed." };
+        }
+      }
+
+      return { state: "factory", detail: "No staging result has been reported yet." };
+    }),
+    await check("App Store Connect key is set", async () => {
+      const set = await secrets();
+      const missing = ascNames.filter((secret) => !set.includes(secret));
+
+      return missing.length === 0
+        ? { state: "done" }
+        : {
+            state: "owner",
+            detail: `Add ${missing.join(", ")} in ${settingsLink}. It is needed for the first phone build.`,
+          };
+    }),
+    await check("Production is set up", async () => {
+      const setup = store.production(repository.id);
+
+      if (!setup.setupSha) {
+        return { state: "owner", detail: "Tap Set up production in Slack when it is offered." };
+      }
+
+      // Comments from before the tap belong to an earlier try, as the watcher reads them.
+      const comments = (await github.comments(owner, name, setup.setupSha)).filter(
+        (comment) => (comment.id ?? 0) > setup.setupAfter,
+      );
+      const marker = lastProductionMarker(comments, "setup");
+
+      if (!marker) {
+        // No result for 75 minutes marks setup failed, and the button is back: say so instead of waiting for good.
+        return setup.setupState === "failed"
+          ? { state: "failed", detail: "Setting up production had no result. Tap Set up production to retry." }
+          : { state: "factory", detail: "Waiting for the result of the production setup." };
+      }
+
+      return marker.ok
+        ? { state: "done" }
+        : { state: "failed", detail: marker.reason ?? "Setting up production failed. Tap Set up production to retry." };
+    }),
+    await check("Production release", async () => releaseState(store.latestRelease(repository.id))),
+  ];
+}
+
+function releaseState(latest: ProductionRelease | null): Omit<ChecklistItem, "item"> {
+  if (!latest) {
+    return {
+      state: "factory",
+      detail: "No release yet. The factory proposes one when a goal is done and staging is quiet.",
+    };
+  }
+
+  const version = `v${latest.version}`;
+
+  switch (latest.state) {
+    case "released":
+      return { state: "done", detail: `${version} is live.` };
+    case "proposed":
+      return { state: "owner", detail: `${version} waits for your tap on Release.` };
+    case "releasing":
+      return { state: "factory", detail: `${version} is being released.` };
+    case "rolled_back":
+      return { state: "failed", detail: `${version} was rolled back. ${latest.reason ?? ""}`.trim() };
+    case "failed":
+      return { state: "failed", detail: `${version} failed. ${latest.reason ?? ""}`.trim() };
+    default:
+      return {
+        state: "factory",
+        detail: `${version} was not released. The factory proposes again after the next goal.`,
+      };
+  }
+}

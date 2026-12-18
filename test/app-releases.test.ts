@@ -32,7 +32,16 @@ test("only repositories marked as apps are listed, with the last announced commi
     apps.markApp(app.id);
     apps.markApp(app.id);
     expect(apps.appRepositories()).toEqual([
-      { id: app.id, owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null },
+      {
+        id: app.id,
+        owner: "acme",
+        name: "streaks",
+        defaultBranch: "main",
+        releasedSha: null,
+        lastOkSha: null,
+        lastOkAt: null,
+        lastFailedAt: null,
+      },
     ]);
 
     apps.markReleased(app.id, "abc123");
@@ -69,7 +78,7 @@ test("migration 067 adds the columns to a version 66 database, keeps rows, and r
     old.close();
 
     const first = openDatabase(path);
-    expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 67 });
+    expect(first.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
     expect(first.prepare("SELECT app_template, released_sha FROM repositories WHERE id = 'r1'").get()).toMatchObject({
       app_template: 0,
       released_sha: null,
@@ -79,10 +88,25 @@ test("migration 067 adds the columns to a version 66 database, keeps rows, and r
 
     // Run again from 66: the columns exist, so nothing is added twice.
     const second = openDatabase(path);
-    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 67 });
+    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 68 });
     expect(second.prepare("SELECT name FROM repositories").all()).toHaveLength(1);
     second.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("staging's last ok commit and last failure are kept", () =>
+  withStores(({ repositories, apps }) => {
+    const app = repositories.ensure(input("streaks"));
+    apps.markApp(app.id);
+
+    apps.markOk(app.id, "abc123", "2026-12-18T10:00:00.000Z");
+    apps.markFailed(app.id, "2026-12-18T11:00:00.000Z");
+
+    expect(apps.appRepositories()[0]).toMatchObject({
+      lastOkSha: "abc123",
+      lastOkAt: "2026-12-18T10:00:00.000Z",
+      lastFailedAt: "2026-12-18T11:00:00.000Z",
+    });
+  }));

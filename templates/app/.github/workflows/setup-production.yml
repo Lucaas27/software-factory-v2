@@ -1,0 +1,214 @@
+# Run once per product, only when the owner taps Set up production (safe to run again): makes the production database and
+# bucket, deploys the API (and the web app) once from marker_sha (the version the owner was shown, which has passed
+# staging), sets the Worker secrets, and leaves a marker on marker_sha. The database changes and going live are Release's.
+# Lines ending in "# web" are dropped when the product has no web app.
+name: Set up production
+on:
+  workflow_dispatch:
+    inputs:
+      marker_sha:
+        description: The main-branch commit that is set up, deployed once, and gets the result marker
+        required: true
+        type: string
+      redeploy:
+        description: Deploy the API and web app even though the database already existed (for a first run that stopped half way)
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Everything that runs repository code or holds a deploy token only reads the repository.
+    permissions:
+      contents: read
+    outputs:
+      ok: ${{ steps.summary.outputs.ok }}
+      reason: ${{ steps.summary.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit to mark
+        id: validate
+        shell: bash
+        env:
+          MARKER_SHA: ${{ inputs.marker_sha }}
+        run: |
+          [[ "$MARKER_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "marker_sha is not a full commit hash."; exit 1; }
+          git merge-base --is-ancestor "$MARKER_SHA" origin/main || { echo "marker_sha is not on the main branch."; exit 1; }
+          # Production only ever comes from the main branch.
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "This run is not on the main branch."; exit 1; }
+          # Everything after this builds and deploys the checked commit, not whatever main's newest commit is.
+          git checkout --detach "$MARKER_SHA"
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        id: install
+      - name: Create the database and bucket when missing
+        id: resources
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          BUCKET="$DB-files"
+          FIND='import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)'
+          # Only the run that creates the database deploys; a lookup that fails stops the run. Later runs never deploy.
+          CREATED=false
+          if npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB" > /dev/null; then
+            echo "Database $DB already exists."
+          else
+            npx wrangler d1 create "$DB"
+            CREATED=true
+          fi
+          BUCKETS=$(npx wrangler r2 bucket list)
+          if grep -Eq "^name:[[:space:]]+$BUCKET\$" <<< "$BUCKETS"; then
+            echo "Bucket $BUCKET already exists."
+          else
+            npx wrangler r2 bucket create "$BUCKET"
+          fi
+          # Written once, at the end, so the output cannot hold two values.
+          echo "created=$CREATED" >> "$GITHUB_OUTPUT"
+      - name: Deploy the API once, only on the run that created the database
+        id: api
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CREATED: ${{ steps.resources.outputs.created }}
+          REDEPLOY: ${{ inputs.redeploy }}
+        run: |
+          # A second run must not put a version on production: only a release does that, with its restore point,
+          # migrations, live checks and rollback. The owner can force the first deploy with redeploy.
+          if [ "$CREATED" != true ] && [ "$REDEPLOY" != true ]; then
+            echo "The database already existed, so the API is left as it is. Use Release to deploy."
+            exit 0
+          fi
+          # Deploying first means the Worker exists, so listing its secrets below can only fail for a real reason.
+          DB=$(node scripts/names.mjs worker "{{slug}}" production)
+          ID=$(npx wrangler d1 list --json | node --input-type=module -e 'import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)' "$DB")
+          # The real ID goes into a temporary config that is never committed.
+          CONFIG=apps/api/wrangler.production.tmp.jsonc
+          sed "s/production-database-id/$ID/" apps/api/wrangler.production.jsonc > "$CONFIG"
+          trap 'rm -f "$CONFIG"' EXIT
+          npx wrangler deploy --config "$CONFIG"
+      - name: Set the Worker secrets
+        id: secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          # Any failure here stops the run: an unreadable list must never look like "no secrets".
+          EXISTING=$(npx wrangler secret list --name "$API" --format json)
+          # Made once and never overwritten, so existing sessions stay valid.
+          if grep -q '"BETTER_AUTH_SECRET"' <<< "$EXISTING"; then
+            echo "BETTER_AUTH_SECRET is already set."
+          else
+            openssl rand -hex 32 | npx wrangler secret put BETTER_AUTH_SECRET --name "$API" > /dev/null
+          fi
+          if [ -n "$RESEND_API_KEY" ]; then
+            printf %s "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY --name "$API" > /dev/null
+          else
+            echo "RESEND_API_KEY is not set; email stays switched off."
+          fi
+      - name: Build and deploy the web app, only on the run that created the database # web
+        id: web # web
+        shell: bash # web
+        env: # web
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
+          CREATED: ${{ steps.resources.outputs.created }} # web
+          REDEPLOY: ${{ inputs.redeploy }} # web
+        run: | # web
+          if [ "$CREATED" != true ] && [ "$REDEPLOY" != true ]; then # web
+            echo "The database already existed, so the web app is left as it is. Use Release to deploy." # web
+            exit 0 # web
+          fi # web
+          npm run build -w @app/web # web
+          (cd apps/web && npx wrangler deploy --config wrangler.production.jsonc) # web
+      - name: Note a cancellation
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
+      - name: Summarize what happened
+        id: summary
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          RESOURCES: ${{ steps.resources.outcome }}
+          API: ${{ steps.api.outcome }}
+          SECRETS: ${{ steps.secrets.outcome }}
+          WEB: ${{ steps.web.outcome }} # web
+        run: |
+          OK=false
+          REASON=""
+          # Reasons are fixed sentences; logs never go into the comment.
+          if [ "${CANCELLED:-}" = true ]; then REASON="The run was cancelled before it finished."
+          elif [ "$CHECKOUT" != success ]; then REASON="Fetching the repository failed."
+          elif [ "$VALIDATE" != success ]; then REASON="The commit to mark is not on the main branch, so nothing was set up."
+          elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed."
+          elif [ "$RESOURCES" != success ]; then REASON="Creating the production database or bucket failed."
+          elif [ "$API" != success ]; then REASON="Deploying the production API failed."
+          elif [ "$SECRETS" != success ]; then REASON="Setting the production secrets failed."
+          elif [ "$WEB" != success ]; then REASON="Deploying the production web app failed."; # web
+          else OK=true
+          fi
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+  marker:
+    # Posts the one marker comment. It runs no install step and only the small scripts it needs.
+    needs: setup
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Build the marker line
+        id: build
+        shell: bash
+        env:
+          SETUP_RESULT: ${{ needs.setup.result }}
+          OK: ${{ needs.setup.outputs.ok }}
+          REASON: ${{ needs.setup.outputs.reason }}
+          MARKER_SHA: ${{ inputs.marker_sha }}
+        run: |
+          # Without a full commit hash there is no commit to leave the marker on.
+          [[ "$MARKER_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "marker_sha is not a full commit hash, so no marker can be posted."; exit 1; }
+          # No outputs at all means the setup job stopped before it could summarize.
+          if [ -z "$OK" ]; then
+            OK=false
+            REASON="The setup run stopped before it could report."
+            if [ "$SETUP_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
+          fi
+          RESULT=$(jq -nc --arg ok "$OK" --arg reason "$REASON" '{step: "setup", ok: ($ok == "true")} + (if $reason != "" then {reason: $reason} else {} end)')
+          # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
+          MARKER=$(node scripts/production-marker.mjs "$RESULT")
+          echo "marker=$MARKER" >> "$GITHUB_OUTPUT"
+      - name: Post the marker on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MARKER_SHA: ${{ inputs.marker_sha }}
+          MARKER: ${{ steps.build.outputs.marker }}
+        run: gh api "repos/$REPO/commits/$MARKER_SHA/comments" -f body="$MARKER" --silent

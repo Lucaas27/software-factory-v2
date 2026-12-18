@@ -8,6 +8,10 @@ export type AppRepository = {
   name: string;
   defaultBranch: string;
   releasedSha: string | null;
+  // What staging last showed: the newest commit with an ok marker and when it was announced, and the last failure.
+  lastOkSha: string | null;
+  lastOkAt: string | null;
+  lastFailedAt: string | null;
 };
 
 const row = z.object({
@@ -16,6 +20,9 @@ const row = z.object({
   name: z.string(),
   default_branch: z.string(),
   released_sha: z.string().nullable(),
+  last_ok_sha: z.string().nullable(),
+  last_ok_at: z.string().nullable(),
+  last_failed_at: z.string().nullable(),
 });
 
 /** Which repositories started from the app template, and how far their commits have been told to Slack. */
@@ -29,7 +36,7 @@ export class AppReleaseStore {
   appRepositories(): AppRepository[] {
     return this.db
       .prepare(
-        `SELECT id, owner, name, default_branch, released_sha FROM repositories
+        `SELECT id, owner, name, default_branch, released_sha, last_ok_sha, last_ok_at, last_failed_at FROM repositories
          WHERE app_template = 1 AND removed = 0 AND provider = 'github' ORDER BY owner COLLATE NOCASE, name COLLATE NOCASE`,
       )
       .all()
@@ -42,12 +49,33 @@ export class AppReleaseStore {
           name: found.name,
           defaultBranch: found.default_branch,
           releasedSha: found.released_sha,
+          lastOkSha: found.last_ok_sha,
+          lastOkAt: found.last_ok_at,
+          lastFailedAt: found.last_failed_at,
         };
       });
   }
 
+  /** Whether the repository started from the app template. */
+  isApp(id: string): boolean {
+    return (
+      this.db.prepare("SELECT 1 FROM repositories WHERE id = ? AND app_template = 1 AND removed = 0").get(id) !==
+      undefined
+    );
+  }
+
   markReleased(id: string, sha: string): void {
     this.db.prepare("UPDATE repositories SET released_sha = ? WHERE id = ?").run(sha, id);
+  }
+
+  /** An announced ok staging marker: this commit is the candidate for production from `at` on. */
+  markOk(id: string, sha: string, at: string): void {
+    this.db.prepare("UPDATE repositories SET last_ok_sha = ?, last_ok_at = ? WHERE id = ?").run(sha, at, id);
+  }
+
+  /** An announced failed staging marker, or a commit no staging run reported on. */
+  markFailed(id: string, at: string): void {
+    this.db.prepare("UPDATE repositories SET last_failed_at = ? WHERE id = ?").run(at, id);
   }
 
   /** Safe to repeat: an approval that is retried marks the same repository again. */

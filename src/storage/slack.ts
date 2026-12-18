@@ -6,8 +6,8 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question" | "brief" | "notice" | "look" | "design_failed";
-const slackKind = z.enum(["item", "question", "brief", "notice", "look", "design_failed"]);
+export type SlackKind = "item" | "question" | "brief" | "notice" | "look" | "design_failed" | "production";
+const slackKind = z.enum(["item", "question", "brief", "notice", "look", "design_failed", "production"]);
 const noticeStatus = z.enum(["goal_finished", "lead_paused", "lead_limit"]);
 
 /** Something the owner is told and has nothing to do about. */
@@ -96,6 +96,12 @@ const answerable = `(j.state = 'waiting' OR (j.state = 'interrupted' AND json_ex
 const designGaveUp = `(p.state IN ('failed', 'stopped') OR (p.state = 'interrupted' AND COALESCE(json_extract((
   SELECT data FROM job_events WHERE job_id = p.id ORDER BY sequence DESC LIMIT 1
 ), '$.step'), '') <> 'park_question'))`;
+// A production message is about one release in one phase: `<release id>:<phase>`. `setup` offers Set up production,
+// `release` offers Release; later phases (results, a restore offer) add a phase here and need no schema change.
+const productionRelease = (ref: string) => `substr(${ref}, 1, instr(${ref} || ':', ':') - 1)`;
+// What a proposal shows, for the message to be built from.
+const proposalShows = `json_object('repository', r.owner || '/' || r.name, 'version', pr.version, 'notes', pr.notes,
+  'databaseChange', pr.database_change, 'sha', pr.sha, 'lastOkSha', r.last_ok_sha, 'bookmarkAt', pr.bookmark_at)`;
 // A failed design's message is about one failure: `<planner job>:<its version>`.
 const failedJob = (ref: string) => `substr(${ref}, 1, instr(${ref}, ':') - 1)`;
 const failedVersion = (ref: string) => `CAST(substr(${ref}, instr(${ref}, ':') + 1) AS INTEGER)`;
@@ -223,6 +229,20 @@ export class SlackStore {
         WHERE g.look_check = 1 AND g.looked_at IS NULL AND g.archived = 0 AND ${finishedGoal("g")}
           AND NOT EXISTS (SELECT 1 FROM goals fx WHERE fx.fixes_goal_id = g.id AND fx.archived = 0
             AND fx.state <> 'cancelled' AND NOT ${finishedGoal("fx")})
+        UNION ALL
+        -- A release proposed and not yet dealt with. Once production is set up it is posted again, offering Release.
+        SELECT 'production', pr.id || ':' || CASE WHEN COALESCE(ap.setup_state, 'none') = 'done' THEN 'release' ELSE 'setup' END,
+          NULL, pr.goal_id, NULL, r.name, ${proposalShows}, NULL, '', '[]', '[]', 0, NULL, '[]',
+          CAST(strftime('%s', pr.proposed_at) AS INTEGER) * 1000, NULL
+        FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
+        LEFT JOIN app_production ap ON ap.repository_id = pr.repository_id
+        WHERE pr.state = 'proposed' AND r.removed = 0
+        UNION ALL
+        -- A restore offered after a release that failed: its own message, with the Restore database button.
+        SELECT 'production', pr.id || ':restore', NULL, pr.goal_id, NULL, r.name, ${proposalShows}, NULL, '', '[]', '[]',
+          0, NULL, '[]', CAST(strftime('%s', pr.finished_at) AS INTEGER) * 1000, NULL
+        FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
+        WHERE pr.restore_state = 'offered' AND r.removed = 0
       ) w
       WHERE NOT EXISTS (SELECT 1 FROM slack_messages m WHERE m.kind = w.kind AND m.ref = w.ref)
       ORDER BY at LIMIT 10
@@ -274,6 +294,12 @@ export class SlackStore {
           '' AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches, 0 AS secrets,
           NULL AS design_version, '[]' AS design_paths, g.design
         FROM goals g WHERE g.planner_job_id = ${failedJob("?1")}`,
+      production: `
+        SELECT 'production' AS kind, ?1 AS ref, NULL AS job_id, pr.goal_id, NULL AS number, r.name AS title,
+          ${proposalShows} AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches,
+          0 AS secrets, NULL AS design_version, '[]' AS design_paths
+        FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
+        WHERE pr.id = ${productionRelease("?1")}`,
       notice: null,
       look: null,
     }[kind];
@@ -399,6 +425,19 @@ export class SlackStore {
       SELECT m.kind, m.ref, m.channel, m.ts,
         CASE COALESCE(i.state, '') WHEN 'allowed' THEN 'You allowed this.' WHEN 'replied' THEN 'You replied.'
           ELSE CASE
+            WHEN m.kind = 'production' THEN CASE
+              WHEN m.ref LIKE '%:restore' THEN CASE pr.restore_state
+                WHEN 'restoring' THEN 'Restoring the database.'
+                WHEN 'restored' THEN 'The database was restored.'
+                WHEN 'failed' THEN 'The restore failed.'
+                ELSE 'This no longer waits for you.'
+              END
+              WHEN pr.state = 'declined' THEN 'You said not yet.'
+              WHEN pr.state = 'superseded' THEN 'A newer release was proposed.'
+              WHEN pr.state = 'proposed' AND COALESCE(ap.setup_state, 'none') = 'done' THEN 'Production is set up.'
+              WHEN pr.state = 'proposed' THEN 'Setting up production.'
+              ELSE 'This was tapped, and the result follows.'
+            END
             WHEN m.kind = 'design_failed' AND fg.state = 'draft' AND fg.archived = 0 THEN 'The planner is trying again.'
             WHEN lg.looked_at IS NOT NULL THEN 'You said it looks right.'
             WHEN q.answer IS NOT NULL THEN 'This was answered.'
@@ -417,6 +456,8 @@ export class SlackStore {
       LEFT JOIN goals lg ON m.kind = 'look' AND lg.id = substr(m.ref, 1, instr(m.ref, ':') - 1)
       LEFT JOIN goals fg ON m.kind = 'design_failed' AND fg.planner_job_id = ${failedJob("m.ref")}
       LEFT JOIN jobs fp ON fp.id = fg.planner_job_id
+      LEFT JOIN app_production_releases pr ON m.kind = 'production' AND pr.id = ${productionRelease("m.ref")}
+      LEFT JOIN app_production ap ON ap.repository_id = pr.repository_id
       -- open = 3: a brief changed while its goal was a draft keeps its design link until the goal is approved or ended.
       WHERE (m.open = 3 AND (g.id IS NULL OR g.state <> 'draft' OR g.archived = 1)) OR (m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
@@ -428,6 +469,11 @@ export class SlackStore {
         -- Tried again, or the goal is gone: this failure no longer waits for the owner.
         WHEN 'design_failed' THEN fg.id IS NULL OR fg.state <> 'draft' OR fg.archived = 1
           OR fp.version <> ${failedVersion("m.ref")}
+        -- A proposal stops waiting once it is not a proposal. The one that offers Set up production also stops when
+        -- setup has started, because then the next message offers Release.
+        WHEN 'production' THEN CASE WHEN m.ref LIKE '%:restore' THEN pr.id IS NULL OR pr.restore_state <> 'offered'
+          ELSE pr.id IS NULL OR pr.state <> 'proposed'
+            OR (m.ref LIKE '%:setup' AND COALESCE(ap.setup_state, 'none') IN ('starting', 'done')) END
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END)

@@ -12,6 +12,7 @@ import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/go
 import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
 import {
+  actionsSecretNames,
   missingSharedSecrets,
   sharedSecretLabel,
   sharedSecretNames,
@@ -73,15 +74,6 @@ type SharedName = (typeof sharedSecretNames)[number];
 
 const message = "docs: add the approved design";
 const appMessage = "feat: start the app from the template and add the approved design";
-// Each shared secret under the name the app repository's workflows read it by.
-const actionsSecretNames: Record<SharedName, string> = {
-  cloudflare: "CLOUDFLARE_API_TOKEN",
-  expo: "EXPO_TOKEN",
-  resend: "RESEND_API_KEY",
-  app_store_connect_key: "APP_STORE_CONNECT_KEY",
-  app_store_connect_key_id: "APP_STORE_CONNECT_KEY_ID",
-  app_store_connect_issuer: "APP_STORE_CONNECT_ISSUER",
-};
 const signInAgain = "Sign out, sign in with GitHub again, then approve.";
 // Goals being approved in this process. Slack handles taps side by side and each tap is a new event, so a second
 // tap would otherwise create the repository or commit the design twice.
@@ -395,7 +387,7 @@ export function githubProjects(tokens: Pick<TokenStore, "read">, fetcher: typeof
 }
 
 /** The owner's token, from signing in with GitHub. It needs `repo` and `workflow`. */
-function accountToken(tokens: Pick<TokenStore, "read">): string {
+export function accountToken(tokens: Pick<TokenStore, "read">): string {
   const token = tokens.read("github_account");
 
   if (!token) {

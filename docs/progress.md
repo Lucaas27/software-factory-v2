@@ -163,9 +163,54 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
   repository. A commit with no marker is reported as "no staging result" after 75 minutes, longer than the staging
   workflow's 60-minute job limit.
+- Production state (`src/releases/production-marker.ts`, `src/storage/app-production.ts`, migration 068): the parser
+  for the `factory-production` marker (steps setup, release, restore; tied to the template's
+  `scripts/production-marker.mjs` by a test that runs the script; trusted only from `github-actions[bot]`), and
+  `AppProductionStore` with each app's setup state and every proposed production release (one per goal, tapped once,
+  finished from its own marker, with the restore bookmark kept on the row). App repositories
+  refuse the automatic release setting (409 from the dashboard API; turning it off stays allowed) and
+  `autoReleasing()` leaves them out.
+- Production proposals (`src/releases/production-proposal.ts`, run in the same minute round as the release watch, in its
+  own try): the watch records the newest announced ok staging commit with its announce time and the last failure
+  (`last_ok_sha`, `last_ok_at`, `last_failed_at`; each outcome in a batch gets its own millisecond so order holds). A
+  proposal's identity is (repository, commit): a commit with a proposal in any state is never proposed again. What
+  triggers one is a goal first seen done after the repository's newest proposal (`app_goals_done`; goals done when
+  the repository was first looked at are baseline and trigger nothing). The candidate is the newest ok commit,
+  announced after that goal finished, at least 60 minutes ago, with no failure since, and not already live. The
+  version, notes and database change come from GitHub's compare (up to 1000 commits) between the last release (or
+  the root commit) and the candidate, with the added `apps/api/migrations/*.sql` read at the candidate; no model is
+  asked. Subjects are made plain; what could not be read is said ("and more", "More changes were not checked.").
+- Production buttons (`src/slack/handle.ts`, `src/server/production-actions.ts`): a proposal is posted once as a `production`
+  Slack message (ref `<release id>:setup` or `:release`, so Set up production and Release are separate messages and
+  setup finishing posts the Release one without a schema change; later result and restore messages are new phases of
+  the same ref). **Release** taps the row (once), dispatches `release.yml` with `sha` and `version` from the stored
+  row, and puts the row back to `proposed` if GitHub refuses. **Set up production** records the proposal's own sha
+  with `markSetupStarting` and dispatches `setup-production.yml` with it as `marker_sha` (never `redeploy`); the workflow
+  checks `marker_sha` out and deploys it.
+  **Restore database** takes the bookmark and commit only from the release row (one guarded `UPDATE ... RETURNING`).
+  **Not yet** declines. They use the sign-in token that starts staging's setup; a click is obeyed once, only from the
+  saved owner, and only while the proposal is still tappable. `dispatchWorkflow` takes validated `inputs`.
+- Production watcher (B4): `watchProduction` runs in the minute release round, reads production markers (bot only) and
+  tells Slack; a failed post is retried, nothing is announced twice; 75 minutes without a marker fails the step. A
+  rolled-back or pre-deploy failure with a restore point offers Restore database as the `<id>:restore` message (set by
+  `finish` itself, only when rolled back or nothing was deployed). `finish`
+  now records `rolledBack: false` as failed even when the API is live. Untap and cancels clear the proposal's message so
+  it is posted again; a stale Set up production tap says production is already set up.
+- Final review fixes: one production step in flight per repository (`tap` and `startRestore` refuse while a release or
+  restore runs or setup is starting; proposals wait while a release runs), restore offers withdrawn when a newer release
+  is tapped and refused after it, a path-based lead stop on `setup-production.yml`, `release.yml`, `restore-database.yml`
+  and `apps/*/wrangler.production.jsonc`, setup deploys the proposal's sha, and several message and checklist fixes.
+- Setup checklist (B5): `appChecklist` (`src/releases/app-checklist.ts`) gives an app repository seven items, each read from
+  GitHub on every call (secret names only, the Expo project ID in `app.config.ts`, the latest `setup-staging.yml` run, the
+  staging and production-setup markers) except the newest release row, which the factory's own database holds. An item
+  that cannot be read is `failed` in plain words and the rest still show. It is shown by Slack `status <app>` (matched by
+  repository name, any case; plain `status` is unchanged), by `GET …/{provider}/{owner}/{name}/checklist` (404 for a
+  non-app repository) and by a "Setup" card in each repository's dashboard card. The Actions secret names are one list in
+  `src/storage/tokens.ts` (`actionsSecretNames`), shared with product approval.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.
+- Production docs (B6): the playbook, `docs/deployment.md` (owner steps), `docs/notifications.md` (every production message), `docs/architecture.md` and the unproven list in `docs/HANDOFF.md` and the template README now describe production setup and release as built: the phone ships only after the live check and is never rolled back.
 - Template docs: `templates/app/README.md` (placeholders, layout, workflows) and `playbook/app.md`; the release path is
   described in `docs/HANDOFF.md`, `docs/deployment.md` and `docs/notifications.md`.
 

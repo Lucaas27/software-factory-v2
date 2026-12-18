@@ -162,6 +162,36 @@ request is not local if its Host is anything else or it carries `Forwarded`, `Vi
 non-loopback `X-Forwarded-For`, a differing `X-Forwarded-Host` or `X-Forwarded-Proto: https`. Never set it behind a
 proxy that rewrites Host to localhost.
 
+## Production for an app
+
+An app made from the template reaches production only through your taps in Slack. The factory never deploys anything
+itself and never holds a production secret: the app repository's own workflows do the work, with the Cloudflare and Expo
+tokens you saved in Settings.
+
+1. **Check the Slack message or `status <app>`** for what is missing. It lists seven items and says which ones need you.
+2. **Set up production** (once per app). When a goal is done and staging has been quiet, the factory proposes a
+   release. While production is not set up the proposal has **Set up production** instead of **Release**. Tap it. The
+   app's `setup-production.yml` makes the production database and storage bucket, deploys the API (and the web app) of the
+   proposed version once (it has passed staging; its database changes and the live check wait for Release), and
+   makes the sign-in secret itself. The app shows an unmigrated database until you tap **Release**. Production runs on `workers.dev` addresses until you buy a domain. When it
+   succeeds, the same proposal is posted again with **Release**. If it fails, Slack says why; tap **Set up production** again.
+3. **Release** (every time). Tap it on a proposal. The workflow checks the commit, applies add-only database changes,
+   deploys, and checks that the API and web app answer. If they do not, it puts the previous version back. Slack offers
+   **Restore database** only when the migrations ran and the previous version was put back (or the release did not
+   deploy). Only one production step runs per app at a time. The phone moves only after that check passes: an update when only code changed, or a build
+   uploaded to App Store Connect when the native part changed. A phone failure leaves the API and web live and phones on
+   the last version. Restoring the database undoes everything written since the restore point, so read the offer first.
+4. **App Store Connect key** (only for a phone build). In Settings, "Shared by every app", save the App Store Connect
+   key, key ID and issuer ID. They are copied into each app repository as the Actions secrets `APP_STORE_CONNECT_KEY`
+   (the key file, base64), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER`. They need the Apple Developer
+   Program. Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
+   was skipped, and the next release builds. Also create the app in App Store Connect and the Expo project first (see the
+   template README, "First phone build"). Submitting for Apple's review is not done by the factory.
+5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The
+   Cloudflare account, the Apple Developer Program and any domain stay your decisions and your bills.
+
+An app's repository refuses the automatic release setting: a production release always needs your tap.
+
 ## Back up
 
 The database is in WAL mode: **never copy `factory.sqlite` alone**. Use SQLite's backup, which also checks integrity and

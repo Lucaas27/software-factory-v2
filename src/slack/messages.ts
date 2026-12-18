@@ -315,6 +315,166 @@ export function designFailedMessage(pending: SlackPending, origin?: string): Sla
   return message(headline, blocks);
 }
 
+const proposalShows = z.object({
+  repository: z.string(),
+  version: z.string(),
+  notes: z.string(),
+  databaseChange: z.string(),
+  sha: z.string(),
+  lastOkSha: z.string().nullable(),
+  bookmarkAt: z.string().nullish(),
+});
+const proposalChangesMax = 10;
+
+/** The change lines of release notes: their bullets, without the markdown around them. */
+function changeLines(notes: string): string[] {
+  return (
+    notes
+      .split("\n")
+      .map((text) => /^\s*[*-]\s+(.*\S)\s*$/.exec(text)?.[1])
+      .filter((text): text is string => text !== undefined)
+      // The notes end each line with a link to its pull request, which plain text would show as raw markup.
+      .map((text) => text.replace(/\s*\(\[#\d+\]\([^)]*\)\)\s*$/, ""))
+  );
+}
+
+/**
+ * A release is ready for production. The title, the notes and the database change come from commits and migrations,
+ * so they are plain text; only the commit link is markup. Its ref says which button it offers: `<id>:setup` offers
+ * Set up production, `<id>:release` offers Release.
+ */
+export function proposalMessage(pending: SlackPending): SlackText {
+  const shows = proposalShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const offersRelease = pending.ref.endsWith(":release");
+  const changes = changeLines(shows.notes);
+  const listed = changes.slice(0, proposalChangesMax).map((change) => `• ${change}`);
+  const more = changes.length - listed.length;
+  const blocks: Block[] = [
+    section(`${pending.title} v${shows.version} is ready for production.`),
+    section(
+      listed.length
+        ? `What changed:\n${listed.join("\n")}${more > 0 ? `\nand ${more} more` : ""}`
+        : "What changed: nothing listed.",
+    ),
+    section("Staging ran this commit without problems."),
+    section(`Database: ${shows.databaseChange}`),
+  ];
+
+  if (shows.lastOkSha && shows.lastOkSha !== shows.sha) {
+    blocks.push(section("Staging has newer commits; Release still sends this one."));
+  }
+
+  // Both come from the database; a commit link is only made from what has the shape of one.
+  if (/^[0-9a-f]{7,64}$/.test(shows.sha) && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(shows.repository)) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `<https://github.com/${shows.repository}/commit/${shows.sha}|Commit>`,
+        verbatim: true,
+      },
+    });
+  }
+
+  const label = offersRelease ? "Release" : "Set up production";
+  blocks.push(
+    {
+      type: "context",
+      elements: [
+        plain(
+          offersRelease ? "Tap Release or Not yet." : "Production is not set up yet. Tap Set up production or Not yet.",
+        ),
+      ],
+    },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: offersRelease ? "release" : "set_up_production",
+          style: "primary",
+          text: plain(label),
+          value: id,
+          confirm: {
+            title: plain(offersRelease ? `Release v${shows.version}?` : "Set up production?"),
+            text: plain(
+              offersRelease
+                ? "It goes live for everyone. If its checks fail, the previous version is put back."
+                : "This creates the production Worker, database and bucket, once, and puts up the proposed version. Tap Release after it to run its database changes and make it live.",
+            ),
+            confirm: plain(label),
+            deny: plain("Cancel"),
+          },
+        },
+        { type: "button", action_id: "not_yet", text: plain("Not yet"), value: id },
+      ],
+    },
+  );
+
+  return message("A release is ready for production.", blocks);
+}
+
+/** A time as the owner reads it: UTC, to the minute. Anything that is not a time is left out. */
+export function readableTime(iso: string | null | undefined): string | null {
+  const time = Date.parse(iso ?? "");
+
+  return Number.isNaN(time) ? null : `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * The offer to restore the database after a failed release. Its button restores to the release's own restore point,
+ * which the click does not carry; it says what that undoes: everything written since the point's time.
+ */
+export function restoreOfferMessage(pending: SlackPending): SlackText {
+  const shows = proposalShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const since = readableTime(shows.bookmarkAt) ?? "the restore point";
+  const undo = `This would undo everything written to the production database since ${since}, including by your users.`;
+
+  return message("The production database can be restored.", [
+    section(`${pending.title} v${shows.version}: the database can be put back to how it was before this release.`),
+    section(undo),
+    { type: "context", elements: [plain("Tap Restore database only if you want that.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "restore_database",
+          style: "danger",
+          text: plain("Restore database"),
+          value: id,
+          confirm: {
+            title: plain("Restore the database?"),
+            text: plain(undo),
+            confirm: plain("Restore database"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    },
+  ]);
+}
+
+/**
+ * What the owner is told about a production step. `summary` is fixed words (a phone shows it and Slack reads it as
+ * markup); the lines can hold a marker's reason, so they are plain text. The Actions link is built from a checked name.
+ */
+export function productionNote(summary: string, lines: string[], repository: string | null = null): SlackText {
+  const blocks: Block[] = lines.filter((line) => line.trim() !== "").map((line) => section(line));
+  const [owner, name] = repository?.split("/") ?? [];
+
+  if (repository && /^[A-Za-z0-9-]{1,39}$/.test(owner ?? "") && /^[A-Za-z0-9._-]{1,100}$/.test(name ?? "")) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `<https://github.com/${repository}/actions|Open GitHub Actions>`, verbatim: true },
+    });
+  }
+
+  return message(summary, blocks);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {
@@ -371,7 +531,11 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
         ? lookMessage(shown, origin)
         : shown.kind === "design_failed"
           ? designFailedMessage(shown, origin)
-          : itemMessage(shown, origin);
+          : shown.kind === "production"
+            ? shown.ref.endsWith(":restore")
+              ? restoreOfferMessage(shown)
+              : proposalMessage(shown)
+            : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

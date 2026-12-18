@@ -8,7 +8,11 @@ const API_ROOT = "https://api.github.com/";
 const segment = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
 const sha = z.string().regex(/^[0-9a-f]{7,64}$/);
 const branchName = z.string().regex(/^[A-Za-z0-9._/-]{1,200}$/);
+const filePath = z.string().regex(/^[A-Za-z0-9._/-]{1,200}$/);
 const titleMax = 300;
+const comparePages = 10;
+// GitHub lists at most this many files of a comparison.
+const githubFileCap = 300;
 const apiCommit = z.object({
   sha,
   commit: z.object({
@@ -16,6 +20,11 @@ const apiCommit = z.object({
     committer: z.object({ date: z.string() }).nullish(),
     author: z.object({ date: z.string() }).nullish(),
   }),
+});
+const apiCompare = z.object({
+  commits: z.array(apiCommit),
+  total_commits: z.number().int().optional(),
+  files: z.array(z.object({ filename: z.string(), status: z.string() })).optional(),
 });
 const apiComments = z.array(
   z.object({
@@ -39,14 +48,14 @@ function toCommit(value: z.infer<typeof apiCommit>) {
 export function githubCommits(options: { token: string; fetcher?: typeof fetch }) {
   const fetcher = options.fetcher ?? fetch;
 
-  async function get(path: string): Promise<Response> {
+  async function get(path: string, accept = "application/vnd.github+json"): Promise<Response> {
     try {
       return await fetcher(new URL(path, API_ROOT), {
         method: "GET",
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
         headers: {
-          Accept: "application/vnd.github+json",
+          Accept: accept,
           Authorization: `Bearer ${options.token}`,
           "X-GitHub-Api-Version": "2022-11-28",
         },
@@ -54,6 +63,24 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
     } catch {
       throw new ReleasePublishError("GitHub could not be reached. Try again.");
     }
+  }
+
+  // One commit per page, so the last page is the root commit; no last page means the head is the root (null).
+  async function rootFrom(list: string, head: Response): Promise<string | null> {
+    const last = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(head.headers.get("link") ?? "")?.[1];
+
+    if (!last) {
+      return null;
+    }
+
+    const page = await get(`${list}&page=${Number(last)}`);
+    const root = page.ok ? z.array(apiCommit).safeParse(await page.json().catch(() => null)) : undefined;
+
+    if (!root?.success || !root.data[0]) {
+      throw new ReleasePublishError(`GitHub answered ${page.status} when listing commits.`);
+    }
+
+    return root.data[0].sha;
   }
 
   const base = (owner: string, name: string) => `repos/${segment.parse(owner)}/${segment.parse(name)}`;
@@ -83,21 +110,11 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
           throw new ReleasePublishError(`GitHub answered ${head.status} when listing commits.`);
         }
 
-        // One commit per page, so the last page is the root commit; no last page means the head is the root.
-        const last = /[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(head.headers.get("link") ?? "")?.[1];
+        from = await rootFrom(list, head);
 
-        if (!last) {
+        if (!from) {
           return [];
         }
-
-        const page = await get(`${list}&page=${Number(last)}`);
-        const root = page.ok ? z.array(apiCommit).safeParse(await page.json().catch(() => null)) : undefined;
-
-        if (!root?.success || !root.data[0]) {
-          throw new ReleasePublishError(`GitHub answered ${page.status} when listing commits.`);
-        }
-
-        from = root.data[0].sha;
       }
 
       const response = await get(`${where}/compare/${sha.parse(from)}...${encodeURIComponent(ref)}?per_page=100`);
@@ -133,6 +150,103 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
       }
 
       return body.data.map(toCommit);
+    },
+
+    /** The newest commits of a branch, newest first (at most `limit`). An empty repository gives none. */
+    async recent(owner: string, name: string, branch: string, limit: number): Promise<{ sha: string }[]> {
+      const response = await get(
+        `${base(owner, name)}/commits?sha=${encodeURIComponent(branchName.parse(branch))}&per_page=${Math.min(Math.max(limit, 1), 100)}`,
+      );
+
+      if (response.status === 409) {
+        return [];
+      }
+
+      if (!response.ok) {
+        throw new ReleasePublishError(`GitHub answered ${response.status} when listing commits.`);
+      }
+
+      const body = z.array(apiCommit).safeParse(await response.json().catch(() => null));
+
+      if (!body.success) {
+        throw new ReleasePublishError("GitHub's list of commits could not be read.");
+      }
+
+      return body.data.map((commit) => ({ sha: commit.sha }));
+    },
+
+    /** The repository's root commit, or null for an empty repository or one with a single commit. */
+    async root(owner: string, name: string, branch: string): Promise<string | null> {
+      const list = `${base(owner, name)}/commits?sha=${encodeURIComponent(branchName.parse(branch))}&per_page=1`;
+      const head = await get(list);
+
+      if (head.status === 409) {
+        return null;
+      }
+
+      if (!head.ok) {
+        throw new ReleasePublishError(`GitHub answered ${head.status} when listing commits.`);
+      }
+
+      return await rootFrom(list, head);
+    },
+
+    /**
+     * What changed from `from` to `to`: the commits, oldest first (up to ten pages of a hundred), and the files with
+     * how each changed. `more` says commits remain beyond those listed; `moreFiles` that GitHub's cap of 300 files
+     * may have hidden some.
+     */
+    async compare(owner: string, name: string, from: string, to: string) {
+      const where = `${base(owner, name)}/compare/${sha.parse(from)}...${sha.parse(to)}`;
+      const commits: { sha: string; title: string }[] = [];
+      const files = new Map<string, string>();
+      let total = 0;
+
+      for (let page = 1; page <= comparePages; page++) {
+        const response = await get(`${where}?per_page=100&page=${page}`);
+
+        if (!response.ok) {
+          throw new ReleasePublishError(`GitHub answered ${response.status} when comparing commits.`);
+        }
+
+        const body = apiCompare.safeParse(await response.json().catch(() => null));
+
+        if (!body.success) {
+          throw new ReleasePublishError("GitHub's comparison could not be read.");
+        }
+
+        total = body.data.total_commits ?? body.data.commits.length;
+        commits.push(...body.data.commits.map((commit) => ({ sha: commit.sha, title: toCommit(commit).title })));
+
+        for (const file of body.data.files ?? []) {
+          files.set(file.filename, file.status);
+        }
+
+        if (body.data.commits.length < 100 || commits.length >= total) {
+          break;
+        }
+      }
+
+      return {
+        commits,
+        files: [...files].map(([path, status]) => ({ path, status })),
+        more: total > commits.length,
+        moreFiles: files.size >= githubFileCap,
+      };
+    },
+
+    /** The text of one file at a commit. */
+    async file(owner: string, name: string, path: string, commit: string): Promise<string> {
+      const response = await get(
+        `${base(owner, name)}/contents/${filePath.parse(path).split("/").map(encodeURIComponent).join("/")}?ref=${sha.parse(commit)}`,
+        "application/vnd.github.raw+json",
+      );
+
+      if (!response.ok) {
+        throw new ReleasePublishError(`GitHub answered ${response.status} when reading a file.`);
+      }
+
+      return await response.text();
     },
 
     /** The comments on a commit, oldest first, with who wrote each. A deleted account reads as an empty name. */

@@ -9,7 +9,7 @@ are the same.
 - Features live in `src/features/<feature>/`: `*.screen.tsx` thin, `use-*.ts`, `*.logic.ts`, tests beside them.
 - Business rules only in `*.logic.ts` or `packages/shared`.
 - Data shapes only in `packages/shared`, with zod.
-- The database only in `apps/api`, through numbered migrations that only add.
+- The database only in `apps/api`, through numbered migrations that only add (new tables, columns, indexes, seed rows). `npm run check` refuses drop, rename, delete and update. Removing or renaming is not supported for now; ask the owner.
 - No import of another feature's files. Share through `packages/shared` or `packages/ui`.
 - The developer screens exist and are left out of production. `@app/shared/dev` is reached only through `devEnabled()` or the dev screen, never for real data.
 - Build to `design/` and match the approved mockups. Never change `design/`.

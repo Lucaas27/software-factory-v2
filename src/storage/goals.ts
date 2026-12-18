@@ -451,6 +451,13 @@ export class GoalStore {
     return rows.map((row) => this.summarize(toGoal(row)));
   }
 
+  /** The ids of a repository's goals that are done, newest first. */
+  doneGoalIds(repositoryId: string): string[] {
+    return this.list({ repositoryId })
+      .filter((goal) => goal.progress === "done")
+      .map((goal) => goal.id);
+  }
+
   /** Put a finished or cancelled goal away with its finished jobs, or bring them all back. */
   setArchived(id: string, archived: boolean): void {
     this.transaction(() => {
