@@ -15,6 +15,6 @@
   },
   "submit": {
     "staging": {},
-    "production": {}
+    "production": { "ios": { "metadataPath": "./store.config.json" } }
   }
 }

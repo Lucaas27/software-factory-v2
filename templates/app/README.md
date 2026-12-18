@@ -61,6 +61,12 @@ that address gets the code from the secret and no mail is sent for it. Without t
 address signs in like anyone else, by mail nobody receives. The secret is set only while a review is pending and removed
 when it ends; the account shows only sample data.
 
+## Store listing
+
+`apps/mobile/store.config.json` is the App Store listing that `eas metadata:push` reads (`submit.production.ios.metadataPath` in `eas.json`). It holds the name (`title`), subtitle, description, keywords, categories, age-rating answers (`advisory`, at their lowest values until the launch job sets them), release choice and reviewer notes. Screenshot paths are relative to `apps/mobile`; the starting file lists none, and `store/screenshots/` is where they go. `store/app-privacy.md` is a draft of the App Privacy answers, which Apple takes only in App Store Connect.
+
+The file never holds the privacy and support addresses, contact details or demo sign-in: the launch workflow adds them to a temporary copy at push time. `npm run check` runs `scripts/store-check.mjs`, which fails when a title or subtitle is over 30 characters, the keywords over 100, the description over 4000, the iPhone screenshots are not 0 or 3 to 10 PNG files of exactly 1290x2796, one of those added fields is present, or any value contains an `@` other than `app-review@example.com`.
+
 ## First phone build
 
 The phone app needs an Expo project, and the factory does not make one. Until you do, the update URL in
