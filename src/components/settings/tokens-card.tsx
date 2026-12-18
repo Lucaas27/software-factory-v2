@@ -41,7 +41,7 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   },
 };
 
-type RowLabel = { title: string; use: string; required?: boolean; command?: string };
+type RowLabel = { title: string; use: string; required?: boolean; commands?: string[] };
 
 // Secrets every new app repository gets a copy of. The first two are needed before an app can be created.
 const sharedLabels: Record<SharedToken, RowLabel> = {
@@ -64,7 +64,7 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
     use:
       "The key file (.p8) entered as base64, from App Store Connect, Users and Access, Integrations. " +
       "Needs the Apple Developer Program.",
-    command: "base64 -i AuthKey_XXXX.p8",
+    commands: ["base64 -i AuthKey_XXXX.p8", "base64 -w0 AuthKey_XXXX.p8"],
   },
   app_store_connect_key_id: {
     title: "App Store Connect key ID",
@@ -131,9 +131,10 @@ function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: 
         </p>
       )}
       <p className="m-0 text-xs text-muted-foreground">{label.use}</p>
-      {label.command && (
+      {label.commands && (
         <p className="m-0 text-xs text-muted-foreground">
-          To make the value, run <code className="font-mono">{label.command}</code> and paste what it prints.
+          To make the value, run <code className="font-mono">{label.commands[0]}</code> on a Mac or{" "}
+          <code className="font-mono">{label.commands[1]}</code> on Linux, and paste what it prints.
         </p>
       )}
       {editing && (

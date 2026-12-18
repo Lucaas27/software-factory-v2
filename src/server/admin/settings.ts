@@ -2,7 +2,7 @@ import { z } from "zod";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import { SignInError } from "../../agents/sign-in.ts";
 import { gitIdentityInput, settingsUpdateInput } from "../../storage/settings.ts";
-import { tokenName, tokenValueFor } from "../../storage/tokens.ts";
+import { isSharedSecret, sharedSecretLabel, tokenName, tokenValueFor } from "../../storage/tokens.ts";
 import { RequestError, readJson } from "../http.ts";
 import { deliveryWords, jobProviders } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
@@ -169,7 +169,7 @@ export function settingsHandlers(context: Context): Handler {
           : tokens.remove(name);
       log({
         action: action === "setToken" ? "token.saved" : "token.removed",
-        summary: `${action === "setToken" ? "Saved" : "Removed"} the ${name.replace("_", " ")} token`,
+        summary: `${action === "setToken" ? "Saved" : "Removed"} the ${isSharedSecret(name) ? sharedSecretLabel(name) : `${name.replace("_", " ")} token`}`,
       });
 
       return Response.json({ token }, { headers: { "cache-control": "no-store" } });

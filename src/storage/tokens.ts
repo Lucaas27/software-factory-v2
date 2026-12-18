@@ -51,8 +51,12 @@ const sharedSecretLabels: Record<(typeof sharedSecretNames)[number], string> = {
 };
 
 /** Plain words for a shared secret, for messages. */
-export function sharedSecretLabel(name: TokenName): string {
-  return name in sharedSecretLabels ? sharedSecretLabels[name as keyof typeof sharedSecretLabels] : name;
+export function sharedSecretLabel(name: (typeof sharedSecretNames)[number]): string {
+  return sharedSecretLabels[name];
+}
+
+export function isSharedSecret(name: TokenName): name is (typeof sharedSecretNames)[number] {
+  return (sharedSecretNames as readonly string[]).includes(name);
 }
 
 /** The shared secrets in `needed` that are not set. */

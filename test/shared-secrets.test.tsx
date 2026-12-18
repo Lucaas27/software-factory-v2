@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { SharedSecretList } from "../src/components/settings/tokens-card";
+import { openDatabase } from "../src/storage/database.ts";
 import {
   missingSharedSecrets,
   requiredSharedSecrets,
@@ -72,11 +73,62 @@ test("labels are plain words", () => {
   ]);
 });
 
-test("a database from before these names accepts them", () =>
-  withStore((tokens) => {
-    expect(tokens.set("app_store_connect_issuer", "issuer-id-12345").source).toBe("settings");
-    expect(tokens.remove("app_store_connect_issuer").source).toBeNull();
-  }));
+test("migration 066 keeps stored tokens, allows the new names, and is a no-op the second time", () => {
+  const dir = mkdtempSync(join(tmpdir(), "factory-migrate-"));
+  const path = join(dir, "factory.sqlite");
+
+  try {
+    // Make a database as migration 060 leaves it: version 65 with the old name list.
+    const old = openDatabase(path);
+    old.exec(`
+      DROP TABLE stored_tokens;
+      CREATE TABLE stored_tokens (
+        name TEXT PRIMARY KEY CHECK (name IN (
+          'claude_oauth', 'codex_api_key', 'copilot_token', 'github_account', 'github_read', 'github_publish',
+          'bitbucket_publish', 'slack_bot', 'slack_app'
+        )),
+        sealed TEXT NOT NULL,
+        hint TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      PRAGMA user_version = 65;
+    `);
+    const insert = old.prepare("INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)");
+    insert.run("slack_bot", "sealed-one", "aaaa", 111);
+    insert.run("claude_oauth", "sealed-two", "bbbb", 222);
+    insert.run("bitbucket_publish", "sealed-three", "cccc", 333);
+    expect(() => insert.run("expo", "x", "xxxx", 1)).toThrow();
+    old.close();
+
+    const rows = (db: ReturnType<typeof openDatabase>) =>
+      db.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens ORDER BY name").all();
+    const expected = [
+      { name: "bitbucket_publish", sealed: "sealed-three", hint: "cccc", updated_at: 333 },
+      { name: "claude_oauth", sealed: "sealed-two", hint: "bbbb", updated_at: 222 },
+      { name: "slack_bot", sealed: "sealed-one", hint: "aaaa", updated_at: 111 },
+    ];
+
+    const first = openDatabase(path);
+    expect(rows(first).map((row) => ({ ...row }))).toEqual(expected);
+    first
+      .prepare("INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)")
+      .run("app_store_connect_issuer", "s", "dddd", 4);
+    first.prepare("DELETE FROM stored_tokens WHERE name = 'app_store_connect_issuer'").run();
+    first.exec("PRAGMA user_version = 65");
+    first.close();
+
+    // Run again from version 65: the table already names the new names, so nothing is rebuilt.
+    const second = openDatabase(path);
+    expect(rows(second).map((row) => ({ ...row }))).toEqual(expected);
+    expect(
+      (second.prepare("SELECT sql FROM sqlite_master WHERE name = 'stored_tokens'").get() as { sql: string }).sql,
+    ).toContain("app_store_connect_issuer");
+    expect(second.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 66 });
+    second.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("Settings shows the group, marks the required two and never a value", () => {
   const status = (name: string, set: boolean) => ({
@@ -96,6 +148,7 @@ test("Settings shows the group, marks the required two and never a value", () =>
   expect(output.match(/Required/g)).toHaveLength(2);
   expect(output).toContain("Saved, ends in wxyz");
   expect(output).toContain("base64 -i AuthKey_XXXX.p8");
+  expect(output).toContain("base64 -w0 AuthKey_XXXX.p8");
   expect(output).toContain("Users and Access");
   expect(output).toContain("Apple Developer Program");
 });
