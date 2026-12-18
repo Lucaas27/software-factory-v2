@@ -72,11 +72,11 @@ commit. The factory reads it and messages you in the same direct message, once p
 - "No staging result for this change. ..." when a commit has no marker after 30 minutes. A commit younger than that
   with no marker waits, and the commits after it wait behind it.
 
-Only a comment written by `github-actions[bot]` counts: anyone can comment on a public repository, so a marker from a
+Only a comment written by `github-actions[bot]` (an account of type Bot) counts: anyone can comment on a public repository, so a marker from a
 person is ignored. The commit title and the failure reason are shown as plain text (nothing in them can mention
 anyone or make a link), the title cut at 200 characters; only the preview link is markup, and only an `https` one.
-A message Slack refuses is tried again next minute and does not hold up other repositories. The first time a
-repository is looked at, its history is not announced: the watcher starts from the newest commit.
+A message Slack refuses is tried again next minute and does not hold up other repositories. A repository's own history starts at its first commit after the one GitHub makes when it is created, so the
+template commit and everything after it are announced, each once.
 
 Saving a shared secret in Settings also puts the ones that are set into every app repository's Actions secrets, so a
 key entered after a product exists reaches it. If a repository refuses, the save still stands and the response names

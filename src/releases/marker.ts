@@ -52,11 +52,13 @@ export function parseReleaseMarker(text: string): ReleaseMarker | null {
 }
 
 /** The newest marker among a commit's comments, from the Actions bot only. Comments are read oldest first. */
-export function lastReleaseMarker(comments: { id?: number; author: string; body: string }[]): ReleaseMarker | null {
+export function lastReleaseMarker(
+  comments: { id?: number; author: string; bot?: boolean; body: string }[],
+): ReleaseMarker | null {
   let found: ReleaseMarker | null = null;
 
   for (const comment of [...comments].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))) {
-    if (comment.author !== actionsBot) {
+    if (comment.author !== actionsBot || comment.bot !== true) {
       continue;
     }
 

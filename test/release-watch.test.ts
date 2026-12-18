@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { githubCommits } from "../src/releases/commits.ts";
+import { ReleasePublishError } from "../src/releases/github.ts";
 import { lastReleaseMarker, parseReleaseMarker } from "../src/releases/marker.ts";
 import { type ReleaseCommit, type RepoComment, watchReleases } from "../src/server/release-watch.ts";
+import { SlackApiError } from "../src/slack/client.ts";
 import { releaseMessage } from "../src/slack/messages.ts";
 
 const script = join(process.cwd(), "templates", "app", "scripts", "release-marker.mjs");
@@ -14,7 +16,7 @@ const start = Date.parse("2026-12-18T10:00:00Z");
 /** The marker line exactly as the template's own script prints it. */
 const templateMarker = (result: object) =>
   execFileSync("node", [script, JSON.stringify(result)], { encoding: "utf8" }).trim();
-const marker = (result: object) => ({ author: BOT, body: templateMarker(result) });
+const marker = (result: object) => ({ author: BOT, bot: true, body: templateMarker(result) });
 
 type Repo = { id: string; owner: string; name: string; defaultBranch: string; releasedSha: string | null };
 
@@ -45,7 +47,7 @@ function setup(options: { repositories?: Repo[] } = {}) {
         state.asked.push({ name, since });
         if (state.unreadable.has(name)) throw new Error("boom");
         const all = state.commits.get(name) ?? [];
-        if (since === null) return all.slice(-1);
+        if (since === null) return all.slice(1);
         const at = all.findIndex((commit) => commit.sha === since);
         return all.slice(at + 1);
       },
@@ -109,8 +111,8 @@ test("a marker from anyone but the Actions bot is ignored, even a forged one", a
   commit("streaks", "base", "start");
   commit("streaks", "c1", "feat: one");
   state.comments.set("streaks:c1", [
-    { author: "someone", body: templateMarker({ kind: "update", ok: true }) },
-    { author: BOT, body: "no marker in here" },
+    { author: "someone", bot: false, body: templateMarker({ kind: "update", ok: true }) },
+    { author: BOT, bot: true, body: "no marker in here" },
   ]);
 
   state.now = start + minute;
@@ -176,32 +178,80 @@ test("one unreadable repository does not stop the others", async () => {
   expect(state.announced.map((one) => one.repository)).toEqual(["habits"]);
 });
 
-test("the first time, history is not announced: the watcher starts from the current head", async () => {
+test("a repository's first look announces what came after its root commit, once", async () => {
   const { state, deps, commit, repositories } = setup({
     repositories: [{ id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null }],
   });
-  commit("streaks", "a", "one");
-  commit("streaks", "b", "two");
-  commit("streaks", "c", "three");
+  commit("streaks", "root", "Initial commit");
+  commit("streaks", "t1", "feat: start the app from the template");
+  state.comments.set("streaks:t1", [marker({ kind: "build", ok: true })]);
 
   await watchReleases(deps);
-  expect(state.announced).toEqual([]);
-  expect(repositories[0]?.releasedSha).toBe("c");
+  expect(state.announced.map((one) => one.sha)).toEqual(["t1"]);
+  expect(repositories[0]?.releasedSha).toBe("t1");
 
-  commit("streaks", "d", "four");
-  state.comments.set("streaks:d", [marker({ kind: "update", ok: true })]);
   await watchReleases(deps);
-  expect(state.announced.map((one) => one.sha)).toEqual(["d"]);
+  expect(state.announced).toHaveLength(1);
 });
 
-test("a repository with no commits yet stays unset", async () => {
-  const { state, deps, repositories } = setup({
+test("the first look with two commits after the root announces both, oldest first", async () => {
+  const { state, deps, commit } = setup({
     repositories: [{ id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null }],
   });
+  commit("streaks", "root", "Initial commit");
+  commit("streaks", "t1", "feat: template");
+  commit("streaks", "t2", "feat: first goal");
+  state.comments.set("streaks:t1", [marker({ kind: "build", ok: true })]);
+  state.comments.set("streaks:t2", [marker({ kind: "update", ok: true })]);
+
+  await watchReleases(deps);
+  expect(state.announced.map((one) => one.sha)).toEqual(["t1", "t2"]);
+});
+
+test("a repository holding only its root commit announces nothing and stays unset", async () => {
+  const { state, deps, commit, repositories } = setup({
+    repositories: [{ id: "r1", owner: "acme", name: "streaks", defaultBranch: "main", releasedSha: null }],
+  });
+  commit("streaks", "root", "Initial commit");
 
   await watchReleases(deps);
   expect(state.announced).toEqual([]);
   expect(repositories[0]?.releasedSha).toBeNull();
+});
+
+test("a round that fails for one repository logs its cause code and no secret", async () => {
+  const { state, deps, repositories } = setup();
+  const errors: string[] = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args) => void errors.push(args.join(" ")));
+  state.unreadable.add("streaks");
+  deps.github.commitsSince = async () => {
+    throw new ReleasePublishError("GitHub answered 403 when listing commits.");
+  };
+
+  await watchReleases(deps);
+  spy.mockRestore();
+  expect(errors.join("\n")).toContain("GitHub answered 403");
+  expect(repositories[0]?.releasedSha).toBe("base");
+
+  const slack = vi.spyOn(console, "error").mockImplementation((...args) => void errors.push(args.join(" ")));
+  const { deps: other, commit, state: s2 } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat");
+  s2.comments.set("streaks:c1", [marker({ kind: "none", ok: true })]);
+  other.announce = async () => {
+    throw new SlackApiError("ratelimited");
+  };
+  await watchReleases(other);
+  slack.mockRestore();
+  expect(errors.join("\n")).toContain("ratelimited");
+});
+
+test("a preview that is not https is left out of the message instead of failing it", () => {
+  for (const preview of ["http://p.example/x", "javascript:alert(1)", "not a url"]) {
+    const message = releaseMessage({ title: "x", kind: "update", ok: true, preview });
+
+    expect(JSON.stringify(message)).not.toContain("Preview");
+  }
 });
 
 // The factory keeps its own copy of the marker parser. These feed it what the template's script really prints.
@@ -250,8 +300,11 @@ console.log(JSON.stringify(${JSON.stringify(texts)}.map((text) => parseReleaseMa
 
 test("lastReleaseMarker trusts only the Actions bot", () => {
   const body = templateMarker({ kind: "update", ok: true });
-  expect(lastReleaseMarker([{ author: "someone", body }])).toBeNull();
-  expect(lastReleaseMarker([{ author: BOT, body }])).toEqual({ kind: "update", ok: true });
+  expect(lastReleaseMarker([{ author: "someone", bot: false, body }])).toBeNull();
+  // A person with the bot's login (a user type, not a Bot) is not believed either.
+  expect(lastReleaseMarker([{ author: BOT, bot: false, body }])).toBeNull();
+  expect(lastReleaseMarker([{ author: BOT, body }])).toBeNull();
+  expect(lastReleaseMarker([{ author: BOT, bot: true, body }])).toEqual({ kind: "update", ok: true });
 });
 
 test("a commit title is shown as plain text, and only the preview link is markup", () => {
@@ -311,7 +364,8 @@ test("the GitHub reader lists commits oldest first and comments with their autho
     }
     if (path.includes("/comments")) {
       return Response.json([
-        { id: 7, body: "hi", user: { login: BOT } },
+        { id: 7, body: "hi", user: { login: BOT, type: "Bot" } },
+        { id: 9, body: "forged", user: { login: BOT, type: "User" } },
         { id: 8, body: "ghost", user: null },
       ]);
     }
@@ -325,13 +379,51 @@ test("the GitHub reader lists commits oldest first and comments with their autho
     { sha: "c1c1c1c1", title: "feat: one", committedAt: Date.parse("2026-12-18T10:00:00Z") },
     { sha: "c2c2c2c2", title: "fix: two", committedAt: Date.parse("2026-12-18T10:05:00Z") },
   ]);
-  expect(await github.commitsSince("acme", "streaks", "main", null)).toEqual([
-    { sha: "deadbeef", title: "feat: head", committedAt: Date.parse("2026-12-18T09:00:00Z") },
-  ]);
   expect(await github.comments("acme", "streaks", "c1c1c1c1")).toEqual([
-    { id: 7, author: BOT, body: "hi" },
-    { id: 8, author: "", body: "ghost" },
+    { id: 7, author: BOT, bot: true, body: "hi" },
+    { id: 9, author: BOT, bot: false, body: "forged" },
+    { id: 8, author: "", bot: false, body: "ghost" },
   ]);
   expect(requests[0]).toContain("/repos/acme/streaks/compare/abc1234...main");
   await expect(github.commitsSince("acme", "streaks", "main", "not a sha")).rejects.toThrow();
+});
+
+test("with no place kept, the reader walks from the root commit, and handles one commit, an empty repository and a lost base", async () => {
+  const entry = (sha: string, message: string) => ({
+    sha,
+    commit: { message, committer: { date: "2026-12-18T09:00:00Z" } },
+  });
+  const run = async (mode: "many" | "single" | "empty" | "lost") => {
+    const requests: string[] = [];
+    const fetcher = (async (url: URL | string) => {
+      const path = String(url);
+      requests.push(path);
+      if (mode === "empty") return new Response("{}", { status: 409 });
+      if (path.includes("/compare/")) {
+        return mode === "lost"
+          ? new Response("{}", { status: 404 })
+          : Response.json({ commits: [entry("a1a1a1a1", "feat: template"), entry("b2b2b2b2", "feat: goal")] });
+      }
+      if (path.includes("page=3")) return Response.json([entry("0000000a", "Initial commit")]);
+      return Response.json([entry("b2b2b2b2", "feat: goal")], {
+        headers:
+          mode === "single"
+            ? {}
+            : {
+                link: '<https://api.github.com/x?per_page=1&page=2>; rel="next", <https://api.github.com/x?per_page=1&page=3>; rel="last"',
+              },
+      });
+    }) as typeof fetch;
+    const found = await githubCommits({ token: "t", fetcher }).commitsSince("acme", "streaks", "main", null);
+
+    return { found: found.map((commit) => commit.sha), requests };
+  };
+
+  const many = await run("many");
+  expect(many.found).toEqual(["a1a1a1a1", "b2b2b2b2"]);
+  expect(many.requests.at(-1)).toContain("/compare/0000000a...main?per_page=100");
+  expect((await run("single")).found).toEqual([]);
+  expect((await run("empty")).found).toEqual([]);
+  // GitHub no longer knows the root (a rewritten branch): only the newest commit.
+  expect((await run("lost")).found).toEqual(["b2b2b2b2"]);
 });

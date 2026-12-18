@@ -1,4 +1,6 @@
+import { ReleasePublishError } from "../releases/github.ts";
 import { lastReleaseMarker } from "../releases/marker.ts";
+import { SlackApiError } from "../slack/client.ts";
 import type { AppRepository } from "../storage/app-releases.ts";
 
 // Tells Slack what each merge to an app repository did on the phone. A commit is announced once, oldest first, as soon
@@ -8,7 +10,7 @@ import type { AppRepository } from "../storage/app-releases.ts";
 const waitMs = 30 * 60_000;
 
 export type ReleaseCommit = { sha: string; title: string; committedAt: number };
-export type RepoComment = { id?: number; author: string; body: string };
+export type RepoComment = { id?: number; author: string; bot?: boolean; body: string };
 
 /** What Slack is told about one commit. `noResult` is a commit no staging run reported on. */
 export type Release = {
@@ -34,15 +36,24 @@ export type ReleaseWatchDeps = {
   now?: () => number;
 };
 
+/** Only words that carry no token or body: GitHub's status words, Slack's error code, or the error's name. */
+function cause(error: unknown): string {
+  if (error instanceof SlackApiError) {
+    return `Slack answered ${error.code}`;
+  }
+
+  return error instanceof ReleasePublishError ? error.message : error instanceof Error ? error.name : "unknown error";
+}
+
 export async function watchReleases(deps: ReleaseWatchDeps): Promise<void> {
   const now = deps.now ?? Date.now;
 
   for (const repository of deps.store.appRepositories()) {
     try {
       await watchRepository(deps, repository, now);
-    } catch {
+    } catch (error) {
       // One repository's trouble (GitHub, Slack) must not hold up the others; it is tried again next round.
-      console.error(`[release] could not follow ${repository.owner}/${repository.name}`);
+      console.error(`[release] could not follow ${repository.owner}/${repository.name}: ${cause(error)}`);
     }
   }
 }
@@ -50,17 +61,6 @@ export async function watchReleases(deps: ReleaseWatchDeps): Promise<void> {
 async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository, now: () => number): Promise<void> {
   const { owner, name, defaultBranch } = repository;
   const commits = await deps.github.commitsSince(owner, name, defaultBranch, repository.releasedSha);
-
-  if (repository.releasedSha === null) {
-    // The first time, the history before now is not news: start from the newest commit.
-    const head = commits.at(-1);
-
-    if (head) {
-      deps.store.markReleased(repository.id, head.sha);
-    }
-
-    return;
-  }
 
   for (const commit of commits) {
     const marker = lastReleaseMarker(await deps.github.comments(owner, name, commit.sha));

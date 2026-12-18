@@ -385,6 +385,17 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
 
 const releaseTitleMax = 200;
 
+/** The address when it parses and is https; anything else is left out rather than linked or thrown over. */
+function httpsAddress(value: string | undefined): string | null {
+  try {
+    const url = value ? new URL(value) : null;
+
+    return url?.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** What a merge to an app repository did on the phone. The title is a commit's, so it is shown as plain text only. */
 export function releaseMessage(release: {
   title: string;
@@ -424,11 +435,11 @@ export function releaseMessage(release: {
   ];
   const links: string[] = [];
 
-  if (release.preview) {
-    // A bar would end the link's address early, and the angle brackets would end the markup.
-    const address = new URL(release.preview).href.replace(/[|<>]/g, (char) => encodeURIComponent(char));
+  const preview = httpsAddress(release.preview);
 
-    links.push(`<${address}|Preview>`);
+  if (preview) {
+    // A bar would end the link's address early, and the angle brackets would end the markup.
+    links.push(`<${preview.replace(/[|<>]/g, (char) => encodeURIComponent(char))}|Preview>`);
   }
 
   if (release.repository && release.sha && /^[0-9a-f]{7,64}$/.test(release.sha)) {

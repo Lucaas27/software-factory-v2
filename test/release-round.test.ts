@@ -41,8 +41,8 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
     secretKey: key,
     github: () => ({
       commitsSince: async (_o, _n, _b, since) =>
-        since === null ? log.commits.slice(-1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
-      comments: async () => [{ id: 1, author: "github-actions[bot]", body: marker }],
+        since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
+      comments: async () => [{ id: 1, author: "github-actions[bot]", bot: true, body: marker }],
     }),
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
@@ -58,13 +58,13 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
 
 const commit = (sha: string, title: string) => ({ sha, title, committedAt: Date.now() });
 
-test("a new commit with a marker is posted to the owner once, after the first round only noted the head", async () => {
+test("what came after the root commit is posted to the owner once", async () => {
   const { round, log, apps, repository } = open();
-  log.commits.push(commit("aaaaaaa1", "feat: first"));
+  log.commits.push(commit("aaaaaaa1", "Initial commit"));
 
   await round.run();
   expect(log.posts).toEqual([]);
-  expect(apps.appRepositories()[0]?.releasedSha).toBe("aaaaaaa1");
+  expect(apps.appRepositories()[0]?.releasedSha).toBeNull();
 
   log.commits.push(commit("bbbbbbb2", "<!channel> *feat*"));
   await round.run();
@@ -78,13 +78,12 @@ test("a new commit with a marker is posted to the owner once, after the first ro
 
 test("a refused post leaves the commit unmarked, and the next round sends it", async () => {
   const { round, log, apps } = open();
-  log.commits.push(commit("aaaaaaa1", "feat: first"));
-  await round.run();
+  log.commits.push(commit("aaaaaaa1", "Initial commit"));
   log.commits.push(commit("bbbbbbb2", "feat: second"));
   log.slackOk = false;
 
   await round.run();
-  expect(apps.appRepositories()[0]?.releasedSha).toBe("aaaaaaa1");
+  expect(apps.appRepositories()[0]?.releasedSha).toBeNull();
 
   log.slackOk = true;
   await round.run();

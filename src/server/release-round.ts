@@ -8,7 +8,7 @@ import { type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
 
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
-// marks nothing, so nothing is lost: it starts from the newest commit once all three are there.
+// marks nothing, so nothing is lost: it follows the repository's commits from the root on once all three are there.
 
 export type ReleaseRound = { run: () => Promise<void>; close: () => void };
 

@@ -160,3 +160,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   `src/releases/marker.ts` is tied to the template's by a test) and told to Slack once, oldest first. Approval marks
   a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
   repository.
+- Open: a failed copy of shared secrets after a Settings save is returned as `copyFailed` and written to the audit log,
+  but the dashboard does not show it yet.
