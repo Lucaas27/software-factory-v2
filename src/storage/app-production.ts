@@ -154,7 +154,7 @@ export class AppProductionStore {
     return value ? toRelease(value) : null;
   }
 
-  /** Null when that goal already has a proposal. Earlier open proposals of the repository are superseded. */
+  /** Null when that commit already has a proposal, in any state. Earlier open proposals of the repository are superseded. */
   propose(input: ProposalInput): ProductionRelease | null {
     return inTransaction(this.db, () => {
       const id = randomUUID();
@@ -162,7 +162,7 @@ export class AppProductionStore {
         .prepare(
           `INSERT INTO app_production_releases
              (id, repository_id, goal_id, sha, version, notes, database_change, proposed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repository_id, goal_id) DO NOTHING`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repository_id, sha) DO NOTHING`,
         )
         .run(
           id,
@@ -189,15 +189,58 @@ export class AppProductionStore {
     });
   }
 
-  /** True when a proposal for this commit is open, was declined or is running, so it is not proposed again. */
-  hasOpenProposal(repositoryId: string, sha: string): boolean {
+  /** True when the commit has a proposal in any state, so it is never proposed again. */
+  hasSha(repositoryId: string, sha: string): boolean {
     return (
       this.db
-        .prepare(
-          "SELECT 1 FROM app_production_releases WHERE repository_id = ? AND sha = ? AND state IN ('proposed', 'declined', 'releasing') LIMIT 1",
-        )
+        .prepare("SELECT 1 FROM app_production_releases WHERE repository_id = ? AND sha = ? LIMIT 1")
         .get(repositoryId, sha) !== undefined
     );
+  }
+
+  /**
+   * Notes which goals are done. The first look at a repository records every done goal (and the look itself) as
+   * baseline, so goals that finished before the factory watched trigger nothing.
+   */
+  recordDoneGoals(repositoryId: string, goalIds: readonly string[], now: number): void {
+    inTransaction(this.db, () => {
+      const first = this.db.prepare("SELECT 1 FROM app_goals_done WHERE repository_id = ? LIMIT 1").get(repositoryId);
+      const insert = this.db.prepare(
+        "INSERT OR IGNORE INTO app_goals_done (goal_id, repository_id, seen_at, baseline) VALUES (?, ?, ?, ?)",
+      );
+
+      if (!first) {
+        insert.run(`repository:${repositoryId}`, repositoryId, now, 1);
+      }
+
+      for (const goalId of goalIds) {
+        insert.run(goalId, repositoryId, now, first ? 0 : 1);
+      }
+    });
+  }
+
+  /** The newest goal first seen done after the repository's newest proposal, or null. */
+  triggerGoal(repositoryId: string): { goalId: string; seenAt: number } | null {
+    const newest = this.db
+      .prepare(
+        "SELECT proposed_at FROM app_production_releases WHERE repository_id = ? ORDER BY proposed_at DESC LIMIT 1",
+      )
+      .get(repositoryId);
+    const after = newest ? Date.parse(z.object({ proposed_at: z.string() }).parse(newest).proposed_at) : -1;
+    const value = this.db
+      .prepare(
+        `SELECT goal_id, seen_at FROM app_goals_done
+         WHERE repository_id = ? AND baseline = 0 AND seen_at > ? ORDER BY seen_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(repositoryId, Number.isNaN(after) ? -1 : after);
+
+    if (!value) {
+      return null;
+    }
+
+    const found = z.object({ goal_id: z.string(), seen_at: z.number() }).parse(value);
+
+    return { goalId: found.goal_id, seenAt: found.seen_at };
   }
 
   /** Starts the release. Only a proposal can be tapped, so a second tap gets null. */

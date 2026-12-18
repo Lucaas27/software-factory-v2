@@ -1,201 +1,332 @@
-import { expect, test } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vitest";
 import { describeMigrations, proposeReleases } from "../src/releases/production-proposal.ts";
+import { AppProductionStore } from "../src/storage/app-production.ts";
+import { AppReleaseStore } from "../src/storage/app-releases.ts";
+import { openDatabase } from "../src/storage/database.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
 
 const minute = 60_000;
-const now = Date.parse("2026-12-18T12:00:00Z");
-const iso = (ago: number) => new Date(now - ago * minute).toISOString();
+const base = Date.parse("2026-12-18T08:00:00Z");
+const iso = (min: number) => new Date(base + min * minute).toISOString();
 const sha = (c: string) => c.repeat(40);
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const clean of cleanups.splice(0)) clean();
+});
 
-type Repo = {
-  id: string;
-  owner: string;
-  name: string;
-  defaultBranch: string;
-  releasedSha: string | null;
-  lastOkSha: string | null;
-  lastOkAt: string | null;
-  lastFailedAt: string | null;
-};
-
-function setup(
-  options: {
-    repos?: Partial<Repo>[];
-    done?: string[];
-    titles?: string[];
-    files?: { path: string; status: string }[];
-  } = {},
-) {
-  const repos: Repo[] = (options.repos ?? [{}]).map((one, index) => ({
-    id: `r${index + 1}`,
-    owner: "acme",
-    name: index === 0 ? "streaks" : `app${index + 1}`,
-    defaultBranch: "main",
-    releasedSha: null,
-    lastOkSha: sha("a"),
-    lastOkAt: iso(61),
-    lastFailedAt: null,
-    ...one,
-  }));
+function world(options: { repos?: number; titles?: string[]; files?: { path: string; status: string }[] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "factory-proposal-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const apps = new AppReleaseStore(path);
+  const production = new AppProductionStore(path);
+  cleanups.push(() => {
+    for (const one of [repositories, apps, production]) one.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const repos = Array.from({ length: options.repos ?? 1 }, (_, index) => {
+    const repository = repositories.ensure({
+      provider: "github",
+      owner: "acme",
+      name: index === 0 ? "streaks" : `app${index + 1}`,
+      defaultBranch: "main",
+    });
+    apps.markApp(repository.id);
+    return repository;
+  });
   const state = {
-    proposals: [] as Record<string, unknown>[],
-    released: new Map<string, { sha: string; version: string }>(),
+    clock: 0,
+    done: [] as string[],
     unreadable: new Set<string>(),
     compares: [] as { from: string; to: string }[],
     more: false,
+    moreFiles: false,
     texts: new Map<string, string>(),
-    open: new Set<string>(),
+    titles: options.titles ?? ["feat: add streaks"],
+    files: options.files ?? [],
   };
   const deps = {
-    repositories: { appRepositories: () => repos },
-    goals: { doneGoalIds: () => options.done ?? ["g1"] },
-    production: {
-      lastReleased: (id: string) => state.released.get(id) ?? null,
-      hasOpenProposal: (id: string, at: string) => state.open.has(`${id}:${at}`),
-      propose: (input: { repositoryId: string; goalId: string }) => {
-        if (state.proposals.some((p) => p.repositoryId === input.repositoryId && p.goalId === input.goalId))
-          return null;
-        state.proposals.push(input);
-        return input;
-      },
-    },
+    repositories: apps,
+    goals: { doneGoalIds: () => state.done },
+    production,
     github: {
       root: async () => sha("0"),
       compare: async (_o: string, name: string, from: string, to: string) => {
         if (state.unreadable.has(name)) throw new Error("boom");
         state.compares.push({ from, to });
-        const titles = options.titles ?? ["feat: add streaks"];
         return {
-          commits: titles.map((title, i) => ({ sha: `${i}`.repeat(40), title })),
-          files: options.files ?? [],
+          commits: state.titles.map((title, i) => ({ sha: `${i}`.repeat(40), title })),
+          files: state.files,
           more: state.more,
+          moreFiles: state.moreFiles,
         };
       },
       file: async (_o: string, _n: string, path: string) => state.texts.get(path) ?? "",
     },
-    now: () => now,
+    now: () => base + state.clock * minute,
   };
-  return { repos, state, deps };
+  const round = async (at?: number) => {
+    if (at !== undefined) state.clock = at;
+    await proposeReleases(deps);
+  };
+  const rows = () => {
+    const db = openDatabase(path);
+    const found = db
+      .prepare(
+        "SELECT id, repository_id, goal_id, sha, version, notes, database_change, state FROM app_production_releases ORDER BY rowid",
+      )
+      .all() as {
+      id: string;
+      repository_id: string;
+      goal_id: string;
+      sha: string;
+      version: string;
+      notes: string;
+      database_change: string;
+      state: string;
+    }[];
+    db.close();
+    return found;
+  };
+  const ok = (commit: string, min: number, repository = repos[0]!) => apps.markOk(repository.id, commit, iso(min));
+  // A baseline round with no done goals, then a goal done at minute 10 and its commit announced ok at minute 15.
+  const ready = async (goals = ["g1"], commit = sha("a")) => {
+    await round(0);
+    state.done = goals;
+    await round(10);
+    for (const repository of repos) ok(commit, 15, repository);
+  };
+
+  return { repos, state, deps, round, rows, ok, ready, production, apps };
 }
 
-test("a done goal with a quiet ok commit is proposed once and not again", async () => {
-  const { state, deps } = setup();
+test("a goal done after the first look, its commit ok on staging and quiet, is proposed once", async () => {
+  const w = world();
+  await w.ready();
 
-  await proposeReleases(deps);
-  await proposeReleases(deps);
+  await w.round(74);
+  expect(w.rows()).toEqual([]);
+  await w.round(80);
+  await w.round(90);
 
-  expect(state.proposals).toHaveLength(1);
-  expect(state.proposals[0]).toMatchObject({
-    repositoryId: "r1",
-    goalId: "g1",
-    sha: sha("a"),
-    version: "1.0.0",
-    databaseChange: "No database change.",
-  });
-  expect(state.compares[0]).toEqual({ from: sha("0"), to: sha("a") });
+  expect(w.rows()).toMatchObject([
+    { goal_id: "g1", sha: sha("a"), version: "1.0.0", database_change: "No database change.", state: "proposed" },
+  ]);
+  expect(w.state.compares[0]).toEqual({ from: sha("0"), to: sha("a") });
 });
 
-test("a failure announced after the candidate means no proposal", async () => {
-  const { state, deps } = setup({ repos: [{ lastFailedAt: iso(10) }] });
-  await proposeReleases(deps);
-  expect(state.proposals).toHaveLength(0);
+test("goals that were already done when the repository was first seen trigger nothing", async () => {
+  const w = world();
+  w.state.done = ["old1", "old2"];
+  await w.round(0);
+  w.ok(sha("a"), 5);
+  await w.round(100);
+  expect(w.rows()).toEqual([]);
 });
 
-test("a failure before the candidate does not block", async () => {
-  const { state, deps } = setup({ repos: [{ lastFailedAt: iso(100) }] });
-  await proposeReleases(deps);
-  expect(state.proposals).toHaveLength(1);
+test("a goal done before its merge reached staging waits for an ok commit announced after it", async () => {
+  const w = world();
+  await w.round(0);
+  w.ok(sha("9"), 5);
+  w.state.done = ["g1"];
+  await w.round(10);
+  await w.round(100);
+  expect(w.rows()).toEqual([]);
+
+  w.ok(sha("a"), 105);
+  await w.round(170);
+  expect(w.rows().map((row) => row.sha)).toEqual([sha("a")]);
+});
+
+test("a failure announced after the candidate means no proposal; one before it does not block", async () => {
+  const blocked = world();
+  await blocked.ready();
+  blocked.apps.markFailed(blocked.repos[0]!.id, iso(20));
+  await blocked.round(100);
+  expect(blocked.rows()).toEqual([]);
+
+  const free = world();
+  await free.ready();
+  free.apps.markFailed(free.repos[0]!.id, iso(12));
+  await free.round(100);
+  expect(free.rows()).toHaveLength(1);
 });
 
 test("59 minutes is too soon and 61 is quiet", async () => {
-  const early = setup({ repos: [{ lastOkAt: iso(59) }] });
-  await proposeReleases(early.deps);
-  expect(early.state.proposals).toHaveLength(0);
-
-  const late = setup({ repos: [{ lastOkAt: iso(61) }] });
-  await proposeReleases(late.deps);
-  expect(late.state.proposals).toHaveLength(1);
+  const w = world();
+  await w.ready();
+  await w.round(15 + 59);
+  expect(w.rows()).toEqual([]);
+  await w.round(15 + 61);
+  expect(w.rows()).toHaveLength(1);
 });
 
-test("a goal that is not done, or no ok commit at all, means no proposal", async () => {
-  const none = setup({ done: [] });
-  await proposeReleases(none.deps);
-  expect(none.state.proposals).toHaveLength(0);
+test("no done goal, or no ok commit at all, means no proposal", async () => {
+  const none = world();
+  await none.round(0);
+  none.ok(sha("a"), 5);
+  await none.round(100);
+  expect(none.rows()).toEqual([]);
 
-  const bare = setup({ repos: [{ lastOkSha: null, lastOkAt: null }] });
-  await proposeReleases(bare.deps);
-  expect(bare.state.proposals).toHaveLength(0);
+  const bare = world();
+  await bare.round(0);
+  bare.state.done = ["g1"];
+  await bare.round(10);
+  await bare.round(100);
+  expect(bare.rows()).toEqual([]);
 });
 
 test("the commit already in production is not proposed", async () => {
-  const { state, deps } = setup();
-  state.released.set("r1", { sha: sha("a"), version: "1.0.0" });
-  await proposeReleases(deps);
-  expect(state.proposals).toHaveLength(0);
+  const w = world();
+  await w.ready();
+  const first = w.production.propose({
+    repositoryId: w.repos[0]!.id,
+    goalId: "x",
+    sha: sha("b"),
+    version: "1.2.3",
+    notes: "n",
+    databaseChange: "d",
+    at: iso(1),
+  });
+  w.production.tap(first!.id, iso(2));
+  w.production.finish(first!.id, { ok: true }, iso(3));
+  w.ok(sha("b"), 15);
+  await w.round(100);
+  expect(w.rows().map((row) => row.sha)).toEqual([sha("b")]);
 });
 
 test("the compare starts at the last release and the version follows it", async () => {
-  const { state, deps } = setup({ titles: ["feat: more", "chore: tidy"] });
-  state.released.set("r1", { sha: sha("b"), version: "1.2.3" });
-  await proposeReleases(deps);
-  expect(state.compares[0]).toEqual({ from: sha("b"), to: sha("a") });
-  expect(state.proposals[0]).toMatchObject({ version: "1.3.0" });
+  const w = world({ titles: ["feat: more", "chore: tidy"] });
+  const old = w.production.propose({
+    repositoryId: w.repos[0]!.id,
+    goalId: "x",
+    sha: sha("b"),
+    version: "1.2.3",
+    notes: "n",
+    databaseChange: "d",
+    at: iso(-50),
+  });
+  w.production.tap(old!.id, iso(-40));
+  w.production.finish(old!.id, { ok: true }, iso(-30));
+  await w.ready();
+  await w.round(100);
+  expect(w.state.compares[0]).toEqual({ from: sha("b"), to: sha("a") });
+  expect(w.rows().at(-1)).toMatchObject({ version: "1.3.0" });
 });
 
-test("only a chore is a patch, and a fix is a patch", async () => {
-  const chore = setup({ titles: ["chore: tidy", "not conventional at all"] });
-  chore.state.released.set("r1", { sha: sha("b"), version: "1.2.3" });
-  await proposeReleases(chore.deps);
-  expect(chore.state.proposals[0]).toMatchObject({ version: "1.2.4" });
+test("only chores and plain subjects make a patch", async () => {
+  const w = world({ titles: ["chore: tidy", "not conventional at all"] });
+  const old = w.production.propose({
+    repositoryId: w.repos[0]!.id,
+    goalId: "x",
+    sha: sha("b"),
+    version: "1.2.3",
+    notes: "n",
+    databaseChange: "d",
+    at: iso(-50),
+  });
+  w.production.tap(old!.id, iso(-40));
+  w.production.finish(old!.id, { ok: true }, iso(-30));
+  await w.ready();
+  await w.round(100);
+  expect(w.rows().at(-1)).toMatchObject({ version: "1.2.4" });
 });
 
-test("a proposal for the same commit is not made for a second done goal", async () => {
-  const { state, deps } = setup({ done: ["g1", "g2"] });
-  await proposeReleases(deps);
-  state.open.add(`r1:${sha("a")}`);
-  await proposeReleases(deps);
-  expect(state.proposals).toHaveLength(1);
+test("a declined commit is not proposed again, and a new ok commit alone is not enough", async () => {
+  const w = world();
+  await w.ready();
+  await w.round(100);
+  w.production.decline(w.rows()[0]!.id);
+
+  w.ok(sha("c"), 120);
+  await w.round(200);
+  expect(w.rows()).toHaveLength(1);
+
+  // A goal done afterwards, with a commit announced after it, is proposed.
+  w.state.done = ["g1", "g2"];
+  await w.round(210);
+  w.ok(sha("d"), 215);
+  await w.round(300);
+  expect(w.rows().map((row) => [row.goal_id, row.sha])).toEqual([
+    ["g1", sha("a")],
+    ["g2", sha("d")],
+  ]);
+});
+
+test("a failed or rolled back commit is never proposed again", async () => {
+  for (const result of [{ ok: false }, { ok: false, rolledBack: true }]) {
+    const w = world();
+    await w.ready();
+    await w.round(100);
+    const id = w.rows()[0]!.id;
+    w.production.tap(id, iso(101));
+    w.production.finish(id, result, iso(102));
+
+    w.state.done = ["g1", "g2"];
+    await w.round(110);
+    w.ok(sha("a"), 120);
+    await w.round(200);
+    expect(w.rows()).toHaveLength(1);
+  }
+});
+
+test("a parent and its phases done together make one proposal", async () => {
+  const w = world();
+  await w.ready(["parent", "phase1", "phase2"]);
+  await w.round(100);
+  await w.round(101);
+  expect(w.rows()).toHaveLength(1);
 });
 
 test("an empty comparison proposes nothing", async () => {
-  const { state, deps } = setup({ titles: [] });
-  await proposeReleases(deps);
-  expect(state.proposals).toHaveLength(0);
+  const w = world({ titles: [] });
+  await w.ready();
+  await w.round(100);
+  expect(w.rows()).toEqual([]);
 });
 
 test("a hostile subject stays plain in the notes", async () => {
-  const { state, deps } = setup({ titles: ["feat: [click](http://evil.example) <!channel> `x` *bold*"] });
-  await proposeReleases(deps);
-  const notes = String(state.proposals[0]?.notes);
-  expect(notes).toContain("click");
-  const line = notes.split("\n").find((one) => one.startsWith("* ")) ?? "";
+  const w = world({ titles: ["feat: [click](http://evil.example) <!channel> `x` *bold*"] });
+  await w.ready();
+  await w.round(100);
+  const line = (w.rows()[0]?.notes ?? "").split("\n").find((one) => one.startsWith("* ")) ?? "";
+  expect(line).toContain("click");
   expect(line.slice(2)).not.toMatch(/[<>[\]`*]/);
 });
 
-test("many commits say and more", async () => {
-  const { state, deps } = setup();
-  state.more = true;
-  await proposeReleases(deps);
-  expect(String(state.proposals[0]?.notes)).toContain("and more");
+test("many commits, or more files than were listed, are said", async () => {
+  const w = world();
+  w.state.more = true;
+  w.state.moreFiles = true;
+  await w.ready();
+  await w.round(100);
+  expect(w.rows()[0]?.notes).toContain("and more");
+  expect(w.rows()[0]?.database_change).toContain("More changes were not checked.");
 });
 
 test("added migrations are read at the candidate and described", async () => {
   const path = "apps/api/migrations/0002_habits.sql";
-  const { state, deps } = setup({
+  const w = world({
     files: [
       { path, status: "added" },
       { path: "apps/api/src/index.ts", status: "modified" },
     ],
   });
-  state.texts.set(path, "CREATE TABLE habits (id TEXT);");
-  await proposeReleases(deps);
-  expect(state.proposals[0]).toMatchObject({ databaseChange: "Adds the table habits. Deletes nothing." });
+  w.state.texts.set(path, "CREATE TABLE habits (id TEXT);");
+  await w.ready();
+  await w.round(100);
+  expect(w.rows()[0]?.database_change).toBe("Adds the table habits. Deletes nothing.");
 });
 
 test("one unreadable repository does not stop another", async () => {
-  const { state, deps } = setup({ repos: [{}, {}] });
-  state.unreadable.add("streaks");
-  await proposeReleases(deps);
-  expect(state.proposals.map((p) => p.repositoryId)).toEqual(["r2"]);
+  const w = world({ repos: 2 });
+  w.state.unreadable.add("streaks");
+  await w.ready();
+  await w.round(100);
+  expect(w.rows().map((row) => row.repository_id)).toEqual([w.repos[1]!.id]);
 });
 
 test("describeMigrations", () => {

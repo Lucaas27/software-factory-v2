@@ -487,7 +487,7 @@ test("an announced ok marker is the candidate from the announce time, a failed o
   expect(repositories[0]).toMatchObject({
     lastOkSha: "c1",
     lastOkAt: new Date(start + 7 * minute).toISOString(),
-    lastFailedAt: new Date(start + 7 * minute).toISOString(),
+    lastFailedAt: new Date(start + 7 * minute + 1).toISOString(),
   });
 });
 
@@ -531,10 +531,55 @@ test("the GitHub reader finds the root, compares with the first hundred commits 
     commits: [{ sha: "c1c1c1c1", title: "feat: one" }],
     files: [{ path: "apps/api/migrations/0002_a.sql", status: "added" }],
     more: true,
+    moreFiles: false,
   });
   expect(await github.file("acme", "streaks", "apps/api/migrations/0002_a.sql", "c1c1c1c1")).toBe(
     "CREATE TABLE a (id TEXT);",
   );
   expect(requests.at(-1)?.accept).toBe("application/vnd.github.raw+json");
   await expect(github.file("acme", "streaks", "../etc/passwd x", "c1c1c1c1")).rejects.toThrow();
+});
+
+test("in one batch the later commit's outcome wins, in either order", async () => {
+  for (const [first, second, newestIsOk] of [
+    [false, true, true],
+    [true, false, false],
+  ] as const) {
+    const { state, deps, commit, repositories } = setup();
+    commit("streaks", "base", "start");
+    commit("streaks", "c1", "feat: one", start - 5 * 60 * minute);
+    commit("streaks", "c2", "fix: two", start - 5 * 60 * minute);
+    state.comments.set("streaks:c1", [marker({ kind: "update", ok: first })]);
+    state.comments.set("streaks:c2", [marker({ kind: "update", ok: second })]);
+
+    await watchReleases(deps);
+
+    const ok = Date.parse(repositories[0]?.lastOkAt ?? "");
+    const failed = Date.parse(repositories[0]?.lastFailedAt ?? "");
+    expect(newestIsOk ? ok > failed : failed > ok).toBe(true);
+  }
+});
+
+test("compare reads pages until all commits are in, up to ten pages", async () => {
+  const pages: string[] = [];
+  const fetcher = (async (url: URL | string) => {
+    const path = String(url);
+    pages.push(path);
+    const page = Number(/page=(\d+)/.exec(path)?.[1] ?? 1);
+    const commits = Array.from({ length: 100 }, (_, i) => ({
+      sha: `${page}${String(i).padStart(2, "0")}`.padEnd(40, "a"),
+      commit: { message: `fix: n${page}-${i}`, committer: { date: "2026-12-18T10:00:00Z" } },
+    }));
+    return Response.json({
+      total_commits: 1500,
+      commits,
+      files: Array.from({ length: 300 }, (_, i) => ({ filename: `f${page}-${i}`, status: "added" })),
+    });
+  }) as typeof fetch;
+  const found = await githubCommits({ token: "t", fetcher }).compare("acme", "streaks", "a".repeat(40), "b".repeat(40));
+
+  expect(pages).toHaveLength(10);
+  expect(found.commits).toHaveLength(1000);
+  expect(found.more).toBe(true);
+  expect(found.moreFiles).toBe(true);
 });

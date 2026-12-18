@@ -26,6 +26,7 @@ export const migration: Migration = {
       CREATE TABLE IF NOT EXISTS app_production_releases (
         id TEXT PRIMARY KEY,
         repository_id TEXT NOT NULL REFERENCES repositories(id),
+        -- The goal whose finishing triggered the proposal; the commit is the identity.
         goal_id TEXT NOT NULL,
         sha TEXT NOT NULL,
         version TEXT NOT NULL,
@@ -44,8 +45,19 @@ export const migration: Migration = {
         restore_state TEXT NOT NULL DEFAULT 'none'
           CHECK (restore_state IN ('none', 'offered', 'restoring', 'restored', 'failed')),
         restore_started_at TEXT,
-        UNIQUE (repository_id, goal_id)
+        UNIQUE (repository_id, sha)
       );
+
+      -- When each repository's goals were first seen done. A row with baseline 1 was done before the repository was
+      -- first looked at (or is that first look itself) and never triggers a proposal.
+      CREATE TABLE IF NOT EXISTS app_goals_done (
+        goal_id TEXT PRIMARY KEY,
+        repository_id TEXT NOT NULL,
+        seen_at INTEGER NOT NULL,
+        baseline INTEGER NOT NULL CHECK (baseline IN (0, 1))
+      );
+
+      CREATE INDEX IF NOT EXISTS app_goals_done_repository ON app_goals_done (repository_id, seen_at);
 
       CREATE INDEX IF NOT EXISTS app_production_releases_open
         ON app_production_releases (state, restore_state);

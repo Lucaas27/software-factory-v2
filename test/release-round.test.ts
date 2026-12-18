@@ -43,7 +43,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
       commitsSince: async (_o, _n, _b, since) =>
         since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
       root: async () => null,
-      compare: async () => ({ commits: [], files: [], more: false }),
+      compare: async () => ({ commits: [], files: [], more: false, moreFiles: false }),
       file: async () => "",
       comments: async () => [{ id: 1, author: "github-actions[bot]", bot: true, body: marker }],
     }),

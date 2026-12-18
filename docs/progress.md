@@ -172,11 +172,14 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   `autoReleasing()` leaves them out.
 - Production proposals (`src/releases/production-proposal.ts`, run in the same minute round as the release watch, in its
   own try): the watch records the newest announced ok staging commit with its announce time and the last failure
-  (`last_ok_sha`, `last_ok_at`, `last_failed_at`). A done goal gets one proposal when that commit has been announced
-  60 minutes and no failure came after it, unless it is already live or already proposed. The version, notes and
-  database change come from GitHub's compare between the last release (or the root commit) and the candidate, with
-  the added `apps/api/migrations/*.sql` read at the candidate; the factory composes them without a model. Commit
-  subjects are made plain; more than 100 commits say "and more".
+  (`last_ok_sha`, `last_ok_at`, `last_failed_at`; each outcome in a batch gets its own millisecond so order holds). A
+  proposal's identity is (repository, commit): a commit with a proposal in any state is never proposed again. What
+  triggers one is a goal first seen done after the repository's newest proposal (`app_goals_done`; goals done when
+  the repository was first looked at are baseline and trigger nothing). The candidate is the newest ok commit,
+  announced after that goal finished, at least 60 minutes ago, with no failure since, and not already live. The
+  version, notes and database change come from GitHub's compare (up to 1000 commits) between the last release (or
+  the root commit) and the candidate, with the added `apps/api/migrations/*.sql` read at the candidate; no model is
+  asked. Subjects are made plain; what could not be read is said ("and more", "More changes were not checked.").
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

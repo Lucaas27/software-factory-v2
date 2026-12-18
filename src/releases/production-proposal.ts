@@ -17,7 +17,9 @@ export type ProposalDeps = {
   goals: { doneGoalIds(repositoryId: string): string[] };
   production: {
     lastReleased(repositoryId: string): { sha: string; version: string } | null;
-    hasOpenProposal(repositoryId: string, sha: string): boolean;
+    hasSha(repositoryId: string, sha: string): boolean;
+    recordDoneGoals(repositoryId: string, goalIds: readonly string[], now: number): void;
+    triggerGoal(repositoryId: string): { goalId: string; seenAt: number } | null;
     propose(input: {
       repositoryId: string;
       goalId: string;
@@ -35,7 +37,12 @@ export type ProposalDeps = {
       name: string,
       from: string,
       to: string,
-    ): Promise<{ commits: { sha: string; title: string }[]; files: { path: string; status: string }[]; more: boolean }>;
+    ): Promise<{
+      commits: { sha: string; title: string }[];
+      files: { path: string; status: string }[];
+      more: boolean;
+      moreFiles: boolean;
+    }>;
     file(owner: string, name: string, path: string, sha: string): Promise<string>;
   };
   now?: () => number;
@@ -222,17 +229,21 @@ function isQuiet(repository: AppRepository, now: number): boolean {
 }
 
 async function proposeFor(deps: ProposalDeps, repository: AppRepository, now: number): Promise<void> {
-  const candidate = repository.lastOkSha;
+  // Every round notes the goals that are done, so a goal's finishing time is known even before staging is quiet.
+  deps.production.recordDoneGoals(repository.id, deps.goals.doneGoalIds(repository.id), now);
 
-  if (!candidate || !isQuiet(repository, now)) {
+  const candidate = repository.lastOkSha;
+  const trigger = deps.production.triggerGoal(repository.id);
+
+  // The work of the newest finished goal has reached staging only if an ok commit was announced after it finished.
+  if (!candidate || !trigger || !isQuiet(repository, now) || Date.parse(repository.lastOkAt ?? "") <= trigger.seenAt) {
     return;
   }
 
   const last = deps.production.lastReleased(repository.id);
-  const goals = deps.goals.doneGoalIds(repository.id);
 
-  // The commit already live, or already waiting for the owner, needs no second proposal.
-  if (last?.sha === candidate || goals.length === 0 || deps.production.hasOpenProposal(repository.id, candidate)) {
+  // The commit already live, or already proposed in any state, is never proposed again.
+  if (last?.sha === candidate || deps.production.hasSha(repository.id, candidate)) {
     return;
   }
 
@@ -261,22 +272,15 @@ async function proposeFor(deps: ProposalDeps, repository: AppRepository, now: nu
   // A migration that was edited, renamed or removed is not an addition, so it reads as a change a release must not make.
   const changed = added.filter((file) => file.status !== "added").map((file) => ({ path: file.path, text: "DROP;" }));
   const described = describeMigrations([...files, ...changed]);
-  const databaseChange = changes.more ? `${described} More changes were not checked.` : described;
+  const databaseChange = changes.more || changes.moreFiles ? `${described} More changes were not checked.` : described;
 
-  // The first goal without a proposal takes it; the store refuses a goal that already has one.
-  for (const goalId of goals) {
-    const made = deps.production.propose({
-      repositoryId: repository.id,
-      goalId,
-      sha: candidate,
-      version,
-      notes,
-      databaseChange,
-      at: new Date(now).toISOString(),
-    });
-
-    if (made) {
-      return;
-    }
-  }
+  deps.production.propose({
+    repositoryId: repository.id,
+    goalId: trigger.goalId,
+    sha: candidate,
+    version,
+    notes,
+    databaseChange,
+    at: new Date(now).toISOString(),
+  });
 }

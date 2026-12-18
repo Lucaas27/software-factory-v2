@@ -10,6 +10,9 @@ const sha = z.string().regex(/^[0-9a-f]{7,64}$/);
 const branchName = z.string().regex(/^[A-Za-z0-9._/-]{1,200}$/);
 const filePath = z.string().regex(/^[A-Za-z0-9._/-]{1,200}$/);
 const titleMax = 300;
+const comparePages = 10;
+// GitHub lists at most this many files of a comparison.
+const githubFileCap = 300;
 const apiCommit = z.object({
   sha,
   commit: z.object({
@@ -166,26 +169,46 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
     },
 
     /**
-     * What changed from `from` to `to`: the first hundred commits, oldest first, and the files (with how each
-     * changed). `more` says the range holds commits beyond those listed.
+     * What changed from `from` to `to`: the commits, oldest first (up to ten pages of a hundred), and the files with
+     * how each changed. `more` says commits remain beyond those listed; `moreFiles` that GitHub's cap of 300 files
+     * may have hidden some.
      */
     async compare(owner: string, name: string, from: string, to: string) {
-      const response = await get(`${base(owner, name)}/compare/${sha.parse(from)}...${sha.parse(to)}?per_page=100`);
+      const where = `${base(owner, name)}/compare/${sha.parse(from)}...${sha.parse(to)}`;
+      const commits: { sha: string; title: string }[] = [];
+      const files = new Map<string, string>();
+      let total = 0;
 
-      if (!response.ok) {
-        throw new ReleasePublishError(`GitHub answered ${response.status} when comparing commits.`);
-      }
+      for (let page = 1; page <= comparePages; page++) {
+        const response = await get(`${where}?per_page=100&page=${page}`);
 
-      const body = apiCompare.safeParse(await response.json().catch(() => null));
+        if (!response.ok) {
+          throw new ReleasePublishError(`GitHub answered ${response.status} when comparing commits.`);
+        }
 
-      if (!body.success) {
-        throw new ReleasePublishError("GitHub's comparison could not be read.");
+        const body = apiCompare.safeParse(await response.json().catch(() => null));
+
+        if (!body.success) {
+          throw new ReleasePublishError("GitHub's comparison could not be read.");
+        }
+
+        total = body.data.total_commits ?? body.data.commits.length;
+        commits.push(...body.data.commits.map((commit) => ({ sha: commit.sha, title: toCommit(commit).title })));
+
+        for (const file of body.data.files ?? []) {
+          files.set(file.filename, file.status);
+        }
+
+        if (body.data.commits.length < 100 || commits.length >= total) {
+          break;
+        }
       }
 
       return {
-        commits: body.data.commits.map((commit) => ({ sha: commit.sha, title: toCommit(commit).title })),
-        files: (body.data.files ?? []).map((file) => ({ path: file.filename, status: file.status })),
-        more: (body.data.total_commits ?? body.data.commits.length) > body.data.commits.length,
+        commits,
+        files: [...files].map(([path, status]) => ({ path, status })),
+        more: total > commits.length,
+        moreFiles: files.size >= githubFileCap,
       };
     },
 

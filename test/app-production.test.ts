@@ -81,15 +81,42 @@ test("setup starts once, is recorded with the sha, and ends done or failed", () 
   f.close();
 });
 
-test("a goal gets one proposal, and a new one supersedes the open ones of the repository", () => {
+test("a commit gets one proposal, in any state, and a new one supersedes the open ones of the repository", () => {
   const f = setup();
   const first = f.store.propose(f.release("g1", 1));
 
   expect(first).toMatchObject({ state: "proposed", restoreState: "none", sha: sha(1), deployed: null });
-  expect(f.store.propose(f.release("g1", 2))).toBeNull();
-  const second = f.store.propose(f.release("g2", 2));
+  expect(f.store.propose(f.release("g2", 1))).toBeNull();
+  expect(f.store.hasSha(f.app.id, sha(1))).toBe(true);
+  expect(f.store.hasSha(f.app.id, sha(2))).toBe(false);
+  const second = f.store.propose(f.release("g1", 2));
   expect(second?.state).toBe("proposed");
   expect(f.store.get(first?.id ?? "")?.state).toBe("superseded");
+  // A superseded commit is still never proposed again.
+  expect(f.store.propose(f.release("g3", 1))).toBeNull();
+  f.close();
+});
+
+test("done goals: the first look is a baseline, later ones trigger, and a goal is recorded once", () => {
+  const f = setup();
+  const at = (n: number) => Date.parse(t0) + n;
+
+  f.store.recordDoneGoals(f.app.id, [], at(0));
+  expect(f.store.triggerGoal(f.app.id)).toBeNull();
+  f.store.recordDoneGoals(f.app.id, ["g1"], at(10));
+  f.store.recordDoneGoals(f.app.id, ["g1", "g2"], at(20));
+  expect(f.store.triggerGoal(f.app.id)).toEqual({ goalId: "g2", seenAt: at(20) });
+
+  // Goals seen at or before the newest proposal's time have had their say.
+  f.store.propose({ ...f.release("g2", 1), at: new Date(at(20)).toISOString() });
+  expect(f.store.triggerGoal(f.app.id)).toBeNull();
+  f.store.recordDoneGoals(f.app.id, ["g1", "g2", "g3"], at(30));
+  expect(f.store.triggerGoal(f.app.id)).toEqual({ goalId: "g3", seenAt: at(30) });
+
+  // A repository first seen with done goals records them as baseline.
+  const other = f.repositories.ensure({ provider: "github", owner: "acme", name: "other", defaultBranch: "main" });
+  f.store.recordDoneGoals(other.id, ["old"], at(40));
+  expect(f.store.triggerGoal(other.id)).toBeNull();
   f.close();
 });
 
@@ -246,6 +273,7 @@ test("migration 068 upgrades a version 67 database, keeps rows, and runs twice w
   old.exec(`
     INSERT INTO repositories (id, provider, owner, name, default_branch, created_at)
       VALUES ('r1', 'github', 'acme', 'old', 'main', '2026-12-01T00:00:00.000Z');
+    DROP TABLE app_goals_done;
     DROP TABLE app_production_releases;
     DROP TABLE app_production;
     ALTER TABLE repositories DROP COLUMN last_ok_sha;
@@ -352,21 +380,6 @@ test("the dashboard answers 409 with a plain message when an app repository is s
   expect((await put({ autoRelease: false })).status).toBe(200);
   jobs.close();
   audit.close();
-  f.close();
-});
-
-test("a proposal that is open, declined or running blocks another for the same commit", () => {
-  const f = setup();
-  const first = f.store.propose(f.release("g1", 1));
-  expect(f.store.hasOpenProposal(f.app.id, sha(1))).toBe(true);
-  expect(f.store.hasOpenProposal(f.app.id, sha(2))).toBe(false);
-
-  f.store.decline(first!.id);
-  expect(f.store.hasOpenProposal(f.app.id, sha(1))).toBe(true);
-
-  // A later proposal supersedes the first, and a superseded commit is free again.
-  f.store.propose(f.release("g2", 2));
-  expect(f.store.hasOpenProposal(f.app.id, sha(2))).toBe(true);
   f.close();
 });
 

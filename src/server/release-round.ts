@@ -7,7 +7,7 @@ import { AppReleaseStore } from "../storage/app-releases.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
-import { type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
 
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
@@ -77,8 +77,8 @@ export function createReleaseRound(
                 }
               },
             });
-          } catch {
-            console.error("[release] the staging watch failed");
+          } catch (error) {
+            console.error(`[release] the staging watch failed: ${cause(error)}`);
           }
         }
 
@@ -91,8 +91,8 @@ export function createReleaseRound(
             github: reader,
             ...(options.now ? { now: options.now } : {}),
           });
-        } catch {
-          console.error("[release] the production proposals failed");
+        } catch (error) {
+          console.error(`[release] the production proposals failed: ${cause(error)}`);
         }
       } finally {
         running = false;
