@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest";
 import { createReleaseRound } from "../src/server/release-round.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
+import { ProductionWatchStore } from "../src/storage/production-watch.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
@@ -39,6 +40,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
     commits: [] as { sha: string; title: string; committedAt: number }[],
     posts: [] as { channel: string; text: string; blocks: unknown }[],
     slackOk: true,
+    slackError: "ratelimited",
     tags: [] as string[],
   };
   const round = createReleaseRound(path, {
@@ -60,7 +62,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {
     uptimeFetcher: (async () => new Response("", { status: 503 })) as typeof fetch,
     fetcher: async (_url, init) => {
       const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
-      if (!log.slackOk) return Response.json({ ok: false, error: "ratelimited" });
+      if (!log.slackOk) return Response.json({ ok: false, error: log.slackError });
       log.posts.push(body);
       return Response.json({ ok: true, channel: "D1", ts: "1.1" });
     },
@@ -163,4 +165,22 @@ test("production down is told without a GitHub token, and not without the owner 
 
     expect([options, log.posts.filter((post) => post.text === "Production is down.").length]).toEqual([options, told]);
   }
+});
+
+test("a message Slack will never take leaves the uptime state unrecorded", async () => {
+  const { round, log, path, repository } = open();
+  const production = new AppProductionStore(path);
+  cleanups.push(() => production.close());
+  production.setAddresses(repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T09:00:00.000Z");
+  production.markSetupStarting(repository.id, "a".repeat(40), "2026-12-18T09:00:00.000Z");
+  production.markSetup(repository.id, true);
+  log.slackOk = false;
+  log.slackError = "msg_too_long";
+
+  await round.run();
+  await round.run();
+  const watch = new ProductionWatchStore(path);
+  cleanups.push(() => watch.close());
+
+  expect(watch.uptime(repository.id, "api")).toMatchObject({ failures: 2, announcedDown: false });
 });

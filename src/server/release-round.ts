@@ -68,17 +68,9 @@ export function createReleaseRound(
               repositories,
               fetcher: options.uptimeFetcher ?? fetch,
               now: options.now ?? Date.now,
+              // A post Slack never takes is not caught here: the state stays unrecorded and silent, and the cause is logged.
               announce: async (_repository, text) => {
-                try {
-                  await postMessage(bot, owner, text, fetcher);
-                } catch (error) {
-                  // A message Slack will never take would keep the state from being recorded for good.
-                  if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
-                    throw error;
-                  }
-
-                  console.error(`[uptime] Slack would not take a message: ${error.code}`);
-                }
+                await postMessage(bot, owner, text, fetcher);
               },
             });
           } catch (error) {

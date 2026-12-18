@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { checkUptime } from "../src/server/production-uptime.ts";
+import { checkUptime, watchableHost } from "../src/server/production-uptime.ts";
 import type { SlackText } from "../src/slack/messages.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { AppReleaseStore } from "../src/storage/app-releases.ts";
@@ -24,7 +24,8 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-type Answer = { status: number; body?: string } | "timeout" | "refused" | "redirect";
+type Answer = { status: number; body?: string } | "timeout" | "refused" | "redirect" | "huge" | "bodytimeout";
+const pulled = { bytes: 0, cancelled: false };
 
 function world() {
   const repositories = new RepositoryStore(path);
@@ -48,6 +49,8 @@ function world() {
     return repository;
   };
 
+  pulled.bytes = 0;
+  pulled.cancelled = false;
   const answers = new Map<string, Answer>();
   const asked: { url: string; redirect: string | undefined; signal: boolean }[] = [];
   const sent: { name: string; text: SlackText }[] = [];
@@ -60,6 +63,28 @@ function world() {
 
     if (answer === "timeout") throw new DOMException("timed out", "TimeoutError");
     if (answer === "refused") throw new TypeError("fetch failed");
+    if (answer === "huge" || answer === "bodytimeout") {
+      const chunk = new Uint8Array(65_536).fill(32);
+      let sent = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (answer === "bodytimeout") {
+            controller.error(new DOMException("timed out", "TimeoutError"));
+            return;
+          }
+          // Five megabytes in all, unless the reader stops.
+          if (sent >= 80) return controller.close();
+          sent += 1;
+          pulled.bytes += chunk.byteLength;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          pulled.cancelled = true;
+        },
+      });
+
+      return new Response(stream, { status: 200 });
+    }
     if (answer === "redirect") return new Response(null, { status: 302, headers: { location: "https://x.test" } });
 
     return new Response(answer.body ?? "", { status: answer.status });
@@ -238,4 +263,75 @@ test("a back post Slack refused is tried again next minute", async () => {
   expect(w.sent[1]?.text.text).toBe("Production is back.");
   await w.next();
   expect(w.sent).toHaveLength(2);
+});
+
+test("a 5 MB health body fails after a bounded read", async () => {
+  const w = world();
+  w.make("streaks", true, { apiUrl: api });
+  w.answers.set(`${api}/health`, "huge");
+  await w.round();
+  await w.next();
+  expect(w.sent).toHaveLength(1);
+  expect(lines(w.sent[0]?.text as SlackText)).toContain(": status 200.");
+  expect(pulled.cancelled).toBe(true);
+  expect(pulled.bytes).toBeLessThan(1_000_000);
+});
+
+test("a timeout while the body is read says timed out", async () => {
+  const w = world();
+  w.make("streaks", true, { apiUrl: api });
+  w.answers.set(`${api}/health`, "bodytimeout");
+  await w.round();
+  await w.next();
+  expect(lines(w.sent[0]?.text as SlackText)).toContain(": timed out.");
+});
+
+test("only public host names are fetched", async () => {
+  expect(watchableHost("https://api.streaks.example")).toBe(true);
+  for (const bad of [
+    "http://localhost:8787",
+    "https://api.localhost",
+    "https://127.0.0.1",
+    "https://10.0.0.5/x",
+    "https://[::1]/",
+    "https://[fd00::1]",
+    "https://intranet",
+    "https://2130706433",
+    "not a url",
+  ]) {
+    expect([bad, watchableHost(bad)]).toEqual([bad, false]);
+  }
+
+  const w = world();
+  w.make("local", true, { apiUrl: "http://127.0.0.1:8787", webUrl: "https://intranet" });
+  await w.round();
+  await w.next();
+  expect(w.asked).toEqual([]);
+});
+
+test("a post that throws for one app does not stop the next app", async () => {
+  const w = world();
+  w.make("one", true, { apiUrl: "https://one.example" });
+  w.make("two", true, { apiUrl: "https://two.example" });
+  w.answers.set("https://one.example/health", { status: 500 });
+  w.answers.set("https://two.example/health", { status: 500 });
+  const sent: string[] = [];
+  const deps = {
+    production: new AppProductionStore(path),
+    watch: new ProductionWatchStore(path),
+    repositories: w.repositories,
+    fetcher: (async () => new Response("", { status: 500 })) as typeof fetch,
+    now: () => t0,
+    announce: async (repository: { name: string }) => {
+      if (repository.name === "one") throw new Error("slack down");
+      sent.push(repository.name);
+    },
+  };
+  closers.push(
+    () => deps.production.close(),
+    () => deps.watch.close(),
+  );
+  await checkUptime(deps);
+  await checkUptime({ ...deps, now: () => t0 + minute });
+  expect(sent).toEqual(["two"]);
 });
