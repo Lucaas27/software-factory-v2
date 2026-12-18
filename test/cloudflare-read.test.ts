@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { CloudflareReadError, cloudflareRead } from "../src/releases/cloudflare-read.ts";
 
 const token = "cf-read-token-SECRET-1234";
@@ -210,4 +210,26 @@ test("quotaLines with an answer of an unknown shape is a CloudflareReadError", a
   const w = client(() => Response.json({ success: true, result: {} }));
 
   await expect(w.read.quotaLines("a", { scripts: ["s"], from: 0, to: 1 })).rejects.toThrow(CloudflareReadError);
+});
+
+test("quotaLines logs once when the answer is full, and not when it is not", async () => {
+  const line = JSON.stringify({ kind: "resend-quota", daily: 1, monthly: 1 });
+  const make = (count: number) =>
+    client(() =>
+      events(
+        Array.from({ length: count }, (_, i) => ({
+          timestamp: i,
+          $metadata: { service: "s-api-production", message: line },
+        })),
+      ),
+    );
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+  await make(499).read.quotaLines("a", { scripts: ["s-api-production"], from: 0, to: 9 });
+  expect(log).not.toHaveBeenCalled();
+
+  await make(500).read.quotaLines("a", { scripts: ["s-api-production"], from: 0, to: 9 });
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(String(log.mock.calls[0]?.[0])).toContain("full");
+  log.mockRestore();
 });

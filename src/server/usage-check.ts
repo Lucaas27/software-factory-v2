@@ -12,10 +12,11 @@ import { cause } from "./release-watch.ts";
 // the Cloudflare account, Resend and Expo have used, and tells Slack about every metric that reached 70% or 90% (50% for
 // R2, which bills instead of refusing). It only suggests an upgrade. Which day ran and which warnings were given are in
 // the database, so a restart repeats nothing. Each Cloudflare dataset has its own GraphQL query, so one wrong field costs
-// only its own metrics; Resend has one telemetry query.
+// only its own metrics; Resend has one telemetry query (a second, wider one only when yesterday has no line).
 
 const dayMs = 24 * 60 * 60_000;
 const startHour = 1;
+// Looked at only when yesterday has no Resend line at all, for the monthly count.
 const quotaLookBackMs = 7 * dayMs;
 const topApps = 3;
 const nameMax = 60;
@@ -110,11 +111,13 @@ const accountsData = z.object({ viewer: z.object({ accounts: z.array(z.record(z.
 const groupMetrics: Record<keyof typeof groups, string[]> = {
   workers: ["workers_requests"],
   d1Rows: ["d1_rows_read", "d1_rows_written"],
-  d1Storage: ["d1_storage"],
+  d1Storage: ["d1_storage", "d1_database_size"],
   r2Storage: ["r2_storage"],
   r2Ops: ["r2_class_a", "r2_class_b"],
 };
 const resendMetrics = ["resend_daily", "resend_monthly"];
+// A metric that is read once for every database: its readings are kept under "<metric>:<database ID>".
+const perDatabase = "d1_database_size";
 
 type Row = { sum?: Record<string, number>; max?: Record<string, number>; dimensions: Record<string, string> };
 
@@ -188,12 +191,17 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
   const ownerOf = (name: string) => owners.get(name) ?? "other";
   const readings = new Map<string, Reading>();
   const unreadable = new Set<string>();
+  const databaseSizes = new Map<string, number>();
   const extraUnreadable: string[] = [];
 
   const markUnreadable = (metrics: readonly string[]) => {
     for (const metric of metrics) {
       unreadable.add(metric);
       readings.delete(metric);
+
+      if (metric === perDatabase) {
+        databaseSizes.clear();
+      }
     }
   };
 
@@ -228,6 +236,11 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
 
     for (const [key, value] of peaks) {
       add(into(groupMetrics[name][0] as string), ownerOf(key), value);
+
+      // Each database also has its own 500 MB limit, so its size is kept under its own ID.
+      if (name === "d1Storage") {
+        databaseSizes.set(key, value);
+      }
     }
 
     // The check runs once a day, so this is logged once a day.
@@ -236,7 +249,10 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
     }
 
     for (const [metric, map] of maps) {
-      readings.set(metric, reading(map));
+      // The per-database metric has no total of its own: it is built from databaseSizes below.
+      if (metric !== perDatabase) {
+        readings.set(metric, reading(map));
+      }
     }
   }
 
@@ -311,31 +327,44 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
       return;
     }
 
-    // Resend: the newest quota line of each app's API. Yesterday's last daily count is the day's total; a monthly
-    // count from an earlier month is not used.
+    // Resend: the newest quota line of each app's API. Only yesterday (00:00 to 00:00 UTC) is asked for, because a busy
+    // app's lines could fill a wider answer and push yesterday's out. Yesterday's last daily count is the day's total,
+    // and its monthly count is the running total, so a month count from an earlier month is not used. When yesterday
+    // has no line at all, the last 7 days are asked for, for the monthly count only.
     try {
-      const lines = await cloudflare.quotaLines(account, {
-        scripts: apps.map((app) => workerName(app.slug, "api-production")),
-        from: now - quotaLookBackMs,
-        to: now,
-      });
+      const scripts = apps.map((app) => workerName(app.slug, "api-production"));
       const names = new Map(apps.map((app) => [workerName(app.slug, "api-production"), app.name]));
       const daily = new Map<string, number>();
       const monthly = new Map<string, number>();
+      const dayEnd = dayStart + dayMs;
+      const within = (lines: QuotaLine[], from: number, to: number) =>
+        // Newest first, so the first line with a value is the newest one that has it.
+        lines.filter((line) => line.timestamp >= from && line.timestamp < to).sort((a, b) => b.timestamp - a.timestamp);
+      const yesterday = within(
+        await cloudflare.quotaLines(account, { scripts, from: dayStart, to: dayEnd }),
+        dayStart,
+        dayEnd,
+      );
+      const wider = yesterday.length
+        ? []
+        : within(
+            await cloudflare.quotaLines(account, { scripts, from: now - quotaLookBackMs, to: now }),
+            now - quotaLookBackMs,
+            now,
+          );
 
-      // Newest first, so the first line with a value is the newest one that has it.
-      for (const line of [...lines].sort((a, b) => b.timestamp - a.timestamp)) {
+      for (const line of yesterday) {
         const app = names.get(line.script);
 
-        if (!app) {
-          continue;
-        }
-
-        if (line.daily !== null && line.timestamp >= dayStart && line.timestamp < dayStart + dayMs && !daily.has(app)) {
+        if (app && line.daily !== null && !daily.has(app)) {
           daily.set(app, line.daily);
         }
+      }
 
-        if (line.monthly !== null && line.timestamp >= monthStart && !monthly.has(app)) {
+      for (const line of [...yesterday, ...wider]) {
+        const app = names.get(line.script);
+
+        if (app && line.monthly !== null && line.timestamp >= monthStart && !monthly.has(app)) {
           monthly.set(app, line.monthly);
         }
       }
@@ -355,10 +384,9 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
     }
   }
 
+  // Without a Cloudflare read token nothing is read or posted: the checklist already says so, as it does for Expo.
   if (deps.cloudflare) {
     await readCloudflare(deps.cloudflare);
-  } else {
-    markUnreadable([...Object.values(groupMetrics).flat(), ...resendMetrics]);
   }
 
   // Without an Expo token the checklist already says so; only a token that fails is listed here.
@@ -386,22 +414,31 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
   const warnings: UsageWarning[] = [];
   const toRecord: { metric: string; period: string; level: number }[] = [];
 
-  for (const limit of freeLimits) {
-    const found = readings.get(limit.metric);
+  // Every metric to judge: the per-database one once for each database, with the app named in its words.
+  const candidates = freeLimits.flatMap((limit) => {
+    if (limit.metric !== perDatabase) {
+      const found = readings.get(limit.metric);
 
-    if (!found || unreadable.has(limit.metric)) {
-      continue;
+      return found && !unreadable.has(limit.metric) ? [{ limit, key: limit.metric, words: limit.words, found }] : [];
     }
 
+    return unreadable.has(perDatabase)
+      ? []
+      : [...databaseSizes].map(([databaseId, size]) => ({
+          limit,
+          key: `${perDatabase}:${databaseId}`,
+          words: `${limit.words} of ${ownerOf(databaseId)}`,
+          found: { used: size, byApp: new Map<string, number>() } as Reading,
+        }));
+  });
+
+  for (const { limit, key, words, found } of candidates) {
     const levels = limit.bills ? [50, 70, 90] : [70, 90];
     const reached = levels.filter((level) => found.used * 100 >= level * limit.limit).at(-1);
     const period = periodOf(limit, now);
 
     // Warn at the highest level reached, unless that level or a higher one was already told for this period.
-    if (
-      reached === undefined ||
-      levels.some((level) => level >= reached && deps.watch.warned(limit.metric, period, level))
-    ) {
+    if (reached === undefined || levels.some((level) => level >= reached && deps.watch.warned(key, period, level))) {
       continue;
     }
 
@@ -410,7 +447,7 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
     ranked.sort((a, b) => b[1] - a[1] || (a[0] === "other" ? 1 : 0) - (b[0] === "other" ? 1 : 0));
 
     warnings.push({
-      words: limit.words,
+      words,
       percent: Math.floor((found.used * 100) / limit.limit),
       used: show(found.used, limit),
       limit: `${show(limit.limit, limit)} ${limit.unit}`,
@@ -422,7 +459,7 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
       link: limit.link,
       bills: limit.bills,
     });
-    toRecord.push({ metric: limit.metric, period, level: reached });
+    toRecord.push({ metric: key, period, level: reached });
   }
 
   const missing = [

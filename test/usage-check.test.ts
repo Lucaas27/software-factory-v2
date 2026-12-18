@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CloudflareReadError, type QuotaLine } from "../src/releases/cloudflare-read.ts";
+import { ExpoReadError } from "../src/releases/expo-read.ts";
 import { checkUsage } from "../src/server/usage-check.ts";
 import type { SlackText } from "../src/slack/messages.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
@@ -99,6 +100,7 @@ function world() {
     /** A query containing this text is refused with this error. */
     refuse: null as { text: string; error: Error } | null,
     quotaError: null as Error | null,
+    quotaFor: null as null | ((query: { scripts: string[]; from: number; to: number }) => QuotaLine[]),
     expo: { updatesMau: 0, builds: 0 } as { updatesMau?: number; builds?: number } | Error,
     postError: null as Error | null,
     sent: [] as SlackText[],
@@ -116,7 +118,9 @@ function world() {
     quotaLines: async (_account: string, query: { scripts: string[]; from: number; to: number }) => {
       state.quotaQueries.push(query);
       if (state.quotaError) throw state.quotaError;
-      return state.quota;
+      return state.quotaFor
+        ? state.quotaFor(query)
+        : state.quota.filter((line) => line.timestamp >= query.from && line.timestamp < query.to);
     },
   };
   const expo = {
@@ -354,6 +358,56 @@ test("a database is named by its stored database ID, and an unknown one is other
   expect(words(w.state.sent[0])).toContain("Most of it: alpha 75%, other 25%.");
 });
 
+test("a database at 80 percent of its own 500 MB warns while the account is at 8 percent, naming the app", async () => {
+  const w = world();
+  w.make("streaks");
+  w.make("quiet");
+  w.state.data = graphqlData({
+    d1Storage: [
+      ["db-streaks", 410_000_000],
+      ["db-quiet", 10_000_000],
+    ],
+  });
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(w.state.sent).toHaveLength(1);
+  expect(text).toContain("D1 database size of streaks is at 82% of the free limit (410 of 500 MB)");
+  expect(text).not.toContain("quiet");
+  expect(text).not.toContain("D1 storage is at");
+  expect(w.watch.warned("d1_database_size:db-streaks", "2026-12", 70)).toBe(true);
+  expect(w.watch.warned("d1_database_size:db-quiet", "2026-12", 70)).toBe(false);
+});
+
+test("each database warns for itself, once a month, and the account total keeps its own limit", async () => {
+  const w = world();
+  w.make("alpha");
+  w.make("beta");
+  w.state.data = graphqlData({
+    d1Storage: [
+      ["db-alpha", 360_000_000],
+      ["db-beta", 450_000_000],
+    ],
+  });
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(text).toContain("D1 database size of alpha is at 72%");
+  expect(text).toContain("D1 database size of beta is at 90%");
+
+  w.state.now += day;
+  await w.round();
+  expect(w.state.sent).toHaveLength(1);
+
+  // The account total is 810 MB of 5 GB: quiet, but its own metric still warns at 70%.
+  w.state.now = Date.parse("2027-01-02T02:00:00.000Z");
+  w.state.data = graphqlData({ d1Storage: [["db-alpha", 3_600_000_000]] });
+  await w.round();
+  expect(words(w.state.sent[1])).toContain("D1 storage is at 72%");
+});
+
 test("a bucket is named by the template's <slug>-production-files", async () => {
   const w = world();
   w.make("streaks");
@@ -372,8 +426,8 @@ test("Resend comes from the newest quota line of each app; null fields are ignor
   const w = world();
   w.make("streaks");
   w.state.quota = [
-    { script: "streaks-api-production", timestamp: t0 - 2 * hour, daily: null, monthly: 2_500 },
-    { script: "streaks-api-production", timestamp: t0 - 5 * hour, daily: 10, monthly: 100 },
+    { script: "streaks-api-production", timestamp: t0 - 4 * hour, daily: null, monthly: 2_500 },
+    { script: "streaks-api-production", timestamp: t0 - 8 * hour, daily: 10, monthly: 100 },
   ];
   await w.round();
 
@@ -381,9 +435,38 @@ test("Resend comes from the newest quota line of each app; null fields are ignor
 
   expect(w.state.sent).toHaveLength(1);
   expect(text).toContain("Resend emails this month is at 83%");
-  expect(text).not.toContain("Resend emails today");
+  expect(text).not.toContain("Resend emails yesterday");
   expect(w.state.quotaQueries[0]?.scripts).toEqual(["streaks-api-production"]);
-  expect(w.state.quotaQueries[0]?.from).toBe(t0 - 7 * day);
+  // Yesterday 00:00 UTC up to today 00:00 UTC, so a busy app's newest lines of yesterday are never cut off.
+  expect(w.state.quotaQueries).toHaveLength(1);
+  expect(w.state.quotaQueries[0]?.from).toBe(Date.parse("2026-12-17T00:00:00.000Z"));
+  expect(w.state.quotaQueries[0]?.to).toBe(Date.parse("2026-12-18T00:00:00.000Z"));
+});
+
+test("an empty answer for yesterday is asked again over 7 days, for the monthly count only", async () => {
+  const w = world();
+  w.make("streaks");
+  const queries: { from: number; to: number }[] = [];
+  const lines: QuotaLine[][] = [
+    [],
+    [
+      // Today's line gives the month's count; its daily count belongs to today, not yesterday.
+      { script: "streaks-api-production", timestamp: t0 - hour, daily: 95, monthly: 2_700 },
+      { script: "streaks-api-production", timestamp: t0 - 3 * day, daily: 90, monthly: 2_000 },
+    ],
+  ];
+  w.state.quotaFor = (query) => {
+    queries.push(query);
+    return lines.shift() ?? [];
+  };
+  await w.round();
+
+  const text = words(w.state.sent[0]);
+
+  expect(queries).toHaveLength(2);
+  expect(queries[1]?.from).toBe(t0 - 7 * day);
+  expect(text).toContain("Resend emails this month is at 90%");
+  expect(text).not.toContain("Resend emails yesterday");
 });
 
 test("the daily Resend count is yesterday's newest one, and warns for yesterday", async () => {
@@ -401,7 +484,7 @@ test("the daily Resend count is yesterday's newest one, and warns for yesterday"
   const text = words(w.state.sent[0]);
 
   expect(w.state.sent).toHaveLength(1);
-  expect(text).toContain("Resend emails today is at 85% of the free limit (85 of 100 emails a day)");
+  expect(text).toContain("Resend emails yesterday is at 85% of the free limit (85 of 100 emails a day)");
   // The monthly count of December is not January's.
   expect(text).not.toContain("Resend emails this month");
   expect(w.watch.warned("resend_daily", "2026-12-31", 70)).toBe(true);
@@ -468,15 +551,26 @@ test("a Cloudflare refusal lists its metrics as could not read, once, and the ga
   expect(words(w.state.sent[0])).not.toContain("403");
 });
 
-test("without a Cloudflare read token and with a production app, the Cloudflare metrics are listed as could not read", async () => {
+test("without a Cloudflare read token nothing is posted for Cloudflare or Resend, and nothing is asked", async () => {
   const w = world();
   w.make("streaks");
   w.state.useCloudflare = false;
   await w.round();
 
+  expect(w.state.sent).toHaveLength(0);
+  expect(w.state.graphqlCalls).toHaveLength(0);
+});
+
+test("without a Cloudflare read token Expo still warns", async () => {
+  const w = world();
+  w.make("streaks");
+  w.state.useCloudflare = false;
+  w.state.expo = { updatesMau: 750, builds: 0 };
+  await w.round();
+
   expect(w.state.sent).toHaveLength(1);
-  expect(words(w.state.sent[0])).toContain("Could not read: Workers requests");
-  expect(words(w.state.sent[0])).toContain("Resend emails today");
+  expect(words(w.state.sent[0])).toContain("Expo update users is at 75%");
+  expect(words(w.state.sent[0])).not.toContain("Could not read");
 });
 
 test("with no production app at all, nothing is read and nothing is posted", async () => {
@@ -559,7 +653,7 @@ test("a Resend query that fails loses only the Resend metrics", async () => {
   const text = words(w.state.sent[0]);
 
   expect(text).toContain("Workers requests is at 80%");
-  expect(text).toContain("Could not read: Resend emails today, Resend emails this month.");
+  expect(text).toContain("Could not read: Resend emails yesterday, Resend emails this month.");
 });
 
 test("a 429 stops the rest of today's Cloudflare questions, Resend's too", async () => {
@@ -577,8 +671,8 @@ test("a 429 stops the rest of today's Cloudflare questions, Resend's too", async
   const text = words(w.state.sent[0]);
 
   expect(text).toContain("Workers requests is at 80%");
-  expect(text).toContain("Could not read: D1 rows read, D1 rows written, D1 storage, R2 storage");
-  expect(text).toContain("Resend emails today");
+  expect(text).toContain("Could not read: D1 rows read, D1 rows written, D1 storage, D1 database size, R2 storage");
+  expect(text).toContain("Resend emails yesterday");
 });
 
 test("Expo is not split among apps: no 'Most of it' line", async () => {
@@ -644,4 +738,16 @@ test("90 told, then 75 percent, gives no 70 warning", async () => {
 
   expect(w.state.sent).toHaveLength(1);
   expect(w.watch.warned("r2_class_a", "2026-12", 70)).toBe(false);
+});
+
+test("an Expo read that fails is logged with its fixed sentence, not just the class name", async () => {
+  const w = world();
+  w.make("streaks");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  w.state.expo = new ExpoReadError("Expo refused the read token (status 401).");
+  await w.round();
+
+  expect(log.mock.calls.map((call) => String(call[0])).join("\n")).toContain(
+    "Expo usage could not be read: Expo refused the read token (status 401).",
+  );
 });

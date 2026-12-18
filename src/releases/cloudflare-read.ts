@@ -13,6 +13,8 @@ const defaultRetryAfter = 60;
 const maxRetryAfter = 3_600;
 /** The most groups one query returns. An answer this long may have left kinds out. */
 export const telemetryLimit = 100;
+/** How many events one quota query may return. */
+export const quotaLimit = 500;
 
 export class CloudflareReadError extends Error {
   /** Seconds to wait, set on a 429. */
@@ -245,11 +247,18 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
               { key: "$metadata.message", operation: "includes", type: "string", value: "resend-quota" },
             ],
             // A busy app must not push a quiet app's line out of the answer.
-            limit: 500,
+            limit: quotaLimit,
           },
         }),
       );
       const found: QuotaLine[] = [];
+
+      // Which end of the window a full answer cuts is unproven, so a full answer is said once per question.
+      if (answer.result.events.events.length >= quotaLimit) {
+        console.error(
+          `[usage] the Resend quota answer is full at ${quotaLimit} events; older or newer lines may be missing`,
+        );
+      }
 
       for (const event of answer.result.events.events) {
         const quota = quotaOf(event.$metadata?.message, event.source);

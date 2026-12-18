@@ -21,6 +21,7 @@ export type FreeLimit = {
   link: string;
 };
 
+// D1's 500 MB per database on the Free plan (10 GB on Paid) was confirmed on this date against the D1 limits page.
 const checked = "2026-12-18";
 const workersLink = "https://developers.cloudflare.com/workers/platform/pricing/";
 const d1Link = "https://developers.cloudflare.com/d1/platform/pricing/";
@@ -84,6 +85,20 @@ export const freeLimits: readonly FreeLimit[] = [
     link: d1Link,
   },
   {
+    // The size limit of one database, read per database ID. The account's 5 GB above is kept as its own metric.
+    metric: "d1_database_size",
+    words: "D1 database size",
+    limit: 500_000_000,
+    period: "now",
+    unit: "MB",
+    divisor: 1_000_000,
+    atLimit: "writes to that database fail until data is deleted",
+    upgrade: d1Upgrade,
+    bills: false,
+    checked,
+    link: "https://developers.cloudflare.com/d1/platform/limits/",
+  },
+  {
     metric: "r2_storage",
     words: "R2 storage",
     limit: 10_000_000_000,
@@ -124,7 +139,7 @@ export const freeLimits: readonly FreeLimit[] = [
   },
   {
     metric: "resend_daily",
-    words: "Resend emails today",
+    words: "Resend emails yesterday",
     limit: 100,
     period: "day",
     unit: "emails",
