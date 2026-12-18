@@ -14,16 +14,16 @@ function cut(value, max) {
 }
 
 export function slug(name) {
-  return cut(dashed(name), 40);
+  return cut(dashed(name), 40) || "app";
 }
 
 // Cloudflare limits a Worker name to 63 characters; the stage always survives.
 export function workerName(name, stage) {
   const suffix = dashed(stage);
   const room = suffix ? 63 - suffix.length - 1 : 63;
-  const base = cut(dashed(name), Math.max(room, 0));
+  const base = cut(dashed(name), Math.max(room, 0)) || "app";
   const joined = [base, suffix].filter(Boolean).join("-");
-  return cut(joined, 63) || "app";
+  return cut(joined, 63);
 }
 
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {

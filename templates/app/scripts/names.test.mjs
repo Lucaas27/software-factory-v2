@@ -28,3 +28,11 @@ test("slug cuts a very long name", () => {
   assert.equal(out.endsWith("-"), false);
   assert.equal(slug("x".repeat(100)).length, 40);
 });
+
+test("slug falls back to app", () => {
+  for (const name of ["", "___", "日本語"]) assert.equal(slug(name), "app");
+});
+test("workerName uses app for an empty base and lowercases the stage", () => {
+  assert.equal(workerName("日本語", "staging"), "app-staging");
+  assert.equal(workerName("Shop", "Staging"), "shop-staging");
+});

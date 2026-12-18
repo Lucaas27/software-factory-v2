@@ -4,37 +4,68 @@ import { pathToFileURL } from "node:url";
 
 const KINDS = new Set(["update", "build", "none"]);
 const REASON_MAX = 300;
-const LINE = /<!-- factory-release (\{.*?\}) -->/;
+const PREVIEW_MAX = 500;
+const FINGERPRINT_MAX = 128;
+// [^\n\r] rather than "." so U+2028 and U+2029 do not stop the match.
+const LINE = /<!-- factory-release (\{[^\n\r]*?\}) -->/g;
 
-function clean(result) {
+function validPreview(value) {
+  if (typeof value !== "string" || value.length > PREVIEW_MAX) return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// Returns the cleaned result, or a message saying what is wrong.
+function check(result) {
+  if (result === null || typeof result !== "object") return "result must be an object";
+  if (!KINDS.has(result.kind)) return "unknown kind";
+  if (typeof result.ok !== "boolean") return "ok must be a boolean";
   const out = { kind: result.kind, ok: result.ok };
-  if (typeof result.preview === "string") out.preview = result.preview;
-  if (typeof result.reason === "string") out.reason = result.reason.slice(0, REASON_MAX);
-  if (typeof result.fingerprint === "string") out.fingerprint = result.fingerprint;
+  if (result.preview !== undefined) {
+    if (!validPreview(result.preview)) return "preview must be an https URL of at most 500 characters";
+    out.preview = result.preview;
+  }
+  if (result.reason !== undefined) {
+    if (typeof result.reason !== "string") return "reason must be a string";
+    out.reason = result.reason.slice(0, REASON_MAX);
+  }
+  if (result.fingerprint !== undefined) {
+    if (typeof result.fingerprint !== "string" || result.fingerprint.length > FINGERPRINT_MAX) {
+      return "fingerprint must be a string of at most 128 characters";
+    }
+    out.fingerprint = result.fingerprint;
+  }
   return out;
 }
 
 export function releaseMarker(result) {
-  // JSON.stringify escapes newlines; escaping < and > keeps "-->" out of the text.
-  const json = JSON.stringify(clean(result)).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  const out = check(result);
+  if (typeof out === "string") throw new Error(`invalid release result: ${out}`);
+  // JSON.stringify escapes newlines; the rest keeps "-->" and line separators out of the text.
+  const json = JSON.stringify(out)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
   return `<!-- factory-release ${json} -->`;
 }
 
+// The last marker wins, so a comment quoting an older one cannot override it.
 export function parseReleaseMarker(text) {
-  const match = LINE.exec(text);
-  if (!match) return null;
+  const matches = [...text.matchAll(LINE)];
+  const last = matches.at(-1);
+  if (!last) return null;
   let data;
   try {
-    data = JSON.parse(match[1]);
+    data = JSON.parse(last[1]);
   } catch {
     return null;
   }
-  if (data === null || typeof data !== "object" || Array.isArray(data)) return null;
-  if (!KINDS.has(data.kind) || typeof data.ok !== "boolean") return null;
-  for (const key of ["preview", "reason", "fingerprint"]) {
-    if (data[key] !== undefined && typeof data[key] !== "string") return null;
-  }
-  return clean(data);
+  const out = check(data);
+  return typeof out === "string" ? null : out;
 }
 
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
