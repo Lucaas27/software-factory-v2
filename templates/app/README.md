@@ -24,6 +24,11 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   then ships an Expo update or, when native code changed, a TestFlight build. It leaves one marker comment on the
   commit; the factory reads it and tells Slack. The very first run can fail at the API step if setup has not finished;
   the run `setup-staging.yml` starts at its end replaces it.
+- `setup-production.yml`: started by the factory only when the owner taps Set up production (safe to run again). It
+  takes the input `marker_sha`, a main-branch commit that gets the result marker, and refuses anything else. It makes
+  the production database and bucket, deploys the API (and the web app) once with `wrangler.production.jsonc`, sets
+  `BETTER_AUTH_SECRET` once (never overwritten) and `RESEND_API_KEY` when present, then leaves a `setup` production
+  marker on `marker_sha`. Production runs on `workers.dev` addresses with sign-in off.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = ["ci", "staging", "setup-staging", "e2e"];
+const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production"];
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -37,7 +37,7 @@ test("staging.yml: the release job only reads, the marker job alone writes and a
   assert.equal(checkout.with["persist-credentials"], false);
   for (const n of NAMES) {
     for (const [id, job] of Object.entries(docs[n].jobs)) {
-      if (n === "staging" && id === "marker") continue;
+      if ((n === "staging" || n === "setup-production") && id === "marker") continue;
       assert.notEqual(job.permissions.contents, "write", `${n}.yml job ${id}`);
     }
   }
@@ -210,4 +210,84 @@ test("the marker is built in a step without the token and posted by another", ()
   assert.ok(build && post && build !== post);
   assert.equal(build.env?.GH_TOKEN, undefined);
   assert.ok(post.env?.GH_TOKEN);
+});
+
+function commands(doc) {
+  return [...steps(doc)].map((s) => s.run ?? "").join("\n");
+}
+
+test("setup-production.yml starts by hand only, with a required marker_sha, and reads only", () => {
+  const doc = docs["setup-production"];
+  assert.deepEqual(Object.keys(doc.on), ["workflow_dispatch"]);
+  assert.equal(doc.on.workflow_dispatch.inputs.marker_sha.required, true);
+  assert.deepEqual(doc.permissions, { contents: "read" });
+  assert.doesNotMatch(text["setup-production"], /pull_request/);
+  for (const [id, job] of Object.entries(doc.jobs)) {
+    assert.equal(job.permissions.contents, id === "marker" ? "write" : "read", `job ${id}`);
+  }
+});
+
+test("setup-production.yml shares the production concurrency group and never cancels a run", () => {
+  assert.deepEqual(docs["setup-production"].concurrency, { group: "production", "cancel-in-progress": false });
+});
+
+test("setup-production.yml validates marker_sha first, through env, with full history", () => {
+  const { setup } = docs["setup-production"].jobs;
+  const checkout = setup.steps.find((s) => s.uses?.startsWith("actions/checkout"));
+  assert.equal(checkout.with["fetch-depth"], 0);
+  assert.equal(checkout.with["persist-credentials"], false);
+  const first = setup.steps.find((s) => s.run);
+  assert.equal(first.env.MARKER_SHA, "${{ inputs.marker_sha }}");
+  assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
+  assert.match(first.run, /git merge-base --is-ancestor "\$MARKER_SHA" origin\/main/);
+  for (const step of steps(docs["setup-production"])) {
+    assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, "inputs reach run scripts through env only");
+  }
+});
+
+test("setup-production.yml posts its marker on marker_sha, from a job with no install", () => {
+  const { setup, marker } = docs["setup-production"].jobs;
+  assert.ok([marker.needs].flat().includes("setup"));
+  assert.equal(marker.if, "always()");
+  const all = marker.steps;
+  const build = all.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  const post = all.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+  assert.match(post.run, /commits\/\$MARKER_SHA\/comments/);
+  assert.doesNotMatch(post.run, /GITHUB_SHA/);
+  assert.match(build.run, /step: "setup"|--arg step setup|"setup"/);
+  for (const step of all) {
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
+  }
+  assert.equal(setup.steps.find((s) => s.uses?.startsWith("actions/checkout")).with["persist-credentials"], false);
+});
+
+test("setup-production.yml touches only production names and configs", () => {
+  const run = commands(docs["setup-production"]);
+  assert.doesNotMatch(run, /staging/);
+  for (const line of run.split("\n").filter((l) => /wrangler (deploy|d1 create|r2 bucket create|secret)/.test(l))) {
+    assert.match(line, /production|\$DB|\$BUCKET|\$API|\$CONFIG|\$ID/, line);
+  }
+  for (const line of run.split("\n").filter((l) => /wrangler deploy/.test(l))) {
+    assert.match(line, /--config (wrangler\.production\.jsonc|"\$CONFIG")/, line);
+  }
+  assert.match(run, /names\.mjs worker "\{\{slug\}\}" production/);
+  assert.match(run, /production-database-id/);
+  assert.match(run, /npm run build -w @app\/web/);
+});
+
+test("both production wrangler configs name the {{slug}} production resources", () => {
+  const api = readFileSync(new URL("../apps/api/wrangler.production.jsonc", import.meta.url), "utf8");
+  assert.match(api, /"name": "\{\{slug\}\}-api-production"/);
+  assert.match(api, /"database_name": "\{\{slug\}\}-production"/);
+  assert.match(api, /"database_id": "production-database-id"/);
+  assert.match(api, /"bucket_name": "\{\{slug\}\}-production-files"/);
+  assert.match(api, /"AUTH_ENABLED": "false"/);
+  assert.doesNotMatch(api, /staging/);
+  const web = readFileSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url), "utf8");
+  assert.match(web, /"name": "\{\{slug\}\}-web-production"/);
+  assert.doesNotMatch(web, /staging/);
+  assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
 });
