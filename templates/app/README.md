@@ -50,6 +50,17 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
 and Expo tokens come from the factory's shared secrets; the App Store Connect key is optional until a phone build is wanted.
 
+## Privacy and support pages, and the reviewer's sign-in
+
+The API serves `GET /privacy` and `GET /support` as plain HTML for every app, with or without a web app. The text lives in
+`apps/api/src/features/pages/privacy.ts` and `support.ts`; the launch job edits it to fit the app. The support page shows
+the Worker variable `SUPPORT_EMAIL` when it is set, and otherwise says to write through the app's settings.
+
+Apple's reviewer signs in as `app-review@example.com`. When the Worker secret `REVIEW_SIGN_IN_CODE` is exactly six digits,
+that address gets the code from the secret and no mail is sent for it. Without the secret, or with any other value, the
+address signs in like anyone else, by mail nobody receives. The secret is set only while a review is pending and removed
+when it ends; the account shows only sample data.
+
 ## First phone build
 
 The phone app needs an Expo project, and the factory does not make one. Until you do, the update URL in
