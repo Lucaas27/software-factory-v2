@@ -115,6 +115,14 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
 - `wrangler rollback <version id> --name <worker> --message ...` is expected to run without a prompt.
 - Wrangler's deploy output is expected to print the `https://<worker>.<subdomain>.workers.dev` address.
 - Rolling back a web Worker that serves static assets is expected to work like any other Worker.
+- `eas-cli update --branch production --message ... --non-interactive` is expected to publish a new update group and
+  exit 0 without a prompt. Its output (the update group) is not parsed, and the phone is never rolled back: it runs only
+  after the live check passed.
+- `eas-cli build --platform ios --profile production --non-interactive --auto-submit` with an App Store Connect key
+  (`EXPO_ASC_API_KEY_PATH`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) is expected to upload the build without asking for an
+  Apple sign-in. Not run against a real account.
+- The `GITHUB_TOKEN` of a dispatched run is expected to be allowed to post the marker comment on the run's input `sha`
+  (or `marker_sha`), which is not the commit the run started from.
 - `wrangler d1 time-travel restore <db> --bookmark ...` asks "OK to proceed (y/N)" with a default of no. The Wrangler
   source answers yes without asking when it runs in CI (GitHub sets `CI=true`), and `restore-database.yml` relies on that. The
   documentation also lists `--force` (`-f`), but it is not used because the source read here shows no such flag. The step

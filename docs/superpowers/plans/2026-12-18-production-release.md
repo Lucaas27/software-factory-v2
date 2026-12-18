@@ -40,7 +40,7 @@
 
 - A Release tap for a commit that is no longer on `main` (for example after a force-push) must refuse in the workflow's first step. Nothing is deployed and the marker says why.
 - A tap that arrives twice (Slack retry, double tap) must start one run. A tap on a proposal that was declined or overtaken must say so and start nothing.
-- A release whose live check fails must roll back the Worker and the phone update, leave the database as it is, and offer **Restore database**. The offer must say what would be undone: everything written since the restore point's time.
+- A release whose live check fails must roll back the Worker (the phone ships only after the live check, so it is never rolled back), leave the database as it is, and offer **Restore database**. The offer must say what would be undone: everything written since the restore point's time.
 - A migration that drops, renames, deletes or updates rows must fail the template check, with the file and line named.
 - An app repository must refuse the automatic release setting, both through the dashboard API and inside `releaseAutomatically`.
 
@@ -96,11 +96,11 @@
 - Produces: `release.yml`, a `workflow_dispatch` with inputs `sha` and `version` (both required strings). Its steps:
   1. Validate the inputs (Global Constraints). Check out `sha` with `fetch-depth: 0`. Refuse unless `git merge-base --is-ancestor "$SHA" origin/main`.
   2. `npm ci` and `npm run check` on that commit.
-  3. Record a restore point: `wrangler d1 time-travel info <db> --json` gives the bookmark and its time. Record the current Worker version from `wrangler deployments list --json`, and the current production update group from `eas-cli update:list --branch production --json --limit 1`, or none.
+  3. Record a restore point: `wrangler d1 time-travel info <db> --json` gives the bookmark and its time. Record the current Worker version from `wrangler deployments list --json`.
   4. `wrangler d1 migrations apply <db> --remote`, then deploy the API (and web) with production configs.
   5. Phone: compare the fingerprint with the last production release marker's. If they match, run `eas-cli update --branch production --message "v$VERSION"`. Otherwise, when the App Store Connect secrets are present, run `eas-cli build --platform ios --profile production --non-interactive --auto-submit`. Without those secrets, `kind:"none"`, the reason says to add the key, and the release still counts.
   6. `node scripts/live-check.mjs <api url>/health [<web url>/]`, with the URLs taken from the deploy output.
-  7. If a check fails after deploying: `wrangler rollback <previous version id>` for the API (and web), and republish the previous update group when there was one (`eas-cli update:republish --group <id> --branch production`). Then `rolledBack:true`. The database is never restored here.
+  7. If a check fails after deploying: `wrangler rollback <previous version id>` for the API (and web). The phone is not touched until the checks pass, so nothing phone-side needs undoing. Then `rolledBack:true`. The database is never restored here.
   8. The `marker` job posts `{step:"release", ok, version, kind, rolledBack?, bookmark, bookmarkAt, fingerprint?, reason?}` on `sha`.
 
   `live-check.mjs` exits 0 only when every URL answers as described in the rulings. It tries each up to 5 times, 10 seconds apart; tests inject a fetcher and a zero delay.
@@ -118,7 +118,7 @@
     - inputs reach `run:` only through `env:`.
   - `last-marker --production`: ignores staging markers and non-bot authors.
 - [ ] **Step 2:** Run the node tests; expect FAIL.
-- [ ] **Step 3:** Implement. Check current docs (Context7) for `wrangler d1 time-travel info`, `wrangler deployments list`/`wrangler rollback`, `eas update:list` and `eas update:republish` output shapes. Where a shape cannot be confirmed, parse defensively, stop with a fixed reason rather than guess, and add the item to the README's "Unproven" list.
+- [ ] **Step 3:** Implement. Check current docs (Context7) for `wrangler d1 time-travel info`, `wrangler deployments list`/`wrangler rollback`, and the `eas update` group output. Where a shape cannot be confirmed, parse defensively, stop with a fixed reason rather than guess, and add the item to the README's "Unproven" list.
 - [ ] **Step 4:** Run `npm run check`; expect PASS. Commit `feat: release a tapped commit to production with a restore point and rollback`.
 
 ### Task A4: Restore database workflow
@@ -291,7 +291,7 @@
 ### Task B6: Playbook, docs and hand-over
 
 **Files:**
-- Modify: `playbook/app.md` (the add-only migrations rule; production is reached only by the owner's tap; agents never touch the production workflows' secrets), `docs/notifications.md`, `docs/deployment.md`, `docs/architecture.md`, `docs/HANDOFF.md` (map row "Production setup and release"; an unproven list covering the D1 Time Travel bookmark output, `wrangler rollback` of a static-assets Worker, EAS `update:list`/`update:republish` output, `--auto-submit` with an App Store Connect key, `GITHUB_TOKEN` posting the marker on a dispatched run's input sha), `docs/progress.md`
+- Modify: `playbook/app.md` (the add-only migrations rule; production is reached only by the owner's tap; agents never touch the production workflows' secrets), `docs/notifications.md`, `docs/deployment.md`, `docs/architecture.md`, `docs/HANDOFF.md` (map row "Production setup and release"; an unproven list covering the D1 Time Travel bookmark output, `wrangler rollback` of a static-assets Worker, the `eas update` group output, `--auto-submit` with an App Store Connect key, `GITHUB_TOKEN` posting the marker on a dispatched run's input sha), `docs/progress.md`
 
 - [ ] **Step 1:** Update the pages in plain words.
 - [ ] **Step 2:** Run `npm test`, lint, typecheck and build, and `npm run check` in `templates/app`; expect PASS. Commit `docs: describe production setup and release`.

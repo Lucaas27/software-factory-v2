@@ -204,6 +204,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.
+- Production docs (B6): the playbook, `docs/deployment.md` (owner steps), `docs/notifications.md` (every production message), `docs/architecture.md` and the unproven list in `docs/HANDOFF.md` and the template README now describe production setup and release as built: the phone ships only after the live check and is never rolled back.
 - Template docs: `templates/app/README.md` (placeholders, layout, workflows) and `playbook/app.md`; the release path is
   described in `docs/HANDOFF.md`, `docs/deployment.md` and `docs/notifications.md`.
 

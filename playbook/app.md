@@ -27,6 +27,14 @@ every job. The factory's rules on plain language and on never writing secrets st
   `packages/shared` (or `packages/ui` for visual pieces).
 - Better Auth is used only behind the app's own `auth` module, and email only through `mailer`.
 
+## Production
+
+- Production is reached only when the owner taps Release in Slack. Never run, change or start `setup-production.yml`,
+  `release.yml` or `restore-database.yml`, and never read or set the secrets they use (Cloudflare, Expo, App Store
+  Connect, the sign-in secret). A pull request that changes them needs the owner's attention, so say so in your notes.
+- Database changes only add: a new table, a new column or a new index. `npm run check` refuses a drop, a rename, a delete
+  or an update, and names the file and line. Take something away in a later release, once no running code uses it.
+
 ## The developer screens
 
 - The apps have a developer screen with fake data and a way to jump to any state of a screen (empty, loading, full,

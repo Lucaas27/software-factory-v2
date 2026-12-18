@@ -101,19 +101,33 @@ still sends this one." The buttons:
   from that release's own marker, never from anything typed or clicked.
 
 The production watcher (`src/server/production-watch.ts`, in the minute release round) reads each `factory-production`
-marker, from the Actions bot only, on the commit the tap recorded, and tells the owner:
+marker, from the Actions bot only, on the commit the tap recorded. These are all the production messages, as they read:
 
-- A release that went live says "v1.2.0 is live." and what phones get. One whose API and web app are live but whose
-  phone step failed counts as released too, and shows the marker's reason.
-- A release rolled back says the previous version was put back and the database was not restored. A release that
-  could not be put back says to check GitHub now, with a link to the repository's Actions page. One that failed before
-  deploying says nothing changed in production.
-- **Restore database** is offered (its own message, ref `<release id>:restore`) only when the marker carried a restore
-  point, which means migrations ran. It says it would undo everything written since that time, in UTC.
-- A restore says "The database is back to ..." or why not. A failed setup says why and "Tap Set up production again to
-  retry."
-- 75 minutes after the tap (setup start, restore start) with no marker, the step is marked failed and the message
-  points to GitHub. A marker that arrives after that is ignored: the item is no longer open.
+- **The proposal:** "<App> v<version> is ready for production." with the changes, the database change and a link to the
+  commit, and the buttons above. While production is not set up it carries **Set up production** instead of **Release**.
+- **Release went live:** "v1.2.0 is live." and what phones get ("Phones get it as an update within minutes." or
+  "Uploaded to App Store Connect."). If the API and web app are live but the phone step failed, it still says "is live",
+  adds the marker's reason (the phones stay on the last version) and counts as released. The phone is never rolled back:
+  it ships only after the live check passes.
+- **Release failed its live check:** "v1.2.0 failed its live check, so the previous version was put back. The database
+  was not restored." This is about the API and web app only; the phone had not been touched yet.
+- **Release failed and could not be put back:** "v1.2.0 failed, and production could not be put back to the previous
+  version. Check GitHub now." It links to the repository's Actions page.
+- **Release failed before deploying:** "v1.2.0 did not go out. Nothing changed in production." If its database changes
+  were applied, it adds that a restore is offered next.
+- **The restore offer** ("Restore database", its own message, ref `<release id>:restore`): only when the marker carried
+  a restore point, which means migrations ran. It says it would undo everything written since that time, in UTC.
+- **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
+  failed." with the reason.
+- **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."
+  A successful setup posts nothing of its own: the proposal is posted again with Release.
+- **No result:** 75 minutes after the tap (setup start, restore start) with no marker, the step is marked failed and
+  the message says "No result from the <workflow> workflow; check it on GitHub." (`setup`, `release` or
+  `restore-database`). A release with no result is titled "A release has no result." A marker that arrives after that is
+  ignored: the item is no longer open.
+- **The checklist:** `status <app>` in a direct message (the app is matched by repository name, any case) answers
+  "<app>: what it still needs before production" and one line per item: Done, Needs you, Factory or Failed, then the item
+  and a short reason. The same seven items are in the dashboard's Setup card.
 
 A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
 A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a

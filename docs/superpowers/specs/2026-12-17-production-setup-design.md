@@ -96,8 +96,9 @@ Part of goal 1 for a new app.
 - Database changes in a release only add (new tables, new columns, new indexes). Removing or renaming happens in a later
   release, once no running code uses the old shape. The app playbook says so, and the lead's existing stop on `DROP`
   catches the plain cases. This keeps "put the old version back" safe: old code still works on the new database.
-- If a live check fails: the previous Worker version and the previous update are put back, and Slack says what failed and
-  that it was put back. The database is not restored automatically; Slack offers **Restore database** with what it would
+- If a live check fails: the previous Worker version is put back, and Slack says what failed and
+  that it was put back. The phone ships only after the live check passes, so it is never rolled back: if the phone step
+  fails, the API and web stay live and phones stay on the last version. The database is not restored automatically; Slack offers **Restore database** with what it would
   undo, because restoring loses data written since.
 - A release that needs a new store build goes to Apple's review (EAS Submit). Slack says when it was submitted and when
   Apple approves or rejects it, with Apple's reason.

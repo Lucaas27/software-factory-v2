@@ -41,7 +41,7 @@ title check. Never run `npm audit`.
 | Lead agent | `src/lead/` (decision shape, fixed rules, prompts), `src/server/lead-round.ts` (the loop), `src/storage/lead*.ts`, `src/server/admin/lead.ts`, `src/components/lead/`. Design: `docs/superpowers/specs/2026-12-16-lead-agent-design.md` |
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md`, `playbook/app.md` (app repositories; short form in `templates/app/AGENTS.md`), `src/playbook/files.ts` |
 | Design stage | `src/goals/design-pack.ts` (pack checks), `playbook/design.md`, `src/storage/designs.ts` (versions, migration 065), worker upload in `src/workers/execution.ts` and `src/server/workers/api.ts`, pages in `src/server/admin/designs.ts` and `src/app/design/`, `src/server/product-approval.ts`, `src/scm/github-commit.ts`, Slack in `src/slack/` and `src/server/slack-chat.ts`, lead screenshots in `src/server/lead-material.ts`. Design: `docs/superpowers/specs/2026-12-17-design-stage-design.md` |
-| App template and release path | The template: `templates/app` (own `npm run check`, own README; app rules in `playbook/app.md`, short form in its `AGENTS.md`). Renderer: `src/server/app-template.ts` (placeholders `name`, `slug`, `displayName`, `bundleId`, `owner`; drops `apps/web` and marked lines when the product has no web app). Approval wiring: `src/server/product-approval.ts` (checks tokens and the GitHub `workflow` scope, creates the repository, copies shared secrets with `src/scm/github-secrets.ts`, commits template plus `design/`, starts `setup-staging.yml`); shared secrets in Settings, migration 066. Release watcher: `src/server/release-watch.ts`, `release-round.ts`, marker parser `src/releases/marker.ts` (tied to the template's `scripts/release-marker.mjs` by a test), migration 067, run every minute from `claim-maintenance.ts`. Production state: `src/releases/production-marker.ts` (tied to `scripts/production-marker.mjs` by a test), `src/storage/app-production.ts`, migration 068. Docs: `deployment.md`, `notifications.md`. Design: `docs/superpowers/specs/2026-12-17-app-template-design.md` |
+| App template and release path | The template: `templates/app` (own `npm run check`, own README; app rules in `playbook/app.md`, short form in its `AGENTS.md`). Renderer: `src/server/app-template.ts` (placeholders `name`, `slug`, `displayName`, `bundleId`, `owner`; drops `apps/web` and marked lines when the product has no web app). Approval wiring: `src/server/product-approval.ts` (checks tokens and the GitHub `workflow` scope, creates the repository, copies shared secrets with `src/scm/github-secrets.ts`, commits template plus `design/`, starts `setup-staging.yml`); shared secrets in Settings, migration 066. Release watcher: `src/server/release-watch.ts`, `release-round.ts`, marker parser `src/releases/marker.ts` (tied to the template's `scripts/release-marker.mjs` by a test), migration 067, run every minute from `claim-maintenance.ts`. Production setup and release: the template's `setup-production.yml`, `release.yml` and `restore-database.yml` (own README), proposals in `src/releases/production-proposal.ts`, buttons in `src/slack/handle.ts` and `src/server/production-actions.ts`, results in `src/server/production-watch.ts`, the checklist in `src/releases/app-checklist.ts`. Production state: `src/releases/production-marker.ts` (tied to `scripts/production-marker.mjs` by a test), `src/storage/app-production.ts`, migration 068. Docs: `deployment.md`, `notifications.md`. Design: `docs/superpowers/specs/2026-12-17-app-template-design.md` |
 
 ### Common changes
 
@@ -93,6 +93,18 @@ watch; nothing below has run for real.
 - The factory CI `template` job has not run in CI. `--ignore-scripts` skips the `workerd` and `esbuild` install
   scripts; if the job fails for that, drop `--ignore-scripts` for that job only.
 - The design stage on a real product, and `factory-screenshot` page mode inside the worker image.
+
+**Production setup and release: unproven.** Tests and fakes cover the workflows' scripts, the proposals, the buttons, the
+watcher and the checklist; none of it has run against real Cloudflare, Expo, App Store Connect or GitHub. The template
+README's "Unproven" section lists the same items. Expect to fix these on the first real run:
+
+- The D1 Time Travel bookmark output: the `bookmark` field of `wrangler d1 time-travel info --json` and which field holds its time.
+- The `wrangler deployments list --json` shape used to find the previous Worker version.
+- A non-interactive `wrangler rollback`, including of a Worker that serves static assets (the web app).
+- The `bookmark` field of `wrangler d1 time-travel restore --json`, which the restore workflow requires to match.
+- `eas build --profile production --auto-submit` with an App Store Connect key, uploading without an Apple sign-in.
+- `GITHUB_TOKEN` posting the marker comment on a dispatched run's input commit.
+- The `eas update` group output (the update is published but its output is not parsed).
 
 **Deferred items** are listed in [progress](progress.md#deferred-items).
 
