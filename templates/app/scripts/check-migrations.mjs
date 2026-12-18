@@ -1,5 +1,5 @@
 // Migrations only add: new tables, columns, indexes and seed rows. Removing or renaming
-// waits for a later release, once no running code uses the old shape.
+// is not supported for now: every migration file is checked, so ask the owner.
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -104,7 +104,7 @@ if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === imp
   for (const p of problems) console.error(`${p.path}:${p.line}: ${p.message}`);
   if (problems.length > 0) {
     console.error(
-      "Migrations may only add (tables, columns, indexes, seed rows). Remove or rename in a later release.",
+      "Migrations may only add (tables, columns, indexes, seed rows). Removing or renaming is not supported for now; ask the owner.",
     );
   }
   process.exit(problems.length > 0 ? 1 : 0);

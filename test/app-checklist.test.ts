@@ -174,6 +174,16 @@ test("item 6: setup's marker is read on the setup commit, skipping comments at o
   expect((await world({ setup: started, comments: other }).run())[5]).toMatchObject({ state: "factory" });
 });
 
+test("item 6: a setup that failed with no result is failed, and one that is starting is waiting", async () => {
+  const none = { [sha("c")]: [] };
+  const failed = { setupState: "failed" as const, setupSha: sha("c"), setupAfter: 0 };
+  const item = (await world({ setup: failed, comments: none }).run())[5];
+  expect(item).toMatchObject({ state: "failed" });
+  expect(item?.detail).toContain("Tap Set up production");
+  const starting = { setupState: "starting" as const, setupSha: sha("c"), setupAfter: 0 };
+  expect((await world({ setup: starting, comments: none }).run())[5]).toMatchObject({ state: "factory" });
+});
+
 test("item 7: the newest release row, with its version", async () => {
   const state = async (latest: ProductionRelease | null) => (await world({ latest }).run())[6];
   expect(await state(null)).toMatchObject({ state: "factory" });

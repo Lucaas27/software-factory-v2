@@ -97,7 +97,7 @@ workspace's `typecheck` and `test`.
 
 ## Migrations only add
 
-`npm run check` runs `scripts/check-migrations.mjs` over `apps/api/migrations/*.sql`. It allows `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `ALTER TABLE ... ADD COLUMN` and `INSERT` (seed rows). Anything else (drop, rename, delete, update) fails with the file and line. Remove or rename in a later release, once no running code uses the old shape. Comments and string literals are ignored.
+`npm run check` runs `scripts/check-migrations.mjs` over `apps/api/migrations/*.sql`. It allows `CREATE TABLE`, `CREATE INDEX`, `CREATE UNIQUE INDEX`, `ALTER TABLE ... ADD COLUMN` and `INSERT` (seed rows). Anything else (drop, rename, delete, update) fails with the file and line. Removing or renaming is not supported for now; ask the owner. Comments and string literals are ignored.
 
 ## Production marker
 

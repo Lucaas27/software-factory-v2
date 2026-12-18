@@ -105,6 +105,9 @@ test("the command exits 1 and prints file:line", () => {
   const result = run(dir);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /0002_x\.sql:3: DROP TABLE a/);
+  // It must not promise a later release can remove it: every migration file is checked, every time.
+  assert.match(result.stderr, /not supported for now; ask the owner/);
+  assert.doesNotMatch(result.stderr, /later release/);
 });
 test("files ending in .SQL are checked too", () => {
   const dir = mkdtempSync(join(tmpdir(), "migrations-"));

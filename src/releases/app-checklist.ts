@@ -164,7 +164,10 @@ export async function appChecklist(
       const marker = lastProductionMarker(comments, "setup");
 
       if (!marker) {
-        return { state: "factory", detail: "Waiting for the result of the production setup." };
+        // No result for 75 minutes marks setup failed, and the button is back: say so instead of waiting for good.
+        return setup.setupState === "failed"
+          ? { state: "failed", detail: "Setting up production had no result. Tap Set up production to retry." }
+          : { state: "factory", detail: "Waiting for the result of the production setup." };
       }
 
       return marker.ok
