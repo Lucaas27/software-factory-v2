@@ -1,4 +1,5 @@
-import { itemsForState } from "./generators";
+import { expect, test } from "vitest";
+import { itemsForState } from "./dev.ts";
 
 test("jump-to-state gives empty, few and many item lists", () => {
   expect(itemsForState("empty")).toEqual([]);

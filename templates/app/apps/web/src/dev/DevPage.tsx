@@ -1,7 +1,7 @@
+import { type DevState, devStates, itemsForState } from "@app/shared/dev";
 import { useMemo, useState } from "react";
 import { HomeScreen } from "../features/home/home.screen";
 import { devPageEnabled } from "./dev-enabled";
-import { type DevState, devStates, itemsForState } from "./generators";
 
 export { devPageEnabled };
 

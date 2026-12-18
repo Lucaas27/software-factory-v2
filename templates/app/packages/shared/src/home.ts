@@ -1,4 +1,4 @@
-import type { SampleItem } from "@app/shared";
+import type { SampleItem } from "./sample.ts";
 
 export type HomeRow = { id: string; title: string; note: string | undefined };
 

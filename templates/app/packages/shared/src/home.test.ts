@@ -1,6 +1,6 @@
-import type { SampleItem } from "@app/shared";
 import { expect, test } from "vitest";
-import { countLabel, homeRows } from "./home.logic";
+import { countLabel, homeRows } from "./home.ts";
+import type { SampleItem } from "./sample.ts";
 
 const items: SampleItem[] = [
   { id: "a", title: "  Alpha ", note: "first" },

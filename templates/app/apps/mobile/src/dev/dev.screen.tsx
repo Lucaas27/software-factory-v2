@@ -1,6 +1,6 @@
+import { devStates } from "@app/shared/dev";
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
-import { devStates } from "./generators";
 
 // Jump-to-state: opens Home with fake data for each state.
 export function DevScreen() {
