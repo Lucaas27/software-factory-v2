@@ -287,6 +287,7 @@ export function createSlackChat(
         designs,
         appReleases,
         appProduction,
+        watch,
       ]) {
         store.close();
       }

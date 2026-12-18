@@ -22,8 +22,15 @@ import { checkUsage } from "./usage-check.ts";
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
 // marks nothing, so nothing is lost: it follows the repository's commits from the root on once all three are there.
 // The uptime check needs only the owner and the bot token; the error check also needs the Cloudflare read token.
+// The error and usage checks call Cloudflare and Expo, which can be slow, so each runs on its own: a round starts it
+// without waiting, and skips it while its last run is still going. A slow answer never delays the uptime check.
 
-export type ReleaseRound = { run: () => Promise<void>; close: () => void };
+export type ReleaseRound = {
+  run: () => Promise<void>;
+  /** Resolves when the error and usage steps that a round started have finished; for tests. */
+  idle: () => Promise<void>;
+  close: () => void;
+};
 
 export function createReleaseRound(
   databasePath: string,
@@ -54,6 +61,32 @@ export function createReleaseRound(
   const errors = errorsMemory();
   let running = false;
   let closed = false;
+  // The steps a round started and did not wait for, each with its own in-progress flag.
+  const background = new Set<Promise<void>>();
+  const inProgress = new Set<string>();
+  const start = (name: string, step: () => Promise<void>) => {
+    if (closed || inProgress.has(name)) {
+      return;
+    }
+
+    inProgress.add(name);
+
+    const done: Promise<void> = (async () => {
+      try {
+        await step();
+      } catch (error) {
+        // A store closed under a step by shutdown is not worth a line.
+        if (!closed) {
+          console.error(`[${name}] the ${name} check failed: ${cause(error)}`);
+        }
+      } finally {
+        inProgress.delete(name);
+      }
+    })();
+
+    background.add(done);
+    void done.then(() => background.delete(done));
+  };
 
   return {
     run: async () => {
@@ -92,8 +125,8 @@ export function createReleaseRound(
         const cloudflareToken = tokens.read("cloudflare_read");
 
         if (owner && bot && cloudflareToken) {
-          try {
-            await checkErrors({
+          start("errors", () =>
+            checkErrors({
               production,
               watch,
               repositories,
@@ -103,10 +136,8 @@ export function createReleaseRound(
               announce: async (_repository, text) => {
                 await postMessage(bot, owner, text, fetcher);
               },
-            });
-          } catch (error) {
-            console.error(`[errors] the error check failed: ${cause(error)}`);
-          }
+            }),
+          );
         }
 
         // The daily usage check: Cloudflare's own numbers (read token), Resend's through Workers Logs, Expo's with its read
@@ -114,8 +145,8 @@ export function createReleaseRound(
         if (owner && bot) {
           const expoToken = tokens.read("expo_read");
 
-          try {
-            await checkUsage({
+          start("usage", () =>
+            checkUsage({
               production,
               watch,
               repositories,
@@ -136,10 +167,8 @@ export function createReleaseRound(
                   console.error(`[usage] Slack would not take a message: ${error.code}`);
                 }
               },
-            });
-          } catch (error) {
-            console.error(`[usage] the usage check failed: ${cause(error)}`);
-          }
+            }),
+          );
         }
 
         // Everything below reads GitHub.
@@ -220,7 +249,13 @@ export function createReleaseRound(
         running = false;
       }
     },
+    idle: async () => {
+      while (background.size > 0) {
+        await Promise.allSettled([...background]);
+      }
+    },
     close: () => {
+      // Steps still running find their stores closed, fail inside their own try, and stay quiet.
       closed = true;
 
       for (const one of [store, production, goals, repositories, tokens, slack, watch]) {

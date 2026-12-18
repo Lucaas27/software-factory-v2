@@ -19,7 +19,9 @@ afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
 });
 
-function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean; now?: number } = {}) {
+function open(
+  options: { owner?: boolean; bot?: boolean; publish?: boolean; read?: boolean; now?: number; hang?: boolean } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "factory-release-round-"));
   const path = join(dir, "factory.sqlite");
   const repositories = new RepositoryStore(path);
@@ -40,6 +42,7 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read
 
   const log = {
     cloudflare: [] as string[],
+    uptime: 0,
     commits: [] as { sha: string; title: string; committedAt: number }[],
     posts: [] as { channel: string; text: string; blocks: unknown }[],
     slackOk: true,
@@ -63,9 +66,18 @@ function open(options: { owner?: boolean; bot?: boolean; publish?: boolean; read
       ({
         create: async (_o: string, _n: string, input: { tag: string }) => void log.tags.push(input.tag),
       }) as never,
-    uptimeFetcher: (async () => new Response("", { status: 503 })) as typeof fetch,
+    uptimeFetcher: (async () => {
+      log.uptime += 1;
+
+      return new Response("", { status: 503 });
+    }) as typeof fetch,
     cloudflareFetcher: (async (url: string | URL | Request) => {
       log.cloudflare.push(String(url));
+
+      // A Cloudflare that never answers.
+      if (options.hang) {
+        return new Promise<Response>(() => undefined);
+      }
 
       return String(url).endsWith("/accounts")
         ? Response.json({ success: true, result: [{ id: "acc" }] })
@@ -226,6 +238,7 @@ test("new production errors are told without the GitHub publish token, and only 
   setUp(path, repository.id);
 
   await round.run();
+  await round.idle();
 
   expect(log.cloudflare.length).toBeGreaterThan(0);
   expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
@@ -234,6 +247,7 @@ test("new production errors are told without the GitHub publish token, and only 
   );
 
   await round.run();
+  await round.idle();
 
   expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
 });
@@ -257,11 +271,37 @@ test("the daily usage check runs in the round without GitHub, and tells Slack on
   production.markSetup(w.repository.id, true);
 
   await w.round.run();
+  await w.round.idle();
   await w.round.run();
+  await w.round.idle();
 
   // Cloudflare's stub does not answer the analytics question, so what could not be read is told, once.
   const usage = w.log.posts.filter((post) => post.text === "Usage could not be fully read.");
 
   expect(usage).toHaveLength(1);
   expect(JSON.stringify(usage[0]?.blocks)).toContain("Could not read: Workers requests");
+});
+
+test("a usage or error check that never answers does not stop the next minute's uptime check", async () => {
+  const w = open({ publish: false, read: true, hang: true, now: Date.parse("2026-12-18T02:00:00.000Z") });
+  const production = new AppProductionStore(w.path);
+  cleanups.push(() => production.close());
+  production.setAddresses(w.repository.id, { apiUrl: "https://api.streaks.example" }, "2026-12-18T00:00:00.000Z");
+  production.markSetupStarting(w.repository.id, "a".repeat(40), "2026-12-01T00:00:00.000Z");
+  production.markSetup(w.repository.id, true);
+
+  await w.round.run();
+
+  const first = w.log.uptime;
+  const asked = w.log.cloudflare.length;
+
+  expect(first).toBeGreaterThan(0);
+  // Errors and usage are both waiting on Cloudflare; each asked its first question.
+  expect(asked).toBeGreaterThan(0);
+
+  await w.round.run();
+
+  expect(w.log.uptime).toBeGreaterThan(first);
+  // The steps still running were skipped, not started again.
+  expect(w.log.cloudflare).toHaveLength(asked);
 });
