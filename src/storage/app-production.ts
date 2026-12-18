@@ -141,6 +141,23 @@ export class AppProductionStore {
     return result.changes > 0;
   }
 
+  /**
+   * Lets Slack post a proposal's message again. A message that was already settled (its buttons taken away because the
+   * tap looked like it worked) would otherwise stay without buttons for good. One still open is kept: its buttons work.
+   */
+  private forgetMessages(refs: { sql: string; params: string[] }): void {
+    this.db
+      .prepare(`DELETE FROM slack_messages WHERE kind = 'production' AND open <> 1 AND ref IN (${refs.sql})`)
+      .run(...refs.params);
+  }
+
+  private forgetSetupMessages(repositoryId: string): void {
+    this.forgetMessages({
+      sql: "SELECT id || ':setup' FROM app_production_releases WHERE repository_id = ?",
+      params: [repositoryId],
+    });
+  }
+
   /** Setup could not be started on GitHub: back to not started. Applies only to the start that was recorded. */
   cancelSetup(repositoryId: string, sha: string): boolean {
     const result = this.db
@@ -150,14 +167,22 @@ export class AppProductionStore {
       )
       .run(repositoryId, sha);
 
+    if (result.changes > 0) {
+      this.forgetSetupMessages(repositoryId);
+    }
+
     return result.changes > 0;
   }
 
-  /** Records setup's result. It only applies while setup is running. */
+  /** Records setup's result. It only applies while setup is running. A failure brings the Set up production button back. */
   markSetup(repositoryId: string, ok: boolean): void {
-    this.db
+    const result = this.db
       .prepare("UPDATE app_production SET setup_state = ? WHERE repository_id = ? AND setup_state = 'starting'")
       .run(ok ? "done" : "failed", repositoryId);
+
+    if (!ok && result.changes > 0) {
+      this.forgetSetupMessages(repositoryId);
+    }
   }
 
   get(id: string): ProductionRelease | null {
@@ -275,6 +300,10 @@ export class AppProductionStore {
       )
       .run(id);
 
+    if (result.changes > 0) {
+      this.forgetMessages({ sql: "SELECT ? || ':release'", params: [id] });
+    }
+
     return result.changes > 0;
   }
 
@@ -289,8 +318,14 @@ export class AppProductionStore {
    * passing check still counts, with its reason kept as the warning. Applies once, to a release that is running.
    */
   finish(id: string, result: FinishResult, at: string): void {
-    const state =
-      result.ok || result.deployed === true ? "released" : result.rolledBack === true ? "rolled_back" : "failed";
+    // A rollback that was tried and failed (rolledBack false) leaves production in an unknown state, so it is a failure.
+    const state = result.ok
+      ? "released"
+      : result.rolledBack === true
+        ? "rolled_back"
+        : result.deployed === true && result.rolledBack === undefined
+          ? "released"
+          : "failed";
 
     this.db
       .prepare(
@@ -343,6 +378,10 @@ export class AppProductionStore {
         "UPDATE app_production_releases SET restore_state = 'offered', restore_started_at = NULL WHERE id = ? AND restore_state = 'restoring'",
       )
       .run(id);
+
+    if (result.changes > 0) {
+      this.forgetMessages({ sql: "SELECT ? || ':restore'", params: [id] });
+    }
 
     return result.changes > 0;
   }

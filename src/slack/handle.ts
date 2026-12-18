@@ -335,9 +335,14 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
   }
 }
 
-const notStarted = (what: string, error: unknown) =>
+const notStarted = (what: string, error: unknown, dispatching = false) =>
   // Only the sentences written for the owner are repeated; anything else may hold more than they should see.
-  `That didn't work, so ${what} was not started. ${error instanceof ActionsSecretError ? `${error.message} ` : ""}`;
+  `That didn't work, so ${what} was not started. ${error instanceof ActionsSecretError ? `${error.message} ` : ""}${
+    // GitHub can start a run and still not answer in time, so a second tap could start a second one.
+    dispatching && error instanceof ActionsSecretError && error.message.includes("could not be reached")
+      ? "A run may already have started, so check GitHub before tapping again. "
+      : ""
+  }`;
 
 /**
  * The production buttons. Each one changes the stored state first, in one guarded statement, so a second tap starts
@@ -397,7 +402,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
         production.store.untap(id);
         entry("release_failed", `Could not start the release of ${app} from Slack`);
 
-        return `${notStarted("the release", error)}The proposal is still there: tap Release again.`;
+        return `${notStarted("the release", error, true)}The proposal is still there: tap Release again.`;
       }
 
       entry("release_started", `Started the release of ${app} to production from Slack`);
@@ -408,6 +413,10 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
     if (action === "set_up_production") {
       if (release.state !== "proposed") {
         return already;
+      }
+
+      if (production.store.production(repository.id).setupState === "done") {
+        return "Production is already set up.";
       }
 
       // Read just before the tap is recorded: setup posts its marker on this commit.
@@ -428,7 +437,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
         production.store.cancelSetup(repository.id, marker);
         entry("setup_failed", `Could not start production setup for ${repository.name} from Slack`);
 
-        return `${notStarted("production setup", error)}Tap Set up production again.`;
+        return `${notStarted("production setup", error, true)}Tap Set up production again.`;
       }
 
       entry("setup_started", `Started production setup for ${repository.name} from Slack`);
@@ -454,7 +463,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
       production.store.cancelRestore(id);
       entry("restore_failed", `Could not start the database restore for ${app} from Slack`);
 
-      return `${notStarted("the restore", error)}Tap Restore database again.`;
+      return `${notStarted("the restore", error, true)}Tap Restore database again.`;
     }
 
     entry("restore_started", `Started the database restore for ${app} from Slack`);

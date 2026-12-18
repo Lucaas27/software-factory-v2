@@ -101,7 +101,7 @@ const designGaveUp = `(p.state IN ('failed', 'stopped') OR (p.state = 'interrupt
 const productionRelease = (ref: string) => `substr(${ref}, 1, instr(${ref} || ':', ':') - 1)`;
 // What a proposal shows, for the message to be built from.
 const proposalShows = `json_object('repository', r.owner || '/' || r.name, 'version', pr.version, 'notes', pr.notes,
-  'databaseChange', pr.database_change, 'sha', pr.sha, 'lastOkSha', r.last_ok_sha)`;
+  'databaseChange', pr.database_change, 'sha', pr.sha, 'lastOkSha', r.last_ok_sha, 'bookmarkAt', pr.bookmark_at)`;
 // A failed design's message is about one failure: `<planner job>:<its version>`.
 const failedJob = (ref: string) => `substr(${ref}, 1, instr(${ref}, ':') - 1)`;
 const failedVersion = (ref: string) => `CAST(substr(${ref}, instr(${ref}, ':') + 1) AS INTEGER)`;
@@ -237,6 +237,12 @@ export class SlackStore {
         FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
         LEFT JOIN app_production ap ON ap.repository_id = pr.repository_id
         WHERE pr.state = 'proposed' AND r.removed = 0
+        UNION ALL
+        -- A restore offered after a release that failed: its own message, with the Restore database button.
+        SELECT 'production', pr.id || ':restore', NULL, pr.goal_id, NULL, r.name, ${proposalShows}, NULL, '', '[]', '[]',
+          0, NULL, '[]', CAST(strftime('%s', pr.finished_at) AS INTEGER) * 1000, NULL
+        FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
+        WHERE pr.restore_state = 'offered' AND r.removed = 0
       ) w
       WHERE NOT EXISTS (SELECT 1 FROM slack_messages m WHERE m.kind = w.kind AND m.ref = w.ref)
       ORDER BY at LIMIT 10
@@ -420,6 +426,12 @@ export class SlackStore {
         CASE COALESCE(i.state, '') WHEN 'allowed' THEN 'You allowed this.' WHEN 'replied' THEN 'You replied.'
           ELSE CASE
             WHEN m.kind = 'production' THEN CASE
+              WHEN m.ref LIKE '%:restore' THEN CASE pr.restore_state
+                WHEN 'restoring' THEN 'Restoring the database.'
+                WHEN 'restored' THEN 'The database was restored.'
+                WHEN 'failed' THEN 'The restore failed.'
+                ELSE 'This no longer waits for you.'
+              END
               WHEN pr.state = 'declined' THEN 'You said not yet.'
               WHEN pr.state = 'superseded' THEN 'A newer release was proposed.'
               WHEN pr.state = 'proposed' AND COALESCE(ap.setup_state, 'none') = 'done' THEN 'Production is set up.'
@@ -459,8 +471,9 @@ export class SlackStore {
           OR fp.version <> ${failedVersion("m.ref")}
         -- A proposal stops waiting once it is not a proposal. The one that offers Set up production also stops when
         -- setup has started, because then the next message offers Release.
-        WHEN 'production' THEN pr.id IS NULL OR pr.state <> 'proposed'
-          OR (m.ref LIKE '%:setup' AND COALESCE(ap.setup_state, 'none') IN ('starting', 'done'))
+        WHEN 'production' THEN CASE WHEN m.ref LIKE '%:restore' THEN pr.id IS NULL OR pr.restore_state <> 'offered'
+          ELSE pr.id IS NULL OR pr.state <> 'proposed'
+            OR (m.ref LIKE '%:setup' AND COALESCE(ap.setup_state, 'none') IN ('starting', 'done')) END
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END)

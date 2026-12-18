@@ -322,15 +322,20 @@ const proposalShows = z.object({
   databaseChange: z.string(),
   sha: z.string(),
   lastOkSha: z.string().nullable(),
+  bookmarkAt: z.string().nullish(),
 });
 const proposalChangesMax = 10;
 
 /** The change lines of release notes: their bullets, without the markdown around them. */
 function changeLines(notes: string): string[] {
-  return notes
-    .split("\n")
-    .map((text) => /^\s*[*-]\s+(.*\S)\s*$/.exec(text)?.[1])
-    .filter((text): text is string => text !== undefined);
+  return (
+    notes
+      .split("\n")
+      .map((text) => /^\s*[*-]\s+(.*\S)\s*$/.exec(text)?.[1])
+      .filter((text): text is string => text !== undefined)
+      // The notes end each line with a link to its pull request, which plain text would show as raw markup.
+      .map((text) => text.replace(/\s*\(\[#\d+\]\([^)]*\)\)\s*$/, ""))
+  );
 }
 
 /**
@@ -410,6 +415,66 @@ export function proposalMessage(pending: SlackPending): SlackText {
   return message("A release is ready for production.", blocks);
 }
 
+/** A time as the owner reads it: UTC, to the minute. Anything that is not a time is left out. */
+export function readableTime(iso: string | null | undefined): string | null {
+  const time = Date.parse(iso ?? "");
+
+  return Number.isNaN(time) ? null : `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+/**
+ * The offer to restore the database after a failed release. Its button restores to the release's own restore point,
+ * which the click does not carry; it says what that undoes: everything written since the point's time.
+ */
+export function restoreOfferMessage(pending: SlackPending): SlackText {
+  const shows = proposalShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const since = readableTime(shows.bookmarkAt) ?? "the restore point";
+  const undo = `This would undo everything written to the production database since ${since}, including by your users.`;
+
+  return message("The production database can be restored.", [
+    section(`${pending.title} v${shows.version}: the database can be put back to how it was before this release.`),
+    section(undo),
+    { type: "context", elements: [plain("Tap Restore database only if you want that.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "restore_database",
+          style: "danger",
+          text: plain("Restore database"),
+          value: id,
+          confirm: {
+            title: plain("Restore the database?"),
+            text: plain(undo),
+            confirm: plain("Restore database"),
+            deny: plain("Cancel"),
+          },
+        },
+      ],
+    },
+  ]);
+}
+
+/**
+ * What the owner is told about a production step. `summary` is fixed words (a phone shows it and Slack reads it as
+ * markup); the lines can hold a marker's reason, so they are plain text. The Actions link is built from a checked name.
+ */
+export function productionNote(summary: string, lines: string[], repository: string | null = null): SlackText {
+  const blocks: Block[] = lines.filter((line) => line.trim() !== "").map((line) => section(line));
+  const [owner, name] = repository?.split("/") ?? [];
+
+  if (repository && /^[A-Za-z0-9-]{1,39}$/.test(owner ?? "") && /^[A-Za-z0-9._-]{1,100}$/.test(name ?? "")) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: `<https://github.com/${repository}/actions|Open GitHub Actions>`, verbatim: true },
+    });
+  }
+
+  return message(summary, blocks);
+}
+
 const notices: Record<SlackNotice["status"], { headline: string; more: string }> = {
   goal_finished: { headline: "A goal is finished.", more: "All of its jobs are done." },
   lead_paused: {
@@ -467,7 +532,9 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
         : shown.kind === "design_failed"
           ? designFailedMessage(shown, origin)
           : shown.kind === "production"
-            ? proposalMessage(shown)
+            ? shown.ref.endsWith(":restore")
+              ? restoreOfferMessage(shown)
+              : proposalMessage(shown)
             : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");

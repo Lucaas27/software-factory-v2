@@ -189,6 +189,11 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   **Restore database** takes the bookmark and commit only from the release row (one guarded `UPDATE ... RETURNING`).
   **Not yet** declines. They use the sign-in token that starts staging's setup; a click is obeyed once, only from the
   saved owner, and only while the proposal is still tappable. `dispatchWorkflow` takes validated `inputs`.
+- Production watcher (B4): `watchProduction` runs in the minute release round, reads production markers (bot only) and
+  tells Slack; a failed post is retried, nothing is announced twice; 75 minutes without a marker fails the step. A
+  rolled-back or pre-deploy failure with a restore point offers Restore database as the `<id>:restore` message. `finish`
+  now records `rolledBack: false` as failed even when the API is live. Untap and cancels clear the proposal's message so
+  it is posted again; a stale Set up production tap says production is already set up.
 - The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
   keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
   fail the repository's format check. Setup starts `staging.yml` as its last step.

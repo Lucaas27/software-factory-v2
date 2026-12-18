@@ -10,6 +10,7 @@ import {
   noticeMessage,
   proposalMessage,
   replyMessage,
+  restoreOfferMessage,
   type SlackText,
   settledMessage,
 } from "../slack/messages.ts";
@@ -182,7 +183,9 @@ export function createSlackChat(
                 : pending.kind === "design_failed"
                   ? designFailedMessage(pending, origin)
                   : pending.kind === "production"
-                    ? proposalMessage(pending)
+                    ? pending.ref.endsWith(":restore")
+                      ? restoreOfferMessage(pending)
+                      : proposalMessage(pending)
                     : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });

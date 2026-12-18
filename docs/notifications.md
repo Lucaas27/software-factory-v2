@@ -100,6 +100,25 @@ still sends this one." The buttons:
 - **Restore database** (offered after a failed release) starts `restore-database.yml` with the restore point stored
   from that release's own marker, never from anything typed or clicked.
 
+The production watcher (`src/server/production-watch.ts`, in the minute release round) reads each `factory-production`
+marker, from the Actions bot only, on the commit the tap recorded, and tells the owner:
+
+- A release that went live says "v1.2.0 is live." and what phones get. One whose API and web app are live but whose
+  phone step failed counts as released too, and shows the marker's reason.
+- A release rolled back says the previous version was put back and the database was not restored. A release that
+  could not be put back says to check GitHub now, with a link to the repository's Actions page. One that failed before
+  deploying says nothing changed in production.
+- **Restore database** is offered (its own message, ref `<release id>:restore`) only when the marker carried a restore
+  point, which means migrations ran. It says it would undo everything written since that time, in UTC.
+- A restore says "The database is back to ..." or why not. A failed setup says why and "Tap Set up production again to
+  retry."
+- 75 minutes after the tap (setup start, restore start) with no marker, the step is marked failed and the message
+  points to GitHub. A marker that arrives after that is ignored: the item is no longer open.
+
+A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
+A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a
+settled message lost its buttons, the proposal's message row is cleared so it is posted again with buttons.
+
 Only the saved owner's clicks count, each once. The buttons use the GitHub sign-in token; nothing secret is sent to
 Slack, and the audit log names the app, version and action only.
 

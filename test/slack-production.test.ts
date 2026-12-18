@@ -415,3 +415,40 @@ test("the chat posts the proposal once, with its buttons", async () => {
   expect(posted[0]).toContain('"action_id":"release"');
   expect(posted[0]).not.toContain("xoxb");
 });
+
+test("a dispatch that could not be reached says a run may have started", async () => {
+  const f = world({ setUp: true });
+  f.github.fail = new ActionsSecretError("GitHub could not be reached. Try again.");
+  await f.click("release");
+  expect(f.said[0]?.text).toContain("A run may already have started, so check GitHub before tapping again.");
+  // Reading the newest commit started nothing, so that message does not say it.
+  const g = world();
+  g.github.headFails = true;
+  await g.click("set_up_production");
+  expect(g.said[0]?.text).not.toContain("may already have started");
+});
+
+test("a Set up production tap after setup is done says so", async () => {
+  const f = world({ setUp: true });
+  await f.click("set_up_production");
+  expect(f.said[0]?.text).toBe("Production is already set up.");
+  expect(f.dispatched).toEqual([]);
+});
+
+test("a link to the pull request at the end of a change is not shown", () => {
+  const f = world({
+    setUp: true,
+    notes: "### Features\n* add streaks ([#12](https://github.com/acme/shop/pull/12))\n* add (x) reminders\n",
+  });
+  const shown = texts(proposalMessage(f.slack.unposted()[0]!));
+  expect(shown).toContain("• add streaks");
+  expect(shown).not.toContain("#12");
+  expect(shown).toContain("add (x) reminders");
+});
+
+test("a rollback that failed is a failure, not a release", () => {
+  const f = world({ setUp: true });
+  f.store.tap(f.release.id, at);
+  f.store.finish(f.release.id, { ok: false, deployed: true, rolledBack: false }, at);
+  expect(f.store.get(f.release.id)?.state).toBe("failed");
+});
