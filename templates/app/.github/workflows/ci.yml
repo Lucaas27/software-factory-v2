@@ -1,0 +1,31 @@
+# Runs on every pull request: the same `npm run check` as locally and the test-change check.
+# No secret is used here: pull requests run code the repository does not control yet.
+name: CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Check that tests changed with the code
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: npm run check:tests-changed

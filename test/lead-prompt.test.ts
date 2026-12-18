@@ -52,6 +52,17 @@ test("the repository's own instructions and decisions are given to judge by", ()
   expect(prompt).toContain("We use one currency.");
 });
 
+test("a review in a repository with a playbook sends back code changed without a test, unless docs or style", () => {
+  const rule = "changes code but no test";
+  const withPlaybook = leadPrompt("review", material(), "/w", { playbook: "Follow the app rules." });
+  expect(withPlaybook).toContain(rule);
+  expect(withPlaybook).toContain("starts with `docs:` or `style:`");
+  expect(leadPrompt("review", material(true), "/w", { playbook: "Follow the app rules." })).toContain(rule);
+  expect(leadPrompt("review", material(), "/w")).not.toContain(rule);
+  expect(leadPrompt("review", material(), "/w", { playbook: "  " })).not.toContain(rule);
+  expect(leadPrompt("plan", material(), "/w", { playbook: "Follow the app rules." })).not.toContain(rule);
+});
+
 test("a review with screenshots is told to compare them with the design's, and one without is not", () => {
   const shots = { ...material(), images: [{ name: "after-home.png", data: "iVBO" }] };
   const withImages = leadPrompt("review", shots, "/w");

@@ -4,6 +4,7 @@ import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
+import type { Approved } from "../server/product-approval.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { JobStore } from "../storage/jobs.ts";
@@ -23,10 +24,7 @@ export type SlackDeps = {
   repositories: Pick<RepositoryStore, "list">;
   settings: Pick<SettingsStore, "get">;
   /** The one approval of a product, shared with the dashboard. */
-  approveProduct(
-    goalId: string,
-    plan: GoalPlan,
-  ): Promise<{ goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string }>;
+  approveProduct(goalId: string, plan: GoalPlan): Promise<Approved>;
   log(entry: AuditRecord): void;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
@@ -268,8 +266,18 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
     if (productProblem(stored.plan)) {
       return "This one has no brief to approve. Open the dashboard, or reply here to have it written again.";
     }
-    const { goalIds, repository, designBranch } = await deps.approveProduct(goalId, stored.plan);
+    const { goalIds, repository, designBranch, app } = await deps.approveProduct(goalId, stored.plan);
     const goals = `${goalIds.length} goals; the first is being planned now.`;
+
+    if (repository && app) {
+      // Typed into App Store Connect before the first phone build; the warning is only there when staging did not start.
+      return [
+        `Approved. Created ${repository.owner}/${repository.name} with the app template and the design in design/. ${goals}`,
+        `Before the first phone build, create these in App Store Connect: the name "${app.displayName}", and the bundle IDs ${app.bundleId} (production) and ${app.stagingBundleId} (staging).`,
+        `Before the first phone build, create the Expo project for the app (run \`npx eas-cli init\` in the new repository, or create it on expo.dev) and put its project ID in apps/mobile/app.config.ts. The first status message may report a failure until setup finishes.`,
+        ...(app.warning ? [`Warning: the staging setup did not start. ${app.warning}`] : []),
+      ].join("\n");
+    }
 
     return repository
       ? `Approved. Created ${repository.owner}/${repository.name} with the design in design/. ${goals}`

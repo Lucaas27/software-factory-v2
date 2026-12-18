@@ -12,6 +12,7 @@ import type { ScmIssuePage } from "../../scm/index.ts";
 import type { JobEnvironmentInput } from "../../secrets/env.ts";
 import type { SourceTarget, SourceView } from "../../source/browse.ts";
 import type { AgentModelStore } from "../../storage/agent-models.ts";
+import type { AppReleaseStore } from "../../storage/app-releases.ts";
 import type { AuditEntry, AuditRecord, AuditStore } from "../../storage/audit.ts";
 import type { ConnectionStore, ToolInfo } from "../../storage/connections.ts";
 import type { Decision, personEntry } from "../../storage/decisions.ts";
@@ -25,7 +26,7 @@ import type { SettingsStore } from "../../storage/settings.ts";
 import type { SignInStore } from "../../storage/sign-ins.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
-import type { ProductProjects } from "../product-approval.ts";
+import type { ProductProjects, SecretsCopied } from "../product-approval.ts";
 
 type AdminAuth = {
   authenticate(request: Request): unknown | null;
@@ -202,6 +203,10 @@ export type Dependencies = {
   githubIssues?: IssueReader | (() => IssueReader | null) | null;
   // Tokens entered in Settings. Absent where the server keeps tokens only in its environment.
   tokens?: AdminTokens;
+  // Marks an approved product's repository as an app. Absent in tests that do not need it.
+  appReleases?: Pick<AppReleaseStore, "markApp">;
+  // Sends the shared secrets that are set to every app repository. Absent where no app can exist.
+  copySharedSecrets?: () => Promise<SecretsCopied>;
   // The audit timeline. Absent in tests that do not need it.
   audit?: AdminAudit;
   // The playbooks that ship with the factory, for the Playbooks page.

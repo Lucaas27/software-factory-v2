@@ -116,6 +116,9 @@ git fetch branch.bundle BRANCH:BRANCH   # in your own clone of the repository
 
 Everything else is created in the data folder: `secret.key` (seals tokens, repository secrets and job variables; **back it up**) and
 `session.key` (changing it signs everyone out). Tokens are entered in Settings or come from the GitHub sign-in.
+Settings also has a group, "Shared by every app": the Cloudflare and Expo tokens (both required before an app can be
+created), a Resend key and the App Store Connect key, key ID and issuer ID (optional, they need the Apple Developer
+Program). They are sealed like the other tokens and copied to each new app repository.
 
 **Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
 sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separate session length.
@@ -125,6 +128,32 @@ issues, branches, pull requests and releases, so no token is pasted. It reaches 
 and agents run as the server's user: use trusted repositories only.
 `workflow` lets a job that edits GitHub Actions be pushed; such a change runs in CI with that repository's secrets, so
 read it before merging. Revoke at GitHub › Settings › Applications.
+A token from before `workflow` was asked for still signs in and works for everything else, but cannot push files under
+`.github/workflows` (a new product's repository needs that): sign out and sign in with GitHub once more. The factory
+also copies shared secrets into a new repository's Actions secrets (sealed with libsodium, one put per secret) and
+starts its setup workflow; GitHub refusing either says to sign in again.
+The app template (`templates/app`) must be in the image: `src/server/app-template.ts` reads it when a new product is
+approved, so do not exclude that folder from the build.
+Approving a new product (not one for an existing repository) first checks that the Cloudflare and Expo tokens are set
+and that GitHub lists `workflow` among the account token's scopes (one call to `GET /user`; a fine-grained token that
+lists none is not refused). It then creates the repository, sets its playbook from `playbook/app.md`, copies the shared
+secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when set `RESEND_API_KEY`,
+`APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER`), commits the rendered template with
+`design/` in one commit, and starts `setup-staging.yml`. A failure before the commit can be approved again: the
+repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
+the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
+`.staging`) to create in App Store Connect before the first phone build; secrets never appear in Slack or the audit
+log, which names only the secrets. The message also asks the owner to create the Expo project for the app
+(`npx eas-cli init` in the new repository, or on expo.dev) and put its project ID in `apps/mobile/app.config.ts`
+before the first phone build; the factory does not do this, and the first status message may report a failure until it
+is done (the template README has the steps under "First phone build").
+Before approving a product, in your Cloudflare account: enable R2 once (it is free to start, but the account may ask for
+a payment method), or setup fails at the bucket step. The free plan also limits how many Workers and D1 databases an
+account can hold, so setup for a later product can stop once a limit is reached; check the current limits in the
+Cloudflare dashboard before adding many products. Web apps are off until you ask for one (`repository.web` defaults to
+false and the planner never sets it), and a pull request gets no web preview, because the CI workflow holds no secret. After that the factory reads each app repository's merges with the publish token and tells the Slack
+owner what they did on the phone (see `docs/notifications.md`); no extra setting is needed. Saving a shared secret in Settings
+afterwards copies it into every app repository too.
 If GitHub gives a token that runs out (with a refresh token), both are kept sealed and the token is swapped about half
 an hour before it ends, so you do not sign in again; if GitHub refuses the swap, the log says to sign in again.
 

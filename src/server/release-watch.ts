@@ -1,0 +1,89 @@
+import { ReleasePublishError } from "../releases/github.ts";
+import { lastReleaseMarker } from "../releases/marker.ts";
+import { SlackApiError } from "../slack/client.ts";
+import type { AppRepository } from "../storage/app-releases.ts";
+
+// Tells Slack what each merge to an app repository did on the phone. A commit is announced once, oldest first, as soon
+// as the staging workflow has left its marker or, failing that, once it is 75 minutes old. A repository's last
+// announced commit is its place in the list, so a commit that cannot be announced yet holds back the ones after it.
+
+// Longer than the staging workflow's 60-minute job limit, so a slow run is not reported as missing.
+const waitMs = 75 * 60_000;
+
+export type ReleaseCommit = { sha: string; title: string; committedAt: number };
+export type RepoComment = { id?: number; author: string; bot?: boolean; body: string };
+
+/** What Slack is told about one commit. `noResult` is a commit no staging run reported on. */
+export type Release = {
+  sha: string;
+  title: string;
+  kind: "update" | "build" | "none";
+  ok: boolean;
+  preview?: string;
+  reason?: string;
+  noResult?: boolean;
+};
+
+export type ReleaseWatchDeps = {
+  store: {
+    appRepositories(): AppRepository[];
+    markReleased(id: string, sha: string): void;
+  };
+  github: {
+    commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
+    comments(owner: string, name: string, sha: string): Promise<RepoComment[]>;
+  };
+  announce(repository: AppRepository, release: Release): Promise<void>;
+  now?: () => number;
+};
+
+/** Only words that carry no token or body: GitHub's status words, Slack's error code, or the error's name. */
+function cause(error: unknown): string {
+  if (error instanceof SlackApiError) {
+    return `Slack answered ${error.code}`;
+  }
+
+  return error instanceof ReleasePublishError ? error.message : error instanceof Error ? error.name : "unknown error";
+}
+
+export async function watchReleases(deps: ReleaseWatchDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+
+  for (const repository of deps.store.appRepositories()) {
+    try {
+      await watchRepository(deps, repository, now);
+    } catch (error) {
+      // One repository's trouble (GitHub, Slack) must not hold up the others; it is tried again next round.
+      console.error(`[release] could not follow ${repository.owner}/${repository.name}: ${cause(error)}`);
+    }
+  }
+}
+
+async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository, now: () => number): Promise<void> {
+  const { owner, name, defaultBranch } = repository;
+  const commits = await deps.github.commitsSince(owner, name, defaultBranch, repository.releasedSha);
+
+  for (const commit of commits) {
+    const marker = lastReleaseMarker(await deps.github.comments(owner, name, commit.sha));
+
+    if (!marker && now() - commit.committedAt < waitMs) {
+      // Its staging run may still be going; the commits after it wait their turn.
+      return;
+    }
+
+    const release: Release = marker
+      ? {
+          sha: commit.sha,
+          title: commit.title,
+          kind: marker.kind,
+          ok: marker.ok,
+          ...(marker.preview ? { preview: marker.preview } : {}),
+          ...(marker.reason ? { reason: marker.reason } : {}),
+        }
+      : { sha: commit.sha, title: commit.title, kind: "none", ok: false, noResult: true };
+
+    // Marked only once Slack has taken it, so a failed post is tried again.
+    await deps.announce(repository, release);
+    deps.store.markReleased(repository.id, commit.sha);
+  }
+}

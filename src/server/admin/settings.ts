@@ -2,14 +2,39 @@ import { z } from "zod";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import { SignInError } from "../../agents/sign-in.ts";
 import { gitIdentityInput, settingsUpdateInput } from "../../storage/settings.ts";
-import { tokenName, tokenValue } from "../../storage/tokens.ts";
+import { isSharedSecret, sharedSecretLabel, tokenName, tokenValueFor } from "../../storage/tokens.ts";
 import { RequestError, readJson } from "../http.ts";
+import type { SecretsCopied } from "../product-approval.ts";
 import { deliveryWords, jobProviders } from "./request.ts";
 import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Settings: agents and their sign-in, models, limits, tokens, storage and the settings themselves. */
 export function settingsHandlers(context: Context): Handler {
-  const { settings, tokens, agents, agentModels, limits, storageSize, log } = context;
+  const { settings, tokens, agents, agentModels, limits, storageSize, copySharedSecrets, log } = context;
+
+  const copyToApps = async (copy: NonNullable<typeof copySharedSecrets>) => {
+    let result: SecretsCopied;
+
+    try {
+      result = await copy();
+    } catch {
+      // Not even the error's words are kept: they could hold what was being sent.
+      result = { copied: [], failed: [{ repository: "the app repositories", reason: "The copy could not be done." }] };
+    }
+
+    if (result.copied.length > 0) {
+      log({ action: "app.secrets_copied", summary: `Copied the shared secrets into ${result.copied.join(", ")}` });
+    }
+
+    if (result.failed.length > 0) {
+      log({
+        action: "app.secrets_copy_failed",
+        summary: `Could not copy the shared secrets into ${result.failed.map((one) => one.repository).join(", ")}`,
+      });
+    }
+
+    return result.failed;
+  };
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (action === "listAgents") {
@@ -162,17 +187,24 @@ export function settingsHandlers(context: Context): Handler {
           ? tokens.set(
               name,
               z
-                .object({ value: tokenValue })
+                .object({ value: tokenValueFor(name) })
                 .strict()
-                .parse(await readJson(request, 4_096)).value,
+                .parse(await readJson(request, 8_192)).value,
             )
           : tokens.remove(name);
       log({
         action: action === "setToken" ? "token.saved" : "token.removed",
-        summary: `${action === "setToken" ? "Saved" : "Removed"} the ${name.replace("_", " ")} token`,
+        summary: `${action === "setToken" ? "Saved" : "Removed"} the ${isSharedSecret(name) ? sharedSecretLabel(name) : `${name.replace("_", " ")} token`}`,
       });
 
-      return Response.json({ token }, { headers: { "cache-control": "no-store" } });
+      // A shared secret saved here also reaches the apps that exist. The save stands whatever happens to the copy.
+      const copyFailed =
+        action === "setToken" && isSharedSecret(name) && copySharedSecrets ? await copyToApps(copySharedSecrets) : [];
+
+      return Response.json(
+        { token, ...(copyFailed.length > 0 ? { copyFailed } : {}) },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     return undefined;

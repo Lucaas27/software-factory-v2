@@ -60,6 +60,30 @@ Only the saved member ID is obeyed, and only in the direct message with the app.
 can answer for you, including pressing Allow. The messages contain the question and, for a stop, the lines of code that
 caused it, so they are as private as that Slack workspace.
 
+## What a merge did on the phone (Slack)
+
+Each app repository (one started from the app template) is watched every minute, where the Slack chat is set up and a
+GitHub sign-in is saved. After a merge to its default branch, its staging workflow leaves one marker comment on the
+commit. The factory reads it and messages you in the same direct message, once per commit and oldest first:
+
+- "Update on your phone within minutes." with a **Preview** link, or "A new TestFlight build is coming; Apple
+  processing takes a while." for a native change, or "Staging is up to date. Nothing changed on your phone."
+- "Staging failed: <reason>. Your phone stays on the last good version." when the run failed.
+- "No staging result for this change. ..." when a commit has no marker after 75 minutes (the staging workflow stops
+  at 60). A commit younger than that with no marker waits, and the commits after it wait behind it.
+
+Only a comment written by `github-actions[bot]` (an account of type Bot) counts: anyone can comment on a public repository, so a marker from a
+person is ignored. The commit title and the failure reason are shown as plain text (nothing in them can mention
+anyone or make a link), the title cut at 200 characters; only the preview link is markup, and only an `https` one.
+A message Slack refuses for a reason that may pass (a busy or unreachable Slack) is tried again next minute and does
+not hold up other repositories. One Slack will never accept (`invalid_blocks`, `invalid_blocks_format`, `msg_too_long`, `invalid_arguments`) is
+logged and dropped, so that release is not announced. A repository's own history starts at its first commit after the one GitHub makes when it is created, so the
+template commit and everything after it are announced, each once.
+
+Saving a shared secret in Settings also puts the ones that are set into every app repository's Actions secrets, so a
+key entered after a product exists reaches it. If a repository refuses, the save still stands and the response names
+the repository and the reason, never a value.
+
 ## Job notifications (Slack)
 
 The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner

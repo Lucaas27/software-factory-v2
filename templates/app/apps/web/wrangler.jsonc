@@ -1,0 +1,10 @@
+{
+  // The factory fills the slug when it renders this template.
+  "name": "{{slug}}-web-staging",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths such as /dev get index.html and the app routes them.
+    "not_found_handling": "single-page-application"
+  }
+}

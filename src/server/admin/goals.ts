@@ -20,7 +20,7 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Goals and their plans, plus choosing the agent for a job, a goal or its planner. */
 export function goalHandlers(context: Context): Handler {
-  const { jobs, repositories, settings, goals, projects, designs, lead, log, openIssues } = context;
+  const { jobs, repositories, settings, goals, projects, designs, lead, appReleases, log, openIssues } = context;
 
   return async (action: AdminAction, request: Request, params: Params): Promise<Response | undefined> => {
     if (
@@ -133,21 +133,23 @@ export function goalHandlers(context: Context): Handler {
                 throw new RequestError(409, "projects_unavailable", "This server cannot approve products");
               }
 
-              const { goalIds } = await approveProduct(
+              const { goalIds, app } = await approveProduct(
                 {
                   goals,
                   designs,
                   repositories,
                   lead,
+                  ...(appReleases ? { apps: appReleases } : {}),
                   log,
                   createRepository: projects.create,
+                  ...(projects.app ? { app: projects.app } : {}),
                   commit: projects.commit,
                 },
                 id,
                 checked.data,
               );
               return Response.json(
-                { jobIds: [], goalIds, goal: goals.summary(id) },
+                { jobIds: [], goalIds, goal: goals.summary(id), ...(app ? { app } : {}) },
                 { headers: { "cache-control": "no-store" } },
               );
             }

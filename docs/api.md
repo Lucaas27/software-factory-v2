@@ -119,7 +119,7 @@ is no longer a draft) is the same 404 `not_found`.
 - `GET /decisions`, `POST /decisions`, `POST /decisions/{id}/archive`: decisions and notes. Agents read the newest
   (up to 24 KB) on every job; archived entries are left out.
 - `GET /playbooks`: the built-in playbooks: the factory's, the design playbook the planner follows when it designs a
-  product, and the pinned references for `feat` and `fix` jobs.
+  product, the app playbook for jobs in app repositories, and the pinned references for `feat` and `fix` jobs.
 - `GET /source/{repositoryId}?branch=&path=`: read-only view of the local worker's clone.
 - `GET /audit?limit=&offset=&type=&actor=&repositoryId=`: who changed what (`you`, `lead`, `worker`, `factory`).
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`
@@ -142,7 +142,9 @@ is no longer a draft) is the same 404 `not_found`.
 - `GET /agents`, `POST/DELETE /agents/{codex|copilot}/sign-in`, `POST …/sign-out`: sign agents in on the machine that
   runs jobs.
 - `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`, `bitbucket_publish`,
-  and the sign-in ones). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
+  the sign-in ones and the secrets shared by every app: `cloudflare`, `expo`, `resend`, `app_store_connect_key`
+  (base64 of the .p8 file, up to 4,096 characters; others up to 1,024), `app_store_connect_key_id`,
+  `app_store_connect_issuer`). Values are never returned, only `source` and the last four characters. GitHub tokens cannot
   be pasted: GitHub connects through sign-in.
 - `GET /storage`: database size and free space.
 - `GET/POST /connections`, `DELETE /connections/{id}`: outside MCP servers jobs may use. `POST

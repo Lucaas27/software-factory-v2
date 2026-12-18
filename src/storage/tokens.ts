@@ -19,18 +19,73 @@ const tokenNames = [
   // The factory's own Slack app: the bot token sends messages, the app token opens the connection they come back on.
   "slack_bot",
   "slack_app",
+  // Shared by every app the factory creates: copied to each new app repository, never shown to an agent.
+  "cloudflare",
+  "expo",
+  "resend",
+  "app_store_connect_key",
+  "app_store_connect_key_id",
+  "app_store_connect_issuer",
 ] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);
+
+/** Secrets every app needs. Only the first two must be set before an app is created; the rest are copied when set. */
+export const sharedSecretNames = [
+  "cloudflare",
+  "expo",
+  "resend",
+  "app_store_connect_key",
+  "app_store_connect_key_id",
+  "app_store_connect_issuer",
+] as const satisfies readonly TokenName[];
+export const requiredSharedSecrets = ["cloudflare", "expo"] as const satisfies readonly TokenName[];
+
+const sharedSecretLabels: Record<(typeof sharedSecretNames)[number], string> = {
+  cloudflare: "Cloudflare token",
+  expo: "Expo token",
+  resend: "Resend key",
+  app_store_connect_key: "App Store Connect key",
+  app_store_connect_key_id: "App Store Connect key ID",
+  app_store_connect_issuer: "App Store Connect issuer ID",
+};
+
+/** Plain words for a shared secret, for messages. */
+export function sharedSecretLabel(name: (typeof sharedSecretNames)[number]): string {
+  return sharedSecretLabels[name];
+}
+
+export function isSharedSecret(name: TokenName): name is (typeof sharedSecretNames)[number] {
+  return (sharedSecretNames as readonly string[]).includes(name);
+}
+
+/** The shared secrets in `needed` that are not set. */
+export function missingSharedSecrets(
+  tokens: Pick<TokenStore, "read">,
+  needed: readonly TokenName[] = requiredSharedSecrets,
+): TokenName[] {
+  return needed.filter((name) => tokens.read(name) === undefined);
+}
 // The token from signing in with GitHub stands in for these when none is set for them.
 const servedBySignIn: readonly TokenName[] = ["github_read", "github_publish"];
 
-export const tokenValue = z
-  .string()
-  .trim()
-  .min(8)
-  .max(1_024)
-  .regex(/^[\x21-\x7e]+$/, "A token has no spaces");
+function tokenValueUpTo(max: number) {
+  return z
+    .string()
+    .trim()
+    .min(8)
+    .max(max)
+    .regex(/^[\x21-\x7e]+$/, "A token has no spaces");
+}
+
+export const tokenValue = tokenValueUpTo(1_024);
+// The App Store Connect key is a whole .p8 file as base64, so it is longer than any token.
+const longTokenValue = tokenValueUpTo(4_096);
+
+/** The rule for a value saved under this name. */
+export function tokenValueFor(name: TokenName) {
+  return name === "app_store_connect_key" ? longTokenValue : tokenValue;
+}
 
 export type TokenStatus = {
   name: TokenName;
@@ -97,7 +152,7 @@ export class TokenStore {
       throw new TokenKeyMissingError();
     }
 
-    const token = tokenValue.parse(value);
+    const token = tokenValueFor(name).parse(value);
     this.db
       .prepare(`
       INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)

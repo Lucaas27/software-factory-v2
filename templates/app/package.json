@@ -1,0 +1,26 @@
+{
+  "name": "app",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "biome check . && npm run typecheck --workspaces --if-present && npm run test --workspaces --if-present && node --test scripts/*.test.mjs && node scripts/check-structure.mjs",
+    "check:tests-changed": "node scripts/check-tests-changed.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@expo/fingerprint": "0.22.0",
+    "eas-cli": "28.5.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2"
+  }
+}

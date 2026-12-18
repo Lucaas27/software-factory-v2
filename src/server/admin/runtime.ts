@@ -8,6 +8,7 @@ import { parseSecretKey } from "../../secrets/crypto.ts";
 import { postMessage, SlackApiError, socketUrl } from "../../slack/client.ts";
 import { sourceBrowser } from "../../source/browse.ts";
 import { AgentModelStore } from "../../storage/agent-models.ts";
+import { AppReleaseStore } from "../../storage/app-releases.ts";
 import { AuditStore } from "../../storage/audit.ts";
 import { ConnectionStore } from "../../storage/connections.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
@@ -28,7 +29,7 @@ import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
-import { githubProjects } from "../product-approval.ts";
+import { copySharedSecretsToApps, githubApp, githubProjects } from "../product-approval.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -109,6 +110,16 @@ function adminApi(): AdminApi {
         : {}),
       // The same calls the Slack chat makes when the owner approves there.
       projects: githubProjects(storedTokens),
+      ...(() => {
+        const appReleases = new AppReleaseStore(databasePath);
+        const app = githubApp(storedTokens);
+
+        return {
+          appReleases,
+          // A shared secret saved in Settings reaches the apps that already exist.
+          copySharedSecrets: () => copySharedSecretsToApps({ app, apps: appReleases }),
+        };
+      })(),
       audit,
       goals,
       designs: new DesignStore(databasePath),

@@ -5,7 +5,7 @@ import { ProjectRepositoryCard } from "../src/components/goals/project-repositor
 import { removeJob } from "../src/goals/edit";
 import { goalPlan } from "../src/goals/plan";
 
-const repository = { name: "side-quest", description: "Track side quests", private: true };
+const repository = { name: "side-quest", description: "Track side quests", private: true, web: false };
 
 test("the plan shows the repository that approving will create, private unless changed", () => {
   const output = renderToStaticMarkup(<ProjectRepositoryCard repository={repository} onChange={() => {}} />);

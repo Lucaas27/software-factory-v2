@@ -1,0 +1,80 @@
+# Run once per product (safe to run again): makes the staging database, bucket and Worker secrets, then starts the
+# staging workflow, whose first run on the initial commit could not deploy before this had finished.
+name: Set up staging
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Create the database and bucket when missing, then deploy the API once
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          DB=$(node scripts/names.mjs worker "{{slug}}" staging)
+          BUCKET="$DB-files"
+          FIND='import fs from "node:fs"; const found = JSON.parse(fs.readFileSync(0, "utf8")).find((d) => d.name === process.argv[1]); if (!found) process.exit(1); console.log(found.uuid)'
+          if npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB" > /dev/null; then
+            echo "Database $DB already exists."
+          else
+            npx wrangler d1 create "$DB"
+          fi
+          BUCKETS=$(npx wrangler r2 bucket list)
+          if grep -Eq "^name:[[:space:]]+$BUCKET\$" <<< "$BUCKETS"; then
+            echo "Bucket $BUCKET already exists."
+          else
+            npx wrangler r2 bucket create "$BUCKET"
+          fi
+          # The first run briefly serves the Worker without secrets, and a run from a non-main branch deploys that branch to staging.
+          # Deploying first means the Worker exists, so listing its secrets below can only fail for a real reason.
+          ID=$(npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB")
+          CONFIG=apps/api/wrangler.staging.tmp.jsonc
+          sed "s/staging-database-id/$ID/" apps/api/wrangler.jsonc > "$CONFIG"
+          trap 'rm -f "$CONFIG"' EXIT
+          npx wrangler deploy --config "$CONFIG"
+      - name: Set the Worker secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          API=$(node scripts/names.mjs worker "{{slug}}" api-staging)
+          # Any failure here stops the run: an unreadable list must never look like "no secrets".
+          EXISTING=$(npx wrangler secret list --name "$API" --format json)
+          # Made once and never overwritten, so existing sessions stay valid.
+          if grep -q '"BETTER_AUTH_SECRET"' <<< "$EXISTING"; then
+            echo "BETTER_AUTH_SECRET is already set."
+          else
+            openssl rand -hex 32 | npx wrangler secret put BETTER_AUTH_SECRET --name "$API" > /dev/null
+          fi
+          if [ -n "$RESEND_API_KEY" ]; then
+            printf %s "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY --name "$API" > /dev/null
+          else
+            echo "RESEND_API_KEY is not set; email stays switched off."
+          fi
+  start-staging:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The only job here that can start a workflow; it runs no repository code.
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Start the staging workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run staging.yml --repo "$REPO" --ref "$BRANCH"

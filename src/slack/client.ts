@@ -13,6 +13,9 @@ export class SlackApiError extends Error {
   }
 }
 
+// Slack's words for a message it will not take, however often it is sent.
+export const neverSent = new Set(["invalid_blocks", "invalid_blocks_format", "msg_too_long", "invalid_arguments"]);
+
 export type SlackFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 const answer = z.object({

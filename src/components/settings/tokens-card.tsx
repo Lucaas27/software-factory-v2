@@ -4,14 +4,21 @@ import { KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { claudeExpiry } from "../../secrets/expiry";
-import { listTokens, removeToken, saveToken, type TokenName, type TokenStatus } from "../dashboard/api";
+import { listTokens, removeToken, saveToken, type TokenStatus } from "../dashboard/api";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { useEnabledProviders } from "../worker-settings/enabled-providers";
 
 // Signing in connects GitHub, so there is nothing to set up for it here, and Slack's two have a card of their own.
-type ShownToken = Exclude<TokenName, "github_account" | "github_read" | "github_publish" | "slack_bot" | "slack_app">;
+type ShownToken = "claude_oauth" | "codex_api_key" | "copilot_token" | "bitbucket_publish";
+type SharedToken =
+  | "cloudflare"
+  | "expo"
+  | "resend"
+  | "app_store_connect_key"
+  | "app_store_connect_key_id"
+  | "app_store_connect_issuer";
 
 const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {
@@ -34,12 +41,46 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   },
 };
 
-function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToken }; onChanged: () => void }) {
+type RowLabel = { title: string; use: string; required?: boolean; commands?: string[] };
+
+// Secrets every new app repository gets a copy of. The first two are needed before an app can be created.
+const sharedLabels: Record<SharedToken, RowLabel> = {
+  cloudflare: {
+    title: "Cloudflare token",
+    required: true,
+    use: "An API token from your Cloudflare account with Workers, D1, R2 and DNS permissions only.",
+  },
+  expo: {
+    title: "Expo token",
+    required: true,
+    use: "An access token from the access-token page of your Expo account.",
+  },
+  resend: {
+    title: "Resend key",
+    use: "An API key from the Resend dashboard. Apps send sign-in emails with it.",
+  },
+  app_store_connect_key: {
+    title: "App Store Connect key",
+    use:
+      "The key file (.p8) entered as base64, from App Store Connect, Users and Access, Integrations. " +
+      "Needs the Apple Developer Program.",
+    commands: ["base64 -i AuthKey_XXXX.p8", "base64 -w0 AuthKey_XXXX.p8"],
+  },
+  app_store_connect_key_id: {
+    title: "App Store Connect key ID",
+    use: "The key's ID, shown beside it under Users and Access, Integrations in App Store Connect.",
+  },
+  app_store_connect_issuer: {
+    title: "App Store Connect issuer ID",
+    use: "The issuer ID, shown at the top of the same Integrations page in App Store Connect.",
+  },
+};
+
+function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: () => void; label: RowLabel }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const label = labels[token.name];
   const expiry = claudeExpiry([token], Date.now());
 
   async function run(action: () => Promise<void>) {
@@ -62,6 +103,7 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
     <li className="flex flex-col gap-2 border-t border-border py-3 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{label.title}</span>
+        {label.required && <Badge tone="info">Required</Badge>}
         {token.source === "settings" && <Badge tone="success">{`Saved, ends in ${token.hint}`}</Badge>}
         {token.source === null && <Badge tone="warning">Not set</Badge>}
         <span className="ml-auto flex gap-2">
@@ -89,6 +131,12 @@ function TokenRow({ token, onChanged }: { token: TokenStatus & { name: ShownToke
         </p>
       )}
       <p className="m-0 text-xs text-muted-foreground">{label.use}</p>
+      {label.commands && (
+        <p className="m-0 text-xs text-muted-foreground">
+          To make the value, run <code className="font-mono">{label.commands[0]}</code> on a Mac or{" "}
+          <code className="font-mono">{label.commands[1]}</code> on Linux, and paste what it prints.
+        </p>
+      )}
       {editing && (
         <form
           className="flex flex-wrap gap-2"
@@ -170,9 +218,28 @@ export function TokenList({
           return !agent || enabled === null || enabled.includes(agent);
         })
         .map((token) => (
-          <TokenRow key={token.name} token={token} onChanged={onChanged} />
+          <TokenRow key={token.name} token={token} onChanged={onChanged} label={labels[token.name]} />
         ))}
     </ul>
+  );
+}
+
+/** The secrets every app gets a copy of, each with where to get it. Values are never shown. */
+export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+  return (
+    <section aria-label="Shared by every app" className="mt-6">
+      <h3 className="m-0 text-sm font-semibold">Shared by every app</h3>
+      <p className="m-0 text-xs text-muted-foreground">
+        Copied to each new app's repository so its builds can deploy. No agent sees them.
+      </p>
+      <ul className="m-0 list-none p-0">
+        {tokens
+          .filter((token): token is TokenStatus & { name: SharedToken } => token.name in sharedLabels)
+          .map((token) => (
+            <TokenRow key={token.name} token={token} onChanged={onChanged} label={sharedLabels[token.name]} />
+          ))}
+      </ul>
+    </section>
   );
 }
 
@@ -208,6 +275,7 @@ export function TokensCard() {
         )}
         {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
         {tokens && <TokenList tokens={tokens} onChanged={load} enabled={enabled} />}
+        {tokens && <SharedSecretList tokens={tokens} onChanged={load} />}
       </CardContent>
     </Card>
   );

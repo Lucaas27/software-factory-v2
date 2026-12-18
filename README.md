@@ -59,6 +59,7 @@ Node 24.14.1. Never run `npm audit` (project decision).
 - [Handoff](docs/HANDOFF.md): rules, where things are, what is verified, what is next
 - [HTTP API](docs/api.md)
 - [Worker](docs/worker.md): how a job is run
-- [Deployment and backup](docs/deployment.md)
+- [Deployment and backup](docs/deployment.md), including the app template and what approving a new product does
+- [Slack notifications](docs/notifications.md), including what each merge did on the phone
 - [Technology stack](docs/tech-stack.md)
 - [Progress log](docs/progress.md)

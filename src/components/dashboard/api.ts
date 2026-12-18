@@ -569,7 +569,13 @@ export type TokenName =
   | "github_publish"
   | "bitbucket_publish"
   | "slack_bot"
-  | "slack_app";
+  | "slack_app"
+  | "cloudflare"
+  | "expo"
+  | "resend"
+  | "app_store_connect_key"
+  | "app_store_connect_key_id"
+  | "app_store_connect_issuer";
 export type TokenStatus = {
   name: TokenName;
   source: "environment" | "settings" | "sign-in" | null;
@@ -591,6 +597,12 @@ function isTokenStatus(value: unknown): value is TokenStatus {
       "bitbucket_publish",
       "slack_bot",
       "slack_app",
+      "cloudflare",
+      "expo",
+      "resend",
+      "app_store_connect_key",
+      "app_store_connect_key_id",
+      "app_store_connect_issuer",
     ].includes(value.name) &&
     (value.source === null || value.source === "settings" || value.source === "sign-in") &&
     (value.hint === null || typeof value.hint === "string") &&

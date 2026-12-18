@@ -14,7 +14,7 @@ note any bug or surprise). Schema numbers are the migration that introduced the 
 - Online SQLite backup with integrity check (`scripts/backup.mjs`).
 - Removed: Compose, Caddy, Docker images, remote workers (config file, enrolment, worker list) and the private npm
   registry. One server runs one built-in worker.
-- CI: lint, typecheck, tests, build, smoke test, image builds, secret scan, PR-title check.
+- CI: lint, typecheck, tests, build, smoke test, image builds, secret scan, PR-title check, and a `template` job that installs and checks `templates/app`.
 
 ## Running jobs
 
@@ -137,3 +137,45 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Slack alerts say when a plan waits for approval, instead of "ready for review" and "done".
 - `scripts/deploy.sh` does the whole deploy: backup first, then the update, then checks of the worker, the gateway and
   the agents' isolation, with one pass or fail line at the end. A changed playbook now restarts the worker, which reads it.
+- App playbook (`playbook/app.md`, shown on the Playbooks page as "App playbook") and the same rules in short form in
+  the template's `AGENTS.md`. The lead sends back a pull request that changes code with no test change in a repository
+  whose playbook is set, unless the title starts with `docs:` or `style:`. CI has a `template` job that installs and
+  checks `templates/app`.
+- Shared secrets: Settings has a group "Shared by every app" (Cloudflare and Expo tokens required; Resend key and the
+  App Store Connect key, key ID and issuer ID optional). Stored sealed like other tokens; migration 066 allows the names.
+- GitHub Actions secrets and workflow start (`src/scm/github-secrets.ts`): `putActionsSecrets` seals each value with
+  libsodium against the repository key and puts it; `dispatchWorkflow` starts a workflow file. The sign-in has asked
+  for the `workflow` scope since an earlier change, so nothing new is asked. A token from before that still signs in
+  but cannot push workflow files, and approving a new product says to sign in again.
+- App template renderer (`src/server/app-template.ts`): `renderTemplate` turns `templates/app` into the files of a new
+  repository, filling `{{name}}`, `{{slug}}`, `{{displayName}}`, `{{bundleId}}`, `{{owner}}` in text files, passing binary
+  files through unchanged, skipping ignored build output, and dropping `apps/web` and marked web-only lines unless the
+  plan's `repository.web` is true (default false).
+- Approval creates the app (`src/server/product-approval.ts`): for a new product with the app wiring, approval first
+  refuses when the Cloudflare or Expo token is missing or the GitHub token lacks `workflow`, then sets the repository
+  playbook, copies the shared secrets, commits the template plus `design/` (design files win duplicate paths) and
+  starts `setup-staging.yml` (a failed start is a warning). The result and the Slack message carry the app name and
+  both bundle IDs (letters and digits only in each dot-separated part, so one ID is valid on iOS and Android).
+  Existing-repository approval is unchanged.
+- Release watch (`src/server/release-watch.ts`, `release-round.ts`, migration 067): every minute, each app repository's
+  new commits are read with their marker comments (trusted only from `github-actions[bot]`; the parser copy in
+  `src/releases/marker.ts` is tied to the template's by a test) and told to Slack once, oldest first. Approval marks
+  a new product's repository as an app; saving a shared secret in Settings copies the set ones to every app
+  repository. A commit with no marker is reported as "no staging result" after 75 minutes, longer than the staging
+  workflow's 60-minute job limit.
+- The approval message tells the owner to create the Expo project and set its ID in `app.config.ts`; `app.config.ts`
+  keeps the display name, bundle ID and slug on their own lines (formatter off for those three), so a long name cannot
+  fail the repository's format check. Setup starts `staging.yml` as its last step.
+- Template docs: `templates/app/README.md` (placeholders, layout, workflows) and `playbook/app.md`; the release path is
+  described in `docs/HANDOFF.md`, `docs/deployment.md` and `docs/notifications.md`.
+
+### Deferred items
+
+- `copyFailed` (a failed copy of shared secrets after a Settings save) is returned and written to the audit log, but the
+  dashboard does not show it yet.
+- Per-pull-request web previews were removed from the template's CI so no secret reaches pull-request code. They can
+  return when secrets can be limited to an environment that pull requests cannot use.
+- The apps' third-party GitHub Actions are pinned by version tag; pinning them to commit SHAs is a later hardening pass.
+- `test/goals.test.ts` "a question is answered without touching the plan" is a known flaky test; it needs its own fix
+  (run it alone before looking for a cause, never loosen it).
+- What has not been run for real is listed under "Proven and unproven" in `docs/HANDOFF.md`.

@@ -1,13 +1,24 @@
+import { join } from "node:path";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../goals/new-project.ts";
 import { designMissing, designProblem, type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
+import { readAppPlaybook } from "../playbook/files.ts";
 import { CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
+import { ActionsSecretError, dispatchWorkflow, putActionsSecrets } from "../scm/github-secrets.ts";
+import type { AppReleaseStore } from "../storage/app-releases.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { DesignStore } from "../storage/designs.ts";
 import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
 import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
-import type { TokenStore } from "../storage/tokens.ts";
+import {
+  missingSharedSecrets,
+  sharedSecretLabel,
+  sharedSecretNames,
+  type TokenName,
+  type TokenStore,
+} from "../storage/tokens.ts";
+import { appDisplayName, bundleId, renderTemplate } from "./app-template.ts";
 
 // The one way a product is approved, from Slack or the dashboard. Only the owner reaches it: the lead's decisions
 // never call it.
@@ -16,21 +27,62 @@ import type { TokenStore } from "../storage/tokens.ts";
 export type ProductProjects = {
   create(repository: ProjectRepository): Promise<{ owner: string; name: string; defaultBranch: string }>;
   commit(input: CommitInput): Promise<{ sha: string }>;
+  /** What a new product's app needs besides its repository. Without it a new product gets only the design. */
+  app?: ProductApp;
+};
+
+type Repo = { owner: string; name: string };
+
+/** What a new product's app needs. Secrets and the owner's GitHub token are read when called, never kept. */
+export type ProductApp = {
+  shared: { missing(): TokenName[]; read(name: TokenName): string | undefined };
+  /** The scopes GitHub lists for the owner's token (x-oauth-scopes), or undefined when it lists none. */
+  scopes(): Promise<string[] | undefined>;
+  appFiles(input: Repo & { displayName: string; web: boolean }): Promise<CommitInput["files"]>;
+  putSecrets(input: Repo & { secrets: Record<string, string> }): Promise<void>;
+  dispatch(input: Repo & { workflow: string; ref: string }): Promise<void>;
+  /** The rules for jobs in app repositories. */
+  playbook(): Promise<string>;
 };
 
 export type ProductApprovalDeps = {
   goals: Pick<GoalStore, "get" | "latestPlan" | "assertApprovable" | "assignRepository" | "approvePhases">;
   designs: Pick<DesignStore, "files" | "remove">;
-  repositories: Pick<RepositoryStore, "get" | "ensure" | "setDeliveryMode">;
+  repositories: Pick<RepositoryStore, "get" | "ensure" | "setDeliveryMode" | "setPlaybook">;
   lead: Pick<LeadStore, "setRepository">;
+  /** Marks a new product's repository as an app, so its merges are followed and told to Slack. */
+  apps?: Pick<AppReleaseStore, "markApp">;
   log(entry: AuditRecord): void;
   createRepository: ProductProjects["create"];
   commit: ProductProjects["commit"];
+  /** Set, a new product starts from the app template; unset, it gets the design only. */
+  app?: ProductApp;
 };
 
-export type Approved = { goalIds: string[]; repository?: { owner: string; name: string }; designBranch?: string };
+/** The app a new product starts with. The IDs are what the owner types into App Store Connect. */
+export type ApprovedApp = { displayName: string; bundleId: string; stagingBundleId: string; warning?: string };
+
+export type Approved = {
+  goalIds: string[];
+  repository?: { owner: string; name: string };
+  designBranch?: string;
+  app?: ApprovedApp;
+};
+
+type SharedName = (typeof sharedSecretNames)[number];
 
 const message = "docs: add the approved design";
+const appMessage = "feat: start the app from the template and add the approved design";
+// Each shared secret under the name the app repository's workflows read it by.
+const actionsSecretNames: Record<SharedName, string> = {
+  cloudflare: "CLOUDFLARE_API_TOKEN",
+  expo: "EXPO_TOKEN",
+  resend: "RESEND_API_KEY",
+  app_store_connect_key: "APP_STORE_CONNECT_KEY",
+  app_store_connect_key_id: "APP_STORE_CONNECT_KEY_ID",
+  app_store_connect_issuer: "APP_STORE_CONNECT_ISSUER",
+};
+const signInAgain = "Sign out, sign in with GitHub again, then approve.";
 // Goals being approved in this process. Slack handles taps side by side and each tap is a new event, so a second
 // tap would otherwise create the repository or commit the design twice.
 const approving = new Set<string>();
@@ -78,6 +130,13 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     throw new GoalStateError(problem);
   }
 
+  // A new product also gets the app template; anything it needs is checked before anything is created.
+  const app = goal.design === "new" ? deps.app : undefined;
+
+  if (app) {
+    await checkBeforeCreating(app, goal.title, plan.repository?.name);
+  }
+
   let repositoryId = goal.repositoryId;
   let designBranch: string | undefined;
 
@@ -103,20 +162,47 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     throw new ProductApprovalError("The goal's repository is no longer connected. Connect it again, then approve.");
   }
 
+  let started: ApprovedApp | undefined;
+
   if (version !== null) {
     if (repository.provider !== "github") {
       throw new ProductApprovalError("A design can only be added to a GitHub repository.");
     }
 
-    const files = deps.designs
+    const designFiles = deps.designs
       .files(goalId, version)
       .map((file) => ({ path: `design/${file.path}`, bytes: file.bytes }));
     const branch = repository.defaultBranch;
+    let files = designFiles;
+
+    if (app) {
+      const where = { owner: repository.owner, name: repository.name };
+      const displayName = appDisplayName(goal.title);
+      // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
+      deps.apps?.markApp(repositoryId);
+      const template = await app.appFiles({ ...where, displayName, web: plan.repository?.web === true });
+      deps.repositories.setPlaybook(repositoryId, await app.playbook());
+      await copySecrets(deps, app, where, repositoryId);
+      // The design comes last and wins: a template path under design/ is dropped.
+      const taken = new Set(designFiles.map((file) => file.path));
+      files = [...template.filter((file) => !taken.has(file.path)), ...designFiles];
+      started = {
+        displayName,
+        bundleId: bundleId(where.owner, where.name),
+        stagingBundleId: `${bundleId(where.owner, where.name)}.staging`,
+      };
+    }
 
     try {
       // Straight onto the default branch: goal 1 is built from it, and a pull request nobody merges would leave
       // it without the design.
-      await deps.commit({ owner: repository.owner, name: repository.name, branch, files, message });
+      await deps.commit({
+        owner: repository.owner,
+        name: repository.name,
+        branch,
+        files,
+        message: app ? appMessage : message,
+      });
     } catch (error) {
       if (error instanceof CommitError) {
         throw new ProductApprovalError(
@@ -127,6 +213,14 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     }
 
     designBranch = branch;
+
+    if (app && started) {
+      const warning = await startStaging(app, { owner: repository.owner, name: repository.name }, branch);
+
+      if (warning) {
+        started = { ...started, warning };
+      }
+    }
   }
 
   const goalIds = deps.goals.approvePhases(goalId, plan);
@@ -148,7 +242,128 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
       : designBranch
         ? { designBranch }
         : {}),
+    ...(started ? { app: started } : {}),
   };
+}
+
+/** Everything a new product's app needs is checked here, before the first call that creates anything. */
+async function checkBeforeCreating(app: ProductApp, title: string, repositoryName: string | undefined): Promise<void> {
+  const missing = app.shared
+    .missing()
+    .filter((name): name is SharedName => sharedSecretNames.includes(name as SharedName));
+
+  if (missing.length > 0) {
+    const labels = missing.map((name) => `the ${sharedSecretLabel(name)}`).join(" and ");
+    throw new ProductApprovalError(`Add ${labels} in Settings → Shared by every app, then approve.`);
+  }
+
+  // The name and IDs are worked out here, so a title the app cannot carry stops the approval before a repository exists.
+  try {
+    appDisplayName(title);
+    bundleId("owner", repositoryName ?? "app");
+  } catch {
+    throw new ProductApprovalError(
+      "The product's name is too long or empty for the app (up to 100 characters on one line). Rename or shorten the product, then approve.",
+    );
+  }
+
+  let scopes: string[] | undefined;
+
+  try {
+    scopes = await app.scopes();
+  } catch (error) {
+    if (error instanceof ProductApprovalError) throw error;
+    throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
+  }
+
+  // A fine-grained token lists no scopes; GitHub then decides at the first call that needs one.
+  if (scopes && !(scopes.includes("repo") && scopes.includes("workflow"))) {
+    throw new ProductApprovalError(`GitHub's token for this account cannot change workflows. ${signInAgain}`);
+  }
+}
+
+/** The shared secrets that are set, under the names the app repository's workflows read them by. */
+function setSharedSecrets(app: Pick<ProductApp, "shared">): Record<string, string> {
+  const secrets: Record<string, string> = {};
+
+  for (const name of sharedSecretNames) {
+    const value = app.shared.read(name);
+
+    if (value !== undefined) {
+      secrets[actionsSecretNames[name]] = value;
+    }
+  }
+
+  return secrets;
+}
+
+/** Puts every shared secret that is set into the app repository. A put overwrites, so a retry sends them all again. */
+async function copySecrets(deps: ProductApprovalDeps, app: ProductApp, where: Repo, repositoryId: string) {
+  const secrets = setSharedSecrets(app);
+
+  try {
+    await app.putSecrets({ ...where, secrets });
+  } catch (error) {
+    if (error instanceof ActionsSecretError) {
+      throw new ProductApprovalError(
+        `${error.message} Nothing was approved. Approve again to carry on from ${where.owner}/${where.name}.`,
+      );
+    }
+    throw error;
+  }
+
+  deps.log({
+    action: "app.secrets_copied",
+    summary: `Copied ${Object.keys(secrets).join(", ")} into ${where.owner}/${where.name}'s Actions secrets`,
+    repositoryId,
+  });
+}
+
+export type SecretsCopied = {
+  copied: string[];
+  /** Where it failed and why, in words that carry no secret. */
+  failed: { repository: string; reason: string }[];
+};
+
+/**
+ * Saving a shared secret in Settings sends the ones that are set to every app repository, so a key entered after a
+ * product exists reaches it. One repository failing does not stop the others, and nothing here undoes the save.
+ */
+export async function copySharedSecretsToApps(deps: {
+  app: Pick<ProductApp, "shared" | "putSecrets">;
+  apps: Pick<AppReleaseStore, "appRepositories">;
+}): Promise<SecretsCopied> {
+  const secrets = setSharedSecrets(deps.app);
+  const result: SecretsCopied = { copied: [], failed: [] };
+
+  if (Object.keys(secrets).length === 0) {
+    return result;
+  }
+
+  for (const { owner, name } of deps.apps.appRepositories()) {
+    try {
+      await deps.app.putSecrets({ owner, name, secrets });
+      result.copied.push(`${owner}/${name}`);
+    } catch (error) {
+      // An ActionsSecretError's words never hold a value; anything else is not repeated.
+      result.failed.push({
+        repository: `${owner}/${name}`,
+        reason: error instanceof ActionsSecretError ? error.message : "GitHub did not answer.",
+      });
+    }
+  }
+
+  return result;
+}
+
+/** Starts the staging setup. A failure is a warning for the owner, not a refusal: the files are already committed. */
+async function startStaging(app: ProductApp, where: Repo, ref: string): Promise<string | undefined> {
+  try {
+    await app.dispatch({ ...where, workflow: "setup-staging.yml", ref });
+  } catch (error) {
+    const reason = error instanceof ActionsSecretError ? error.message : "GitHub did not answer.";
+    return `${reason} Start "setup-staging" from the Actions tab of ${where.owner}/${where.name} on GitHub.`;
+  }
 }
 
 /** The GitHub calls an approval makes. Tokens are read for each call, so one saved in Settings works at once. */
@@ -175,5 +390,66 @@ export function githubProjects(tokens: Pick<TokenStore, "read">, fetcher: typeof
       return createGitHubRepository(repository, token, fetcher);
     },
     commit: async (input) => commitFiles(input, publishing(), fetcher),
+    app: githubApp(tokens, fetcher),
+  };
+}
+
+/** The owner's token, from signing in with GitHub. It needs `repo` and `workflow`. */
+function accountToken(tokens: Pick<TokenStore, "read">): string {
+  const token = tokens.read("github_account");
+
+  if (!token) {
+    throw new ActionsSecretError(`GitHub has no sign-in for this account. ${signInAgain}`);
+  }
+
+  return token;
+}
+
+/** The template, secrets and workflow calls for a new product's app. */
+export function githubApp(tokens: Pick<TokenStore, "read">, fetcher: typeof fetch = fetch): ProductApp {
+  return {
+    shared: { missing: () => missingSharedSecrets(tokens), read: (name) => tokens.read(name) },
+    scopes: async () => {
+      const token = tokens.read("github_account");
+
+      if (!token) {
+        throw new ProductApprovalError(`GitHub has no sign-in for this account. ${signInAgain}`);
+      }
+
+      let response: Response;
+
+      try {
+        response = await fetcher("https://api.github.com/user", {
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/vnd.github+json",
+            "x-github-api-version": "2022-11-28",
+          },
+        });
+      } catch {
+        throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
+      }
+
+      if (response.status === 401) {
+        throw new ProductApprovalError(`GitHub did not accept the token for this account. ${signInAgain}`);
+      }
+
+      // Only a 2xx without the header is a fine-grained token; anything else is not an answer.
+      if (!response.ok) {
+        throw new ProductApprovalError("GitHub could not be reached to check its permissions. Try again.");
+      }
+
+      const header = response.headers.get("x-oauth-scopes");
+      return header === null ? undefined : header.split(/[\s,]+/).filter(Boolean);
+    },
+    appFiles: (input) => renderTemplate({ directory: join(process.cwd(), "templates", "app"), ...input }),
+    putSecrets: (input) =>
+      putActionsSecrets(
+        { owner: input.owner, name: input.name, secrets: input.secrets },
+        accountToken(tokens),
+        fetcher,
+      ),
+    dispatch: (input) => dispatchWorkflow(input, accountToken(tokens), fetcher),
+    playbook: () => readAppPlaybook(join(process.cwd(), "playbook")),
   };
 }

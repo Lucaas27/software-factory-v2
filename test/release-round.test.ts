@@ -1,0 +1,103 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vitest";
+import { createReleaseRound } from "../src/server/release-round.ts";
+import { AppReleaseStore } from "../src/storage/app-releases.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
+import { SlackStore } from "../src/storage/slack.ts";
+import { TokenStore } from "../src/storage/tokens.ts";
+
+const key = Buffer.alloc(32, 3);
+const marker = '<!-- factory-release {"kind":"update","ok":true,"preview":"https://p.example/x"} -->';
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const clean of cleanups.splice(0)) clean();
+});
+
+function open(options: { owner?: boolean; bot?: boolean; publish?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "factory-release-round-"));
+  const path = join(dir, "factory.sqlite");
+  const repositories = new RepositoryStore(path);
+  const apps = new AppReleaseStore(path);
+  const tokens = new TokenStore(path, { secretKey: key });
+  const slack = new SlackStore(path);
+  cleanups.push(() => {
+    for (const store of [repositories, apps, tokens, slack]) store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const repository = repositories.ensure({ provider: "github", owner: "acme", name: "streaks", defaultBranch: "main" });
+  apps.markApp(repository.id);
+  if (options.owner !== false) slack.setOwner("U123");
+  if (options.bot !== false) tokens.set("slack_bot", "xoxb-bot-token-1");
+  if (options.publish !== false) tokens.set("github_publish", "gh-publish-token-1");
+
+  const log = {
+    commits: [] as { sha: string; title: string; committedAt: number }[],
+    posts: [] as { channel: string; text: string; blocks: unknown }[],
+    slackOk: true,
+  };
+  const round = createReleaseRound(path, {
+    secretKey: key,
+    github: () => ({
+      commitsSince: async (_o, _n, _b, since) =>
+        since === null ? log.commits.slice(1) : log.commits.slice(log.commits.findIndex((c) => c.sha === since) + 1),
+      comments: async () => [{ id: 1, author: "github-actions[bot]", bot: true, body: marker }],
+    }),
+    fetcher: async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as { channel: string; text: string; blocks: unknown };
+      if (!log.slackOk) return Response.json({ ok: false, error: "ratelimited" });
+      log.posts.push(body);
+      return Response.json({ ok: true, channel: "D1", ts: "1.1" });
+    },
+  });
+  cleanups.push(() => round.close());
+
+  return { apps, repository, round, log };
+}
+
+const commit = (sha: string, title: string) => ({ sha, title, committedAt: Date.now() });
+
+test("what came after the root commit is posted to the owner once", async () => {
+  const { round, log, apps, repository } = open();
+  log.commits.push(commit("aaaaaaa1", "Initial commit"));
+
+  await round.run();
+  expect(log.posts).toEqual([]);
+  expect(apps.appRepositories()[0]?.releasedSha).toBeNull();
+
+  log.commits.push(commit("bbbbbbb2", "<!channel> *feat*"));
+  await round.run();
+  await round.run();
+
+  expect(log.posts).toHaveLength(1);
+  expect(log.posts[0]?.channel).toBe("U123");
+  expect(JSON.stringify(log.posts[0])).toContain("Update on your phone within minutes");
+  expect(apps.appRepositories()[0]).toMatchObject({ id: repository.id, releasedSha: "bbbbbbb2" });
+});
+
+test("a refused post leaves the commit unmarked, and the next round sends it", async () => {
+  const { round, log, apps } = open();
+  log.commits.push(commit("aaaaaaa1", "Initial commit"));
+  log.commits.push(commit("bbbbbbb2", "feat: second"));
+  log.slackOk = false;
+
+  await round.run();
+  expect(apps.appRepositories()[0]?.releasedSha).toBeNull();
+
+  log.slackOk = true;
+  await round.run();
+  expect(log.posts).toHaveLength(1);
+  expect(apps.appRepositories()[0]?.releasedSha).toBe("bbbbbbb2");
+});
+
+test("without a Slack owner, a bot token or a GitHub token nothing is read or marked", async () => {
+  for (const missing of [{ owner: false }, { bot: false }, { publish: false }]) {
+    const { round, log, apps } = open(missing);
+    log.commits.push(commit("aaaaaaa1", "feat: first"));
+
+    await round.run();
+
+    expect([missing, apps.appRepositories()[0]?.releasedSha]).toEqual([missing, null]);
+  }
+});

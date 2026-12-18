@@ -15,14 +15,14 @@ import { executeOneJob } from "../src/workers/execution.ts";
 
 test("the built-in playbooks are read from the playbook folder", async () => {
   const playbooks = await readBuiltInPlaybooks(join(process.cwd(), "playbook"));
-  expect(playbooks.map((entry) => entry.id)).toEqual(["factory", "design", "pstack-feat", "pstack-fix"]);
+  expect(playbooks.map((entry) => entry.id)).toEqual(["factory", "design", "app", "pstack-feat", "pstack-fix"]);
   expect(playbooks[1]).toMatchObject({
     title: "Design playbook",
     appliesTo: "the planner, when it designs a product",
     source: null,
   });
   expect(playbooks.every((entry) => entry.content.length > 100)).toBe(true);
-  expect(playbooks[2].source).toContain("pstack");
+  expect(playbooks[3].source).toContain("pstack");
   expect((await readBuiltInPlaybooks(join(tmpdir(), "missing-playbooks")))[0].content).toBe("");
 });
 
