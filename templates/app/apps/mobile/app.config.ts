@@ -30,7 +30,7 @@ const config: ExpoConfig = {
   // A new native fingerprint means a new build; anything else ships as an update.
   runtimeVersion: { policy: "fingerprint" },
   updates: {
-    // TODO: the setup workflow creates the EAS project and fills in this URL.
+    // The owner creates the Expo project and replaces the placeholder (see "First phone build" in the README).
     url: "https://u.expo.dev/EAS_PROJECT_ID_PLACEHOLDER",
     requestHeaders: { "expo-channel-name": staging ? "staging" : "production" },
   },
