@@ -16,15 +16,16 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
 ## Placeholders
 
 The factory fills these in when it copies the template into a new repository. They are written
-as `{{placeholder}}` in any text file.
+as a name inside double curly braces in any text file.
 
-| Placeholder       | Meaning                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `{{name}}`        | The repository name as given.                                                                            |
-| `{{slug}}`        | The repository name lowercased: letters, digits and dashes, at most 40 characters. Used in Worker names. |
-| `{{displayName}}` | The product name as people read it.                                                                      |
-| `{{bundleId}}`    | The iOS bundle ID, for example `dev.example.myapp`.                                                      |
-| `{{owner}}`       | The GitHub account or organisation that owns the repository.                                             |
+| Placeholder   | Meaning                                                      |
+| ------------- | ------------------------------------------------------------ |
+| Placeholder   | Meaning                                                      |
+| `name`        | The repository name as given.                                |
+| `slug`        | The iOS and Android app ID, for example `app.acme.myapp`.    |
+| `displayName` | The product name as people read it.                          |
+| `bundleId`    | The iOS bundle ID, for example `app.acme.myapp`.             |
+| `owner`       | The GitHub account or organisation that owns the repository. |
 
 Package names inside the template are fixed (`app`, `@app/shared`) because npm rejects placeholders in names.
 

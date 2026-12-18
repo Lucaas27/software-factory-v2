@@ -1,5 +1,5 @@
 {
-  // The factory fills {{slug}} when it renders this template.
+  // The factory fills the slug when it renders this template.
   "name": "{{slug}}-api-staging",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",

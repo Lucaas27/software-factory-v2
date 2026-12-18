@@ -1,4 +1,4 @@
-// Names derived from a product name: one rule shared with the factory's {{slug}} fill.
+// Names derived from a product name: one rule shared with the factory's slug fill.
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 

@@ -25,13 +25,13 @@ export function slugOf(name: string): string {
   return dashed.slice(0, MAX_SLUG).replace(/-+$/, "") || "app";
 }
 
-/** `app.<owner>.<name>`: lowercase, every other character a dash, no empty segment, none starting with a digit. */
+/** `app.<owner>.<name>`: each part lowercase letters and digits only, so iOS and Android both accept it. */
 export function bundleId(owner: string, name: string): string {
   const segment = (value: string) => {
-    const cleaned = value.toLowerCase().replace(/[^a-z0-9]/g, "-");
+    const cleaned = value.toLowerCase().replace(/[^a-z0-9]/g, "");
     if (cleaned === "") return "app";
-    // iOS rejects a segment that begins with a digit.
-    return /^[0-9]/.test(cleaned) ? `x${cleaned}` : cleaned;
+    // Both platforms need a segment to begin with a letter.
+    return /^[a-z]/.test(cleaned) ? cleaned : `x${cleaned}`;
   };
   return `app.${segment(owner)}.${segment(name)}`;
 }
@@ -89,6 +89,8 @@ function asText(bytes: Buffer): string | null {
   }
 }
 
+const leftover = /(?<!\$)\{\{\s*[A-Za-z_]\w*\s*\}\}/;
+
 const webMarker = /[ \t\r]*(?:# web|\/\/ web|<!-- web -->)[ \t\r]*$/;
 
 /** Drops or cleans the lines a web-only marker ends. A kept line loses its marker and the space before it. */
@@ -135,6 +137,9 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
       /\{\{(name|slug|displayName|bundleId|owner)\}\}/g,
       (_match, key: string) => values[key] ?? "",
     );
+    // A misspelt placeholder would ship as text, so stop. Actions' "dollar double brace" and JSX styles do not match.
+    const left = leftover.exec(filled);
+    if (left) throw new Error(`${path} still has the placeholder ${left[0]} after rendering.`);
     files.push({ path, bytes: Buffer.from(filled, "utf8") });
   }
   return files;

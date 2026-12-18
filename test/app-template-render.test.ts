@@ -14,10 +14,22 @@ const text = (files: { path: string; bytes: Buffer }[], path: string) => {
   return file.bytes.toString("utf8");
 };
 
-test("bundle ids are lowercase, dash-separated and never start a segment with a digit", () => {
-  expect(bundleId("Lucas", "My_App.v2")).toBe("app.lucas.my-app-v2");
-  expect(bundleId("9lives", "2048")).toBe("app.x9lives.x2048");
-  expect(bundleId("", "!")).toBe("app.app.-");
+test("bundle ids are letters and digits only, valid on iOS and Android", () => {
+  const shape = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/;
+  const cases: [string, string, string][] = [
+    ["Lucas", "My_App.v2", "app.lucas.myappv2"],
+    ["acme", "my-app-v2", "app.acme.myappv2"],
+    ["acme", "_", "app.acme.app"],
+    ["acme", "_foo", "app.acme.foo"],
+    ["9lives", "2048", "app.x9lives.x2048"],
+    ["ACME", "APP", "app.acme.app"],
+    ["my.org", "x", "app.myorg.x"],
+    ["", "!", "app.app.app"],
+  ];
+  for (const [owner, name, expected] of cases) {
+    expect(bundleId(owner, name)).toBe(expected);
+    expect(bundleId(owner, name)).toMatch(shape);
+  }
 });
 
 test("a slug is lowercase letters, digits and dashes, at most 40 characters", () => {
@@ -29,10 +41,10 @@ test("a slug is lowercase letters, digits and dashes, at most 40 characters", ()
 test("placeholders are filled and none are left behind", async () => {
   const files = await renderTemplate(input);
   const config = text(files, "apps/mobile/app.config.ts");
-  expect(config).toContain("app.lucas.my-app-v2");
+  expect(config).toContain("app.lucas.myappv2");
   expect(config).toContain('name: staging ? "My App (staging)" : "My App"');
   expect(config).not.toContain("{{");
-  expect(text(files, "apps/mobile/maestro/smoke.yaml")).toContain('appId: "app.lucas.my-app-v2.staging"');
+  expect(text(files, "apps/mobile/maestro/smoke.yaml")).toContain('appId: "app.lucas.myappv2.staging"');
   for (const file of files) {
     // JSX style objects and workflow expressions use double braces too; only ours are named.
     expect(file.bytes.toString("utf8")).not.toMatch(/\{\{(name|slug|displayName|bundleId|owner)\}\}/);
@@ -144,4 +156,27 @@ test("a repository asks for a web app only when it says so", () => {
   expect(projectRepository.parse(base).web).toBe(false);
   expect(projectRepository.parse({ ...base, web: true }).web).toBe(true);
   expect(projectRepository.safeParse({ ...base, web: "yes" }).success).toBe(false);
+});
+
+test("the whole real template renders without a leftover placeholder", async () => {
+  for (const web of [true, false]) {
+    const files = await renderTemplate({ ...input, web });
+    for (const file of files) {
+      expect(file.bytes.toString("utf8")).not.toMatch(/(?<!\$)\{\{\s*[A-Za-z_]\w*\s*\}\}/);
+    }
+    // The API test config still has to find the slug placeholder in the rendered wrangler file.
+    expect(text(files, "apps/api/vitest.config.ts")).toContain('"{{" + "slug}}"');
+  }
+});
+
+test("an unknown placeholder stops the render and names the file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tpl-"));
+  try {
+    writeFileSync(join(dir, "a.txt"), "ok {{name}} but {{nmae}}");
+    await expect(renderTemplate({ ...input, directory: dir })).rejects.toThrow(/a\.txt.*\{\{nmae\}\}/);
+    writeFileSync(join(dir, "a.txt"), ["$", "{{ secrets.X }} and style={{ a: 1 }} and $", "{{ env }}"].join(""));
+    expect((await renderTemplate({ ...input, directory: dir }))[0]?.path).toBe("a.txt");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -3,11 +3,12 @@ import { resolve } from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
-// wrangler.jsonc carries {{slug}} placeholders that Wrangler rejects as names, so tests run
+// wrangler.jsonc carries a slug placeholder that Wrangler rejects as a name, so tests run
 // from a copy with a plain name. One source of truth for the bindings, no drift.
 function testWranglerConfig(): string {
   const text = readFileSync("wrangler.jsonc", "utf8")
-    .replaceAll("{{slug}}", "test")
+    // Written in two pieces so the factory's fill does not rewrite this line.
+    .replaceAll("{{" + "slug}}", "test")
     .replace('"src/index.ts"', JSON.stringify(resolve("src/index.ts")));
   mkdirSync(".wrangler", { recursive: true });
   const path = resolve(".wrangler/test-wrangler.jsonc");
