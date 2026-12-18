@@ -115,3 +115,71 @@ test("staging.yml reads the marker and the release decision from the scripts", (
   assert.match(text.staging, /release-marker\.mjs/);
   assert.match(text.staging, /last-marker\.mjs/);
 });
+
+function walk(node, visit, path = []) {
+  visit(node, path);
+  if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) walk(value, visit, [...path, key]);
+  }
+}
+
+test("status check functions appear only in if: values", () => {
+  for (const n of NAMES) {
+    walk(docs[n], (value, path) => {
+      if (typeof value !== "string" || path.at(-1) === "if") return;
+      assert.doesNotMatch(value, /\b(always|cancelled|success|failure)\(\)/, `${n}.yml at ${path.join(".")}`);
+    });
+  }
+});
+
+test("steps that pipe run under bash, so pipefail is on", () => {
+  for (const n of NAMES) {
+    for (const step of steps(docs[n])) {
+      if (!step.run || !/[^|]\|[^|]/.test(step.run)) continue;
+      assert.equal(
+        step.shell ?? docs[n].defaults?.run?.shell,
+        "bash",
+        `${n}.yml step "${step.name ?? step.run.slice(0, 30)}"`,
+      );
+    }
+  }
+});
+
+test("run blocks read steps and needs outputs only through env", () => {
+  for (const n of NAMES) {
+    for (const step of steps(docs[n])) {
+      if (step.run) assert.doesNotMatch(step.run, /\$\{\{\s*(?:steps|needs)\./, `${n}.yml: ${step.name}`);
+    }
+  }
+});
+
+test("every needs.release.outputs reference is a declared output", () => {
+  const declared = Object.keys(docs.staging.jobs.release.outputs);
+  for (const [, name] of text.staging.matchAll(/needs\.release\.outputs\.(\w+)/g)) {
+    assert.ok(declared.includes(name), `output ${name} is declared`);
+  }
+});
+
+test("pull-requests: write exists only on the preview job of ci.yml", () => {
+  for (const n of NAMES) {
+    assert.notEqual(docs[n].permissions["pull-requests"], "write", `${n}.yml top level`);
+    for (const [id, job] of Object.entries(docs[n].jobs)) {
+      if (job.permissions["pull-requests"] === "write") assert.equal(`${n}/${id}`, "ci/preview");
+    }
+  }
+});
+
+test("the marker job installs and deploys nothing", () => {
+  for (const step of docs.staging.jobs.marker.steps) {
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|\beas\b|eas-cli|wrangler/, step.name);
+  }
+});
+
+test("the marker is built in a step without the token and posted by another", () => {
+  const all = docs.staging.jobs.marker.steps;
+  const build = all.find((s) => /release-marker\.mjs/.test(s.run ?? ""));
+  const post = all.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+});

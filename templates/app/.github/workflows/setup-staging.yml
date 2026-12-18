@@ -35,6 +35,7 @@ jobs:
           else
             npx wrangler r2 bucket create "$BUCKET"
           fi
+          # The first run briefly serves the Worker without secrets, and a run from a non-main branch deploys that branch to staging.
           # Deploying first means the Worker exists, so listing its secrets below can only fail for a real reason.
           ID=$(npx wrangler d1 list --json | node --input-type=module -e "$FIND" "$DB")
           CONFIG=apps/api/wrangler.staging.tmp.jsonc

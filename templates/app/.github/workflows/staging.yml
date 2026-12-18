@@ -38,6 +38,7 @@ jobs:
         run: npm run check
       - name: Migrate the staging database and deploy the API
         id: api
+        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
@@ -51,6 +52,7 @@ jobs:
           npx wrangler deploy --config "$CONFIG"
       - name: Build and deploy the web app # web
         id: web # web
+        shell: bash # web
         env: # web
           APP_VARIANT: staging # web
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }} # web
@@ -90,6 +92,7 @@ jobs:
       - name: Update or build the phone app
         id: phone
         if: steps.asc.outputs.ready == 'true'
+        shell: bash
         env:
           APP_VARIANT: staging
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
@@ -109,11 +112,13 @@ jobs:
             export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
             npx eas-cli build --platform ios --profile staging --non-interactive --auto-submit
           fi
+      - name: Note a cancellation
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
       - name: Summarize what happened
         id: summary
         if: always()
         env:
-          CANCELLED: ${{ cancelled() }}
           CHECK: ${{ steps.check.outcome }}
           API: ${{ steps.api.outcome }}
           WEB: ${{ steps.web.outcome }} # web
@@ -124,7 +129,7 @@ jobs:
           OK=false
           REASON=""
           # Reasons are fixed sentences; logs never go into the comment.
-          if [ "$CANCELLED" = true ]; then KIND=none; REASON="The run was cancelled before it finished."
+          if [ "${CANCELLED:-}" = true ]; then KIND=none; REASON="The run was cancelled before it finished."
           elif [ "$CHECK" != success ]; then KIND=none; REASON="The checks failed on this commit, so nothing was released."
           elif [ "$API" != success ]; then KIND=none; REASON="Deploying the staging API failed."
           elif [ "$WEB" != success ]; then KIND=none; REASON="Deploying the staging web app failed."; # web
@@ -151,11 +156,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
-      - name: Leave the release marker on the commit
+      - name: Build the marker line
+        id: build
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RELEASE: ${{ needs.release.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
           OK: ${{ needs.release.outputs.ok }}
           KIND: ${{ needs.release.outputs.kind }}
           REASON: ${{ needs.release.outputs.reason }}
@@ -167,8 +172,13 @@ jobs:
             OK=false
             KIND=none
             REASON="The staging run stopped before it could report."
-            if [ "$RELEASE" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
+            if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
           RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
-          MARKER=$(node scripts/release-marker.mjs "$RESULT")
-          gh api "repos/$REPO/commits/$GITHUB_SHA/comments" -f body="$MARKER" --silent
+          echo "marker=$(node scripts/release-marker.mjs "$RESULT")" >> "$GITHUB_OUTPUT"
+      - name: Post the marker on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MARKER: ${{ steps.build.outputs.marker }}
+        run: gh api "repos/$REPO/commits/$GITHUB_SHA/comments" -f body="$MARKER" --silent
