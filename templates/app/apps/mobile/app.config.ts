@@ -1,6 +1,8 @@
 import type { ExpoConfig } from "expo/config";
 
-// APP_VARIANT is "staging" or "production" (set by the EAS build profile); unset means a local run.
+// APP_VARIANT is "staging" or "production" (set by the EAS build profile). Only an explicit
+// "staging" gets the staging identity and channel; anything else, unset included, is the
+// production-safe choice. The developer screen is dropped from production bundles by metro.config.js.
 const variant = process.env.APP_VARIANT;
 const staging = variant === "staging";
 
@@ -19,10 +21,10 @@ const config: ExpoConfig = {
   updates: {
     // TODO: the setup workflow creates the EAS project and fills in this URL.
     url: "https://u.expo.dev/EAS_PROJECT_ID_PLACEHOLDER",
-    requestHeaders: { "expo-channel-name": variant === "production" ? "production" : "staging" },
+    requestHeaders: { "expo-channel-name": staging ? "staging" : "production" },
   },
   // The running app reads this to decide whether the developer screen is available.
-  extra: { appVariant: variant },
+  extra: { appVariant: variant ?? "production" },
 };
 
 export default config;

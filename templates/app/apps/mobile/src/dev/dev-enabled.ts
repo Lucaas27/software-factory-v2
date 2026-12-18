@@ -6,7 +6,8 @@ function runningVariant(): string | undefined {
   return extra?.appVariant;
 }
 
-// The developer screen and jump-to-state are for every build except production.
-export function devEnabled(variant: string | undefined = runningVariant()): boolean {
-  return variant !== "production";
+// Fails closed: only staging, development or the local dev server (__DEV__) turn it on,
+// so a release build with no variant has no developer screen.
+export function devEnabled(variant: string | undefined = runningVariant(), isDev: boolean = __DEV__): boolean {
+  return isDev || variant === "staging" || variant === "development";
 }

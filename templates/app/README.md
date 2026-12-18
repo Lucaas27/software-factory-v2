@@ -9,6 +9,9 @@ Monorepo for {{displayName}} ({{owner}}/{{name}}), created from the factory's ap
 
 Run `npm install` once, then `npm run check` for format, lint, type check and every test.
 
+Developer screen: `apps/mobile/metro.config.js` blocks `app/dev.tsx` and `src/dev/dev.screen.tsx` from release bundles
+unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by default outside staging and the dev server.
+
 ## Placeholders
 
 The factory fills these in when it copies the template into a new repository. They are written
