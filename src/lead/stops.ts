@@ -18,6 +18,11 @@ const isDeploySetting = (path: string) =>
   /(^|\/)(wrangler[^/]*\.(toml|jsonc?)|fly\.toml|vercel\.json|Dockerfile|(docker-)?compose[^/]*\.ya?ml)$/i.test(path);
 // A setting in here waits for the next deploy, and whether a merge starts one is for the workflows to say.
 const isWorkerSetting = (path: string) => /(^|\/)wrangler[^/]*\.(toml|jsonc?)$/i.test(path);
+// The files that decide what reaches production and when. Only the owner's tap may start that, so an agent's change to
+// any of them waits for the owner, whatever its lines say.
+const isProductionFile = (path: string) =>
+  /(^|\/)\.github\/workflows\/(setup-production|release|restore-database)\.ya?ml$/i.test(path) ||
+  /(^|\/)apps\/[^/]+\/wrangler\.production\.jsonc$/i.test(path);
 const isTest = (path: string) =>
   /(^|\/)(tests?|__tests__|integration_test|e2e|fixtures)\//i.test(path) || /[._](test|spec)\.[a-z]+$/i.test(path);
 const isMigration = (path: string) => /(^|\/)migrations?\//i.test(path);
@@ -80,6 +85,12 @@ export function stopMatches(files: readonly ChangedFile[], knownSecrets: Readonl
       patch === null ? either(is) : moved !== null && is(path) !== is(moved);
     const line = sha ? `${unread} (version ${sha})` : unread;
 
+    if (either(isProductionFile)) {
+      add(
+        "release",
+        sha ? `A production workflow or setting changed (version ${sha})` : "A production workflow or setting changed",
+      );
+    }
     if (unseen(isWorkflow)) {
       add("access", line);
     }
