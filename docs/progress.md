@@ -252,3 +252,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - `test/goals.test.ts` "a question is answered without touching the plan" is a known flaky test; it needs its own fix
   (run it alone before looking for a cause, never loosen it).
 - What has not been run for real is listed under "Proven and unproven" in `docs/HANDOFF.md`.
+- Watching production, final fix wave: each D1 database is watched against its own 500 MB free limit (`d1_database_size:<database ID>`,
+  named by app) beside the account's 5 GB; the Resend count is read from yesterday's window first (7 days only for the monthly
+  count when yesterday is empty) and a full answer is logged; the error and usage steps run on their own in-progress flags so uptime
+  is never delayed; no Cloudflare read token means nothing is posted daily; `cause()` knows `ExpoReadError`; the Slack chat closes
+  its production-watch store; docs drift fixed.

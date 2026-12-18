@@ -170,6 +170,8 @@ middle of an outage neither repeats "down" nor loses "back".
 Every 15 minutes the factory reads each production app's Workers Logs through Cloudflare's telemetry API
 (`src/server/production-errors.ts` and `src/releases/cloudflare-read.ts`, in the release round; it needs the Slack owner
 and bot token and the factory-only `cloudflare_read` token, not GitHub). Without the read token the step is skipped.
+The error and usage steps each run on their own, started by the minute round but not awaited, and a step that is still
+running is skipped by the next round, so a slow Cloudflare or Expo never delays the uptime check.
 One query per app counts the error events of the app's four Workers (`<slug>-api-production`, `<slug>-web-production`
 and the two staging ones) by Worker and message, from the stored cursor (on the first run, from the setup time, at most 24
 hours back) to two minutes ago, which leaves room for Cloudflare's ingestion lag. An event is an error when its level is
@@ -177,7 +179,9 @@ hours back) to two minutes ago, which leaves room for Cloudflare's ingestion lag
 
 A **kind** is the Worker plus the message with UUIDs, hex runs of 8 or more characters and digits replaced by `#`, cut to
 200 characters, so "user 12 not found" and "user 40 not found" are one kind. A phone report (the API's `/errors` line)
-is shown as "Phone: <message>".
+is shown as "Phone: <message>". The `/errors` route has no login (the phone has no secret to hold), so anyone who knows
+an app's API address can add a line of plain text to the owner's Slack. It is bounded: at most 200 characters and 5 lines
+in a message, 8 KB a request, 30 a minute per isolate, and one message per app per 15 minutes. It is never markup.
 
 - **Production:** a kind this repository has not seen before is told in one message per app per check. The summary is
   "New errors in production." and the message reads "New errors in <app> production." then up to 5 lines "<sample> —
@@ -202,8 +206,10 @@ reached. Which day ran is stored in the database, so a restart never asks twice.
   full UTC day), D1 and R2 storage (the highest reading of yesterday and today: a peak, not a GB-month average, which is what R2 bills) and R2 Class A and B operations (this month so
   far). Limits apply to the whole account, so the message names the 3 apps using the most; a Worker, bucket or database
   that is no app's counts as "other".
-- **Resend** (no key needed): the newest `resend-quota` line each production API logged in the last 7 days, read through
-  Workers Logs. A count from an earlier day or month is not used.
+- **Resend** (no key needed): the newest `resend-quota` line each production API logged yesterday (00:00 to 00:00 UTC),
+  read through Workers Logs. That line's daily count is yesterday's total ("Resend emails yesterday") and its monthly
+  count is the running total. When yesterday has no line at all, the last 7 days are read for the monthly count only. A
+  count from an earlier day or month is not used.
 - **Expo** (the `expo_read` token): update users and builds of the billing period. Without the token this is skipped;
   with it, an answer that cannot be read is told as "Could not read: Expo usage."
 
@@ -218,15 +224,18 @@ code builds it:
 For R2 the line starts "R2 charges past its free amount, so this one can cost money. " The line ends with "Nothing has
 been changed. Tell me if you want to upgrade." The message has no buttons, and the factory never upgrades anything.
 Prices carry the date they were checked and come from `src/releases/free-limits.ts`. Storage readings are a peak, not
-GB-months: R2 bills by the monthly average, so the percent can read higher than the bill. A refused Slack post records
-nothing, so the next day tells what is still true.
+GB-months: R2 bills by the monthly average, so the percent can read higher than the bill. Each D1 database also has its own
+500 MB limit on the free plan (10 GB on Workers Paid; checked against the D1 limits page on 2026-12-18), so a database
+warns for itself, as "D1 database size of <app>", next to the account's 5 GB total, once a month per level. A refused
+Slack post records nothing and is asked again at the next minute's round, up to 3 tries the same day, after which the day
+is let go and the next day tells what is still true.
 
 **Could not read.** What failed is listed on one line: "Could not read: <metric>, <metric>." For example when the
 Cloudflare token is missing or refused, a GraphQL field is wrong, or Expo's answer is not understood. When nothing else
 warns, the summary is "Usage could not be fully read." and that line is the whole message. It repeats every day while the
 token stays broken, because each day's check reads again and lists what it still cannot read. An Expo token that was
-never set is not listed (the checklist item says so); a Cloudflare token that is not set is listed while a production app
-exists.
+never set is not listed (the checklist item says so), and neither is a Cloudflare token that was never set: with no
+Cloudflare read token nothing is read or posted for Cloudflare or Resend. A token that is set but fails is listed.
 
 ## Job notifications (Slack)
 

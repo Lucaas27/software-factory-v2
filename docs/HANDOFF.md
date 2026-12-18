@@ -128,7 +128,9 @@ section lists the same items. Expect to fix these on the first real run:
 - The Resend quota headers (`x-resend-daily-quota`, `x-resend-monthly-quota`): the template logs them only when they
   are whole numbers, and reads them as the count used. Their real value format, whether they are team-wide, and whether
   a day without a send gives no line, are unknown. The events view the factory reads them with (filter on `resend-quota`,
-  `result.events.events[]`) is also unproven.
+  `result.events.events[]`) is also unproven, and so is its order: the factory asks only for yesterday (00:00 to 00:00
+  UTC) so a full answer of 500 events cannot hide the day, logs when an answer is full, and asks for 7 days only when
+  yesterday has no line, for the monthly count.
 - Expo's GraphQL usage query (`meActor { accounts }`, then `account.byId.usageMetrics.byBillingPeriod`, metrics
   `UNIQUE_UPDATERS` and `BUILDS`), copied from eas-cli: whether a robot with the Viewer role may read it. When it cannot,
   the checklist item fails and the daily message says "Could not read: Expo usage".

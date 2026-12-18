@@ -203,7 +203,7 @@ export async function appChecklist(
       if (!apiUrl) {
         return {
           state: "factory",
-          detail: "The production address is not known yet. It arrives with the setup result.",
+          detail: "The production address is not known yet. It arrives with the next setup or release result.",
         };
       }
 

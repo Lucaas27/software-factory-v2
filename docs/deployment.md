@@ -125,7 +125,8 @@ sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separa
 
 **Read-only tokens for watching production.** Settings has another group, "Watching production", with two tokens that
 only the factory uses. They are never copied to an app repository and no agent sees them. Without them nothing breaks:
-uptime checks still run, but errors and usage are not read, and the app's checklist says which token is missing. Make
+uptime checks still run, but errors and usage are not read, nothing is posted about the missing token, and the app's
+checklist says which token is missing. Make
 each one with exactly these permissions and nothing more:
 
 1. **Cloudflare read token** (`cloudflare_read`). In the Cloudflare dashboard go to My Profile, API Tokens, Create Token,
@@ -144,7 +145,7 @@ The checklist items "The Cloudflare read token works" and "The Expo read token w
 time the checklist is shown. Whether an analytics-only token may call `GET /accounts`, and whether a viewer robot may
 read Expo's usage, has not been tried on a real account: see the unproven list in [HANDOFF](HANDOFF.md). If a token stops
 working (revoked, expired), every check that needs it stops quietly, the cause is logged, and the daily usage message
-says "Could not read" until you replace it in Settings.
+says "Could not read" until you replace it in Settings. A token that was never set is not reported daily.
 
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,
