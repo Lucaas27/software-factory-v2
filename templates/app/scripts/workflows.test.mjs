@@ -940,7 +940,10 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
   // When the submit PATCH got no answer, Apple may be reviewing, so the code stays and the summary says so.
   assert.equal(cleanup.env.SUBMIT_SENT, "${{ steps.send.outputs.submit_sent }}");
-  assert.match(cleanup.run, /\[ "\$SUBMIT_SENT" = true \]/);
+  assert.match(cleanup.run, /\[ "\$SUBMIT_SENT" = true \] \|\| \[ "\$SEND_OUTCOME" = cancelled \]/);
+  // A cancelled or timed-out send may have the PATCH in flight, and always() still runs the cleanup then.
+  assert.equal(cleanup.env.SEND_OUTCOME, "${{ steps.send.outcome }}");
+  assert.match(cleanup.if, /^always\(\)/);
   assert.ok(cleanup.run.indexOf('"$SUBMIT_SENT" = true') < cleanup.run.indexOf("store-submit.mjs state"));
   assert.match(cleanup.run, /echo "kept=true" >> "\$GITHUB_OUTPUT"/);
   const summary = storeStep("summary");

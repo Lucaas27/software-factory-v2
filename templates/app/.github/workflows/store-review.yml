@@ -219,11 +219,11 @@ jobs:
       - name: Remove the reviewer code when nothing went to review
         id: cleanup
         # A code with no review behind it must not stay on the production Worker. When the send failed after Apple may
-        # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and the
-        # next check that sees a final state deletes it. A send that never reached Apple's review (the version is still
+        # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and stays
+        # until the next send replaces it. A send that never reached Apple's review (the version is still
         # editable and no submission waits or is in review) deletes the code at once, like a finished review does.
-        # When the submit request got no answer (submit_sent), Apple may have taken it, so the code stays whatever the
-        # state reads. A kept code stays until the next send replaces it, and the summary tells the owner.
+        # When the submit request got no answer (submit_sent) or the send was cancelled or timed out mid-request, Apple
+        # may have taken it, so the code stays whatever the state reads. A kept code stays until the next send replaces it, and the summary tells the owner.
         if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
         shell: bash
         env:
@@ -234,9 +234,10 @@ jobs:
           BUNDLE_ID: "{{bundleId}}"
           VERSION: ${{ steps.build.outputs.version }}
           SUBMIT_SENT: ${{ steps.send.outputs.submit_sent }}
+          SEND_OUTCOME: ${{ steps.send.outcome }}
         run: |
-          if [ "$SUBMIT_SENT" = true ]; then
-            echo "The submit request got no answer, so the reviewer code stays."
+          if [ "$SUBMIT_SENT" = true ] || [ "$SEND_OUTCOME" = cancelled ]; then
+            echo "The submit request may have reached Apple, so the reviewer code stays."
             echo "kept=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
