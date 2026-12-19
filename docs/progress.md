@@ -276,3 +276,9 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   a Submit tap sends only builds after its release's tap; each phone build carries its release's version (`APP_VERSION`).
 - App Store launch minors (app template): `store-check` scans object keys for emails; a failed send that never reached Apple's review deletes the reviewer code; an open ready-to-send submission is reused only for its own version (other items removed); the reviewer code tries are keyed on an HMAC of the code with `BETTER_AUTH_SECRET`.
 - App Store launch minors (review follow-up): giving up on checks after a day says "Following Apple's review stopped" for a row already sent; a started run clears the failing mark, so the day counts failures in a row; rows without a review start count the 14 days from their creation (not from the last check); a second reply to a rejection is told the first fix goal is under way (migration 074, `fix_goal_id`); `decline` takes its time, due uses a strict two hours, and the store names its columns.
+- App Store launch minors (factory): a tap that fails while the settle loop strips an offer's buttons posts the offer
+  again; the "cannot be sent yet" notice is posted once per blocking submission (migration 075); the automatic send's
+  message is recorded so replies reach the answer; the checklist's App Review contact item also checks the app's
+  `APP_REVIEW_CONTACT` secret; a store run in flight counts as a production step (Release and Restore taps wait, no
+  store run starts during another step); the tokens card shows "Saved" for the review contact; docs say "6 failed hourly
+  checks in a row" and the long line in notifications.md is wrapped.
