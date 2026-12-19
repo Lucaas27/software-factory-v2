@@ -142,6 +142,11 @@ export class StoreSubmissionStore {
   record(id: string, marker: StoreMarker, at: string): void {
     const current = this.get(id);
 
+    // A setup or release marker says nothing about the review.
+    if (marker.step !== "store") {
+      return;
+    }
+
     if (!current || !["submitting", "waiting_for_build", "in_review"].includes(current.state)) {
       return;
     }
@@ -177,9 +182,10 @@ export class StoreSubmissionStore {
         `SELECT ${columns} FROM app_store_submissions
          WHERE (state = 'submitting' AND dispatched_at <= ?)
             OR (state IN ('waiting_for_build', 'in_review') AND next_check_at IS NOT NULL AND next_check_at <= ?)
+            OR (state IN ('waiting_for_build', 'in_review') AND next_check_at IS NULL AND dispatched_at <= ?)
          ORDER BY created_at`,
       )
-      .all(lost, now)
+      .all(lost, now, lost)
       .map(toSubmission);
   }
 

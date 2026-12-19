@@ -153,14 +153,63 @@ test("due and open list what needs a look", () => {
       .map((row) => row.repositoryId)
       .sort(),
   ).toEqual(["a", "b", "c", "d"]);
-  expect(stuck && fresh && offered).toBeTruthy();
+  expect(stuck?.state).toBe("submitting");
+  expect(fresh?.dispatchedAt).toBe(at(hour));
+  expect(offered?.state).toBe("offered");
 
   store.dispatched(waiting?.id ?? "", at(2 * hour), 9, at(3 * hour));
   expect(store.get(waiting?.id ?? "")).toMatchObject({ dispatchedAt: at(2 * hour), commentAfter: 9 });
   expect(ids(2 * hour)).toEqual(["a", "d"]);
   store.dispatched(review?.id ?? "", at(2 * hour), 9, null);
-  expect(ids(10 * hour)).toContain("a");
-  expect(ids(10 * hour)).not.toContain("d");
+  expect(ids(3 * hour)).toContain("a");
+  expect(ids(3 * hour)).not.toContain("d");
+  expect(ids(4 * hour)).toContain("d");
+});
+
+test("a row with no next check and no marker comes due two hours after it was sent", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  store.record(row?.id ?? "", { step: "store", ok: true, state: "in_review" }, at(0));
+  store.dispatched(row?.id ?? "", at(hour), 3, null);
+
+  expect(store.due(at(2 * hour)).map((found) => found.id)).toEqual([]);
+  expect(store.due(at(3 * hour)).map((found) => found.id)).toEqual([row?.id]);
+});
+
+test("a marker of another step leaves the submission unchanged", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+  const before = store.get(row?.id ?? "");
+
+  store.record(row?.id ?? "", { step: "release", ok: false, reason: "health failed" }, at(1));
+
+  expect(store.get(row?.id ?? "")).toEqual(before);
+});
+
+test("migration 070 keeps stored tokens and allows the review contact", () => {
+  const db = openDatabase(path);
+  db.exec(`
+    DROP TABLE stored_tokens;
+    CREATE TABLE stored_tokens (
+      name TEXT PRIMARY KEY CHECK (name IN ('slack_bot', 'expo_read')),
+      sealed TEXT NOT NULL,
+      hint TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    INSERT INTO stored_tokens VALUES ('slack_bot', 'sealed-one', 'aaaa', 111), ('expo_read', 'sealed-two', 'bbbb', 222);
+  `);
+  expect(() => db.exec("INSERT INTO stored_tokens VALUES ('app_review_contact', 'x', 'y', 1)")).toThrow();
+
+  migration.up(db);
+  migration.up(db);
+
+  expect(db.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens ORDER BY name").all()).toEqual([
+    { name: "expo_read", sealed: "sealed-two", hint: "bbbb", updated_at: 222 },
+    { name: "slack_bot", sealed: "sealed-one", hint: "aaaa", updated_at: 111 },
+  ]);
+  db.exec("INSERT INTO stored_tokens VALUES ('app_review_contact', 'x', 'y', 1)");
+  db.close();
 });
 
 test("the review contact is a shared secret copied as APP_REVIEW_CONTACT", () => {
