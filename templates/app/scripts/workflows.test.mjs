@@ -795,6 +795,9 @@ test("setup-production.yml: the database id has its own output step and created 
 
 const store = docs["store-review"];
 const storeSteps = [...steps(store)];
+// The factory fills this in; a long owner or name must not make the formatter fail in the rendered repository.
+// biome-ignore format: a long name must stay on one line
+const bundleId = "{{bundleId}}";
 const storeStep = (id) => store.jobs.review.steps.find((s) => s.id === id);
 
 test("store-review.yml starts by hand only, shares the production group and never cancels a run", () => {
@@ -910,8 +913,8 @@ test("store-review.yml names the production Worker and the bundle id the way the
   for (const step of storeSteps.filter((s) => /wrangler/.test(s.run ?? ""))) {
     assert.match(step.run, /node scripts\/names\.mjs worker "\{\{slug\}\}" api-production/, step.name);
   }
-  assert.equal(storeStep("build").env.BUNDLE_ID, "{{bundleId}}");
-  assert.equal(storeStep("state").env.BUNDLE_ID, "{{bundleId}}");
+  assert.equal(storeStep("build").env.BUNDLE_ID, bundleId);
+  assert.equal(storeStep("state").env.BUNDLE_ID, bundleId);
 });
 
 test("store-review.yml stops with waiting_for_build and a fixed reason for each failing step", () => {
