@@ -562,6 +562,71 @@ export function productionNote(summary: string, lines: string[], repository: str
   return message(summary, blocks);
 }
 
+export type StoreReviewNews =
+  | { kind: "submitted" | "approved" | "rejected" | "cancelled"; version: string | null; appId: string | null }
+  | { kind: "stopped"; version: string | null; appId: string | null }
+  | { kind: "gave_up" }
+  | { kind: "failed"; reason: string };
+
+/**
+ * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
+ * untrusted, so it sits in plain text and is cut. The App Store Connect link is built from digits only.
+ */
+export function storeReviewMessage(news: StoreReviewNews): SlackText {
+  if (news.kind === "gave_up") {
+    const words =
+      "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.";
+
+    return productionNote(words, [words]);
+  }
+
+  if (news.kind === "failed") {
+    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}`;
+
+    return productionNote(words, [words]);
+  }
+
+  const what = news.version ? `v${news.version}` : "the new build";
+  const link = news.appId
+    ? `https://appstoreconnect.apple.com/apps/${news.appId}/distribution`
+    : "https://appstoreconnect.apple.com/apps";
+  const connect = (before: string, after: string): SlackText => ({
+    ...message(`${before} App Store Connect${after}`, [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `${before} <${link}|App Store Connect>${after}`, verbatim: true },
+      },
+    ]),
+  });
+
+  if (news.kind === "submitted") {
+    const text = `Apple has ${what} for review.`;
+
+    return message(text, [section(`${text} This usually takes a day or two.`)]);
+  }
+
+  if (news.kind === "approved") {
+    const text = `Apple approved ${what}. It is going live on the App Store now.`;
+
+    return message(text, [section(text)]);
+  }
+
+  if (news.kind === "cancelled") {
+    const subject = news.version ? `v${news.version}` : "The new build";
+
+    return connect(`${subject} was taken out of Apple's review in`, ".");
+  }
+
+  if (news.kind === "stopped") {
+    return connect("Still in Apple's review after 14 days. I've stopped checking; look in", ".");
+  }
+
+  return connect(
+    `Apple rejected ${what}. Apple's reason is in`,
+    ". Reply here with what to change and I'll set a goal.",
+  );
+}
+
 /** Production stopped answering. The summary is fixed words; the app name and reason go in a plain-text line. */
 export function uptimeDownMessage(app: string, target: "api" | "web", reason: string): SlackText {
   const words = target === "api" ? "The API" : "The web app";

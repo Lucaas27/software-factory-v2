@@ -8,12 +8,14 @@ import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { ProductionWatchStore } from "../src/storage/production-watch.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SlackStore } from "../src/storage/slack.ts";
+import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
 
 const key = Buffer.alloc(32, 3);
 const marker = '<!-- factory-release {"kind":"update","ok":true,"preview":"https://p.example/x"} -->';
 const productionMarker =
   '<!-- factory-production {"step":"release","ok":true,"kind":"update","deployed":true,"version":"1.0.0"} -->';
+const storeMarker = '<!-- factory-production {"step":"store","ok":true,"state":"approved","version":"1.0.0"} -->';
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
@@ -59,7 +61,12 @@ function open(
       compare: async () => ({ commits: [], files: [], more: false, moreFiles: false }),
       file: async () => "",
       comments: async (_o, _n, sha) => [
-        { id: 1, author: "github-actions[bot]", bot: true, body: sha === "f".repeat(40) ? productionMarker : marker },
+        {
+          id: 1,
+          author: "github-actions[bot]",
+          bot: true,
+          body: sha === "f".repeat(40) ? productionMarker : sha === "e".repeat(40) ? storeMarker : marker,
+        },
       ],
     }),
     releases: () =>
@@ -109,7 +116,7 @@ function open(
   });
   cleanups.push(() => round.close());
 
-  return { apps, repository, round, log, path };
+  return { apps, repository, round, log, path, slack };
 }
 
 const commit = (sha: string, title: string) => ({ sha, title, committedAt: Date.now() });
@@ -304,4 +311,45 @@ test("a usage or error check that never answers does not stop the next minute's 
   expect(w.log.uptime).toBeGreaterThan(first);
   // The steps still running were skipped, not started again.
   expect(w.log.cloudflare).toHaveLength(asked);
+});
+
+test("the round follows a submission in Apple's review and records the message for replies", async () => {
+  const { round, log, repository, path, slack } = open();
+  const submissions = new StoreSubmissionStore(path);
+  cleanups.push(() => submissions.close());
+  const sent = submissions.startAuto(
+    repository.id,
+    "rel-1",
+    "e".repeat(40),
+    new Date().toISOString(),
+    new Date().toISOString(),
+  );
+
+  await round.run();
+  await round.idle();
+  await round.run();
+  await round.idle();
+
+  expect(log.posts.filter((post) => post.text.includes("Apple approved v1.0.0"))).toHaveLength(1);
+  expect(submissions.get(sent?.id ?? "")?.state).toBe("approved");
+  expect(slack.at("D1", "1.1")).toMatchObject({ kind: "store", ref: `${sent?.id}:approved` });
+});
+
+test("without the GitHub publish token the round does not follow Apple's review", async () => {
+  const { round, log, repository, path } = open({ publish: false });
+  const submissions = new StoreSubmissionStore(path);
+  cleanups.push(() => submissions.close());
+  const sent = submissions.startAuto(
+    repository.id,
+    "rel-1",
+    "e".repeat(40),
+    new Date().toISOString(),
+    new Date().toISOString(),
+  );
+
+  await round.run();
+  await round.idle();
+
+  expect(log.posts).toEqual([]);
+  expect(submissions.get(sent?.id ?? "")?.state).toBe("submitting");
 });

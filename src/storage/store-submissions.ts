@@ -36,6 +36,8 @@ export type StoreSubmission = {
   reason: string | null;
   // What the offer showed, as JSON; null for a submission that was never offered.
   listing: string | null;
+  // When the row first became in review; the 14-day limit counts from here.
+  reviewStartedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -59,6 +61,7 @@ const row = z.object({
   tries: z.number().int(),
   reason: z.string().nullable(),
   listing: z.string().nullable(),
+  review_started_at: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -82,6 +85,7 @@ function toSubmission(value: unknown): StoreSubmission {
     tries: found.tries,
     reason: found.reason,
     listing: found.listing,
+    reviewStartedAt: found.review_started_at,
     createdAt: found.created_at,
     updatedAt: found.updated_at,
   };
@@ -196,9 +200,11 @@ export class StoreSubmissionStore {
       this.db
         .prepare(
           `UPDATE app_store_submissions SET state = ?, version = ?, app_id = ?, tries = ?, next_check_at = ?,
-             reason = ?, updated_at = ? WHERE id = ?`,
+             reason = ?, updated_at = ?,
+             review_started_at = CASE WHEN ? = 'in_review' THEN COALESCE(review_started_at, ?) ELSE review_started_at END
+           WHERE id = ?`,
         )
-        .run(state, version, appId, tries, nextCheckAt, reason, at, id);
+        .run(state, version, appId, tries, nextCheckAt, reason, at, state, at, id);
     const later = new Date(Date.parse(at) + hour).toISOString();
 
     if (!marker.ok) {

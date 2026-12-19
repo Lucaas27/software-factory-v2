@@ -362,6 +362,15 @@ export class SlackStore {
       .run(at.channel, at.ts, ref, this.now());
   }
 
+  /** A message that only lets the owner know: it never waits, but a reply in its thread still finds what it is about. */
+  noted(message: SlackPosted): void {
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO slack_messages (channel, ts, kind, ref, open, posted_at) VALUES (?, ?, ?, ?, 0, ?)",
+      )
+      .run(message.channel, message.ts, message.kind, message.ref, this.now());
+  }
+
   posted(message: SlackPosted): void {
     this.db
       .prepare("INSERT OR IGNORE INTO slack_messages (channel, ts, kind, ref, posted_at) VALUES (?, ?, ?, ?, ?)")

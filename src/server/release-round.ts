@@ -18,6 +18,7 @@ import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { followStoreReviews } from "./store-review.ts";
 import { afterRelease, type StoreSubmitDeps } from "./store-submit.ts";
 import { checkUsage } from "./usage-check.ts";
 
@@ -30,7 +31,7 @@ import { checkUsage } from "./usage-check.ts";
 
 export type ReleaseRound = {
   run: () => Promise<void>;
-  /** Resolves when the error and usage steps that a round started have finished; for tests. */
+  /** Resolves when the error, usage and store steps that a round started have finished; for tests. */
   idle: () => Promise<void>;
   close: () => void;
 };
@@ -210,6 +211,37 @@ export function createReleaseRound(
             });
           } catch (error) {
             console.error(`[release] the staging watch failed: ${cause(error)}`);
+          }
+
+          // Apple's review is followed on its own: it reads a comment list and may start a workflow, and neither should
+          // slow the watches. Each message is recorded as a store message, so a reply in its thread is understood.
+          if (owner && bot) {
+            const post = async (message: SlackText, ref: string) => {
+              try {
+                const sent = await postMessage(bot, owner, message, fetcher);
+
+                slack.noted({ kind: "store", ref, channel: sent.channel, ts: sent.ts });
+              } catch (error) {
+                // A message Slack will never take would hold the state back for good, so it is let go.
+                if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
+                  throw error;
+                }
+
+                console.error(`[store] Slack would not take a message: ${error.code}`);
+              }
+            };
+
+            start("store", () =>
+              followStoreReviews({
+                submissions,
+                production,
+                repositories,
+                github: reader,
+                dispatch: options.dispatch ?? githubProduction(tokens).dispatch,
+                post,
+                ...(options.now ? { now: options.now } : {}),
+              }),
+            );
           }
 
           // Its own try too: what production did is told even when the staging watch or the proposals fail.

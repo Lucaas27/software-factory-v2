@@ -660,15 +660,54 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
     // A ref is the submission's id. Messages of later kinds (a rejection) add a suffix after a colon and their own rule.
     const [id = "", suffix] = about.ref.split(":");
 
-    if (suffix !== undefined) {
-      return already;
+    const nothing =
+      "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+
+    // Only a rejection and an offer turn a reply into a goal.
+    if (suffix !== undefined && suffix !== "rejected") {
+      return nothing;
     }
 
     const offer = deps.submissions?.get(id);
 
+    if (suffix === "rejected") {
+      const reason = words
+        .split("\n")
+        .map((line) => line.trim())
+        .find(Boolean);
+
+      if (offer?.state !== "rejected") {
+        return nothing;
+      }
+
+      if (!reason) {
+        return "Tell me in words what to change, so I can set a goal for it.";
+      }
+
+      const provider = deps.settings.get().enabledProviders[0];
+
+      if (!provider) {
+        return noAgent;
+      }
+
+      deps.goals.create({
+        repositoryId: offer.repositoryId,
+        title: `Fix for Apple's review: ${reason.slice(0, 100)}`,
+        description: `${words}\n\nApple rejected ${offer.version ? `v${offer.version}` : "the build"}.`,
+        provider,
+      });
+      deps.log({
+        action: "goal.created",
+        summary: "Set a goal from Slack to fix what Apple's review rejected",
+        repositoryId: offer.repositoryId,
+      });
+
+      return "I've set a goal to change that. I'll offer Submit again after its release.";
+    }
+
     // Sent to Apple, or over, is too late to change by a goal; a declined offer still can be.
     if (!offer || !["offered", "declined"].includes(offer.state)) {
-      return "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+      return nothing;
     }
 
     const firstLine = words
