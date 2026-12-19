@@ -109,7 +109,7 @@ README's "Unproven" section lists the same items. Expect to fix these on the fir
 - The `eas update` group output (the update is published but its output is not parsed).
 
 **First store launch: unproven.** Tests and fakes cover the listing check, the workflow's script, the offers, the
-review follow-up and the checklist item; nothing has run against Apple. the reviewer code's cap of 10 wrong tries in
+review follow-up and the checklist item; nothing has run against Apple. The reviewer code's cap of 10 wrong tries in
 all (across new code requests) is proven by `apps/api/src/auth/auth.test.ts`. Verify on the first real launch (the
 template README's "Unproven" section lists the same items):
 
