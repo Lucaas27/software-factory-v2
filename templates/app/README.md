@@ -57,7 +57,7 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
   secrets `REVIEW_SIGN_IN_CODE` and `SUPPORT_EMAIL`. Then it attaches the build, sets the price to Free only when the app
   has no price schedule, and sends the version to review. With no build yet the run succeeds with state
-  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted unless the version is in review or the state cannot be read (then the next check handles it). `check` reads the
+  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted when the send never reached Apple's review (the version is still editable and no submission is waiting or in review) or the review has ended; it stays while Apple may be reviewing or the state cannot be read (then the next check handles it). A leftover ready-to-send submission for another version has that item removed first. `check` reads the
   version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
   secret already gone is fine). The state is reported even when that delete fails: the marker is then `ok: true` with the
   state and the reason `The reviewer code could not be removed.`, and the factory tells the owner. A check that cannot read
@@ -196,7 +196,8 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
     after Apple's 2025 questionnaire change.
 
   Proven by a test: the reviewer code stops working after 10 wrong tries in all, across new code requests
-  (`apps/api/src/auth/auth.test.ts`).
+  (`apps/api/src/auth/auth.test.ts`). The count is keyed on an HMAC of the code with `BETTER_AUTH_SECRET`, so the table
+  does not hold a reversible hash; without the secret the fixed code is off.
 - The production build step writes the release's version into `build.production.env.APP_VERSION` of `apps/mobile/eas.json`
   in its throwaway checkout, so each build carries its release's version (Apple refuses a new build on an approved
   version). The version is passed through eas.json's profile env, which is not yet run against EAS: that EAS uploads the

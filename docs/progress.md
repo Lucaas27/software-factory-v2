@@ -274,3 +274,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   send counts as a try and starts failing for a day end the row (migration 073); the reviewer code stops after 10 wrong
   tries in all (template migration `0002_reviewer_code_tries.sql`); a build release blocked by an open submission says so;
   a Submit tap sends only builds after its release's tap; each phone build carries its release's version (`APP_VERSION`).
+- App Store launch minors (app template): `store-check` scans object keys for emails; a failed send that never reached Apple's review deletes the reviewer code; an open ready-to-send submission is reused only for its own version (other items removed); the reviewer code tries are keyed on an HMAC of the code with `BETTER_AUTH_SECRET`.
