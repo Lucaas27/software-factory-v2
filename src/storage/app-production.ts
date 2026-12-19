@@ -71,7 +71,7 @@ export function restoreIsSafe(result: FinishResult): boolean {
 // No release or restore of the repository is running, its setup is not starting, and no store run is out (it shares
 // the production concurrency group, and GitHub drops a waiting run when a newer one queues behind it). `repository` is
 // an SQL expression.
-const noStepRunning = (repository: string) => `NOT EXISTS (
+export const noStepRunning = (repository: string) => `NOT EXISTS (
   SELECT 1 FROM app_production_releases o WHERE o.repository_id = ${repository}
     AND (o.state = 'releasing' OR o.restore_state = 'restoring')
   UNION ALL SELECT 1 FROM app_production p WHERE p.repository_id = ${repository} AND p.setup_state = 'starting'

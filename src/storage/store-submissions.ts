@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ProductionMarker } from "../releases/production-marker.ts";
+import { noStepRunning } from "./app-production.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 
 export const submissionStates = [
@@ -139,12 +140,15 @@ export class StoreSubmissionStore {
     return this.begin(repositoryId, releaseId, sha, "auto", "submitting", after, at, at, null);
   }
 
-  /** The owner's tap. Works once, and only on an offer, so a second tap is refused. */
+  /**
+   * The owner's tap. Works once, and only on an offer, so a second tap is refused. Also refused while a production
+   * step of the repository runs: one may have started since the caller looked.
+   */
   tap(id: string, at: string, commentAfter: number): boolean {
     const result = this.db
       .prepare(
         `UPDATE app_store_submissions SET state = 'submitting', dispatched_at = ?, comment_after = ?, updated_at = ?
-         WHERE id = ? AND state = 'offered'`,
+         WHERE id = ? AND state = 'offered' AND ${noStepRunning("app_store_submissions.repository_id")}`,
       )
       .run(at, commentAfter, at, id);
 

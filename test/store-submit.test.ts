@@ -88,7 +88,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
   });
   const said: { channel: string; thread?: string; text: string }[] = [];
   const logged: string[] = [];
-  const github = { fail: null as Error | null, baselineFails: false };
+  const github = { fail: null as Error | null, baselineFails: false, whileReading: null as (() => void) | null };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -106,6 +106,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
     production: {
       store: production,
       baseline: async () => {
+        github.whileReading?.();
         if (github.baselineFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
         return 7;
       },
@@ -270,6 +271,66 @@ test("the automatic send's message is posted under its submission, so a reply to
   await w.run({ kind: "build" });
   const sent = w.submissions.latest(w.repository.id)!;
   expect(w.refs).toEqual([`${sent.id}:sent`]);
+});
+
+test("the automatic send is not blocked by the release that just finished, and then counts as a running step", async () => {
+  const w = world();
+  approvedAlready(w);
+  w.production.markSetupStarting(w.repository.id, sha("s"), at);
+  w.production.markSetup(w.repository.id, true);
+  const proposed = w.production.propose({
+    repositoryId: w.repository.id,
+    goalId: "g1",
+    sha: sha("1"),
+    version: "1.2.0",
+    notes: "",
+    databaseChange: "none",
+    at,
+  })!;
+  w.production.tap(proposed.id, at);
+  expect(w.production.stepRunning(w.repository.id)).toBe(true);
+  w.production.finish(proposed.id, { ok: true, kind: "build", deployed: true } as never, later);
+  expect(w.production.stepRunning(w.repository.id)).toBe(false);
+
+  await w.run({ kind: "build" });
+  expect(w.dispatched).toHaveLength(1);
+  expect(w.production.stepRunning(w.repository.id)).toBe(true);
+});
+
+test("a reply to the automatic send's message gets the answer for a message that only lets the owner know", async () => {
+  const w = world();
+  approvedAlready(w);
+  await w.run({ kind: "build" });
+  const sent = w.submissions.latest(w.repository.id)!;
+  w.slack.noted({ kind: "store", ref: w.refs[0]!, channel: "D1", ts: "6.6" });
+  expect(w.refs[0]).toBe(`${sent.id}:sent`);
+  await w.reply("6.6", "change the name");
+  expect(w.said.at(-1)?.text).toContain("nothing to answer");
+  expect(w.goals.list({ repositoryId: w.repository.id })).toEqual([]);
+});
+
+test("a release tapped while a Submit tap reads the baseline wins: the Submit changes nothing and says why", async () => {
+  const w = world();
+  await w.run();
+  const id = w.submissions.latest(w.repository.id)!.id;
+  w.production.markSetupStarting(w.repository.id, sha("s"), at);
+  w.production.markSetup(w.repository.id, true);
+  const release = w.production.propose({
+    repositoryId: w.repository.id,
+    goalId: "g1",
+    sha: sha("2"),
+    version: "1.3.0",
+    notes: "",
+    databaseChange: "none",
+    at,
+  })!;
+  w.github.whileReading = () => void w.production.tap(release.id, at);
+  await w.click("submit_to_apple", id);
+
+  expect(w.said[0]?.text).toContain("Another production step is still running for shop");
+  expect(w.dispatched).toEqual([]);
+  expect(w.submissions.get(id)).toMatchObject({ state: "offered", dispatchedAt: null });
+  expect(w.submissions.tap(id, at, 1)).toBe(false);
 });
 
 test("a failed automatic dispatch ends the submission and tells the owner", async () => {

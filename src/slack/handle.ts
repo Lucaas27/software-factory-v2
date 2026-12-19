@@ -614,6 +614,11 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
     const sendAfter = released?.kind === "build" ? (released.tappedAt ?? "") : "";
 
     if (!submissions.tap(id, at, after)) {
+      // A release or restore may have been tapped while the baseline was read.
+      if (production.store.stepRunning(repository.id)) {
+        return `Another production step is still running for ${repository.name}. Wait for its result.`;
+      }
+
       return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;
     }
 
