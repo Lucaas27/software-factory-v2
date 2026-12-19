@@ -126,7 +126,9 @@ function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: 
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{label.title}</span>
         {label.required && <Badge tone="info">Required</Badge>}
-        {token.source === "settings" && <Badge tone="success">{`Saved, ends in ${token.hint}`}</Badge>}
+        {token.source === "settings" && (
+          <Badge tone="success">{token.hint ? `Saved, ends in ${token.hint}` : "Saved"}</Badge>
+        )}
         {token.source === null && <Badge tone="warning">Not set</Badge>}
         <span className="ml-auto flex gap-2">
           {!editing && (

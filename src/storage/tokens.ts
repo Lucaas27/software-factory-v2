@@ -115,9 +115,10 @@ const contactValue = z
     }
   }, "The review contact must be a JSON object");
 
-// The review contact holds a name and phone number, so no part of its value is shown.
+// The review contact holds a name and phone number, so no part of its value is shown. Its last character is only a
+// closing brace, which tells nothing, so it has no hint at all.
 function hintOf(name: TokenName, token: string): string {
-  return name === "app_review_contact" ? "}" : token.slice(-4);
+  return name === "app_review_contact" ? "" : token.slice(-4);
 }
 
 /** The rule for a value saved under this name. */
@@ -181,7 +182,8 @@ export class TokenStore {
       return {
         name,
         source,
-        hint: saved?.hint ?? null,
+        // A contact saved before it had no hint stored a brace.
+        hint: saved ? (name === "app_review_contact" ? "" : saved.hint) : null,
         updatedAt: saved?.updated_at ?? null,
       };
     });

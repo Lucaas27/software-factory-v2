@@ -272,6 +272,22 @@ test("the review contact is a shared secret copied as APP_REVIEW_CONTACT", () =>
   expect(() => tokens.set("app_review_contact", "not json at all")).toThrow();
 });
 
+test("the review contact has no hint, whether saved now or before the hint was dropped", () => {
+  const tokens = new TokenStore(path, { secretKey: Buffer.alloc(32, 5) });
+  const contact = JSON.stringify({ firstName: "Ada", lastName: "L", phone: "+1 555 0100", email: "a@b.c" });
+  const hintOfContact = () => tokens.list().find((one) => one.name === "app_review_contact")?.hint;
+
+  expect(tokens.set("app_review_contact", contact)).toMatchObject({ source: "settings", hint: "" });
+  // A row saved when the hint was a closing brace.
+  const db = openDatabase(path);
+  db.prepare("UPDATE stored_tokens SET hint = '}' WHERE name = 'app_review_contact'").run();
+  db.close();
+  expect(hintOfContact()).toBe("");
+  tokens.set("expo", "expo-token-1234");
+  expect(tokens.list().find((one) => one.name === "expo")?.hint).toBe("1234");
+  tokens.close();
+});
+
 test("a goal remembers that it is a store launch", () => {
   const repository = new RepositoryStore(path).create({
     provider: "github",
