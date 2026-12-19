@@ -327,7 +327,7 @@ test("a release tapped while a Submit tap reads the baseline wins: the Submit ch
   w.github.whileReading = () => void w.production.tap(release.id, at);
   await w.click("submit_to_apple", id);
 
-  expect(w.said[0]?.text).toContain("Another production step is still running for shop");
+  expect(w.said[0]?.text).toContain("Another production step or App Store check is still running for shop");
   expect(w.dispatched).toEqual([]);
   expect(w.submissions.get(id)).toMatchObject({ state: "offered", dispatchedAt: null });
   expect(w.submissions.tap(id, at, 1)).toBe(false);
@@ -483,7 +483,7 @@ test("a tap while a production step is running is refused and changes nothing", 
   w.production.markSetup(w.repository.id, true);
   w.production.tap(release.id, at);
   await w.click("submit_to_apple", id);
-  expect(w.said[0]?.text).toContain("Another production step is still running for shop");
+  expect(w.said[0]?.text).toContain("Another production step or App Store check is still running for shop");
   expect(w.dispatched).toEqual([]);
   expect(w.submissions.get(id)?.state).toBe("offered");
 });
@@ -684,6 +684,33 @@ const approvedAlready = (w: ReturnType<typeof world>) => {
   w.submissions.tap(first.id, at, 1);
   w.submissions.record(first.id, { step: "store", ok: true, state: "approved" } as never, at);
 };
+
+test("an offer Slack refuses is set aside and not posted again on later rounds", async () => {
+  const w = world();
+  await w.run();
+  const secretKey = Buffer.alloc(32, 7);
+  const tokens = new TokenStore(w.path, { secretKey });
+  stores.push(tokens);
+  tokens.set("slack_bot", "xoxb-test-value");
+  tokens.set("slack_app", "xapp-test-value");
+  let attempts = 0;
+  const chat = createSlackChat(w.path, {
+    secretKey,
+    open: () => ({ send: () => {}, close: () => {}, addEventListener: () => {} }),
+    fetcher: async (url) => {
+      if (url.endsWith("chat.postMessage")) {
+        attempts += 1;
+        return Response.json({ ok: false, error: "msg_too_long" });
+      }
+      return Response.json({ ok: true, url: "wss://example.test/link" });
+    },
+  });
+  stores.push({ close: () => chat.close() });
+  await chat.run();
+  await chat.run();
+  await chat.run();
+  expect(attempts).toBe(1);
+});
 
 test("a build release while a submission is with Apple says it was not sent, and names the open version", async () => {
   const w = world();

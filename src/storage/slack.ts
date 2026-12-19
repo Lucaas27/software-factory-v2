@@ -538,7 +538,7 @@ export class SlackStore {
     // and kept it). Its buttons are gone now, so it is forgotten and posted again.
     this.db
       .prepare(
-        `DELETE FROM slack_messages WHERE channel = ? AND ts = ? AND kind = 'store'
+        `DELETE FROM slack_messages WHERE channel = ? AND ts = ? AND kind = 'store' AND channel <> 'unsent'
            AND ref IN (SELECT id FROM app_store_submissions WHERE state = 'offered')`,
       )
       .run(channel, ts);

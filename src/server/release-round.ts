@@ -4,7 +4,7 @@ import { expoRead } from "../releases/expo-read.ts";
 import { githubReleases } from "../releases/github.ts";
 import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
-import { releaseMessage, type SlackText } from "../slack/messages.ts";
+import { releaseMessage } from "../slack/messages.ts";
 import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
 import { GoalStore } from "../storage/goals.ts";
