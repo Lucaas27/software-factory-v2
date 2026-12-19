@@ -97,6 +97,18 @@ function setup() {
   };
 }
 
+test("the planner of a launch goal is told it is one", () => {
+  const f = setup();
+
+  try {
+    f.goals.create({ ...f.goalInput, storeLaunch: true });
+    const lease = f.claims.claimForCredential(f.credential, randomUUID(), ["claude"])!;
+    expect(lease.plan?.storeLaunch).toBe(true);
+  } finally {
+    f.close();
+  }
+});
+
 test("the planner is given the goal's issues and told to say which each job covers", () => {
   const f = setup();
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { plainWriting } from "../agents/plain-writing.ts";
 import { changeType } from "../delivery/conventional.ts";
 import { newProjectPlanRules, noRepository, projectRepository } from "./new-project.ts";
+import { launchParts, storeLaunchRules } from "./store-launch.ts";
 
 // What a planner agent returns for a goal: a short summary and an ordered list of jobs. Dependencies point at other
 // jobs in the same list by their position (0 is the first job). Loaded by the worker, so keep it type-strip safe.
@@ -43,6 +44,8 @@ export const plannedJob = z
       .default([]),
     // The goal's GitHub issues this job covers.
     issues: z.array(issueNumber).max(maxGoalIssues).default([]),
+    // Only in the plan of an App Store launch goal: which fixed launch job this is.
+    launchPart: z.enum(launchParts).optional(),
   })
   .strict();
 
@@ -265,6 +268,7 @@ export function plannerPrompt(
   currentPlan = "",
   product = false,
   design: "new" | "existing" | null = null,
+  storeLaunch = false,
 ): string {
   return [
     "You are planning, not building. " +
@@ -289,6 +293,7 @@ export function plannerPrompt(
     design === "new" && newDesignRules,
     design === "existing" && existingDesignRules,
     design && designPackRules,
+    storeLaunch && storeLaunchRules,
     !product &&
       JSON.stringify(
         {

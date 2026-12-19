@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { designProblem, type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
+import { storeLaunchProblem } from "../goals/store-launch.ts";
 import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 import { recordAgentDecisions } from "./decisions.ts";
@@ -458,6 +459,13 @@ export class GoalStore {
     return rows.map((row) => this.summarize(toGoal(row)));
   }
 
+  /** Whether a launch goal for the repository is still going: not done and not cancelled. */
+  hasOpenStoreLaunch(repositoryId: string): boolean {
+    return this.list({ repositoryId }).some(
+      (goal) => goal.storeLaunch && goal.progress !== "done" && goal.progress !== "cancelled",
+    );
+  }
+
   /** The ids of a repository's goals that are done, newest first. */
   doneGoalIds(repositoryId: string): string[] {
     return this.list({ repositoryId })
@@ -888,6 +896,12 @@ export class GoalStore {
 
       if (goal.repositoryId === NEW_PROJECT_ID) {
         throw new GoalStateError("This project's repository has not been created yet");
+      }
+
+      const launchProblem = storeLaunchProblem(plan, goal.storeLaunch === true);
+
+      if (launchProblem) {
+        throw new GoalStateError(launchProblem);
       }
 
       const given = this.issuesOf(goalId);

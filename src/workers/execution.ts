@@ -44,6 +44,7 @@ import {
   productProblem,
   unknownIssues,
 } from "../goals/plan.ts";
+import { storeLaunchProblem } from "../goals/store-launch.ts";
 import type { Job } from "../jobs/model.ts";
 import { joinReview, splitReview } from "../jobs/review.ts";
 import {
@@ -281,6 +282,7 @@ const claimSchema = z.object({
           discussing: z.boolean().default(false),
           phase: z.boolean().default(false),
           product: z.boolean().default(false),
+          storeLaunch: z.boolean().default(false),
           // Set when the planner designs the product as well: a pack of mockups next to the plan.
           design: z.enum(["new", "existing"]).optional(),
           // The newest stored version, and the one the person's latest message names. Screenshots are left out.
@@ -2099,6 +2101,7 @@ export async function executeOneJob(
                     lease.plan.currentPlan,
                     lease.plan.product,
                     lease.plan.design ?? null,
+                    lease.plan.storeLaunch,
                   ),
                   // The answer to a question it asked in an attempt that has ended.
                   lease.feedback,
@@ -2234,7 +2237,7 @@ export async function executeOneJob(
                     ? newProjectProblem(parsed.data)
                     : lease.plan.product
                       ? productProblem(parsed.data)
-                      : null;
+                      : storeLaunchProblem(parsed.data, lease.plan.storeLaunch);
               planIssue = !parsed.success
                 ? `The plan is not valid: ${planProblem(parsed.error)}.`
                 : missing

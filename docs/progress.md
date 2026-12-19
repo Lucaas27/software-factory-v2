@@ -257,3 +257,6 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   count when yesterday is empty) and a full answer is logged; the error and usage steps run on their own in-progress flags so uptime
   is never delayed; no Cloudflare read token means nothing is posted daily; `cause()` knows `ExpoReadError`; the Slack chat closes
   its production-watch store; docs drift fixed.
+- App Store launch goal: the Slack command `launch <app>` makes a goal with `storeLaunch` for an app from the template (refused
+  for other repositories and while another launch goal is open). Its planner gets `storeLaunchRules`; each job carries a
+  `launchPart`, and a plan without pages, listing, screenshots and two chained audits is refused, in the worker and on approval.

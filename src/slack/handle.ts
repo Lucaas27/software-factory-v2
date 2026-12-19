@@ -49,8 +49,8 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "addFix" | "create" | "latestPlan" | "lookedRight" | "say">;
-  repositories: Pick<RepositoryStore, "list">;
+  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say">;
+  repositories: Pick<RepositoryStore, "list" | "isApp">;
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
@@ -130,8 +130,10 @@ const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
   "• status: what is running and what waits for you\n• status <app>: what an app still needs before production\n• pause: stop the lead agent\n• resume: start it again\n" +
   "• product new: what you want: I design a new product, for you to approve\n" +
-  "• product <repository>: what you want: I write a brief and the goals, for you to approve";
+  "• product <repository>: what you want: I write a brief and the goals, for you to approve\n" +
+  "• launch <app>: I plan the app's first App Store launch, for you to approve";
 
+const howToLaunch = "Write: launch <app>\nI'll send you a plan for the app's first App Store launch to approve.";
 const noAgent = "No agent is switched on. Switch one on in the dashboard's Settings first.";
 
 function product(deps: SlackDeps, text: string): string {
@@ -195,6 +197,60 @@ function product(deps: SlackDeps, text: string): string {
   deps.log({ action: "goal.created", summary: `Set a product goal from Slack: ${title}`, repositoryId: repository.id });
 
   return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;
+}
+
+function launch(deps: SlackDeps, text: string): string {
+  const asked = /^launch\s+(\S+)$/i.exec(text);
+
+  if (!asked) {
+    return howToLaunch;
+  }
+
+  const named = asked[1].toLowerCase();
+  const all = deps.repositories.list();
+  const matching = all.filter(
+    (repository) =>
+      repository.name.toLowerCase() === named || `${repository.owner}/${repository.name}`.toLowerCase() === named,
+  );
+
+  if (matching.length !== 1) {
+    const names = all.map((repository) => `• ${repository.owner}/${repository.name}`).join("\n");
+
+    return `I ${matching.length ? "know more than one" : "don't know a"} repository called that. Use one of these:\n${names}`;
+  }
+
+  const [repository] = matching;
+  const name = `${repository.owner}/${repository.name}`;
+
+  if (!deps.repositories.isApp(repository.id)) {
+    return "Only apps made from the app template can go to the App Store.";
+  }
+
+  if (deps.goals.hasOpenStoreLaunch(repository.id)) {
+    return `The App Store launch of ${name} is not finished yet.`;
+  }
+
+  const provider = deps.settings.get().enabledProviders[0];
+
+  if (!provider) {
+    return noAgent;
+  }
+
+  deps.goals.create({
+    repositoryId: repository.id,
+    title: "First App Store launch",
+    description: `Prepare ${name} for its first App Store launch.`,
+    provider,
+    product: false,
+    storeLaunch: true,
+  });
+  deps.log({
+    action: "goal.created",
+    summary: `Set an App Store launch goal from Slack: ${name}`,
+    repositoryId: repository.id,
+  });
+
+  return `Planning the App Store launch of ${name}. I'll send you the plan to approve.`;
 }
 
 /** One envelope from Slack's socket. Anything that is not the owner talking to the app is ignored. */
@@ -609,6 +665,10 @@ async function command(deps: SlackDeps, text: string): Promise<string> {
 
   if (/^product\b/.test(word)) {
     return product(deps, text);
+  }
+
+  if (/^launch\b/.test(word)) {
+    return launch(deps, text);
   }
 
   if (word === "pause" || word === "resume") {

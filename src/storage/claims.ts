@@ -177,6 +177,8 @@ export type Lease = {
     phase: boolean;
     // A product to work out: plan a brief and the goals that build it.
     product: boolean;
+    // Prepares the app for the App Store: the plan must hold the fixed launch jobs.
+    storeLaunch: boolean;
     // Set when the planner designs the product too, and writes a pack of mockups next to the plan.
     design?: "new" | "existing";
     // The newest version of the design and the one the person's latest message names, without screenshots.
@@ -681,7 +683,7 @@ export class ClaimStore {
   private planFor(jobId: string): Lease["plan"] {
     const row = this.db
       .prepare(
-        "SELECT id, title, description, new_project, discussing, parent_goal_id, product, design FROM goals WHERE planner_job_id = ?",
+        "SELECT id, title, description, new_project, discussing, parent_goal_id, product, design, store_launch FROM goals WHERE planner_job_id = ?",
       )
       .get(jobId);
 
@@ -699,6 +701,7 @@ export class ClaimStore {
         parent_goal_id: z.string().nullable(),
         product: z.number(),
         design: z.enum(["new", "existing"]).nullable(),
+        store_launch: z.number(),
       })
       .parse(row);
     const conversation = this.db
@@ -735,6 +738,7 @@ export class ClaimStore {
       discussing: goal.discussing === 1,
       phase: goal.parent_goal_id !== null,
       product: goal.product === 1,
+      storeLaunch: goal.store_launch === 1,
       ...(goal.design ? { design: goal.design, designVersions: this.designVersionsFor(goal.id) } : {}),
     };
   }
