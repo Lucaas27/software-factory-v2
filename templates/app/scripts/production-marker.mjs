@@ -2,7 +2,10 @@
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const STEPS = new Set(["setup", "release", "restore"]);
+const STEPS = new Set(["setup", "release", "restore", "store"]);
+// Where the App Store review stands, as store-review.yml reports it.
+const STORE_STATES = new Set(["waiting_for_build", "submitted", "in_review", "approved", "rejected", "cancelled"]);
+const APP_ID = /^\d{1,20}$/;
 const KINDS = new Set(["update", "build", "none"]);
 const REASON_MAX = 300;
 const FINGERPRINT_MAX = 128;
@@ -24,6 +27,14 @@ function check(result) {
   if (result.version !== undefined) {
     if (typeof result.version !== "string" || !VERSION.test(result.version)) return "version must look like 1.2.3";
     out.version = result.version;
+  }
+  if (result.state !== undefined) {
+    if (!STORE_STATES.has(result.state)) return "unknown state";
+    out.state = result.state;
+  }
+  if (result.appId !== undefined) {
+    if (typeof result.appId !== "string" || !APP_ID.test(result.appId)) return "appId must be digits";
+    out.appId = result.appId;
   }
   if (result.kind !== undefined) {
     if (!KINDS.has(result.kind)) return "unknown kind";

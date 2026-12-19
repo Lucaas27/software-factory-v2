@@ -45,6 +45,21 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   marker), both checked first, and `sha` must be on the main branch. Its one Wrangler command is
   `wrangler d1 time-travel restore <slug>-production --bookmark ...`: everything written to the production database
   after the restore point's time is lost. It deploys nothing and leaves a `restore` marker (`deployed: false`).
+- `store-review.yml`: started by the factory only, never by a push. Inputs `action` (`submit` or `check`), `sha` (the
+  released commit; checked out, must be on the main branch, and gets the marker), `api_url` (the production API address),
+  `after` (an ISO time or empty) and `version` (`x.y.z`, needed for `check`), all checked first. It shares the
+  `production` concurrency group, so it never overlaps a release. `submit` runs the listing check, finds the newest
+  processed build of the store app (only one uploaded after `after` when that is set), makes the App Store version from
+  the build's own version, then in one step: makes a 6-digit reviewer code, masks it and each field of the
+  `APP_REVIEW_CONTACT` secret (JSON `firstName`, `lastName`, `phone`, `email`), writes a temporary listing
+  (`scripts/store-submit.mjs listing`: the privacy and support addresses, the contact and, when `review.demoRequired`,
+  `app-review@example.com` with the code), copies it over `apps/mobile/store.config.json` in the throwaway checkout, runs
+  `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
+  secrets `REVIEW_SIGN_IN_CODE` and `SUPPORT_EMAIL`. Then it attaches the build, sets the price to Free only when the app
+  has no price schedule, and sends the version to review. With no build yet the run succeeds with state
+  `waiting_for_build`. If the code was set and the send did not finish, the code is deleted again. `check` reads the
+  version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
+  secret already gone is fine); the state is reported only after that worked. Each run leaves one `store` marker.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
@@ -118,7 +133,7 @@ workspace's `typecheck` and `test`.
 
 ## Production marker
 
-`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The last marker in a comment wins.
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release`, `restore` or `store`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The `store` step may carry `state` (`waiting_for_build`, `submitted`, `in_review`, `approved`, `rejected` or `cancelled`; any other value is refused), `appId` (digits only; anything else is refused) and the `version` it concerns; a failed run has `ok: false` and a `reason`. The last marker in a comment wins.
 
 ## Workers Logs
 
@@ -154,6 +169,18 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   runs it with `--json`, which skips the prompt, and requires the JSON result's `bookmark` to equal the bookmark asked for
   (`restoredBookmark` in `scripts/release-facts.mjs`); that field name is read from Wrangler's source and is unproven
   against a real restore. Any other answer fails the step with a fixed sentence.
+
+- `store-review.yml` and `scripts/store-submit.mjs` have never run against Apple. Not confirmed:
+  - the shapes of the App Store Connect requests: the `include=preReleaseVersion` link that gives a build its version, the
+    `appVersionState` field (the older name `appStoreState` is read too), the 404 that means "no price schedule", the
+    `appPriceSchedules` body with its `${price1}` placeholder, and the review submission calls;
+  - that `PENDING_APPLE_RELEASE` is the state an automatic release waits in (it counts as approved);
+  - that `eas metadata:push --profile production` works with an App Store Connect key from the environment
+    (`EXPO_ASC_API_KEY_PATH`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) and no prompt, reads the file copied over
+    `apps/mobile/store.config.json` with its relative screenshot paths, and puts the listing on the version taken from
+    the app config, which must equal the build's version;
+  - that `wrangler secret delete` runs without a prompt in CI and says "not found" for a missing secret;
+  - that a build without export compliance answers can be sent to review.
 
 ### Watching production
 

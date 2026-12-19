@@ -3,7 +3,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release", "restore-database"];
+const NAMES = [
+  "ci",
+  "staging",
+  "setup-staging",
+  "e2e",
+  "setup-production",
+  "release",
+  "restore-database",
+  "store-review",
+];
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -38,7 +47,11 @@ test("staging.yml: the release job only reads, the marker job alone writes and a
   for (const n of NAMES) {
     for (const [id, job] of Object.entries(docs[n].jobs)) {
       if (
-        (n === "staging" || n === "setup-production" || n === "release" || n === "restore-database") &&
+        (n === "staging" ||
+          n === "setup-production" ||
+          n === "release" ||
+          n === "restore-database" ||
+          n === "store-review") &&
         id === "marker"
       )
         continue;
@@ -102,7 +115,7 @@ test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own s
     for (const step of steps(docs[n])) {
       if (!step.run || !needs.test(step.run)) continue;
       seen += 1;
-      const stage = n === "release" ? "production" : "staging";
+      const stage = n === "release" || n === "store-review" ? "production" : "staging";
       const set = step.env?.APP_VARIANT === stage || new RegExp(`APP_VARIANT=${stage}`).test(step.run);
       assert.ok(set, `${n}.yml step "${step.name}" must set APP_VARIANT=${stage}`);
     }
@@ -778,4 +791,146 @@ test("setup-production.yml: the database id has its own output step and created 
   const api = setup.steps.find((s) => s.id === "api");
   assert.equal(api.env.DATABASE_ID, "${{ steps.database.outputs.database_id }}");
   assert.doesNotMatch(api.run, /d1 list/);
+});
+
+const store = docs["store-review"];
+const storeSteps = [...steps(store)];
+const storeStep = (id) => store.jobs.review.steps.find((s) => s.id === id);
+
+test("store-review.yml starts by hand only, shares the production group and never cancels a run", () => {
+  assert.deepEqual(Object.keys(store.on), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(store.on.workflow_dispatch.inputs).sort(), [
+    "action",
+    "after",
+    "api_url",
+    "sha",
+    "version",
+  ]);
+  assert.deepEqual(store.on.workflow_dispatch.inputs.action.options, ["submit", "check"]);
+  assert.deepEqual(store.concurrency, { group: "production", "cancel-in-progress": false });
+  assert.equal(store.jobs.review.permissions.contents, "read");
+  assert.equal(store.jobs.marker.permissions.contents, "write");
+  assert.equal(store.jobs.marker.if, "always()");
+  assert.ok([store.jobs.marker.needs].flat().includes("review"));
+});
+
+test("store-review.yml checks every input first, through env, and the commit against main", () => {
+  const first = store.jobs.review.steps[0];
+  assert.equal(first.id, "validate");
+  for (const name of ["ACTION", "SHA", "API_URL", "AFTER", "VERSION"]) assert.ok(first.env[name], name);
+  assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
+  assert.match(first.run, /\^https:\/\/\[a-z0-9\.-\]\{1,200\}\$/);
+  for (const step of storeSteps) assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, step.name);
+  assert.match(storeStep("ancestor").run, /merge-base --is-ancestor "\$SHA" origin\/main/);
+  assert.equal(storeStep("checkout").with.ref, "${{ inputs.sha }}");
+  assert.equal(storeStep("checkout").with["persist-credentials"], false);
+});
+
+test("store-review.yml masks the reviewer code and each contact field before using them", () => {
+  const push = storeStep("push").run;
+  const code = push.indexOf("CODE=$(printf");
+  const maskCode = push.indexOf("printf '::add-mask::%s\\n' \"$CODE\"");
+  assert.ok(code >= 0 && maskCode > code, "the code is masked right after it is made");
+  for (const use of ['REVIEW_CODE="$CODE"', 'printf %s "$CODE"']) {
+    assert.ok(push.indexOf(use) > maskCode, `${use} comes after the mask`);
+  }
+  const loop = push.indexOf("for FIELD in firstName lastName phone email");
+  const contactMask = push.indexOf("::add-mask::", loop);
+  assert.ok(loop >= 0 && contactMask > loop);
+  for (const use of ["store-submit.mjs listing", "wrangler secret put SUPPORT_EMAIL", "EMAIL=$("]) {
+    assert.ok(push.indexOf(use) > contactMask, `${use} comes after the contact masks`);
+  }
+});
+
+test("store-review.yml removes the temporary listing and the key in the step that made them", () => {
+  const push = storeStep("push").run;
+  assert.match(push, /trap '[^']*rm -f "\$TEMP"[^']*' EXIT/);
+  assert.match(push, /trap '[^']*cp "\$ORIGINAL" "\$CONFIG"[^']*' EXIT/);
+  assert.match(push, /rm -f [^']*"\$ASC_FILE"/);
+  assert.match(push, /\$RUNNER_TEMP\/store\.config\.temp\.json/);
+  assert.match(push, /eas-cli metadata:push --profile production/);
+  assert.equal(storeStep("push").env.APP_VARIANT, "production");
+  for (const id of ["build", "version", "send", "state"]) {
+    assert.match(storeStep(id).run, /trap 'rm -f "\$ASC_KEY_FILE"' EXIT/, id);
+  }
+});
+
+test("store-review.yml never echoes a secret or a value derived from one", () => {
+  for (const step of storeSteps) {
+    // Only what an echo prints counts; a variable inside an [ -n ... ] test before it is not printed.
+    for (const [, printed] of (step.run ?? "").matchAll(/\becho\s+("[^"]*"|\S+)/g)) {
+      assert.doesNotMatch(
+        printed,
+        /\$\{?(CODE|EMAIL|VALUE|APP_REVIEW_CONTACT|APP_STORE_CONNECT_KEY|EXPO_TOKEN|CLOUDFLARE_API_TOKEN|REVIEW_CODE)\b/,
+        `${step.name}: ${printed}`,
+      );
+    }
+  }
+  // The reviewer code is only ever piped into Wrangler, never an argument.
+  assert.match(
+    storeStep("push").run,
+    /printf %s "\$CODE" \| npx wrangler secret put REVIEW_SIGN_IN_CODE --name "\$API"/,
+  );
+});
+
+test("store-review.yml scopes secrets to the steps that use them", () => {
+  const holders = (name) =>
+    storeSteps.filter((s) => JSON.stringify(s.env ?? {}).includes(`secrets.${name}`)).map((s) => s.id ?? s.name);
+  assert.deepEqual(holders("APP_REVIEW_CONTACT"), ["keys", "push"]);
+  assert.deepEqual(holders("EXPO_TOKEN"), ["keys", "push"]);
+  assert.doesNotMatch(JSON.stringify(storeStep("summary").env), /secrets\./);
+  for (const step of store.jobs.marker.steps) assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\./);
+});
+
+test("store-review.yml removes the reviewer code when the review ends or the send fails, and tolerates a missing one", () => {
+  const cleanup = storeStep("cleanup");
+  assert.match(cleanup.if, /^always\(\)/);
+  assert.match(cleanup.if, /steps\.push\.outputs\.code_set == 'true'/);
+  assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
+  assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
+  assert.match(cleanup.run, /not found/);
+  const state = storeStep("state").run;
+  assert.match(state, /\[ "\$STATE" != in_review \]/);
+  assert.match(state, /wrangler secret delete REVIEW_SIGN_IN_CODE/);
+  assert.match(state, /not found/);
+  // The state is written only after the delete worked.
+  assert.ok(state.indexOf("wrangler secret delete") < state.indexOf('echo "state=$STATE"'));
+  assert.match(storeStep("push").run, /echo "code_set=true"[\s\S]*wrangler secret put REVIEW_SIGN_IN_CODE/);
+});
+
+test("store-review.yml names the production Worker and the bundle id the way the factory fills them", () => {
+  for (const step of storeSteps.filter((s) => /wrangler/.test(s.run ?? ""))) {
+    assert.match(step.run, /node scripts\/names\.mjs worker "\{\{slug\}\}" api-production/, step.name);
+  }
+  assert.equal(storeStep("build").env.BUNDLE_ID, "{{bundleId}}");
+  assert.equal(storeStep("state").env.BUNDLE_ID, "{{bundleId}}");
+});
+
+test("store-review.yml stops with waiting_for_build and a fixed reason for each failing step", () => {
+  const run = storeStep("summary").run;
+  assert.match(run, /STATE=waiting_for_build/);
+  assert.match(run, /STATE=submitted/);
+  for (const env of ["LISTING", "BUILD", "VERSION_STEP", "PUSH", "SEND", "STATE_STEP", "KEYS", "VALIDATE"]) {
+    assert.match(run, new RegExp(`\\$${env}" != success`), env);
+  }
+  assert.match(run, /CANCELLED:-/);
+  assert.match(store.jobs.review.steps.find((s) => s.if === "cancelled()").run, /CANCELLED=true/);
+});
+
+test("store-review.yml posts a store marker on the input sha, from a job with no install", () => {
+  const { marker } = store.jobs;
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  const post = marker.steps.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+  assert.equal(post.env.SHA, "${{ inputs.sha }}");
+  assert.match(post.run, /commits\/\$SHA\/comments/);
+  assert.match(build.run, /step: "store"/);
+  for (const field of ["state", "version", "appId", "reason"]) assert.match(build.run, new RegExp(field), field);
+  assert.match(build.run, /^\s*MARKER=\$\(node scripts\/production-marker\.mjs "\$RESULT"\)$/m);
+  for (const step of marker.steps)
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
+  assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
+  assert.equal(marker.steps[0].with["persist-credentials"], false);
 });
