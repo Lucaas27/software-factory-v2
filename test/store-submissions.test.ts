@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { migration } from "../src/storage/migrations/070-store-launch.ts";
+import { migration as fixGoal } from "../src/storage/migrations/074-store-fix-goal.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { actionsSecretNames, isSharedSecret, sharedSecretLabel, TokenStore } from "../src/storage/tokens.ts";
@@ -24,6 +25,16 @@ const t0 = Date.parse("2026-12-18T10:00:00.000Z");
 const at = (ms: number) => new Date(t0 + ms).toISOString();
 const repo = "repo-1";
 
+test("a submission remembers the goal that fixes its rejection", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  expect(row?.fixGoalId).toBeNull();
+  store.linkFix(row?.id ?? "", "goal-1");
+
+  expect(store.get(row?.id ?? "")?.fixGoalId).toBe("goal-1");
+});
+
 test("migrating twice works and keeps the table", () => {
   openDatabase(path).close();
   const db = openDatabase(path);
@@ -32,6 +43,8 @@ test("migrating twice works and keeps the table", () => {
   expect(db.prepare("SELECT 1 FROM pragma_table_info('goals') WHERE name = 'store_launch'").get()).toBeDefined();
   migration.up(db);
   migration.up(db);
+  fixGoal.up(db);
+  fixGoal.up(db);
   expect(db.prepare("SELECT count(*) AS n FROM app_store_submissions").get()).toEqual({ n: 0 });
   db.close();
 });

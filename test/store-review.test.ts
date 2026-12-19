@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vitest";
 import { githubCommits } from "../src/releases/commits.ts";
 import { followStoreReviews, type StoreReviewDeps } from "../src/server/store-review.ts";
@@ -97,11 +98,17 @@ test("a restart with the same stored state posts nothing again", async () => {
   w.comments.push(bot(6, marker({ state: "approved", version: "1.0.0" })));
   await w.run();
   expect(w.posts).toHaveLength(1);
-  // Everything is read afresh from the database, as after a restart.
+  // A restart: the database is closed and a new store opens the same file.
+  w.submissions.close();
+  stores.splice(stores.indexOf(w.submissions), 1);
+  const reopened = new StoreSubmissionStore(w.f.path);
+  stores.push(reopened);
+  expect(reopened === w.submissions).toBe(false);
   w.posts.length = 0;
-  await w.run();
+  await followStoreReviews({ ...w.deps, submissions: reopened });
   expect(w.posts).toEqual([]);
   expect(w.dispatched).toEqual([]);
+  expect(reopened.get(w.current.id)?.state).toBe("approved");
 });
 
 test("a marker from before the baseline is never read", async () => {
@@ -396,7 +403,13 @@ test("a reply to a rejection creates a goal, and a reply to an approval says the
   noted(`${id}:approved`, "2.2");
   const deps = {
     slack: w.slack,
-    goals: { create: (goal: (typeof goals)[number]) => void goals.push(goal) },
+    goals: {
+      create: (goal: (typeof goals)[number]) => {
+        goals.push(goal);
+        return { id: "goal-1" };
+      },
+      summary: () => null,
+    },
     settings: w.f.settings,
     submissions: w.submissions,
     repositories: w.f.repositories,
@@ -648,8 +661,9 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Sending to Apple failed: Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
+    "Following Apple's review stopped: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
   ]);
+  expect(w.posts[0]?.ref).toBe(`${w.current.id}:failed`);
 
   const again = world();
   again.start();
@@ -666,4 +680,81 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
   again.after(hour + 20 * 60_000);
   await again.run();
   expect(again.row()?.dispatchFailingSince).toBeNull();
+});
+
+test("a row in review without a start time counts its 14 days from when it was created", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  // A row from before the start time was kept.
+  const db = new DatabaseSync(w.f.path);
+  db.prepare("UPDATE app_store_submissions SET review_started_at = NULL WHERE id = ?").run(w.current.id);
+  db.close();
+  w.posts.length = 0;
+  // A check that was started recently must not move the 14 days on.
+  w.after(13 * 24 * hour);
+  await w.run();
+  expect(w.row()?.dispatchedAt).toBe(iso(t0 + 13 * 24 * hour));
+  w.after(14 * 24 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Still in Apple's review after 14 days. I've stopped checking; look in App Store Connect.",
+  ]);
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a second reply to a rejection adds no second goal while the first is not finished", async () => {
+  const w = world();
+  const id = w.start();
+  w.comments.push(bot(6, marker({ state: "rejected", version: "1.0.0" })));
+  await w.run();
+  const said: string[] = [];
+  const goals: { title: string }[] = [];
+  const progress = { value: "planning" };
+  w.slack.noted({ kind: "store", ref: `${id}:rejected`, channel: "D1", ts: "1.1" });
+  const deps = {
+    slack: w.slack,
+    goals: {
+      create: (goal: { title: string }) => {
+        goals.push(goal);
+        return { id: `goal-${goals.length}` };
+      },
+      summary: (goalId: string) => ({ id: goalId, progress: progress.value }),
+    },
+    settings: w.f.settings,
+    submissions: w.submissions,
+    repositories: w.f.repositories,
+    log: () => undefined,
+    now: () => t0,
+    say: async (_c: string, text: string) => void said.push(text),
+  } as unknown as SlackDeps;
+  const reply = (text: string, n: number) =>
+    handleSlack(deps, {
+      type: "events_api",
+      payload: {
+        event_id: `e${n}`,
+        event: {
+          type: "message",
+          channel_type: "im",
+          channel: "D1",
+          user: owner,
+          text,
+          ts: `9.${n}`,
+          thread_ts: "1.1",
+        },
+      },
+    });
+
+  await reply("Remove the price from the screenshots", 1);
+  await reply("Also the age rating", 2);
+  expect(goals).toHaveLength(1);
+  expect(said.at(-1)).toBe("A fix for this rejection is already under way: goal-1");
+
+  // Once that goal is finished, a new reply starts a new one.
+  progress.value = "done";
+  await reply("Now the name is too long", 3);
+  expect(goals).toHaveLength(2);
+  expect(w.submissions.get(id)?.fixGoalId).toBe("goal-2");
 });

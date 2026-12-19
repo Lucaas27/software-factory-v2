@@ -42,6 +42,8 @@ export type StoreSubmission = {
   checkFails: number;
   // When starting the row's runs first failed, in a row; null while they start.
   dispatchFailingSince: string | null;
+  // The goal made from the owner's reply to a rejection.
+  fixGoalId: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -68,6 +70,7 @@ const row = z.object({
   review_started_at: z.string().nullable(),
   check_fails: z.number().int(),
   dispatch_failing_since: z.string().nullable(),
+  fix_goal_id: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -94,6 +97,7 @@ function toSubmission(value: unknown): StoreSubmission {
     reviewStartedAt: found.review_started_at,
     checkFails: found.check_fails,
     dispatchFailingSince: found.dispatch_failing_since,
+    fixGoalId: found.fix_goal_id,
     createdAt: found.created_at,
     updatedAt: found.updated_at,
   };
@@ -105,7 +109,7 @@ const lostAfter = 2 * hour;
 const sent = "('submitting', 'waiting_for_build', 'in_review')";
 const columns = `id, repository_id, release_id, sha, mode, state, version, app_id, after_time, comment_after,
   dispatched_at, next_check_at, tries, reason, listing, review_started_at, check_fails, dispatch_failing_since,
-  created_at, updated_at`;
+  fix_goal_id, created_at, updated_at`;
 
 /** Where each app's trips to Apple's review stand. Times are ISO strings, which sort the way time does. */
 export class StoreSubmissionStore {
@@ -285,6 +289,11 @@ export class StoreSubmissionStore {
       )
       .all(lost, now, lost)
       .map(toSubmission);
+  }
+
+  /** Notes the goal made from the reply to this row's rejection. */
+  linkFix(id: string, goalId: string): void {
+    this.db.prepare("UPDATE app_store_submissions SET fix_goal_id = ? WHERE id = ?").run(goalId, id);
   }
 
   /** Every submission that is with the workflow or with Apple. */

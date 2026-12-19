@@ -572,7 +572,9 @@ export type StoreReviewNews =
     }
   | { kind: "stopped" | "unreadable"; version: string | null; appId: string | null }
   | { kind: "gave_up" }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; reason: string }
+  // Following a row that was sent already stopped, because its checks could not be started.
+  | { kind: "lost_follow"; appId: string | null };
 
 /**
  * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
@@ -592,7 +594,7 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
     return productionNote(words, [words]);
   }
 
-  const what = news.version ? `v${news.version}` : "the new build";
+  const what = "version" in news && news.version ? `v${news.version}` : "the new build";
   const link = news.appId
     ? `https://appstoreconnect.apple.com/apps/${news.appId}/distribution`
     : "https://appstoreconnect.apple.com/apps";
@@ -609,6 +611,10 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
       },
     ]),
   });
+
+  if (news.kind === "lost_follow") {
+    return connect("Following Apple's review stopped: Couldn't start the check on GitHub for a day. Look in", ".");
+  }
 
   if (news.kind === "submitted") {
     const text = `Apple has ${what} for review.`;

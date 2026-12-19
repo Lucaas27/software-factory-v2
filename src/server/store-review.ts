@@ -139,12 +139,14 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
     const since = Date.parse(row.dispatchFailingSince ?? round.at);
 
     if (round.nowMs - since >= dispatchGiveUp) {
-      await fail(
-        deps,
-        row,
-        "Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
-        round.at,
-      );
+      // Only a row still being sent is a failed send; a later one was sent, and only the following stops.
+      const reason = "Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.";
+
+      if (row.state === "submitting") {
+        await fail(deps, row, reason, round.at);
+      } else {
+        await end(deps, row, { kind: "lost_follow", appId: row.appId }, reason, round.at);
+      }
 
       return;
     }
@@ -273,8 +275,9 @@ async function giveUp(deps: StoreReviewDeps, row: StoreSubmission, at: string, m
 }
 
 function overdue(row: StoreSubmission, nowMs: number): boolean {
-  // A row that is in review always has its start; the dispatch time is only for one written before that was kept.
-  const started = Date.parse(row.reviewStartedAt ?? row.dispatchedAt ?? row.createdAt);
+  // A row from before the start was kept counts from its creation, the earliest it could have entered review. The
+  // dispatch time is no stand-in: each check moves it on, so the limit would never come.
+  const started = Date.parse(row.reviewStartedAt ?? row.createdAt);
 
   return nowMs - started >= reviewLimit;
 }

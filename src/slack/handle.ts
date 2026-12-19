@@ -50,13 +50,13 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say">;
+  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say" | "summary">;
   repositories: Pick<RepositoryStore, "list" | "isApp">;
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
   /** The offers to send an app to Apple's review. With it and `production`, the Submit buttons work. */
-  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline">;
+  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline" | "linkFix">;
   /** What `status <app>` reads: the app repositories, and each one's setup checklist checked against GitHub. */
   checklist?: {
     apps(): { id: string; owner: string; name: string; defaultBranch: string }[];
@@ -693,12 +693,21 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
         return noAgent;
       }
 
-      deps.goals.create({
+      // A goal made from this rejection that is still going takes the place of a second one. A reply to a goal's own
+      // thread has no path for a goal like this, so the answer points at it.
+      const earlier = offer.fixGoalId ? deps.goals.summary(offer.fixGoalId) : null;
+
+      if (offer.fixGoalId && earlier && earlier.progress !== "done" && earlier.progress !== "cancelled") {
+        return `A fix for this rejection is already under way: ${offer.fixGoalId}`;
+      }
+
+      const fix = deps.goals.create({
         repositoryId: offer.repositoryId,
         title: `Fix for Apple's review: ${reason.slice(0, 100)}`,
         description: `${words}\n\nApple rejected ${offer.version ? `v${offer.version}` : "the build"}.`,
         provider,
       });
+      deps.submissions?.linkFix(offer.id, fix.id);
       deps.log({
         action: "goal.created",
         summary: "Set a goal from Slack to fix what Apple's review rejected",
