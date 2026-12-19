@@ -294,3 +294,5 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Automatic factory deploy: after a merge to `main` passes CI, a signed request through Cloudflare Access leaves a
   deploy request in the data volume, a systemd path unit on the host runs `scripts/deploy.sh`, and Slack is told how
   it went. `GET /api/v1/info` and Slack `status` say which commit the dashboard and the worker run (migration 076).
+- Deploy watcher fix: it enters the deploy folder as root before acting as the dashboard's user, because Docker's
+  volumes folder above it is closed to that user.
