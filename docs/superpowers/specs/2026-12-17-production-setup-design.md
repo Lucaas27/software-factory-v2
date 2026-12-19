@@ -111,6 +111,14 @@ A goal of its own, proposed by the lead when the owner says the app is ready.
   the description and keywords, a reviewer account with sample data, the two security audit runs.
 - The owner is asked only for: the store name, the price, the age-rating answers, and the final **Submit**.
 
+**Note, 2026-12-19: rulings made while building this section.**
+
+- The privacy and support pages are on the API address (`/privacy`, `/support`), for every app, with or without a web app.
+- The price is Free only, and only when the app has no price yet. A paid price stays the owner's step in App Store Connect.
+- A rejection is told with a link to App Store Connect, not with Apple's reason, because Apple's API gives the state and not the reason.
+- Two owner steps are added: App Privacy answers (Apple takes them only in App Store Connect, from a draft the launch job writes) and the App Review contact (a shared secret).
+- Apple's review state is read by the repository's own workflow on the factory's hourly dispatch, so the factory holds no Apple key.
+
 ## 4. Watching production
 
 - Errors from the Worker (Cloudflare's logs) and from the apps are summarised in Slack: new kinds of error, not every one.

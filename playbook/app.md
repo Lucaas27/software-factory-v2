@@ -41,6 +41,16 @@ every job. The factory's rules on plain language and on never writing secrets st
 - Database changes only add: a new table, a new column or a new index. `npm run check` refuses a drop, a rename, a delete
   or an update, and names the file and line. Removing or renaming is not supported for now: ask the owner instead.
 
+## Store listing
+
+- `apps/mobile/store.config.json` is the App Store listing. Keep the keywords at 100 characters or fewer and the
+  description at 4000 or fewer; once screenshots are listed, the title and subtitle are 30 characters or fewer and the
+  screenshots are 3 to 10 PNG files of 1290x2796. `npm run check` fails otherwise.
+- Never put contact details, addresses or a demo password in it, or any email other than `app-review@example.com`. The
+  launch workflow adds those to a temporary copy.
+- The reviewer account shows only sample data, and the launch job makes it per app. Never start `store-review.yml`
+  and never read or set `REVIEW_SIGN_IN_CODE` or `APP_REVIEW_CONTACT`.
+
 ## The developer screens
 
 - The apps have a developer screen with fake data and a way to jump to any state of a screen (empty, loading, full,

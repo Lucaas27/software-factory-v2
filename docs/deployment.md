@@ -192,7 +192,7 @@ An app made from the template reaches production only through your taps in Slack
 itself and never holds a production secret: the app repository's own workflows do the work, with the Cloudflare and Expo
 tokens you saved in Settings.
 
-1. **Check the Slack message or `status <app>`** for what is missing. It lists ten items and says which ones need you.
+1. **Check the Slack message or `status <app>`** for what is missing. It lists eleven items and says which ones need you.
 2. **Set up production** (once per app). When a goal is done and staging has been quiet, the factory proposes a
    release. While production is not set up the proposal has **Set up production** instead of **Release**. Tap it. The
    app's `setup-production.yml` makes the production database and storage bucket, deploys the API (and the web app) of the
@@ -210,9 +210,39 @@ tokens you saved in Settings.
    (the key file, base64), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER`. They need the Apple Developer
    Program. Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
    was skipped, and the next release builds. Also create the app in App Store Connect and the Expo project first (see the
-   template README, "First phone build"). Submitting for Apple's review is not done by the factory.
+   template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
 5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The
    Cloudflare account, the Apple Developer Program and any domain stay your decisions and your bills.
+
+## First App Store launch
+
+The factory prepares the listing and sends the app to Apple's review only when you ask, and only with your tap. Apple's
+review state is read by the app repository's `store-review.yml`, with the App Store Connect key the repository already
+holds; the factory holds no Apple key and never calls App Store Connect. Four steps are yours:
+
+1. **Enter the App Review contact once.** In Settings, "Shared by every app", save "App Review contact": a JSON object
+   with `firstName`, `lastName`, `phone` and `email`. Apple requires it. It is copied into each app repository as the
+   Actions secret `APP_REVIEW_CONTACT`, is never shown again or put in the repository, and the checklist item "App
+   Review contact given" is done once all four fields are filled.
+2. **Type `launch <app>` in Slack when the app is ready.** The factory plans the launch (privacy and support pages, the
+   store listing, screenshots, a reviewer account with sample data when the app has sign-in, and two separate security
+   audits). Approve the plan like any other. The pages are served by the app's API, at `/privacy` and `/support`.
+3. **Fill in App Privacy once.** Apple takes these answers only in App Store Connect, never through an API. The
+   launch job writes a draft (`apps/mobile/store/app-privacy.md`); the first Submit offer links to it and to App Store
+   Connect. Copy the answers over once.
+4. **Set a paid price before you tap Submit, if the app is not free.** The factory sets the price to Free only, and only
+   when the app has no price yet. A paid price needs your Paid Apps agreement, bank and tax details with Apple.
+
+After a release the factory offers **Submit to Apple** in Slack, with the store name, the age rating the answers lead
+to and "Price: Free". To change the name or rating, reply in that thread; the reply becomes a goal and the offer comes
+again after its release. Tapping Submit starts the workflow, which sets a fresh six-digit sign-in code for Apple's
+reviewer on the production API (never shown in Slack), pushes the listing, sends the newest processed build to review
+and leaves a marker. The code is deleted when a check sees the review end. About once an hour while a review is pending
+the factory starts a check (a failed start is retried after 10 minutes); a run that leaves no marker for 2 hours fails
+the submission, 6 hourly waits for Apple to process a build end with a message, and checking stops after 14 days in
+review. Slack tells you when Apple takes the app, approves it, rejects it (with a link to the reason) or cancels it. A
+later release that makes a new store build goes to review by itself once an approval exists: your Release tap was the
+consent. An update release needs no review. Apps that never ran `launch` are never sent to Apple.
 
 An app's repository refuses the automatic release setting: a production release always needs your tap.
 

@@ -102,6 +102,7 @@ function world(
   const watching: ChecklistWatching = {
     cloudflare: async () => "acct",
     expo: async () => ({ builds: 1 }),
+    reviewContact: () => '{"firstName":"A","lastName":"B","phone":"1","email":"a@b.c"}',
     uptime: () => ({ failures: 0, downSince: null, announcedDown: false, checkedAt: 1 }),
     ...over.watching,
   };
@@ -114,9 +115,9 @@ const byItem = (items: Awaited<ReturnType<typeof appChecklist>>, part: string) =
   return found;
 };
 
-test("there are ten items in order", async () => {
+test("there are eleven items in order", async () => {
   const items = await world().run();
-  expect(items).toHaveLength(10);
+  expect(items).toHaveLength(11);
   expect(items.map((entry) => entry.item)).toEqual([
     "Shared secrets are set",
     "Expo project ID is filled in",
@@ -128,7 +129,28 @@ test("there are ten items in order", async () => {
     "Production is being watched",
     "The Cloudflare read token works",
     "The Expo read token works",
+    "App Review contact given",
   ]);
+});
+
+test("item 11: the App Review contact is the owner's until it is stored with all four fields", async () => {
+  const contact = (value: string | undefined) => world({ watching: { reviewContact: () => value } }).run();
+  const full = { firstName: "A", lastName: "B", phone: "1", email: "a@b.c" };
+
+  expect(byItem(await contact(JSON.stringify(full)), "review contact")).toMatchObject({ state: "done" });
+
+  for (const value of [
+    undefined,
+    "not json",
+    JSON.stringify({ ...full, phone: "" }),
+    JSON.stringify({ firstName: "A" }),
+  ]) {
+    const item = byItem(await contact(value), "review contact");
+    expect(item.state).toBe("owner");
+    expect(item.detail).toContain("Settings → Shared by every app");
+    expect(item.detail).toContain("firstName, lastName, phone, email");
+    expect(JSON.stringify(item)).not.toContain("a@b.c");
+  }
 });
 
 test("item 1: a missing required secret is the owner's, with where to add it", async () => {
@@ -226,7 +248,7 @@ test("an item that cannot be read is failed in plain words and the rest still sh
     secrets: new TypeError("fetch failed: Bearer ghp_secret"),
     commits: new ReleasePublishError("GitHub could not be reached. Try again."),
   }).run();
-  expect(items).toHaveLength(10);
+  expect(items).toHaveLength(11);
   expect(items[0]).toMatchObject({ state: "failed", detail: "GitHub could not be reached." });
   expect(items[4]).toMatchObject({ state: "failed" });
   expect(items[1]).toMatchObject({ state: "failed" });

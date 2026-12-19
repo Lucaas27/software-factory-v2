@@ -265,3 +265,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   item of kind `store` (SQL in `src/storage/slack.ts`, posted by the chat loop); its listing facts are read from
   `apps/mobile/store.config.json` at the release commit (`src/releases/store-listing.ts`) and kept on the submission
   (migration 071). The `submit_to_apple` and `not_now_apple` buttons and thread replies are in `src/slack/handle.ts`.
+- App Store launch, review and docs: `src/server/store-review.ts` follows each submission (an hourly check, a failed start
+  retried after 10 minutes, 2 hours without a marker fails it, 6 waits for a build, 14 days in review, up to 10 pages of
+  commit comments; migration 072); a rejection reply becomes a goal. The checklist has an eleventh item, "App Review
+  contact given", done when the shared secret `app_review_contact` holds all four fields. Docs: the owner steps are in
+  `docs/deployment.md`, the messages in `docs/notifications.md`, what is unproven in `docs/HANDOFF.md`.

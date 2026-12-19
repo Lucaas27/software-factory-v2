@@ -183,6 +183,12 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   - that `ios.config.usesNonExemptEncryption: false` in `app.config.ts` is enough for Apple to skip the export compliance
     question;
   - that a retry finds a half-made review submission with `filter[state]=READY_FOR_REVIEW&filter[platform]=IOS`.
+  - that the `APP_IPHONE_67` slot takes 1290x2796 for the 6.9-inch requirement, that the free price-point lookup finds a
+    free tier, that one `appStoreVersion` item is enough in a review submission, and which age-rating fields EAS accepts
+    after Apple's 2025 questionnaire change.
+
+  Proven by a test: Better Auth's attempt limit (3 wrong codes) applies to the fixed reviewer code
+  (`apps/api/src/auth/auth.test.ts`).
 
 ### Watching production
 

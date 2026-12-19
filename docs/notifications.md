@@ -128,14 +128,27 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   next." (the last part only when a restore is offered).
 - **The restore offer** ("Restore database", its own message, ref `<release id>:restore`): only when the marker carried
   a restore point (migrations ran) and the previous version was put back or nothing was deployed. It says it would undo everything written since that time, in UTC.
+- **The launch command:** `launch <app>` in a direct message makes a goal "First App Store launch" with fixed launch
+  rules for its planner; the plan comes to Slack for approval like any plan. It is refused for a repository that did not
+  start from the app template and while another launch goal of the app is open.
 - **The Submit to Apple offer** (kind `store`, ref the submission id; the Slack loop posts it from the stored offer, like
   the proposal): after a release that went well, once the app's launch goal has finished (before the release was
   proposed), when the app has no approved submission yet or its latest was rejected, cancelled or lost. It shows the
   name, the age rating the listing's answers lead to ("about": Apple decides) with the answers that raise it, "Price:
-  Free", the screenshot count, and on the first offer the App Privacy step with links. **Submit to Apple** starts
+  Free" (for a paid app, set the price in App Store Connect before tapping), the screenshot count, and on the first
+  offer the App Privacy step with links. The offer is a Slack item like Release and Restore: it is posted again until
+  it is dealt with, a new offer replaces one nobody tapped, and an untapped offer is never sent without a tap. **Submit to Apple** starts
   `store-review.yml` (`action: submit`) once, refused while a production step runs; **Not now** declines. A reply in
   its thread becomes a goal "Store listing: ...". After an approval, a release with a new store build is sent by itself
   and Slack says "Sent v1.2.0's new build to Apple's review." An update release does nothing.
+- **Apple's review** (one message per step, each told once): "Apple has v1.2.0 for review." when the review starts,
+  "Apple approved v1.2.0. It is going live on the App Store now.", "Apple rejected v1.2.0. Apple's reason is in App Store
+  Connect (link). Reply here with what to change and I'll set a goal." (Apple's API gives the state but not the
+  reason, so the reason is read in App Store Connect), "v1.2.0 was taken out of Apple's review in App Store Connect.",
+  and "Still in Apple's review after 14 days. I've stopped checking." Two failures are told too: "Sending to Apple failed:
+  <reason>" (also when no result arrives for 2 hours) and "Apple has not finished processing the build after 6 hours"
+  (6 hourly waits). A reply to an approved or "submitted" message gets "nothing to answer". Slack text read from the
+  repository is escaped and cut at 120 characters.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
   failed." with the reason.
 - **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."
@@ -146,7 +159,7 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   ignored: the item is no longer open.
 - **The checklist:** `status <app>` in a direct message (the app is matched by repository name, any case) answers
   "<app>: what it still needs before production" and one line per item: Done, Needs you, Factory or Failed, then the item
-  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same ten items are in the dashboard's Setup card.
+  and a short reason (up to 400 characters, so the Settings link in a detail is kept). The same eleven items are in the dashboard's Setup card.
 
 A result is posted first and recorded after, so a post Slack refuses is retried next round and nothing is told twice.
 A failed GitHub release (tag) is logged and never undoes "released". When GitHub did not start a workflow, or a
