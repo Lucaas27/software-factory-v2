@@ -127,4 +127,33 @@ describe.skipIf(process.platform === "win32")("scripts/deploy-watch.sh", () => {
       summary: "DEPLOY FAILED: the deploy was stopped before it finished",
     });
   });
+  test("as root, it reaches the folder even though the dashboard's user cannot pass through the folders above it", () => {
+    // Docker keeps its volumes in a folder only root can pass through. These stand-ins act as root, and the dropped
+    // user cannot pass through the folder above the deploy folder.
+    const bin = join(folder, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "id"), "#!/bin/sh\necho 0\n", { mode: 0o755 });
+    writeFileSync(
+      join(bin, "setpriv"),
+      `#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done; shift\nchmod 000 "${join(folder, "data")}"\nstatus=0; "$@" || status=$?\nchmod 755 "${join(folder, "data")}"\nexit $status\n`,
+      { mode: 0o755 },
+    );
+    const script = join(folder, "fake-deploy.sh");
+    writeFileSync(script, `#!/bin/sh\necho "DEPLOY OK: ${sha} is running."\n`, { mode: 0o755 });
+    request();
+
+    const done = spawnSync("sh", ["scripts/deploy-watch.sh"], {
+      encoding: "utf8",
+      env: {
+        NODE_ENV: "test",
+        PATH: `${bin}:${process.env.PATH}`,
+        FACTORY_DEPLOY_DIR: deployDir,
+        FACTORY_DEPLOY_SCRIPT: script,
+      },
+    });
+
+    expect(done.status, done.stderr).toBe(0);
+    expect(existsSync(join(deployDir, "request.json"))).toBe(false);
+    expect(result()).toMatchObject({ ok: true, commit: sha });
+  });
 });

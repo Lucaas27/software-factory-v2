@@ -20,17 +20,23 @@ log=${FACTORY_DEPLOY_LOG:-/dev/null}
 
 [ -f "$dir/request.json" ] || exit 0
 
+# Entered as root: Docker keeps its volumes in a folder only root can pass through, so the dashboard's user can reach
+# this folder only from inside it. Every path below is relative to it.
+cd "$dir"
+
 # The folder belongs to the dashboard's user. Run as root, every change in it is made as that user, so a link someone
 # planted there can never make root write to another file.
 as_owner() {
   if [ "$(id -u)" = 0 ]; then
-    setpriv --reuid="$(stat -c %u "$dir")" --regid="$(stat -c %g "$dir")" --clear-groups -- "$@"
+    setpriv --reuid="$(stat -c %u .)" --regid="$(stat -c %g .)" --clear-groups -- "$@"
   else
     "$@"
   fi
 }
 
-# Writes result.json: under a new name first, then moved into place whole, so the dashboard never reads half of it.
+# Writes result.json: under a new random name first, then moved into place whole, so the dashboard never reads half of
+# it. set -C opens that name only if nothing, not even a link, is there yet. Not mktemp: some versions turn the name into
+# a full path, which the dashboard's user cannot pass through.
 finish() {
   ok=$1 commit=$2
   # A JSON string: no control characters, and backslashes and quotes escaped.
@@ -38,13 +44,13 @@ finish() {
 
   printf '{"ok":%s,"commit":%s,"summary":"%s","finishedAt":"%s"}\n' \
     "$ok" "$commit" "$summary" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
-    as_owner sh -c 't=$(mktemp "$1/.result.XXXXXX") && cat >"$t" && chmod 644 "$t" && mv -f "$t" "$1/result.json"' \
-      sh "$dir"
+    as_owner sh -c 't=.result.$(od -An -N8 -tx1 /dev/urandom | tr -d " \n") && set -C && cat >"$t" && chmod 644 "$t" &&
+      mv -f "$t" result.json'
   finished=1
 }
 
 # Taken before the deploy starts, so a merge during it leaves a new request for the next run.
-as_owner rm -f "$dir/request.json"
+as_owner rm -f request.json
 
 output=$(mktemp)
 finished=""
