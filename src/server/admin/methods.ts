@@ -36,6 +36,7 @@ export function methodFor(action: AdminAction): {
     action === "getSource" ||
     action === "getReleases" ||
     action === "getStorage" ||
+    action === "getInfo" ||
     action === "listPlaybooks" ||
     action === "listGoals" ||
     action === "getGoal" ||

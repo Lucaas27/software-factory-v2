@@ -61,7 +61,10 @@ title check. Never run `npm audit`.
 Run `scripts/deploy.sh` and read its last line, `DEPLOY OK` or `DEPLOY FAILED`. It backs up where the host has a
 `factory-backup.service` (elsewhere, run `scripts/backup.mjs` first), rebuilds, restarts the dashboard, restarts the
 worker only when its code changed, draining it first so no running job is cut off, and checks the result. See
-[deployment](deployment.md#compose).
+[deployment](deployment.md#compose). Once set up, a merge to `main` that passes CI deploys by itself: CI's
+`deploy` job, `src/server/deploy-hook.ts`, `scripts/deploy-watch.sh` on the host, and the Slack result from
+`src/server/deploy-result.ts`. `GET /api/v1/info` (`src/server/factory-info.ts`, migration 076) says which commit the
+dashboard and the worker run. See [automatic deploy](deployment.md#automatic-deploy-after-a-merge).
 
 ## Proven and unproven
 

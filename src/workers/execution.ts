@@ -24,6 +24,7 @@ import {
   type RunnerConfiguration,
   startAgent,
 } from "../agents/runner.ts";
+import { factoryCommit } from "../build-info.ts";
 import { agentGitEnvironment } from "../delivery/commit-hook.ts";
 import { finishMerge, startMerge } from "../delivery/conflicts.ts";
 import { branchName, type ChangeType, changeType, commitMessageProblems } from "../delivery/conventional.ts";
@@ -897,6 +898,8 @@ export async function executeOneJob(
   const clock = options.clock ?? defaultClock;
   const fetcher = options.fetch ?? fetch;
   const base = `${url.origin}/api/v1/workers/`;
+  // The commit this worker's image was built from, so the dashboard can say what the worker runs.
+  const commit = factoryCommit();
   async function post(action: string, body: unknown, limit = httpTimeout): Promise<unknown> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -934,6 +937,7 @@ export async function executeOneJob(
             headers: {
               authorization: `Bearer ${options.credential}`,
               "content-type": "application/json",
+              ...(commit === "unknown" ? {} : { "x-factory-commit": commit }),
             },
             body: JSON.stringify(body),
           });

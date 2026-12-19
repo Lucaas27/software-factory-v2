@@ -111,3 +111,44 @@ jobs:
         run: node scripts/check-pr-title.mjs
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+
+  # After a merge to main passes, asks the factory to deploy itself. It sends no code and holds no server login: the
+  # factory only notes the request, and a service on the server runs scripts/deploy.sh, which pulls main itself. The
+  # request must get past Cloudflare Access with a service token, and its body is signed with the deploy secret. See
+  # docs/deployment.md, "Automatic deploy after a merge".
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, template, image, secret-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Its secrets live in this environment, which GitHub opens to main only.
+    environment: factory-production
+    steps:
+      - name: Ask the factory to deploy
+        env:
+          DEPLOY_URL: ${{ secrets.FACTORY_DEPLOY_URL }}
+          DEPLOY_SECRET: ${{ secrets.FACTORY_DEPLOY_SECRET }}
+          ACCESS_CLIENT_ID: ${{ secrets.FACTORY_ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET: ${{ secrets.FACTORY_ACCESS_CLIENT_SECRET }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          if [ -z "$DEPLOY_URL" ] || [ -z "$DEPLOY_SECRET" ] || [ -z "$ACCESS_CLIENT_ID" ] || [ -z "$ACCESS_CLIENT_SECRET" ]; then
+            echo "::notice::The automatic deploy is not set up, so nothing was deployed. See docs/deployment.md."
+            exit 0
+          fi
+          # Secrets go through the environment and a private file, never on a command line.
+          umask 077
+          body=$(node -e 'process.stdout.write(JSON.stringify({ sha: process.env.COMMIT, ref: "refs/heads/main", at: new Date().toISOString() }))')
+          signature=$(printf '%s' "$body" | node -e 'const c = require("node:crypto"); let b = ""; process.stdin.on("data", (d) => (b += d)).on("end", () => process.stdout.write(c.createHmac("sha256", process.env.DEPLOY_SECRET).update(b).digest("hex")))')
+          headers="$RUNNER_TEMP/deploy-headers"
+          printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$ACCESS_CLIENT_ID" "$ACCESS_CLIENT_SECRET" > "$headers"
+          # Cloudflare Access answers a refused token with a redirect to its sign-in page, so only 202 counts.
+          code=$(curl -sS --max-time 30 --retry 2 --retry-all-errors -o /dev/null -w '%{http_code}' \
+            -H @"$headers" -H 'content-type: application/json' -H "x-factory-signature: sha256=$signature" \
+            --data-binary "$body" "$DEPLOY_URL" || true)
+          rm -f "$headers"
+          if [ "$code" != 202 ]; then
+            echo "::error::The factory did not take the deploy request (it answered ${code:-nothing})."
+            exit 1
+          fi
+          echo "The factory will deploy main; the owner is told in Slack how it went."

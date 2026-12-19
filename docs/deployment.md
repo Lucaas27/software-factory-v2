@@ -81,6 +81,54 @@ that way. Nothing is published on the host. To
 reach it, add a tunnel hostname pointing at `http://logs:8080` and put the same Cloudflare Access policy on it; without
 Access anyone with the URL could read job logs. Dozzle cannot show host disk usage; use a host monitor for that.
 
+## Automatic deploy after a merge
+
+Once set up, every merge to `main` that passes CI deploys the factory by itself, and the owner is told in Slack how it
+went ("The factory was deployed: 60de6eb is running." or "The factory deploy failed: ..."). Nothing on the server
+calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, and GitHub holds no login to the server.
+
+1. CI's `deploy` job runs after the other jobs pass on a push to `main`. It sends `POST /api/v1/deploy` with the commit,
+   `refs/heads/main` and the time, signed with `FACTORY_DEPLOY_SECRET` (header `x-factory-signature: sha256=<hmac>`).
+   Its secrets live in the GitHub environment `factory-production`, which only `main` can use.
+2. Cloudflare Access lets the request through only with the deploy service token. The dashboard then checks the
+   signature, that the time is within 5 minutes and that it asks for `main`, and leaves `deploy/request.json` in its
+   data volume. That is all it does: it cannot run anything on the host. Without `FACTORY_DEPLOY_SECRET` (or with one
+   shorter than 32 characters) the address answers 404.
+3. On the host, the systemd unit `factory-deploy.path` notices the file and starts `factory-deploy.service`, which runs
+   `scripts/deploy-watch.sh`: it takes the request, runs `scripts/deploy.sh` (which pulls `main` itself, so a request
+   can never deploy anything else) and leaves `deploy/result.json`. The whole output is added to
+   `/var/log/factory-deploy.log`. One deploy runs at a time; merges during a deploy lead to one more deploy after it.
+4. The dashboard's minute round posts the result to the owner in Slack and renames it `result.told.json`.
+
+**Set it up once:**
+
+1. On the server, in the install folder, put a long random secret in `deploy.env` (only the dashboard reads this file;
+   the worker and the gateway never see it), then recreate the dashboard:
+
+   ```sh
+   umask 077; printf 'FACTORY_DEPLOY_SECRET=%s\n' "$(openssl rand -hex 32)" > deploy.env
+   docker compose up -d factory
+   ```
+
+2. Install the watcher, as root, from the install folder with the factory running: `sudo scripts/install-deploy-watch.sh`.
+3. In Cloudflare Zero Trust, under Access, create a **service token** (for example `factory-deploy`). Then add a
+   **self-hosted application** for the factory's hostname with the path `api/v1/deploy`, and one policy with the
+   action **Service Auth** that includes only that service token. A path's own application takes precedence over the
+   one for the whole hostname, so the rest of the factory keeps its usual sign-in.
+4. In GitHub, under the repository's Settings, Environments, create `factory-production`, allow only the `main`
+   branch, and add four environment secrets: `FACTORY_DEPLOY_URL` (`https://<factory hostname>/api/v1/deploy`),
+   `FACTORY_DEPLOY_SECRET` (the value in `deploy.env`), `FACTORY_ACCESS_CLIENT_ID` and `FACTORY_ACCESS_CLIENT_SECRET`
+   (the service token's).
+
+Until all four secrets are set, the `deploy` job only notes that the automatic deploy is not set up. To stop automatic
+deploys, run `sudo systemctl disable --now factory-deploy.path`; `scripts/deploy.sh` by hand still works as before.
+
+**Which commit runs.** `GET /api/v1/info` (signed in) answers
+`{"dashboard":{"commit","startedAt"},"worker":{"commit","seenAt"}}`. The image carries the commit it was built from
+(`scripts/deploy.sh` passes it as `FACTORY_COMMIT`), and the worker sends its own with each claim, so after a
+dashboard-only deploy the two can differ. Slack's `status` ends with the same in one line. A commit shows as `unknown`
+when the image was built without `scripts/deploy.sh`.
+
 ## Without Docker
 
 `npm run local -- --sign-in` runs the app and worker in one process, listens on `127.0.0.1` and requires sign-in. Put

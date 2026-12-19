@@ -22,6 +22,17 @@ export function errorResponse(
 }
 
 export async function readJson(request: Request, maxBytes: number): Promise<unknown> {
+  const text = await readText(request, maxBytes);
+
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new RequestError(400, "invalid_body", "Request body must be valid JSON");
+  }
+}
+
+/** A JSON request's body as it was sent, for checking a signature made over its bytes. */
+export async function readText(request: Request, maxBytes: number): Promise<string> {
   const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
 
   if (contentType !== "application/json") {
@@ -64,8 +75,7 @@ export async function readJson(request: Request, maxBytes: number): Promise<unkn
   }
 
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-    return JSON.parse(text) as unknown;
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
   } catch {
     throw new RequestError(400, "invalid_body", "Request body must be valid JSON");
   }

@@ -52,6 +52,10 @@ function open() {
     goals: f.goals,
     repositories: f.repositories,
     settings: f.settings,
+    info: () => ({
+      dashboard: { commit: "60de6eb4bb460fcfee7fb77e84634fb147c4e552", startedAt: "2026-12-19T10:09:42.000Z" },
+      worker: { commit: "60de6eb4bb460fcfee7fb77e84634fb147c4e552", seenAt: "2026-12-19T10:10:00.000Z" },
+    }),
     approveProduct: (goalId, plan) =>
       approveProduct(
         {
@@ -228,6 +232,7 @@ test("pause, resume, status and help", async () => {
   f.item();
   await f.message("status");
   expect(f.said.at(-1)?.text).toContain("1 waiting for you");
+  expect(f.said.at(-1)?.text).toContain("The factory runs 60de6eb.");
   await f.message("what can you do");
   expect(f.said.at(-1)?.text).toContain("pause");
 });

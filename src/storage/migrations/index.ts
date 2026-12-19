@@ -73,6 +73,7 @@ import { migration as m072 } from "./072-store-review-started.ts";
 import { migration as m073 } from "./073-store-follow-failures.ts";
 import { migration as m074 } from "./074-store-fix-goal.ts";
 import { migration as m075 } from "./075-store-blocked-notice.ts";
+import { migration as m076 } from "./076-factory-processes.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -152,6 +153,7 @@ export const migrations: readonly Migration[] = [
   m073,
   m074,
   m075,
+  m076,
 ];
 
 export const currentVersion = migrations.length;

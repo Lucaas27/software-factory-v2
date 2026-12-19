@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { cloudflareRead } from "../releases/cloudflare-read.ts";
 import { githubCommits } from "../releases/commits.ts";
 import { expoRead } from "../releases/expo-read.ts";
@@ -13,6 +14,7 @@ import { RepositoryStore } from "../storage/repositories.ts";
 import { SlackStore } from "../storage/slack.ts";
 import { StoreSubmissionStore } from "../storage/store-submissions.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { announceDeploy } from "./deploy-result.ts";
 import { githubProduction } from "./production-actions.ts";
 import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
@@ -126,6 +128,18 @@ export function createReleaseRound(
           } catch (error) {
             console.error(`[uptime] the uptime check failed: ${cause(error)}`);
           }
+        }
+
+        // How the last automatic deploy of the factory itself went, left in the data folder by the server's deploy service.
+        if (owner && bot) {
+          start("deploy", () =>
+            announceDeploy({
+              dataDir: dirname(databasePath),
+              post: async (text) => {
+                await postMessage(bot, owner, { text }, fetcher);
+              },
+            }),
+          );
         }
 
         // New kinds of error are read from Cloudflare with its own read token, not GitHub. Without the token, or while it
