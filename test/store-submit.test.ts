@@ -46,6 +46,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
   const dispatched: { owner: string; name: string; workflow: string; ref: string; inputs?: Record<string, string> }[] =
     [];
   const posts: { text: string; blocks: unknown }[] = [];
+  const refs: (string | undefined)[] = [];
   const state = {
     launched: options.launched ?? true,
     file: options.file ?? config(),
@@ -68,7 +69,10 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
       dispatched.push(input);
       if (state.dispatchFails) throw state.dispatchFails;
     },
-    post: async (message: { text: string; blocks: unknown }) => void posts.push(message),
+    post: async (message: { text: string; blocks: unknown }, ref?: string) => {
+      posts.push(message);
+      refs.push(ref);
+    },
     now: () => Date.parse(later),
   };
   const release = (over: Partial<FinishedRelease> = {}): FinishedRelease => ({
@@ -149,6 +153,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
     submissions,
     dispatched,
     posts,
+    refs,
     state,
     run,
     deps,
@@ -257,6 +262,14 @@ test("after an approval, a build release sends by itself, with its tap time as a
   });
   expect(w.posts).toHaveLength(1);
   expect(text(w.posts[0]!)).toContain("Sent v1.2.0's new build to Apple's review. I'll tell you when Apple decides.");
+});
+
+test("the automatic send's message is posted under its submission, so a reply to it is understood", async () => {
+  const w = world();
+  approvedAlready(w);
+  await w.run({ kind: "build" });
+  const sent = w.submissions.latest(w.repository.id)!;
+  expect(w.refs).toEqual([`${sent.id}:sent`]);
 });
 
 test("a failed automatic dispatch ends the submission and tells the owner", async () => {

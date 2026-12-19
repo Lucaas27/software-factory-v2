@@ -33,8 +33,8 @@ export type StoreSubmitDeps = {
     ref: string;
     inputs?: Record<string, string>;
   }): Promise<void>;
-  /** Tells the owner. Throws when Slack does not take it. */
-  post(message: SlackText): Promise<void>;
+  /** Tells the owner. Throws when Slack does not take it. `ref` is given when a reply to the message should be understood. */
+  post(message: SlackText, ref?: string): Promise<void>;
   now?: () => number;
 };
 
@@ -168,5 +168,6 @@ export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelea
     productionNote("Sent to Apple's review.", [
       `Sent v${release.version}'s new build to Apple's review. I'll tell you when Apple decides.`,
     ]),
+    `${sent.id}:sent`,
   );
 }

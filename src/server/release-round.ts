@@ -246,9 +246,14 @@ export function createReleaseRound(
 
           // Its own try too: what production did is told even when the staging watch or the proposals fail.
           try {
-            const post = async (message: SlackText) => {
+            const post = async (message: SlackText, ref?: string) => {
               try {
-                await postMessage(bot, owner, message, fetcher);
+                const sent = await postMessage(bot, owner, message, fetcher);
+
+                // A message about a submission is recorded, so a reply to it reaches the owner's answer.
+                if (ref) {
+                  slack.noted({ kind: "store", ref, channel: sent.channel, ts: sent.ts });
+                }
               } catch (error) {
                 // A message Slack will never take would keep this result from being recorded for good.
                 if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
