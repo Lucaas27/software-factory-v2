@@ -31,11 +31,15 @@ function withStore(run: (tokens: TokenStore) => void): void {
 
 test("each shared secret stores, reads back and shows only its last four characters", () =>
   withStore((tokens) => {
-    expect(sharedSecretNames).toHaveLength(6);
+    expect(sharedSecretNames).toHaveLength(7);
 
     for (const name of sharedSecretNames) {
-      expect(tokens.set(name, "secretvalue-wxyz")).toMatchObject({ name, source: "settings", hint: "wxyz" });
-      expect(tokens.read(name)).toBe("secretvalue-wxyz");
+      // The review contact is JSON and shows no part of its value.
+      const value = name === "app_review_contact" ? '{"firstName":"Ada","phone":"wxyz"}' : "secretvalue-wxyz";
+      const hint = name === "app_review_contact" ? "}" : "wxyz";
+
+      expect(tokens.set(name, value)).toMatchObject({ name, source: "settings", hint });
+      expect(tokens.read(name)).toBe(value);
     }
 
     expect(JSON.stringify(tokens.list())).not.toContain("secretvalue");
@@ -71,6 +75,7 @@ test("labels are plain words", () => {
     "App Store Connect key",
     "App Store Connect key ID",
     "App Store Connect issuer ID",
+    "App Review contact",
   ]);
 });
 

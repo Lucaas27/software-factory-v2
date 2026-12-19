@@ -41,6 +41,9 @@ test("every shape the template prints is read back unchanged", () => {
       bookmark: "0000-abc-123",
       bookmarkAt: "2026-12-18T10:00:00.000Z",
     },
+    { step: "store", ok: true, state: "submitted", version: "1.0.0", appId: "6471234567" },
+    { step: "store", ok: true, state: "waiting_for_build" },
+    { step: "store", ok: false, version: "1.0.1", reason: "Apple refused the key" },
     { step: "restore", ok: true, bookmark: "0000-abc-123", bookmarkAt: "2026-12-18T10:00:00.000Z" },
   ];
 
@@ -156,4 +159,23 @@ test("the production addresses and database id are read back, and bad ones are d
     step: "release",
     ok: true,
   });
+});
+
+test("a store marker with an unknown state or a bad app id is read without them", () => {
+  const wrap = (value: object) => `<!-- factory-production ${JSON.stringify(value)} -->`;
+
+  expect(parseProductionMarker(wrap({ step: "store", ok: true, state: "exploded", appId: "12ab" }))).toEqual({
+    step: "store",
+    ok: true,
+  });
+});
+
+test("the newest store marker among a commit's comments is found by its step", () => {
+  const comments = [
+    marker({ step: "store", ok: true, state: "waiting_for_build" }, 1),
+    marker({ step: "release", ok: true }, 2),
+    marker({ step: "store", ok: true, state: "approved" }, 3),
+  ];
+
+  expect(lastProductionMarker(comments, "store")?.state).toBe("approved");
 });

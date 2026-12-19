@@ -26,6 +26,8 @@ export const goalInput = z
     product: z.boolean().optional(),
     // A product shown first as a design the owner approves: for a new repository, or one that has screens already.
     design: z.enum(["new", "existing"]).optional(),
+    // Prepares the app for the App Store: the plan must hold the fixed launch jobs.
+    storeLaunch: z.boolean().optional(),
   })
   .strict();
 
@@ -53,6 +55,8 @@ export type Goal = {
   design?: "new" | "existing";
   // Builds the sample-data app: the next phase waits until the owner says it looks right, which is `lookedAt`.
   lookCheck?: true;
+  // Prepares the app for the App Store. Set when the goal is made.
+  storeLaunch?: true;
   lookedAt?: number;
   // Made from the owner's words on how a look-check goal differs from its design.
   fixesGoalId?: string;
@@ -202,6 +206,7 @@ const goalRow = z.object({
   product: z.number().int().default(0),
   design: z.enum(["new", "existing"]).nullable().default(null),
   look_check: z.number().int().default(0),
+  store_launch: z.number().int().default(0),
   looked_at: z.number().int().nullable().default(null),
   fixes_goal_id: z.string().nullable().default(null),
 });
@@ -241,6 +246,7 @@ function toGoal(value: unknown): Goal {
     ...(row.product ? { product: true } : {}),
     ...(row.design ? { design: row.design } : {}),
     ...(row.look_check ? { lookCheck: true } : {}),
+    ...(row.store_launch ? { storeLaunch: true } : {}),
     ...(row.looked_at === null ? {} : { lookedAt: row.looked_at }),
     ...(row.fixes_goal_id ? { fixesGoalId: row.fixes_goal_id } : {}),
     ...(row.parent_goal_id ? { parentId: row.parent_goal_id, phase: row.phase ?? 1 } : {}),
@@ -268,8 +274,8 @@ export class GoalStore {
       this.db
         .prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
-          model, effort, planner_provider, planner_model, planner_effort, product, design)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          model, effort, planner_provider, planner_model, planner_effort, product, design, store_launch)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -287,6 +293,7 @@ export class GoalStore {
           data.planner?.effort ?? null,
           data.product && (data.repositoryId !== NEW_PROJECT_ID || data.design === "new") ? 1 : 0,
           data.design ?? null,
+          data.storeLaunch ? 1 : 0,
         );
 
       // A designed product has no chat first: its planner asks its questions itself.

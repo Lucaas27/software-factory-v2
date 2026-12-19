@@ -29,6 +29,8 @@ const tokenNames = [
   // The factory's own read-only tokens for watching production. Not shared: never copied to a repository.
   "cloudflare_read",
   "expo_read",
+  // The name, phone and email Apple's reviewers may use, as JSON. Shared, so it is copied like the keys.
+  "app_review_contact",
 ] as const;
 export type TokenName = (typeof tokenNames)[number];
 export const tokenName = z.enum(tokenNames);
@@ -41,6 +43,7 @@ export const sharedSecretNames = [
   "app_store_connect_key",
   "app_store_connect_key_id",
   "app_store_connect_issuer",
+  "app_review_contact",
 ] as const satisfies readonly TokenName[];
 export const requiredSharedSecrets = ["cloudflare", "expo"] as const satisfies readonly TokenName[];
 
@@ -52,6 +55,7 @@ export const actionsSecretNames: Record<(typeof sharedSecretNames)[number], stri
   app_store_connect_key: "APP_STORE_CONNECT_KEY",
   app_store_connect_key_id: "APP_STORE_CONNECT_KEY_ID",
   app_store_connect_issuer: "APP_STORE_CONNECT_ISSUER",
+  app_review_contact: "APP_REVIEW_CONTACT",
 };
 
 const sharedSecretLabels: Record<(typeof sharedSecretNames)[number], string> = {
@@ -61,6 +65,7 @@ const sharedSecretLabels: Record<(typeof sharedSecretNames)[number], string> = {
   app_store_connect_key: "App Store Connect key",
   app_store_connect_key_id: "App Store Connect key ID",
   app_store_connect_issuer: "App Store Connect issuer ID",
+  app_review_contact: "App Review contact",
 };
 
 /** Plain words for a shared secret, for messages. */
@@ -95,8 +100,32 @@ export const tokenValue = tokenValueUpTo(1_024);
 // The App Store Connect key is a whole .p8 file as base64, so it is longer than any token.
 const longTokenValue = tokenValueUpTo(4_096);
 
+// The review contact is a small JSON object with names and a phone number, so it may hold spaces.
+const contactValue = z
+  .string()
+  .trim()
+  .min(8)
+  .max(1_024)
+  .refine((value) => {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+    } catch {
+      return false;
+    }
+  }, "The review contact must be a JSON object");
+
+// The review contact holds a name and phone number, so no part of its value is shown.
+function hintOf(name: TokenName, token: string): string {
+  return name === "app_review_contact" ? "}" : token.slice(-4);
+}
+
 /** The rule for a value saved under this name. */
 export function tokenValueFor(name: TokenName) {
+  if (name === "app_review_contact") {
+    return contactValue;
+  }
+
   return name === "app_store_connect_key" ? longTokenValue : tokenValue;
 }
 
@@ -171,7 +200,7 @@ export class TokenStore {
       INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (name) DO UPDATE SET sealed = excluded.sealed, hint = excluded.hint, updated_at = excluded.updated_at
     `)
-      .run(name, seal(key, token, context(name)), token.slice(-4), now);
+      .run(name, seal(key, token, context(name)), hintOf(name, token), now);
 
     // Signing in replaces any GitHub token saved by hand before; the app no longer shows those.
     if (name === "github_account") {

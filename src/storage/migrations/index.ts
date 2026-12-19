@@ -67,6 +67,7 @@ import { migration as m066 } from "./066-shared-secrets.ts";
 import { migration as m067 } from "./067-app-releases.ts";
 import { migration as m068 } from "./068-app-production.ts";
 import { migration as m069 } from "./069-production-watch.ts";
+import { migration as m070 } from "./070-store-launch.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -140,6 +141,7 @@ export const migrations: readonly Migration[] = [
   m067,
   m068,
   m069,
+  m070,
 ];
 
 export const currentVersion = migrations.length;
