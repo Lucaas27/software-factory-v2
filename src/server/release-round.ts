@@ -18,6 +18,7 @@ import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { storePoster } from "./store-post.ts";
 import { followStoreReviews } from "./store-review.ts";
 import { afterRelease, type StoreSubmitDeps } from "./store-submit.ts";
 import { checkUsage } from "./usage-check.ts";
@@ -216,20 +217,11 @@ export function createReleaseRound(
           // Apple's review is followed on its own: it reads a comment list and may start a workflow, and neither should
           // slow the watches. Each message is recorded as a store message, so a reply in its thread is understood.
           if (owner && bot) {
-            const post = async (message: SlackText, ref: string) => {
-              try {
-                const sent = await postMessage(bot, owner, message, fetcher);
-
-                slack.noted({ kind: "store", ref, channel: sent.channel, ts: sent.ts });
-              } catch (error) {
-                // A message Slack will never take would hold the state back for good, so it is let go.
-                if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
-                  throw error;
-                }
-
-                console.error(`[store] Slack would not take a message: ${error.code}`);
-              }
-            };
+            const post = storePoster({
+              send: (message) => postMessage(bot, owner, message, fetcher),
+              noted: (message) => slack.noted(message),
+              label: "store",
+            });
 
             start("store", () =>
               followStoreReviews({
@@ -246,23 +238,11 @@ export function createReleaseRound(
 
           // Its own try too: what production did is told even when the staging watch or the proposals fail.
           try {
-            const post = async (message: SlackText, ref?: string) => {
-              try {
-                const sent = await postMessage(bot, owner, message, fetcher);
-
-                // A message about a submission is recorded, so a reply to it reaches the owner's answer.
-                if (ref) {
-                  slack.noted({ kind: "store", ref, channel: sent.channel, ts: sent.ts });
-                }
-              } catch (error) {
-                // A message Slack will never take would keep this result from being recorded for good.
-                if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
-                  throw error;
-                }
-
-                console.error(`[production] Slack would not take a message: ${error.code}`);
-              }
-            };
+            const post = storePoster({
+              send: (message) => postMessage(bot, owner, message, fetcher),
+              noted: (message) => slack.noted(message),
+              label: "production",
+            });
 
             await watchProduction({
               production,
