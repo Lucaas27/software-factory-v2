@@ -938,8 +938,14 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.if, /^always\(\)/);
   assert.match(cleanup.if, /steps\.push\.outputs\.code_set == 'true'/);
   assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
-  // Once the submit PATCH was sent, Apple may be reviewing whatever it answered, so the code stays.
-  assert.match(cleanup.if, /steps\.send\.outputs\.submit_sent != 'true'/);
+  // When the submit PATCH got no answer, Apple may be reviewing, so the code stays and the summary says so.
+  assert.equal(cleanup.env.SUBMIT_SENT, "${{ steps.send.outputs.submit_sent }}");
+  assert.match(cleanup.run, /\[ "\$SUBMIT_SENT" = true \]/);
+  assert.ok(cleanup.run.indexOf('"$SUBMIT_SENT" = true') < cleanup.run.indexOf("store-submit.mjs state"));
+  assert.match(cleanup.run, /echo "kept=true" >> "\$GITHUB_OUTPUT"/);
+  const summary = storeStep("summary");
+  assert.equal(summary.env.CODE_KEPT, "${{ steps.cleanup.outputs.kept }}");
+  assert.match(summary.run, /\[ "\$CODE_KEPT" = true \].*The reviewer code is still set on the production Worker\./);
   assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
   assert.match(cleanup.run, /not found/);
   // After a failed send the version's own state decides; in review or unreadable keeps the code.

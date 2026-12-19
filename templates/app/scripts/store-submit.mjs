@@ -213,8 +213,8 @@ export async function ensureFreePrice(api, appId) {
   return true;
 }
 
-// `beforeSubmit` runs just before the submit PATCH, so a caller can tell afterwards that Apple may have taken it.
-export async function submitForReview(api, appId, versionId, beforeSubmit = () => {}) {
+// `onNoAnswer` runs when the submit PATCH got no answer or a 5xx: Apple may have taken it. A 4xx means it took nothing.
+export async function submitForReview(api, appId, versionId, onNoAnswer = () => {}) {
   // A run that stopped after making the submission leaves one waiting; it is reused, never doubled.
   // Unproven: the filter names, from Apple's documentation.
   const open = await api(
@@ -231,7 +231,9 @@ export async function submitForReview(api, appId, versionId, beforeSubmit = () =
     // An item for another version would go to review with this one. Apple documents removing an item
     // (DELETE /v1/reviewSubmissionItems/{id}); cancelling is for submissions that were already sent.
     for (const item of items.data) {
-      if (ofVersion(item) === versionId) continue;
+      // Items for other things (events, product pages) are not ours to remove.
+      const other = ofVersion(item);
+      if (!text(other) || other === versionId) continue;
       if (!text(item?.id)) throw unexpected("a review submission item has no id");
       await api(`/v1/reviewSubmissionItems/${item.id}`, { method: "DELETE" });
     }
@@ -263,11 +265,15 @@ export async function submitForReview(api, appId, versionId, beforeSubmit = () =
       },
     });
   }
-  beforeSubmit();
-  await api(`/v1/reviewSubmissions/${id}`, {
-    method: "PATCH",
-    body: { data: { type: "reviewSubmissions", id, attributes: { submitted: true } } },
-  });
+  try {
+    await api(`/v1/reviewSubmissions/${id}`, {
+      method: "PATCH",
+      body: { data: { type: "reviewSubmissions", id, attributes: { submitted: true } } },
+    });
+  } catch (error) {
+    if (!(error?.status >= 400 && error.status < 500)) onNoAnswer();
+    throw error;
+  }
 }
 
 // in_review, approved, rejected or cancelled. A state this script does not know counts as still in review.
@@ -359,7 +365,7 @@ const commands = {
     const appId = required("APP_ID");
     await attachBuild(api, required("VERSION_ID"), required("BUILD_ID"));
     const priced = await ensureFreePrice(api, appId);
-    // A lost answer to the PATCH leaves Apple's state unknown, so the workflow must keep the reviewer code from here on.
+    // No answer to the PATCH leaves Apple's state unknown, so the workflow must keep the reviewer code.
     await submitForReview(api, appId, required("VERSION_ID"), () => {
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "submit_sent=true\n");
     });

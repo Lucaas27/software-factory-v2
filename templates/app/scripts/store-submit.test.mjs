@@ -327,23 +327,54 @@ test("submitForReview keeps the right item, deletes the stale one and adds nothi
   );
 });
 
-test("submitForReview tells the caller before it sends the submit PATCH, even when the PATCH then fails", async () => {
-  const events = [];
-  const api = fakeApi({
-    "GET /v1/apps/123/reviewSubmissions": { data: [] },
-    "POST /v1/reviewSubmissions": { data: { id: "rs1" } },
-    "POST /v1/reviewSubmissionItems": { data: { id: "i1" } },
-    "PATCH /v1/reviewSubmissions/rs1": () => {
-      events.push("patch");
-      throw new Error("timed out");
-    },
+test("submitForReview reports a failed submit PATCH only when Apple gave no answer or a 5xx", async () => {
+  const run = async (failure) => {
+    const seen = [];
+    const api = fakeApi({
+      "GET /v1/apps/123/reviewSubmissions": { data: [] },
+      "POST /v1/reviewSubmissions": { data: { id: "rs1" } },
+      "POST /v1/reviewSubmissionItems": { data: { id: "i1" } },
+      "PATCH /v1/reviewSubmissions/rs1": () => {
+        if (failure) throw failure;
+        return { data: { id: "rs1" } };
+      },
+    });
+    const outcome = await submitForReview(api, "123", "v1", () => seen.push("no answer")).then(
+      () => "ok",
+      (error) => error.message,
+    );
+    return { seen, outcome };
+  };
+  assert.deepEqual(await run(new Error("did not answer")), { seen: ["no answer"], outcome: "did not answer" });
+  assert.deepEqual(await run(Object.assign(new Error("down"), { status: 503 })), {
+    seen: ["no answer"],
+    outcome: "down",
   });
-  await assert.rejects(() => submitForReview(api, "123", "v1", () => events.push("before")), /timed out/);
-  assert.deepEqual(events, ["before", "patch"]);
+  assert.deepEqual(await run(Object.assign(new Error("refused"), { status: 409 })), { seen: [], outcome: "refused" });
+  assert.deepEqual(await run(null), { seen: [], outcome: "ok" });
   const early = fakeApi({ "GET /v1/apps/123/reviewSubmissions": new Error("boom") });
   const seen = [];
-  await assert.rejects(() => submitForReview(early, "123", "v1", () => seen.push("before")), /boom/);
+  await assert.rejects(() => submitForReview(early, "123", "v1", () => seen.push("x")), /boom/);
   assert.deepEqual(seen, []);
+});
+
+test("submitForReview leaves items that are not for an App Store version alone", async () => {
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": {
+      data: [
+        { id: "i1", relationships: { appStoreVersion: { data: { id: "v1" } } } },
+        { id: "i5", relationships: { appEvent: { data: { id: "e1" } } } },
+        { id: "i6", relationships: { appStoreVersion: { data: null } } },
+      ],
+    },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.equal(
+    api.calls.some((c) => c.method === "DELETE"),
+    false,
+  );
 });
 
 test("neverSent is true only for an editable version with no submission waiting or in review", async () => {
