@@ -98,7 +98,10 @@ calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, an
    `scripts/deploy-watch.sh`: it takes the request, runs `scripts/deploy.sh` (which pulls `main` itself, so a request
    can never deploy anything else) and leaves `deploy/result.json`. The whole output is added to
    `/var/log/factory-deploy.log`. One deploy runs at a time; merges during a deploy lead to one more deploy after it.
-4. The dashboard's minute round posts the result to the owner in Slack and renames it `result.told.json`.
+   The service runs as root, the same as `sudo scripts/deploy.sh` by hand, but makes its changes in the data volume as
+   the dashboard's user. A deploy stopped halfway (the 2-hour limit, a restart) still leaves a failed result.
+4. The dashboard's minute round posts the result to the owner in Slack and renames it `result.told.json`. If Slack
+   cannot be reached, it tries again on the next round.
 
 **Set it up once:**
 

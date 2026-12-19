@@ -20,13 +20,39 @@ log=${FACTORY_DEPLOY_LOG:-/dev/null}
 
 [ -f "$dir/request.json" ] || exit 0
 
+# The folder belongs to the dashboard's user. Run as root, every change in it is made as that user, so a link someone
+# planted there can never make root write to another file.
+as_owner() {
+  if [ "$(id -u)" = 0 ]; then
+    setpriv --reuid="$(stat -c %u "$dir")" --regid="$(stat -c %g "$dir")" --clear-groups -- "$@"
+  else
+    "$@"
+  fi
+}
+
+# Writes result.json: under a new name first, then moved into place whole, so the dashboard never reads half of it.
+finish() {
+  ok=$1 commit=$2
+  # A JSON string: no control characters, and backslashes and quotes escaped.
+  summary=$(printf '%s' "$3" | tr -d '\000-\037\177' | cut -c1-500 | sed 's/\\/\\\\/g; s/"/\\"/g')
+
+  printf '{"ok":%s,"commit":%s,"summary":"%s","finishedAt":"%s"}\n' \
+    "$ok" "$commit" "$summary" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" |
+    as_owner sh -c 't=$(mktemp "$1/.result.XXXXXX") && cat >"$t" && chmod 644 "$t" && mv -f "$t" "$1/result.json"' \
+      sh "$dir"
+  finished=1
+}
+
 # Taken before the deploy starts, so a merge during it leaves a new request for the next run.
-rm -f "$dir/request.json"
+as_owner rm -f "$dir/request.json"
 
 output=$(mktemp)
-trap 'rm -f "$output" "$dir/.result.tmp"' EXIT
+finished=""
+# Stopped halfway (systemd's time limit, a shutdown) or failed in this script: the owner still hears of it.
+trap 'exit 1' TERM INT HUP
+trap '[ -n "$finished" ] || finish false null "DEPLOY FAILED: the deploy was stopped before it finished"; rm -f "$output"' EXIT
 
-{ echo "=== deploy asked for at $(date -u +%Y-%m-%dT%H:%M:%SZ)"; } >>"$log"
+echo "=== deploy asked for at $(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$log"
 
 # deploy.sh works on the checkout it is run from.
 status=0
@@ -45,11 +71,4 @@ elif [ -z "$last" ] || [ "${last#DEPLOY OK}" != "$last" ]; then
   last="DEPLOY FAILED: the deploy ended without saying how it went"
 fi
 
-# A JSON string: no control characters, and backslashes and quotes escaped.
-summary=$(printf '%s' "$last" | tr -d '\000-\037' | cut -c1-500 | sed 's/\\/\\\\/g; s/"/\\"/g')
-
-printf '{"ok":%s,"commit":%s,"summary":"%s","finishedAt":"%s"}\n' \
-  "$ok" "$commit" "$summary" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$dir/.result.tmp"
-chmod 644 "$dir/.result.tmp"
-# Moved into place whole, so the dashboard never reads half a result.
-mv "$dir/.result.tmp" "$dir/result.json"
+finish "$ok" "$commit" "$last"

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -55,7 +55,7 @@ test("a long reason is cut, and markup in it is never read as a link or a mentio
   expect(posted[0]!.length).toBeLessThanOrEqual(260);
 });
 
-test("when Slack cannot be told, the result stays for the next round", async () => {
+test("when Slack cannot be told, the result is told on a later round", async () => {
   result({ ok: true, commit: sha, summary: "DEPLOY OK", finishedAt: "2026-12-19T10:12:00Z" });
 
   await expect(
@@ -66,7 +66,28 @@ test("when Slack cannot be told, the result stays for the next round", async () 
       },
     }),
   ).rejects.toThrow("Slack is down");
-  expect(existsSync(join(dir, "deploy", "result.json"))).toBe(true);
+  await announceDeploy({ dataDir: dir, post });
+
+  expect(posted).toEqual(["The factory was deployed: 60de6eb is running."]);
+  expect(readdirSync(join(dir, "deploy"))).toEqual(["result.told.json"]);
+});
+
+test("a deploy that finishes while the last one is being told is told next, not lost", async () => {
+  result({ ok: true, commit: sha, summary: "DEPLOY OK", finishedAt: "2026-12-19T10:12:00Z" });
+
+  await announceDeploy({
+    dataDir: dir,
+    post: async (text) => {
+      posted.push(text);
+      result({ ok: false, commit: null, summary: "DEPLOY FAILED: the worker logged a failure", finishedAt: "x" });
+    },
+  });
+  await announceDeploy({ dataDir: dir, post });
+
+  expect(posted).toEqual([
+    "The factory was deployed: 60de6eb is running.",
+    "The factory deploy failed: the worker logged a failure",
+  ]);
 });
 
 test("a result that cannot be read is set aside, so it is not tried every round", async () => {

@@ -44,9 +44,13 @@ cat >"$units/factory-deploy.service" <<UNIT
 Description=Deploy the factory
 After=docker.service
 
+# As root, the same as running scripts/deploy.sh by hand with sudo: it starts the backup service and drives Docker.
+# deploy-watch.sh changes files in the data volume only as the dashboard's user.
 [Service]
 Type=oneshot
 WorkingDirectory=$root
+# systemd sets no home for a system service; git and docker read their settings from it.
+Environment=HOME=/root
 Environment=FACTORY_DEPLOY_DIR=$data/deploy
 Environment=FACTORY_DEPLOY_LOG=/var/log/factory-deploy.log
 ExecStart=/bin/sh $here/deploy-watch.sh

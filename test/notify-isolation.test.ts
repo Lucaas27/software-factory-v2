@@ -53,8 +53,9 @@ test("a worker's agent environment is an allowlist, so a Slack address in the pr
   }
 });
 
-test("the local launcher drops Slack settings for worker and gateway processes", () => {
+test("the local launcher drops Slack settings and the deploy secret for worker and gateway processes", () => {
   const launcher = readFileSync("scripts/local.mjs", "utf8");
 
-  expect(launcher).toMatch(/if \(workerOnly \|\| gatewayOnly\)[\s\S]{0,200}FACTORY_NOTIFY_SLACK_/);
+  expect(launcher).toMatch(/if \(workerOnly \|\| gatewayOnly\)[\s\S]{0,300}FACTORY_NOTIFY_SLACK_/);
+  expect(launcher).toMatch(/if \(workerOnly \|\| gatewayOnly\)[\s\S]{0,300}FACTORY_DEPLOY_SECRET/);
 });

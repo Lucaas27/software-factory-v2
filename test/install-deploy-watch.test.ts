@@ -49,6 +49,7 @@ esac`,
     expect(service).toContain(`ExecStart=/bin/sh ${resolve("scripts/deploy-watch.sh")}`);
     expect(service).toContain("Environment=FACTORY_DEPLOY_DIR=/var/lib/docker/volumes/factory-data/_data/deploy");
     expect(service).toContain("Type=oneshot");
+    expect(service).toContain("Environment=HOME=/root");
     // A deploy waits for the running job, which can take a while.
     expect(service).toContain("TimeoutStartSec=2h");
     const calls = readFileSync(join(folder, "calls"), "utf8");

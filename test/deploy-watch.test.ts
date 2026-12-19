@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -92,5 +92,39 @@ describe.skipIf(process.platform === "win32")("scripts/deploy-watch.sh", () => {
     expect(done.status).toBe(0);
     expect(existsSync(join(folder, "ran"))).toBe(false);
     expect(existsSync(join(deployDir, "result.json"))).toBe(false);
+  });
+  test("a file planted in the folder is never written through", () => {
+    const outside = join(folder, "outside");
+    writeFileSync(outside, "keep");
+    symlinkSync(outside, join(deployDir, ".result.tmp"));
+    request();
+    run(`"DEPLOY OK: ${sha} is running."`);
+
+    expect(readFileSync(outside, "utf8")).toBe("keep");
+    expect(result()).toMatchObject({ ok: true });
+  });
+
+  test("a deploy that is stopped halfway still leaves a result", async () => {
+    const script = join(folder, "slow-deploy.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch "${folder}/ran"\nsleep 30\n`, { mode: 0o755 });
+    request();
+    const child = spawn("sh", ["scripts/deploy-watch.sh"], {
+      detached: true,
+      stdio: "ignore",
+      env: { NODE_ENV: "test", PATH: process.env.PATH, FACTORY_DEPLOY_DIR: deployDir, FACTORY_DEPLOY_SCRIPT: script },
+    });
+    const exited = new Promise((done) => child.on("exit", done));
+
+    for (let i = 0; i < 100 && !existsSync(join(folder, "ran")); i++) {
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    // As systemd does when the deploy runs too long: every process of the service is stopped.
+    process.kill(-child.pid!, "SIGTERM");
+    await exited;
+
+    expect(result()).toMatchObject({
+      ok: false,
+      summary: "DEPLOY FAILED: the deploy was stopped before it finished",
+    });
   });
 });

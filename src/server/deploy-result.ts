@@ -1,4 +1,4 @@
-import { readFile, rename } from "node:fs/promises";
+import { access, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -15,7 +15,9 @@ const maxReason = 200;
 
 /**
  * Tells the owner how the last automatic deploy went. The server's deploy service leaves result.json in the data
- * folder; once told, it is renamed so it is told only once. If Slack fails, it is left for the next round.
+ * folder. It is first moved aside to result.telling.json, so a deploy that finishes meanwhile leaves a new result.json
+ * instead of being renamed away unread; once told, it becomes result.told.json. If Slack fails, the moved-aside result
+ * is told on the next round.
  */
 export async function announceDeploy({
   dataDir,
@@ -25,21 +27,31 @@ export async function announceDeploy({
   post: (text: string) => Promise<void>;
 }): Promise<void> {
   const folder = join(dataDir, "deploy");
-  const file = join(folder, "result.json");
-  let text: string;
+  const telling = join(folder, "result.telling.json");
 
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return;
+  if (!(await exists(telling))) {
+    try {
+      await rename(join(folder, "result.json"), telling);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return;
+      }
+
+      throw error;
     }
-
-    throw error;
   }
 
-  await post(message(text));
-  await rename(file, join(folder, "result.told.json"));
+  await post(message(await readFile(telling, "utf8")));
+  await rename(telling, join(folder, "result.told.json"));
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function message(text: string): string {
