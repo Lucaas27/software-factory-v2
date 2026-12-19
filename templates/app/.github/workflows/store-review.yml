@@ -173,6 +173,8 @@ jobs:
           for FIELD in firstName lastName phone email; do
             VALUE=$(printf %s "$APP_REVIEW_CONTACT" | jq -r --arg f "$FIELD" '.[$f] // empty' 2>/dev/null) || { echo "The App Review contact is not valid JSON."; exit 1; }
             [ -n "$VALUE" ] || { echo "The App Review contact has no $FIELD."; exit 1; }
+            # Masking covers only the first line of a value, so a second line could reach the logs.
+            case "$VALUE" in *$'\n'*) echo "A field of the App Review contact has more than one line."; exit 1 ;; esac
             printf '::add-mask::%s\n' "$VALUE"
           done
           EMAIL=$(printf %s "$APP_REVIEW_CONTACT" | jq -r '.email')
@@ -256,13 +258,16 @@ jobs:
           STATE=$(printf %s "$OUT" | jq -r '.state')
           [[ "$APP_ID" =~ ^[0-9]{1,20}$ ]] || { echo "The app id was not digits."; exit 1; }
           [[ "$STATE" =~ ^(in_review|approved|rejected|cancelled)$ ]] || { echo "The review state was not recognised."; exit 1; }
-          # Once the review has ended the reviewer code is deleted. A secret that is already gone is fine; the state is only
-          # reported after this worked, so a failed delete is tried again by the next check.
+          # Once the review has ended the reviewer code is deleted. A secret that is already gone is fine. The state is
+          # reported even when the delete fails: the review ended, so there is nothing left to check, and the factory
+          # tells the owner that the code is still in the app. It stops working after 10 wrong tries.
+          CODE_LEFT=false
           if [ "$STATE" != in_review ]; then
             API=$(node scripts/names.mjs worker "{{slug}}" api-production)
-            DELETED=$(npx wrangler secret delete REVIEW_SIGN_IN_CODE --name "$API" 2>&1) || { printf %s "$DELETED" | grep -qiE "not found|10056" || { echo "The reviewer code could not be removed."; exit 1; }; }
+            DELETED=$(npx wrangler secret delete REVIEW_SIGN_IN_CODE --name "$API" 2>&1) || { printf %s "$DELETED" | grep -qiE "not found|10056" || CODE_LEFT=true; }
           fi
           echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "code_left=$CODE_LEFT" >> "$GITHUB_OUTPUT"
           echo "state=$STATE" >> "$GITHUB_OUTPUT"
       - name: Note a cancellation
         if: cancelled()
@@ -289,6 +294,7 @@ jobs:
           STATE_STEP: ${{ steps.state.outcome }}
           CHECK_STATE: ${{ steps.state.outputs.state }}
           CHECK_APP_ID: ${{ steps.state.outputs.app_id }}
+          CODE_LEFT: ${{ steps.state.outputs.code_left }}
           BUILD_APP_ID: ${{ steps.build.outputs.app_id }}
           BUILD_VERSION: ${{ steps.build.outputs.version }}
           INPUT_VERSION: ${{ inputs.version }}
@@ -306,7 +312,10 @@ jobs:
           elif [ "$KEYS" != success ]; then REASON="A key the store review needs is missing. Add it in Settings, then try again."
           elif [ "$ACTION" = check ]; then
             if [ "$STATE_STEP" != success ]; then REASON="Reading the review state failed. It is tried again later."
-            else OK=true; STATE="$CHECK_STATE"; VERSION="$INPUT_VERSION"; APP_ID="$CHECK_APP_ID"
+            else
+              OK=true; STATE="$CHECK_STATE"; VERSION="$INPUT_VERSION"; APP_ID="$CHECK_APP_ID"
+              # A fixed sentence the factory knows, so it can tell the owner without failing the review.
+              if [ "$CODE_LEFT" = true ]; then REASON="The reviewer code could not be removed."; fi
             fi
           elif [ "$LISTING" != success ]; then REASON="The store listing is not valid, so nothing was sent."
           elif [ "$BUILD" != success ]; then REASON="Looking for the build in App Store Connect failed, so nothing was sent."

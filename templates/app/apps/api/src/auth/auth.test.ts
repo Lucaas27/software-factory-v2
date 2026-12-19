@@ -100,6 +100,66 @@ describe("auth switched on", () => {
       expect((await signIn(auth, reviewerEmail, "123456")).status).toBe(200);
     });
 
+    // Better Auth counts wrong tries per emailed code, and a new code request starts the count again. The fixed code
+    // is the same every time, so the reviewer address keeps its own count per code value, in D1.
+    const wrongTries = async (auth: ReturnType<typeof createAuth>, tries: number, via = "sign-in") => {
+      for (let done = 0; done < tries; ) {
+        await askForCode(auth, reviewerEmail);
+        for (let i = 0; i < 3 && done < tries; i++, done++) {
+          const res =
+            via === "sign-in"
+              ? await signIn(auth, reviewerEmail, "654321")
+              : await post(auth, "check-verification-otp", { email: reviewerEmail, type: "sign-in", otp: "654321" });
+          expect(res.status).toBeGreaterThanOrEqual(400);
+        }
+      }
+    };
+
+    it("stops the fixed code after 10 wrong tries in all, however often a new code is asked for", async () => {
+      const mailer = createFakeMailer();
+      const auth = createAuth({ ...options(mailer), reviewCode: "246810" });
+      await wrongTries(auth, 9);
+      await askForCode(auth, reviewerEmail);
+      expect((await signIn(auth, reviewerEmail, "246810")).status).toBe(200);
+      await wrongTries(auth, 1);
+      await askForCode(auth, reviewerEmail);
+      expect((await signIn(auth, reviewerEmail, "246810")).status).toBeGreaterThanOrEqual(400);
+      // Nothing is mailed: the random code that replaces it goes to nobody.
+      expect(mailer.sent).toHaveLength(0);
+    });
+
+    it("counts wrong tries on every route that takes a code, and refuses the code on all of them once stopped", async () => {
+      const auth = createAuth({ ...options(createFakeMailer()), reviewCode: "135791" });
+      await wrongTries(auth, 5);
+      await wrongTries(auth, 5, "check");
+      const res = await post(auth, "check-verification-otp", { email: reviewerEmail, type: "sign-in", otp: "135791" });
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      // A code that was already issued is refused too, without asking for a new one.
+      expect((await signIn(auth, reviewerEmail, "135791")).status).toBeGreaterThanOrEqual(400);
+    });
+
+    it("lets a new review code sign in again, and counts nobody else's wrong tries", async () => {
+      const old = createAuth({ ...options(createFakeMailer()), reviewCode: "246812" });
+      await wrongTries(old, 10);
+      await askForCode(old, reviewerEmail);
+      expect((await signIn(old, reviewerEmail, "246812")).status).toBeGreaterThanOrEqual(400);
+      const fresh = createAuth({ ...options(createFakeMailer()), reviewCode: "246813" });
+      await askForCode(fresh, reviewerEmail);
+      expect((await signIn(fresh, reviewerEmail, "246813")).status).toBe(200);
+      const before = await env.DB.prepare("SELECT COUNT(*) AS n FROM reviewer_code_tries").first<{ n: number }>();
+      await askForCode(fresh, "person@example.com");
+      for (let i = 0; i < 3; i++) await signIn(fresh, "person@example.com", "000000");
+      const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM reviewer_code_tries").first<{ n: number }>();
+      expect(after?.n).toBe(before?.n);
+    });
+
+    it("keeps no readable code in the table", async () => {
+      const auth = createAuth({ ...options(createFakeMailer()), reviewCode: "246814" });
+      await wrongTries(auth, 1);
+      const rows = await env.DB.prepare("SELECT * FROM reviewer_code_tries").all();
+      expect(JSON.stringify(rows.results)).not.toContain("246814");
+    });
+
     it("matches the address without regard to case", async () => {
       const mailer = createFakeMailer();
       const auth = createAuth({ ...options(mailer), reviewCode: "123456" });

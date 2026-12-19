@@ -226,6 +226,8 @@ jobs:
           APP_VARIANT: production
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           VERSION: ${{ inputs.version }}
+          # The version the app shows, as in the build; the fingerprint leaves it out, so this changes no native decision.
+          APP_VERSION: ${{ inputs.version }}
           # Inlined into the bundle by an update; the phone reports its errors to this address.
           EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
         run: |
@@ -241,6 +243,8 @@ jobs:
           APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          # Apple refuses a new build on a version it has already approved, so each build carries its release's version.
+          APP_VERSION: ${{ inputs.version }}
         run: |
           cd apps/mobile
           ASC_FILE="$RUNNER_TEMP/asc-key.p8"

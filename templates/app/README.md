@@ -51,7 +51,7 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   `production` concurrency group, so it never overlaps a release. `submit` runs the listing check, finds the newest
   processed build of the store app (only one uploaded after `after` when that is set), makes the App Store version from
   the build's own version, then in one step: makes a 6-digit reviewer code, masks it and each field of the
-  `APP_REVIEW_CONTACT` secret (JSON `firstName`, `lastName`, `phone`, `email`), writes a temporary listing
+  `APP_REVIEW_CONTACT` secret (JSON `firstName`, `lastName`, `phone`, `email`; a field with more than one line is refused, since masking covers only the first line), writes a temporary listing
   (`scripts/store-submit.mjs listing`: the privacy and support addresses, the contact and, when `review.demoRequired`,
   `app-review@example.com` with the code), copies it over `apps/mobile/store.config.json` in the throwaway checkout, runs
   `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
@@ -59,7 +59,9 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   has no price schedule, and sends the version to review. With no build yet the run succeeds with state
   `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted unless the version is in review or the state cannot be read (then the next check handles it). `check` reads the
   version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
-  secret already gone is fine); the state is reported only after that worked. Each run leaves one `store` marker.
+  secret already gone is fine). The state is reported even when that delete fails: the marker is then `ok: true` with the
+  state and the reason `The reviewer code could not be removed.`, and the factory tells the owner. A check that cannot read
+  Apple's state is a failed marker, which the factory tries again an hour later. Each run leaves one `store` marker.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
@@ -75,6 +77,12 @@ Apple's reviewer signs in as `app-review@example.com`. When the Worker secret `R
 that address gets the code from the secret and no mail is sent for it. Without the secret, or with any other value, the
 address signs in like anyone else, by mail nobody receives. The secret is set only while a review is pending and removed
 when it ends; the account shows only sample data.
+
+The code is the same at every request, so Better Auth's own limit (3 wrong tries per code, started again by each new code
+request) cannot stop guessing. The reviewer address therefore has a count of its own: 10 wrong codes in all for one code
+value, kept in the D1 table `reviewer_code_tries` under a SHA-256 of the code (migration `0002_reviewer_code_tries.sql`).
+A wrong code on any route that takes one counts. Once the count is reached the fixed code is refused and no longer handed
+out again: a new code request makes a random one that is mailed to nobody. A new review has a new code, so it starts at 0.
 
 ## Store listing
 
@@ -187,8 +195,11 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
     free tier, that one `appStoreVersion` item is enough in a review submission, and which age-rating fields EAS accepts
     after Apple's 2025 questionnaire change.
 
-  Proven by a test: Better Auth's attempt limit (3 wrong codes) applies to the fixed reviewer code
+  Proven by a test: the reviewer code stops working after 10 wrong tries in all, across new code requests
   (`apps/api/src/auth/auth.test.ts`).
+- The production build step sets `APP_VERSION` so each build carries its release's version (Apple refuses a new build on an
+  approved version). That EAS Build's servers see this variable from the Actions step is not confirmed; if a build still
+  carries 1.0.0, put the version in the build another way.
 
 ### Watching production
 

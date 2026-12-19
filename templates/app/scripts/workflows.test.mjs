@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { parse } from "yaml";
 
@@ -498,6 +500,14 @@ test("release.yml ships the phone only after the live check passed, from the las
   assert.match(stepOf("summary").run, /OUT_FP="\$FINGERPRINT"/);
 });
 
+test("release.yml gives the phone app the release's own version, so a new build is never an old version", () => {
+  // Apple refuses a new build on a version it has approved. The fingerprint leaves the version out, so this does not
+  // turn an update into a build; the update carries it too, so the version the app shows stays the release's.
+  for (const id of ["phone_build", "phone_update"]) {
+    assert.equal(stepOf(id).env.APP_VERSION, "${{ inputs.version }}", id);
+  }
+});
+
 test("release.yml says exactly what is live when only the phone release failed", () => {
   const { run } = stepOf("summary");
   assert.ok(
@@ -944,4 +954,65 @@ test("store-review.yml posts a store marker on the input sha, from a job with no
     assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
   assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
   assert.equal(marker.steps[0].with["persist-credentials"], false);
+});
+
+test("store-review.yml refuses a contact field with more than one line, before masking it", () => {
+  const push = storeStep("push").run;
+  const loop = push.slice(push.indexOf("for FIELD in"), push.indexOf("EMAIL=$("));
+  assert.match(loop, /\*\$'\\n'\*/);
+  assert.ok(loop.indexOf("$'\\n'") < loop.indexOf("::add-mask::"), "the check comes before the mask");
+  const run = (contact) =>
+    spawnSync("bash", ["-c", loop], { env: { ...process.env, APP_REVIEW_CONTACT: contact }, encoding: "utf8" });
+  const good = { firstName: "A", lastName: "B", phone: "+10000000", email: "a@b.test" };
+  assert.equal(run(JSON.stringify(good)).status, 0);
+  const bad = run(JSON.stringify({ ...good, lastName: "B\nsecond line" }));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /more than one line/);
+  assert.doesNotMatch(bad.stdout, /second line/);
+});
+
+test("store-review.yml reports the review state even when the reviewer code could not be removed", () => {
+  const state = storeStep("state");
+  assert.doesNotMatch(state.run, /could not be removed\."; exit 1/);
+  assert.match(state.run, /echo "code_left=\$CODE_LEFT" >> "\$GITHUB_OUTPUT"/);
+  const summary = storeStep("summary");
+  assert.equal(summary.env.CODE_LEFT, "${{ steps.state.outputs.code_left }}");
+  const out = (env) => {
+    const dir = mkdtempSync(`${tmpdir()}/store-summary-`);
+    const file = `${dir}/output`;
+    try {
+      spawnSync("bash", ["-c", summary.run], {
+        env: {
+          ...process.env,
+          ACTION: "check",
+          VALIDATE: "success",
+          CHECKOUT: "success",
+          ANCESTOR: "success",
+          NODE: "success",
+          INSTALL: "success",
+          KEYS: "success",
+          STATE_STEP: "success",
+          CHECK_STATE: "approved",
+          CHECK_APP_ID: "42",
+          INPUT_VERSION: "1.2.3",
+          CLEANUP: "skipped",
+          GITHUB_OUTPUT: file,
+          ...env,
+        },
+      });
+      return readFileSync(file, "utf8");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const left = out({ CODE_LEFT: "true" });
+  assert.match(left, /^ok=true$/m);
+  assert.match(left, /^state=approved$/m);
+  assert.match(left, /^reason=The reviewer code could not be removed\.$/m);
+  const clean = out({ CODE_LEFT: "false" });
+  assert.match(clean, /^ok=true$/m);
+  assert.match(clean, /^reason=$/m);
+  // A failed submit run is still a failure.
+  const failed = out({ ACTION: "submit", LISTING: "failure" });
+  assert.match(failed, /^ok=false$/m);
 });
