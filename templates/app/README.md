@@ -57,7 +57,7 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
   secrets `REVIEW_SIGN_IN_CODE` and `SUPPORT_EMAIL`. Then it attaches the build, sets the price to Free only when the app
   has no price schedule, and sends the version to review. With no build yet the run succeeds with state
-  `waiting_for_build`. If the code was set and the send did not finish, the code is deleted again. `check` reads the
+  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted unless the version is in review or the state cannot be read (then the next check handles it). `check` reads the
   version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
   secret already gone is fine); the state is reported only after that worked. Each run leaves one `store` marker.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
@@ -177,10 +177,12 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   - that `PENDING_APPLE_RELEASE` is the state an automatic release waits in (it counts as approved);
   - that `eas metadata:push --profile production` works with an App Store Connect key from the environment
     (`EXPO_ASC_API_KEY_PATH`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) and no prompt, reads the file copied over
-    `apps/mobile/store.config.json` with its relative screenshot paths, and puts the listing on the version taken from
-    the app config, which must equal the build's version;
+    `apps/mobile/store.config.json` with its relative screenshot paths, and puts the listing on `apple.version`, which the
+    temporary copy sets to the chosen build's version (the field is used but not yet run against Apple);
   - that `wrangler secret delete` runs without a prompt in CI and says "not found" for a missing secret;
-  - that a build without export compliance answers can be sent to review.
+  - that `ios.config.usesNonExemptEncryption: false` in `app.config.ts` is enough for Apple to skip the export compliance
+    question;
+  - that a retry finds a half-made review submission with `filter[state]=READY_FOR_REVIEW&filter[platform]=IOS`.
 
 ### Watching production
 

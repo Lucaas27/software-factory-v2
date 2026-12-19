@@ -850,6 +850,9 @@ test("store-review.yml removes the temporary listing and the key in the step tha
   assert.match(push, /\$RUNNER_TEMP\/store\.config\.temp\.json/);
   assert.match(push, /eas-cli metadata:push --profile production/);
   assert.equal(storeStep("push").env.APP_VARIANT, "production");
+  assert.match(push, /metadata:push --profile production --non-interactive/);
+  // The listing is pinned to the chosen build's version.
+  assert.equal(storeStep("push").env.VERSION, "${{ steps.build.outputs.version }}");
   for (const id of ["build", "version", "send", "state"]) {
     assert.match(storeStep(id).run, /trap 'rm -f "\$ASC_KEY_FILE"' EXIT/, id);
   }
@@ -889,6 +892,11 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
   assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
   assert.match(cleanup.run, /not found/);
+  // After a failed send the version's own state decides; in review or unreadable keeps the code.
+  assert.match(cleanup.run, /store-submit\.mjs state/);
+  assert.match(cleanup.run, /\[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]/);
+  assert.ok(cleanup.run.indexOf("store-submit.mjs state") < cleanup.run.indexOf("wrangler secret delete"));
+  assert.equal(cleanup.env.VERSION, "${{ steps.build.outputs.version }}");
   const state = storeStep("state").run;
   assert.match(state, /\[ "\$STATE" != in_review \]/);
   assert.match(state, /wrangler secret delete REVIEW_SIGN_IN_CODE/);

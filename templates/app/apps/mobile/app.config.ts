@@ -24,7 +24,9 @@ const config: ExpoConfig = {
   version: "1.0.0",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
-  ios: { bundleIdentifier: appId },
+  // The app uses only standard HTTPS, so it declares no non-exempt encryption. Without this Apple holds every build at
+  // "Missing Compliance" and it cannot be sent to review.
+  ios: { bundleIdentifier: appId, config: { usesNonExemptEncryption: false } },
   android: { package: appId },
   plugins: ["expo-router"],
   // A new native fingerprint means a new build; anything else ships as an update.

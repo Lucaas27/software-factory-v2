@@ -14,22 +14,29 @@ const APP_ID = /^\d{1,20}$/;
 // A version Apple still lets us change. Anything else is in review, live or being processed.
 const EDITABLE = new Set([
   "PREPARE_FOR_SUBMISSION",
+  "READY_FOR_REVIEW",
   "DEVELOPER_REJECTED",
   "REJECTED",
   "METADATA_REJECTED",
   "INVALID_BINARY",
 ]);
+// Both Apple's newer state names (appVersionState) and the older ones (appStoreState) are listed.
 const REVIEW_STATES = {
   WAITING_FOR_REVIEW: "in_review",
   IN_REVIEW: "in_review",
+  READY_FOR_REVIEW: "in_review",
   PENDING_DEVELOPER_RELEASE: "approved",
-  PROCESSING_FOR_APP_STORE: "approved",
-  READY_FOR_SALE: "approved",
-  // Apple's name while an automatic release is waiting to go out; it is past review, so it counts as approved.
   PENDING_APPLE_RELEASE: "approved",
+  PROCESSING_FOR_APP_STORE: "approved",
+  PROCESSING_FOR_DISTRIBUTION: "approved",
+  READY_FOR_SALE: "approved",
+  READY_FOR_DISTRIBUTION: "approved",
+  ACCEPTED: "approved",
   REJECTED: "rejected",
   METADATA_REJECTED: "rejected",
+  INVALID_BINARY: "rejected",
   DEVELOPER_REJECTED: "cancelled",
+  REPLACED_WITH_NEW_VERSION: "cancelled",
 };
 
 const text = (value) => typeof value === "string" && value !== "";
@@ -207,30 +214,46 @@ export async function ensureFreePrice(api, appId) {
 }
 
 export async function submitForReview(api, appId, versionId) {
-  const made = await api("/v1/reviewSubmissions", {
-    method: "POST",
-    body: {
-      data: {
-        type: "reviewSubmissions",
-        attributes: { platform: "IOS" },
-        relationships: { app: { data: { type: "apps", id: appId } } },
-      },
-    },
-  });
-  const id = made?.data?.id;
-  if (!text(id)) throw unexpected("the review submission has no id");
-  await api("/v1/reviewSubmissionItems", {
-    method: "POST",
-    body: {
-      data: {
-        type: "reviewSubmissionItems",
-        relationships: {
-          reviewSubmission: { data: { type: "reviewSubmissions", id } },
-          appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
+  // A run that stopped after making the submission leaves one waiting; it is reused, never doubled.
+  // Unproven: the filter names, from Apple's documentation.
+  const open = await api(
+    `/v1/apps/${appId}/reviewSubmissions?filter[state]=READY_FOR_REVIEW&filter[platform]=IOS&limit=10`,
+  );
+  if (!Array.isArray(open?.data)) throw unexpected("the review submission list");
+  let id = open.data.find((item) => text(item?.id))?.id;
+  let hasItem = false;
+  if (id) {
+    const items = await api(`/v1/reviewSubmissions/${id}/items?include=appStoreVersion&limit=50`);
+    if (!Array.isArray(items?.data)) throw unexpected("the review submission items");
+    hasItem = items.data.some((item) => item?.relationships?.appStoreVersion?.data?.id === versionId);
+  } else {
+    const made = await api("/v1/reviewSubmissions", {
+      method: "POST",
+      body: {
+        data: {
+          type: "reviewSubmissions",
+          attributes: { platform: "IOS" },
+          relationships: { app: { data: { type: "apps", id: appId } } },
         },
       },
-    },
-  });
+    });
+    id = made?.data?.id;
+    if (!text(id)) throw unexpected("the review submission has no id");
+  }
+  if (!hasItem) {
+    await api("/v1/reviewSubmissionItems", {
+      method: "POST",
+      body: {
+        data: {
+          type: "reviewSubmissionItems",
+          relationships: {
+            reviewSubmission: { data: { type: "reviewSubmissions", id } },
+            appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
+          },
+        },
+      },
+    });
+  }
   await api(`/v1/reviewSubmissions/${id}`, {
     method: "PATCH",
     body: { data: { type: "reviewSubmissions", id, attributes: { submitted: true } } },
@@ -248,13 +271,16 @@ export async function reviewState(api, appId, versionString) {
 
 // A copy of the listing with what must never be committed: addresses, the contact and the reviewer's sign-in.
 // Throws in plain words and never prints a value.
-export function listingWithContact(config, { contact, apiUrl, code }) {
+export function listingWithContact(config, { contact, apiUrl, code, version }) {
   if (!ADDRESS.test(apiUrl ?? "")) throw new Error("The API address is not a plain https address.");
   if (!CODE.test(code ?? "")) throw new Error("The reviewer code must be 6 digits.");
   for (const field of ["firstName", "lastName", "phone", "email"]) {
     if (!text(contact?.[field])) throw new Error(`The review contact has no ${field}.`);
   }
+  if (!/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version ?? "")) throw new Error("The version must look like 1.2.3.");
   const copy = structuredClone(config);
+  // EAS Metadata otherwise takes the version from the app config; this keeps the listing on the build's version.
+  copy.apple.version = version;
   copy.apple.info["en-US"] ??= {};
   const info = copy.apple.info["en-US"];
   info.privacyPolicyUrl = `${apiUrl}/privacy`;
@@ -319,7 +345,12 @@ const commands = {
     writeFileSync(
       to,
       JSON.stringify(
-        listingWithContact(config, { contact, apiUrl: required("API_URL"), code: required("REVIEW_CODE") }),
+        listingWithContact(config, {
+          contact,
+          apiUrl: required("API_URL"),
+          code: required("REVIEW_CODE"),
+          version: required("VERSION"),
+        }),
         null,
         2,
       ),

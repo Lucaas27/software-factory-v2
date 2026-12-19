@@ -233,41 +233,96 @@ test("ensureFreePrice passes on an error that is not a missing schedule", async 
 
 test("submitForReview creates the submission, adds the version, then submits", async () => {
   const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [] },
     "POST /v1/reviewSubmissions": { data: { id: "rs1" } },
     "POST /v1/reviewSubmissionItems": { data: { id: "i1" } },
     "PATCH /v1/reviewSubmissions/rs1": { data: { id: "rs1" } },
   });
   await submitForReview(api, "123", "v1");
   assert.deepEqual(
-    api.calls.map((c) => `${c.method} ${c.path}`),
-    ["POST /v1/reviewSubmissions", "POST /v1/reviewSubmissionItems", "PATCH /v1/reviewSubmissions/rs1"],
+    api.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`),
+    [
+      "GET /v1/apps/123/reviewSubmissions",
+      "POST /v1/reviewSubmissions",
+      "POST /v1/reviewSubmissionItems",
+      "PATCH /v1/reviewSubmissions/rs1",
+    ],
   );
-  assert.deepEqual(api.calls[0].body.data.attributes, { platform: "IOS" });
-  assert.deepEqual(api.calls[1].body.data.relationships.appStoreVersion.data, { type: "appStoreVersions", id: "v1" });
-  assert.deepEqual(api.calls[2].body.data.attributes, { submitted: true });
+  assert.match(api.calls[0].path, /filter\[state\]=READY_FOR_REVIEW/);
+  assert.match(api.calls[0].path, /filter\[platform\]=IOS/);
+  assert.deepEqual(api.calls[1].body.data.attributes, { platform: "IOS" });
+  assert.deepEqual(api.calls[2].body.data.relationships.appStoreVersion.data, { type: "appStoreVersions", id: "v1" });
+  assert.deepEqual(api.calls[3].body.data.attributes, { submitted: true });
 });
 
-test("reviewState maps every Apple state", () => {
+test("submitForReview reuses a waiting submission and adds the item only when it is missing", async () => {
+  const item = { relationships: { appStoreVersion: { data: { type: "appStoreVersions", id: "v1" } } } };
+  const withItem = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [item] },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(withItem, "123", "v1");
+  assert.deepEqual(
+    withItem.calls.map((c) => c.method),
+    ["GET", "GET", "PATCH"],
+  );
+  const without = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [] },
+    "POST /v1/reviewSubmissionItems": { data: { id: "i2" } },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(without, "123", "v1");
+  assert.deepEqual(
+    without.calls.map((c) => c.method),
+    ["GET", "GET", "POST", "PATCH"],
+  );
+  assert.equal(
+    without.calls.some((c) => c.path === "/v1/reviewSubmissions" && c.method === "POST"),
+    false,
+  );
+});
+
+test("ensureVersion reuses a version a half-finished run left ready for review", async () => {
+  const api = fakeApi({
+    "GET /v1/apps/123/appStoreVersions": {
+      data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: "READY_FOR_REVIEW" } }],
+    },
+  });
+  assert.deepEqual(await ensureVersion(api, "123", "1.0.0"), { id: "v1", state: "READY_FOR_REVIEW" });
+});
+
+test("reviewState maps every Apple state, in both name sets", () => {
   const cases = {
     WAITING_FOR_REVIEW: "in_review",
     IN_REVIEW: "in_review",
+    READY_FOR_REVIEW: "in_review",
     PENDING_DEVELOPER_RELEASE: "approved",
+    PENDING_APPLE_RELEASE: "approved",
     PROCESSING_FOR_APP_STORE: "approved",
+    PROCESSING_FOR_DISTRIBUTION: "approved",
     READY_FOR_SALE: "approved",
+    READY_FOR_DISTRIBUTION: "approved",
+    ACCEPTED: "approved",
     REJECTED: "rejected",
     METADATA_REJECTED: "rejected",
+    INVALID_BINARY: "rejected",
     DEVELOPER_REJECTED: "cancelled",
+    REPLACED_WITH_NEW_VERSION: "cancelled",
     SOMETHING_NEW: "in_review",
   };
   return Promise.all(
-    Object.entries(cases).map(async ([apple, ours]) => {
-      const api = fakeApi({
-        "GET /v1/apps/123/appStoreVersions": {
-          data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: apple } }],
-        },
-      });
-      assert.equal(await reviewState(api, "123", "1.0.0"), ours, apple);
-    }),
+    Object.entries(cases).flatMap(([apple, ours]) =>
+      ["appVersionState", "appStoreState"].map(async (field) => {
+        const api = fakeApi({
+          "GET /v1/apps/123/appStoreVersions": {
+            data: [{ id: "v1", attributes: { versionString: "1.0.0", [field]: apple } }],
+          },
+        });
+        assert.equal(await reviewState(api, "123", "1.0.0"), ours, `${field} ${apple}`);
+      }),
+    ),
   );
 });
 
@@ -290,11 +345,17 @@ const BASE = {
 
 test("listingWithContact adds the addresses, contact and demo sign-in without touching the input", () => {
   const before = JSON.stringify(BASE);
-  const out = listingWithContact(BASE, { contact: CONTACT, apiUrl: "https://a.example.dev", code: "123456" });
+  const out = listingWithContact(BASE, {
+    contact: CONTACT,
+    apiUrl: "https://a.example.dev",
+    code: "123456",
+    version: "1.2.0",
+  });
   assert.equal(JSON.stringify(BASE), before);
   const info = out.apple.info["en-US"];
   assert.equal(info.privacyPolicyUrl, "https://a.example.dev/privacy");
   assert.equal(info.supportUrl, "https://a.example.dev/support");
+  assert.equal(out.apple.version, "1.2.0");
   assert.equal(info.title, "App");
   assert.deepEqual(
     { ...out.apple.review },
@@ -313,7 +374,12 @@ test("listingWithContact adds the addresses, contact and demo sign-in without to
 
 test("listingWithContact leaves out the demo account when none is required", () => {
   const config = { ...BASE, apple: { ...BASE.apple, review: { demoRequired: false, notes: "n" } } };
-  const out = listingWithContact(config, { contact: CONTACT, apiUrl: "https://a.example.dev", code: "123456" });
+  const out = listingWithContact(config, {
+    contact: CONTACT,
+    apiUrl: "https://a.example.dev",
+    code: "123456",
+    version: "1.2.0",
+  });
   assert.equal("demoUsername" in out.apple.review, false);
   assert.equal("demoPassword" in out.apple.review, false);
 });
@@ -321,13 +387,27 @@ test("listingWithContact leaves out the demo account when none is required", () 
 test("listingWithContact says which contact field is missing without printing values", () => {
   const bad = { ...CONTACT, phone: "" };
   assert.throws(
-    () => listingWithContact(BASE, { contact: bad, apiUrl: "https://a.example.dev", code: "123456" }),
+    () => listingWithContact(BASE, { contact: bad, apiUrl: "https://a.example.dev", code: "123456", version: "1.2.0" }),
     (error) => /phone/.test(error.message) && !error.message.includes("ada@owner.test"),
   );
-  assert.throws(() => listingWithContact(BASE, { contact: null, apiUrl: "https://a.example.dev", code: "123456" }));
-  assert.throws(() => listingWithContact(BASE, { contact: CONTACT, apiUrl: "http://x", code: "123456" }), /address/);
+  assert.throws(() =>
+    listingWithContact(BASE, { contact: null, apiUrl: "https://a.example.dev", code: "123456", version: "1.2.0" }),
+  );
+  assert.throws(
+    () => listingWithContact(BASE, { contact: CONTACT, apiUrl: "http://x", code: "123456", version: "1.2.0" }),
+    /address/,
+  );
   assert.throws(
     () => listingWithContact(BASE, { contact: CONTACT, apiUrl: "https://a.example.dev", code: "12" }),
     /code/,
   );
+});
+
+test("listingWithContact needs a version that looks like 1.2.3", () => {
+  for (const version of [undefined, "", "1.2", "v1.2.3"]) {
+    assert.throws(
+      () => listingWithContact(BASE, { contact: CONTACT, apiUrl: "https://a.example.dev", code: "123456", version }),
+      /version/,
+    );
+  }
 });

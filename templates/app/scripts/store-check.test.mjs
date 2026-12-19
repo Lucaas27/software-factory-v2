@@ -104,3 +104,8 @@ test("running the script on the template's file exits 0", () => {
   });
   assert.equal(result.status, 0, result.stderr);
 });
+
+test("the app config declares no non-exempt encryption, so Apple does not hold builds for compliance", () => {
+  const config = readFileSync(new URL("../apps/mobile/app.config.ts", import.meta.url), "utf8");
+  assert.match(config, /config:\s*\{\s*usesNonExemptEncryption:\s*false\s*\}/);
+});
