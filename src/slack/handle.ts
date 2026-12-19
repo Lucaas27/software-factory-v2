@@ -671,6 +671,15 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
       return "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
     }
 
+    const firstLine = words
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+
+    if (!firstLine) {
+      return "Tell me in words what to change about the listing, such as the name or the age rating.";
+    }
+
     const provider = deps.settings.get().enabledProviders[0];
 
     if (!provider) {
@@ -679,7 +688,7 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
     deps.goals.create({
       repositoryId: offer.repositoryId,
-      title: `Store listing: ${words.split("\n")[0]?.trim().slice(0, 100)}`,
+      title: `Store listing: ${firstLine.slice(0, 100)}`,
       description: words,
       provider,
     });

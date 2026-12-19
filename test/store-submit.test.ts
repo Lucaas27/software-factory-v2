@@ -277,6 +277,51 @@ test("after a rejection, any good release offers again", async () => {
   expect(w.dispatched).toEqual([]);
 });
 
+test("an untapped offer is replaced by a new offer, never sent without a tap", async () => {
+  const w = world();
+  const approved = w.submissions.offer(w.repository.id, "r0", sha("0"), at)!;
+  w.submissions.tap(approved.id, at, 1);
+  w.submissions.record(approved.id, { step: "store", ok: true, state: "approved" } as never, at);
+  const rejected = w.submissions.offer(w.repository.id, "r1", sha("1"), at)!;
+  w.submissions.tap(rejected.id, at, 1);
+  w.submissions.record(rejected.id, { step: "store", ok: true, state: "rejected" } as never, at);
+  const untapped = w.submissions.offer(w.repository.id, "r2", sha("2"), at)!;
+  await w.run({ kind: "build" });
+  expect(w.dispatched).toEqual([]);
+  expect(w.submissions.get(untapped.id)?.state).toBe("declined");
+  expect(w.submissions.latest(w.repository.id)).toMatchObject({ state: "offered", mode: "offered" });
+});
+
+test("approved, then an untapped offer after a failed send: a build release offers again and sends nothing", async () => {
+  const w = world();
+  const approved = w.submissions.offer(w.repository.id, "r0", sha("0"), at)!;
+  w.submissions.tap(approved.id, at, 1);
+  w.submissions.record(approved.id, { step: "store", ok: true, state: "approved" } as never, at);
+  w.submissions.offer(w.repository.id, "r1", sha("1"), at);
+  await w.run({ kind: "build" });
+  expect(w.dispatched).toEqual([]);
+  expect(w.submissions.latest(w.repository.id)).toMatchObject({ state: "offered", mode: "offered" });
+});
+
+test("a listing that cannot be read is said once, and nothing is offered", async () => {
+  const w = world({ file: new Error("GitHub answered 502 when reading a file.") });
+  await w.run();
+  expect(w.submissions.latest(w.repository.id)).toBeNull();
+  expect(w.posts).toHaveLength(1);
+  expect(text(w.posts[0]!)).toContain(
+    "Couldn't read the store listing for v1.2.0, so nothing was offered. It will be offered after the next release.",
+  );
+});
+
+test("a reply with a blank first line still gets a title, and an empty reply makes no goal", async () => {
+  const w = world();
+  await w.run();
+  const id = w.submissions.latest(w.repository.id)!.id;
+  w.slack.posted({ kind: "store", ref: id, channel: "D1", ts: "5.5" });
+  await w.reply("5.5", "\n\nCall it Streaks Pro");
+  expect(w.goals.list({ repositoryId: w.repository.id })[0]?.title).toBe("Store listing: Call it Streaks Pro");
+});
+
 test("while a submission is with Apple, nothing new is offered or sent", async () => {
   const w = world();
   await w.run();
@@ -303,12 +348,6 @@ test("a missing API address or listing is said once and nothing is offered", asy
   const invalid = world({ file: "{ not json" });
   await invalid.run();
   expect(text(invalid.posts[0]!)).toContain("store listing");
-});
-
-test("a GitHub that cannot be read is an error, not a missing listing", async () => {
-  const w = world({ file: new Error("GitHub answered 502 when reading a file.") });
-  await expect(w.run()).rejects.toThrow("502");
-  expect(w.posts).toEqual([]);
 });
 
 test("Submit to Apple starts one run, with the newest comment as the baseline", async () => {

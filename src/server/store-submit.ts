@@ -38,8 +38,9 @@ export type StoreSubmitDeps = {
   now?: () => number;
 };
 
-// A rejected, cancelled or lost submission needs the owner again; one that is still with Apple does not.
-const needsOwner = new Set(["rejected", "cancelled", "failed"]);
+// A rejected, cancelled or lost submission needs the owner again, and so does an offer nobody tapped: only a tap
+// sends the first time. One that is still with Apple does not.
+const needsOwner = new Set(["rejected", "cancelled", "failed", "offered"]);
 
 export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelease): Promise<void> {
   if (!release.ok) {
@@ -62,7 +63,23 @@ export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelea
   }
 
   const apiUrl = deps.production.production(repository.id).apiUrl;
-  const listing = await readStoreListing(deps.github, repository, release.sha);
+  let listing: Awaited<ReturnType<typeof readStoreListing>>;
+
+  try {
+    listing = await readStoreListing(deps.github, repository, release.sha);
+  } catch (error) {
+    console.error(
+      `[store] could not read the listing of ${repository.owner}/${repository.name}: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+    await deps.post(
+      productionNote("The store listing could not be read.", [
+        `Couldn't read the store listing for v${release.version}, so nothing was offered. It will be offered after the next release.`,
+      ]),
+    );
+
+    return;
+  }
+
   const missing = [
     ...(apiUrl ? [] : ["the API address of production"]),
     ...(listing ? [] : ["the store listing (apps/mobile/store.config.json)"]),
