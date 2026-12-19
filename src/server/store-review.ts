@@ -114,7 +114,7 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
       await end(
         deps,
         row,
-        { kind: "lost_follow", version: row.version, appId: row.appId, lost: true },
+        { kind: "lost_follow", version: row.version, appId: row.appId, lost: true, ...kept(row) },
         reason,
         round.at,
       );
@@ -169,7 +169,13 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
       if (row.state === "submitting") {
         await fail(deps, row, reason, round.at);
       } else {
-        await end(deps, row, { kind: "lost_follow", version: row.version, appId: row.appId }, reason, round.at);
+        await end(
+          deps,
+          row,
+          { kind: "lost_follow", version: row.version, appId: row.appId, ...kept(row) },
+          reason,
+          round.at,
+        );
       }
 
       return;
@@ -301,6 +307,10 @@ async function giveUp(deps: StoreReviewDeps, row: StoreSubmission, at: string, m
     at,
   );
 }
+
+// The reviewer code is set when the send starts, after the build is ready, so a row still waiting for a build has none.
+const kept = (row: StoreSubmission) =>
+  row.state === "in_review" || row.reviewStartedAt !== null ? { codeKept: true } : {};
 
 function overdue(row: StoreSubmission, nowMs: number): boolean {
   // A row from before the start was kept counts from its creation, the earliest it could have entered review. The

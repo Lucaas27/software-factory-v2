@@ -229,7 +229,7 @@ test("a lost check of a row Apple already has says the follow-up stopped, not th
 
   expect(w.posts.map((p) => p.text)).toEqual([
     "Apple has v1.0.0 for review.",
-    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
   ]);
   expect(w.row()?.state).toBe("failed");
 });
@@ -373,7 +373,7 @@ test("a check run that never reports fails the row two hours after its dispatch"
 
   expect(w.dispatched).toHaveLength(1);
   expect(w.posts.at(-1)?.text).toBe(
-    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
   );
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
 });
@@ -734,7 +734,7 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
+    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
   ]);
   expect(w.posts[0]?.ref).toBe(`${w.current.id}:failed`);
 
@@ -852,5 +852,21 @@ test("a row waiting for a build that cannot be checked for a day says following 
   expect(w.row()?.state).toBe("failed");
   expect(w.posts.map((p) => p.text)).toEqual([
     "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
+  ]);
+});
+
+test("a lost run of a row still waiting for a build leaves no line about the reviewer code, which is not set yet", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  w.posts.length = 0;
+  w.after(hour);
+  await w.run();
+  w.after(hour + 2 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
   ]);
 });

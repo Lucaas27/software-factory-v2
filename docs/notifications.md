@@ -153,19 +153,22 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   Store Connect (link). Reply here with what to change and I'll set a goal." (Apple's API gives the state but not the
   reason, so the reason is read in App Store Connect), "v1.2.0 was taken out of Apple's review in App Store Connect.",
   and "Still in Apple's review after 14 days. I've stopped checking." Two failures are told too: "Sending to Apple
-  failed: <reason>" (also when no result arrives for more than 2 hours; for a row Apple already has, "Following Apple's review stopped for
-  v1.2.0: The check stopped before it reported. Look in App Store Connect." instead). When a failed send left the reviewer
-  code set, the message adds "The reviewer sign-in code is still set on the API; the next send replaces it." and "Apple has not finished processing the build after 6
-  failed hourly checks in a row" (a send that could not be started also counts as one). A check that
-  cannot read the state is tried again an hour later; after 6 in a row it says "Apple's review state could not be read 6
-  times in a row. Look in App Store Connect." When a check reads the end of the review but cannot remove the reviewer's
-  sign-in code, the approved, rejected or cancelled message ends with "The reviewer sign-in code could not be removed
-  from the app; it stops working after 10 wrong tries." Once the send is with Apple, a check that cannot be started for
-  a day in a row ends the follow-up with "Following Apple's review stopped for v1.2.0: Couldn't start the check on
-  GitHub for a day. Look in App Store Connect." A first reply to a rejection makes a goal; a second reply while that
-  goal is not finished gets "A fix for this rejection is already under way: goal <goal id>" and makes nothing. A reply
-  to an approved or "submitted" message gets "nothing to answer". Slack text read from the repository is escaped and cut
-  at 120 characters.
+  failed: <reason>" (also when no result arrives for more than 2 hours), and "Apple has not finished processing the
+  build after 6 failed hourly checks in a row" (a send that could not be started also counts as one). When a failed send
+  left the reviewer code set, the first message adds "The reviewer sign-in code is still set on the API; the next send
+  replaces it." For a row Apple already has, a run that never reports ends the follow-up with "Following Apple's review
+  stopped for v1.2.0: The check stopped before it reported. Look in App Store Connect." Both stop messages of a row that
+  reached review (this one and the day-long one below) add the same reviewer-code line, because no later check removes
+  the code; a row still waiting for a build has no code yet, so it gets none. A check that cannot read the state is
+  tried again an hour later; after 6 in a row it says "Apple's review state could not be read 6 times in a row. Look in
+  App Store Connect." When a check reads the end of the review but cannot remove the reviewer's sign-in code, the
+  approved, rejected or cancelled message ends with "The reviewer sign-in code could not be removed from the app; it
+  stops working after 10 wrong tries." Once the send is with Apple, a check that cannot be started for a day in a row
+  ends the follow-up with "Following Apple's review stopped for v1.2.0: Couldn't start the check on GitHub for a day.
+  Look in App Store Connect." A first reply to a rejection makes a goal; a second reply while that goal is not finished
+  (a stuck one too) gets "A fix for this rejection is already under way: goal <goal id>" and makes nothing; cancel that
+  goal for a new reply to start a new one. A reply to an approved or "submitted" message gets "nothing to answer". Slack
+  text read from the repository is escaped and cut at 120 characters.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
   failed." with the reason.
 - **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."

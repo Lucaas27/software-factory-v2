@@ -562,6 +562,9 @@ export function productionNote(summary: string, lines: string[], repository: str
   return message(summary, blocks);
 }
 
+// A send or a follow-up ended while the reviewer sign-in code may still be set; no later check will remove it.
+const keptLine = " The reviewer sign-in code is still set on the API; the next send replaces it.";
+
 export type StoreReviewNews =
   | {
       kind: "submitted" | "approved" | "rejected" | "cancelled";
@@ -575,7 +578,7 @@ export type StoreReviewNews =
   // `codeKept`: the failed send left the reviewer sign-in code set, and the reason had the template's sentence for it.
   | { kind: "failed"; reason: string; codeKept?: boolean }
   // Following a row that was sent already stopped, because its checks could not be started.
-  | { kind: "lost_follow"; version: string | null; appId: string | null; lost?: boolean };
+  | { kind: "lost_follow"; version: string | null; appId: string | null; lost?: boolean; codeKept?: boolean };
 
 /**
  * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
@@ -591,7 +594,7 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
 
   if (news.kind === "failed") {
     // The line is fixed words, so it is never cut with the reason.
-    const kept = news.codeKept ? " The reviewer sign-in code is still set on the API; the next send replaces it." : "";
+    const kept = news.codeKept ? keptLine : "";
     const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}${kept}`;
 
     return productionNote(words, [words]);
@@ -605,7 +608,9 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   const left =
     "codeLeft" in news && news.codeLeft
       ? " The reviewer sign-in code could not be removed from the app; it stops working after 10 wrong tries."
-      : "";
+      : news.kind === "lost_follow" && news.codeKept
+        ? keptLine
+        : "";
   const connect = (before: string, after: string): SlackText => ({
     ...message(`${before} App Store Connect${after}${left}`, [
       {
