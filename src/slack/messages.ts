@@ -583,7 +583,7 @@ export type StoreReviewNews =
 export function storeReviewMessage(news: StoreReviewNews): SlackText {
   if (news.kind === "gave_up") {
     const words =
-      "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.";
+      "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.";
 
     return productionNote(words, [words]);
   }

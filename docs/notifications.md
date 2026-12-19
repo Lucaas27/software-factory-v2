@@ -153,7 +153,7 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   reason, so the reason is read in App Store Connect), "v1.2.0 was taken out of Apple's review in App Store Connect.",
   and "Still in Apple's review after 14 days. I've stopped checking." Two failures are told too: "Sending to Apple
   failed: <reason>" (also when no result arrives for 2 hours) and "Apple has not finished processing the build after 6
-  hours" (after 6 failed hourly checks in a row; a send that could not be started also counts as one). A check that
+  failed hourly checks in a row" (a send that could not be started also counts as one). A check that
   cannot read the state is tried again an hour later; after 6 in a row it says "Apple's review state could not be read 6
   times in a row. Look in App Store Connect." When a check reads the end of the review but cannot remove the reviewer's
   sign-in code, the approved, rejected or cancelled message ends with "The reviewer sign-in code could not be removed

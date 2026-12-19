@@ -278,7 +278,11 @@ async function giveUp(deps: StoreReviewDeps, row: StoreSubmission, at: string, m
 
   deps.submissions.record(
     row.id,
-    { step: "store", ok: false, reason: "Apple has not finished processing the build after 6 hours." },
+    {
+      step: "store",
+      ok: false,
+      reason: "Apple has not finished processing the build after 6 failed hourly checks in a row.",
+    },
     at,
   );
 }

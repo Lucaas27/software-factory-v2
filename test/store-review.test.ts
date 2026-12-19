@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { githubCommits } from "../src/releases/commits.ts";
 import { followStoreReviews, type StoreReviewDeps } from "../src/server/store-review.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
+import { AppProductionStore } from "../src/storage/app-production.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -215,6 +216,18 @@ test("two hours without a marker after the dispatch means failed", async () => {
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
 });
 
+test("a run that never reported ends its row after two hours, and stops counting as a production step", async () => {
+  const w = world();
+  const production = new AppProductionStore(w.f.path);
+  stores.push(production);
+  w.start();
+  expect(production.stepRunning(w.f.repository.id)).toBe(true);
+  w.after(2 * hour);
+  await w.run();
+  expect(w.row()?.state).toBe("failed");
+  expect(production.stepRunning(w.f.repository.id)).toBe(false);
+});
+
 test("waiting for a build is tried again an hour later with the same send, and six waits mean failed", async () => {
   const w = world();
   w.start({ auto: true });
@@ -242,7 +255,7 @@ test("waiting for a build is tried again an hour later with the same send, and s
 
   expect(w.row()).toMatchObject({ state: "failed", tries: 6 });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
+    "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.",
   ]);
 });
 
@@ -656,7 +669,7 @@ test("a dispatch that keeps failing for a waiting row counts as a try, and six t
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
+    "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.",
   ]);
 });
 
