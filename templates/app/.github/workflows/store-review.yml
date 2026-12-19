@@ -30,6 +30,9 @@ on:
         type: string
 permissions:
   contents: read
+# Shares the group with release, restore and setup, because wrangler secret put/delete can race a Worker deploy. GitHub
+# keeps one waiting run per group and a newer one cancels it, so the factory never starts a store run while another
+# production step runs.
 concurrency:
   group: production
   cancel-in-progress: false
@@ -217,7 +220,8 @@ jobs:
         id: cleanup
         # A code with no review behind it must not stay on the production Worker. When the send failed after Apple may
         # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and the
-        # next check that sees a final state deletes it.
+        # next check that sees a final state deletes it. A send that never reached Apple's review (the version is still
+        # editable and no submission waits or is in review) deletes the code at once, like a finished review does.
         if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
         shell: bash
         env:
@@ -232,7 +236,8 @@ jobs:
           trap 'rm -f "$ASC_KEY_FILE"' EXIT
           printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
           STATE=$(node scripts/store-submit.mjs state 2>/dev/null | jq -r '.state') || STATE=""
-          if [ -z "$STATE" ] || [ "$STATE" = in_review ]; then
+          UNSENT=$(node scripts/store-submit.mjs unsent 2>/dev/null | jq -r '.unsent') || UNSENT=""
+          if [ "$UNSENT" != true ] && { [ -z "$STATE" ] || [ "$STATE" = in_review ]; }; then
             echo "The review state is in review or unreadable, so the reviewer code stays until a check sees it end."
             exit 0
           fi

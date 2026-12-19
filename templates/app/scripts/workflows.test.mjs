@@ -942,8 +942,11 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.run, /not found/);
   // After a failed send the version's own state decides; in review or unreadable keeps the code.
   assert.match(cleanup.run, /store-submit\.mjs state/);
-  assert.match(cleanup.run, /\[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]/);
   assert.ok(cleanup.run.indexOf("store-submit.mjs state") < cleanup.run.indexOf("wrangler secret delete"));
+  // A send that never reached Apple's review deletes the code even though the version reads as in review.
+  assert.match(cleanup.run, /store-submit\.mjs unsent/);
+  assert.match(cleanup.run, /\[ "\$UNSENT" != true \] && \{ \[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]; \}/);
+  assert.ok(cleanup.run.indexOf("store-submit.mjs unsent") < cleanup.run.indexOf("wrangler secret delete"));
   assert.equal(cleanup.env.VERSION, "${{ steps.build.outputs.version }}");
   const state = storeStep("state").run;
   assert.match(state, /\[ "\$STATE" != in_review \]/);

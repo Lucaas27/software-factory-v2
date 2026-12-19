@@ -225,7 +225,15 @@ export async function submitForReview(api, appId, versionId) {
   if (id) {
     const items = await api(`/v1/reviewSubmissions/${id}/items?include=appStoreVersion&limit=50`);
     if (!Array.isArray(items?.data)) throw unexpected("the review submission items");
-    hasItem = items.data.some((item) => item?.relationships?.appStoreVersion?.data?.id === versionId);
+    const ofVersion = (item) => item?.relationships?.appStoreVersion?.data?.id;
+    hasItem = items.data.some((item) => ofVersion(item) === versionId);
+    // An item for another version would go to review with this one. Apple documents removing an item
+    // (DELETE /v1/reviewSubmissionItems/{id}); cancelling is for submissions that were already sent.
+    for (const item of items.data) {
+      if (ofVersion(item) === versionId) continue;
+      if (!text(item?.id)) throw unexpected("a review submission item has no id");
+      await api(`/v1/reviewSubmissionItems/${item.id}`, { method: "DELETE" });
+    }
   } else {
     const made = await api("/v1/reviewSubmissions", {
       method: "POST",
@@ -267,6 +275,20 @@ export async function reviewState(api, appId, versionString) {
   const state = stateOf(version);
   if (!text(state)) throw unexpected("the version has no state");
   return REVIEW_STATES[state] ?? "in_review";
+}
+
+// True when the version is still one Apple lets us change and no submission of the app is waiting or in review.
+// Anything else, even a state this script does not know, counts as maybe in review.
+export async function neverSent(api, appId, versionString) {
+  const [version] = await versionsOf(api, appId, versionString);
+  if (!version) throw new Error(`The App Store version ${versionString} was not found.`);
+  const state = stateOf(version);
+  if (!text(state)) throw unexpected("the version has no state");
+  if (!EDITABLE.has(state)) return false;
+  const query = "filter[state]=WAITING_FOR_REVIEW,IN_REVIEW&filter[platform]=IOS&limit=10";
+  const open = await api(`/v1/apps/${appId}/reviewSubmissions?${query}`);
+  if (!Array.isArray(open?.data)) throw unexpected("the review submission list");
+  return open.data.length === 0;
 }
 
 // A copy of the listing with what must never be committed: addresses, the contact and the reviewer's sign-in.
@@ -314,6 +336,12 @@ function connect() {
 
 // Each command prints one line of JSON for the workflow to read.
 const commands = {
+  // Whether a failed send never reached Apple's review, so the reviewer code can go. Unreadable or unsure is false.
+  async unsent() {
+    const api = connect();
+    const app = await findApp(api, required("BUNDLE_ID"));
+    return { appId: app.id, unsent: await neverSent(api, app.id, required("VERSION")) };
+  },
   async build() {
     const api = connect();
     const app = await findApp(api, required("BUNDLE_ID"));

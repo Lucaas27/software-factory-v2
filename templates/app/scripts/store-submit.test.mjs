@@ -9,6 +9,7 @@ import {
   findApp,
   listingWithContact,
   makeApi,
+  neverSent,
   newestBuild,
   reviewState,
   submitForReview,
@@ -282,6 +283,55 @@ test("submitForReview reuses a waiting submission and adds the item only when it
     without.calls.some((c) => c.path === "/v1/reviewSubmissions" && c.method === "POST"),
     false,
   );
+});
+
+test("submitForReview removes a stale item left by another version before adding the right one", async () => {
+  const stale = { id: "i9", relationships: { appStoreVersion: { data: { type: "appStoreVersions", id: "v0" } } } };
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [stale] },
+    "DELETE /v1/reviewSubmissionItems/i9": null,
+    "POST /v1/reviewSubmissionItems": { data: { id: "i2" } },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.deepEqual(
+    api.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`),
+    [
+      "GET /v1/apps/123/reviewSubmissions",
+      "GET /v1/reviewSubmissions/rs7/items",
+      "DELETE /v1/reviewSubmissionItems/i9",
+      "POST /v1/reviewSubmissionItems",
+      "PATCH /v1/reviewSubmissions/rs7",
+    ],
+  );
+});
+
+test("neverSent is true only for an editable version with no submission waiting or in review", async () => {
+  const ask = (state, submissions) =>
+    neverSent(
+      fakeApi({
+        "GET /v1/apps/123/appStoreVersions": {
+          data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: state } }],
+        },
+        "GET /v1/apps/123/reviewSubmissions": { data: submissions },
+      }),
+      "123",
+      "1.0.0",
+    );
+  assert.equal(await ask("PREPARE_FOR_SUBMISSION", []), true);
+  assert.equal(await ask("READY_FOR_REVIEW", []), true);
+  assert.equal(await ask("PREPARE_FOR_SUBMISSION", [{ id: "rs1" }]), false);
+  assert.equal(await ask("WAITING_FOR_REVIEW", []), false);
+  assert.equal(await ask("SOMETHING_NEW", []), false);
+  const api = fakeApi({
+    "GET /v1/apps/123/appStoreVersions": {
+      data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+    },
+    "GET /v1/apps/123/reviewSubmissions": { data: [] },
+  });
+  await neverSent(api, "123", "1.0.0");
+  assert.match(api.calls[1].path, /filter\[state\]=WAITING_FOR_REVIEW,IN_REVIEW/);
 });
 
 test("ensureVersion reuses a version a half-finished run left ready for review", async () => {
