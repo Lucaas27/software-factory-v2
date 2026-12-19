@@ -148,3 +148,23 @@ test("the planner prompt of a launch goal holds the launch rules", () => {
   expect(prompt).toContain("430x932");
   expect(plannerPrompt(goal)).not.toContain(storeLaunchRules);
 });
+
+test("a launch goal's plan cannot be swapped for phases", () => {
+  const f = open();
+  const goal = f.goals.create({
+    repositoryId: f.repository.id,
+    title: "First App Store launch",
+    provider: "claude",
+    storeLaunch: true,
+  });
+  f.attempt(goal.plannerJobId!, "ready");
+  f.db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(goal.plannerJobId);
+  const phases = {
+    summary: "s",
+    phases: [
+      { title: "a", description: "d" },
+      { title: "b", description: "d" },
+    ],
+  };
+  expect(() => f.goals.approvePhases(goal.id, phases)).toThrow("A launch plan lists its jobs, not phases.");
+});

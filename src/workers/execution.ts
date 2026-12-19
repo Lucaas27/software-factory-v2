@@ -2237,14 +2237,18 @@ export async function executeOneJob(
                     ? newProjectProblem(parsed.data)
                     : lease.plan.product
                       ? productProblem(parsed.data)
-                      : storeLaunchProblem(parsed.data, lease.plan.storeLaunch);
+                      : null;
+              // Every goal is held to it: a launch plan needs its parts, any other carries none.
+              const launchProblem = parsed.success ? storeLaunchProblem(parsed.data, lease.plan.storeLaunch) : null;
               planIssue = !parsed.success
                 ? `The plan is not valid: ${planProblem(parsed.error)}.`
                 : missing
                   ? `The plan is not valid: ${missing}.`
-                  : unknown.length
-                    ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
-                    : null;
+                  : launchProblem
+                    ? `The plan is not valid: ${launchProblem}.`
+                    : unknown.length
+                      ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
+                      : null;
               parsedPlan = parsed.success ? parsed.data : undefined;
             } catch {
               planIssue = "The plan file is not valid JSON.";

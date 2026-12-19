@@ -969,6 +969,10 @@ export class GoalStore {
       this.assertApprovable(goalId);
       const goal = this.get(goalId)!;
 
+      if (goal.storeLaunch) {
+        throw new GoalStateError("A launch plan lists its jobs, not phases.");
+      }
+
       if (goal.parentId) {
         throw new GoalStateError("A phase cannot be split again; plan its jobs");
       }
