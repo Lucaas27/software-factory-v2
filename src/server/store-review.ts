@@ -28,7 +28,10 @@ export type StoreReviewDeps = {
     StoreSubmissionStore,
     "open" | "due" | "record" | "dispatched" | "seen" | "get" | "checkFailed" | "dispatchFailed"
   >;
-  production: { production(repositoryId: string): { apiUrl: string | null } };
+  production: {
+    production(repositoryId: string): { apiUrl: string | null };
+    stepRunning(repositoryId: string): boolean;
+  };
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
   dispatch(input: {
@@ -107,6 +110,12 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
 
   // A run is out: wait for its marker rather than start another.
   if (!round.due || row.dispatchedAt !== null) {
+    return;
+  }
+
+  // The store run shares the production concurrency group: started during a release it could cancel a waiting one.
+  // The row stays due, and this is neither a failure nor a try.
+  if (deps.production.stepRunning(row.repositoryId)) {
     return;
   }
 

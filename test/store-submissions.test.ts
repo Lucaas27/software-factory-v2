@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { AppProductionStore } from "../src/storage/app-production.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { migration } from "../src/storage/migrations/070-store-launch.ts";
@@ -285,4 +286,50 @@ test("a goal remembers that it is a store launch", () => {
   expect(plain.storeLaunch).toBeUndefined();
   expect(launch.storeLaunch).toBe(true);
   expect(goals.get(launch.id)?.storeLaunch).toBe(true);
+});
+
+test("the production store counts a store run in flight as a running step, until its marker is read", () => {
+  const production = new AppProductionStore(path);
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  expect(production.stepRunning(repo)).toBe(true);
+  expect(production.stepRunning("other-repo")).toBe(false);
+  store.seen(row?.id ?? "", at(1), 3, at(hour));
+  expect(production.stepRunning(repo)).toBe(false);
+  store.dispatched(row?.id ?? "", at(hour), 3, null);
+  expect(production.stepRunning(repo)).toBe(true);
+  // A finished row keeps its dispatch time, and no longer counts.
+  store.record(row?.id ?? "", { step: "store", ok: true, state: "approved" }, at(2 * hour));
+  expect(production.stepRunning(repo)).toBe(false);
+  production.close();
+  store.close();
+});
+
+test("a release or restore tap is refused while a store run is in flight", () => {
+  const production = new AppProductionStore(path);
+  const store = new StoreSubmissionStore(path);
+  const repositories = new RepositoryStore(path);
+  const app = repositories.ensure({ provider: "github", owner: "acme", name: "streaks", defaultBranch: "main" }).id;
+  const propose = (n: number) =>
+    production.propose({
+      repositoryId: app,
+      goalId: "g",
+      sha: `${n}`.repeat(40),
+      version: "1.0.0",
+      notes: "",
+      databaseChange: "none",
+      at: at(0),
+    });
+  production.markSetupStarting(app, "s".repeat(40), at(0));
+  production.markSetup(app, true);
+  const release = propose(1);
+  const row = store.startAuto(app, "r", "sha", at(0), at(0));
+
+  expect(production.tap(release?.id ?? "", at(1))).toBeNull();
+  store.seen(row?.id ?? "", at(2), 1, at(hour));
+  expect(production.tap(release?.id ?? "", at(3))).not.toBeNull();
+  production.close();
+  store.close();
+  repositories.close();
 });

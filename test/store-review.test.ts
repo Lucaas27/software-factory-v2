@@ -31,10 +31,15 @@ function world() {
   const comments: ReturnType<typeof bot>[] = [];
   const posts: { text: string; ref: string }[] = [];
   const dispatched: { workflow: string; inputs?: Record<string, string>; baseline: number }[] = [];
-  const state = { dispatchFails: false, postFails: false, apiUrl: "https://api.shop.test" as string | null };
+  const state = {
+    dispatchFails: false,
+    postFails: false,
+    stepRunning: false,
+    apiUrl: "https://api.shop.test" as string | null,
+  };
   const deps: StoreReviewDeps = {
     submissions,
-    production: { production: () => ({ apiUrl: state.apiUrl }) },
+    production: { production: () => ({ apiUrl: state.apiUrl }), stepRunning: () => state.stepRunning },
     repositories: f.repositories,
     github: { comments: async () => comments },
     dispatch: async (input) => {
@@ -239,6 +244,27 @@ test("waiting for a build is tried again an hour later with the same send, and s
   expect(w.posts.map((p) => p.text)).toEqual([
     "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
   ]);
+});
+
+test("a run is not started while a production step of the repository runs, and is started once it ends", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.after(hour);
+  w.state.stepRunning = true;
+  await w.run();
+  w.after(2 * hour);
+  await w.run();
+
+  expect(w.dispatched).toEqual([]);
+  // Left due: neither a failure nor a try.
+  expect(w.row()).toMatchObject({ state: "in_review", tries: 0, checkFails: 0, dispatchFailingSince: null });
+  expect(w.submissions.due(iso(t0 + 2 * hour))).toHaveLength(1);
+
+  w.state.stepRunning = false;
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
 });
 
 test("a check dispatch carries the stored version, and the baseline moves before it starts", async () => {
