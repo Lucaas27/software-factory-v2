@@ -104,10 +104,11 @@ const proposalShows = `json_object('repository', r.owner || '/' || r.name, 'vers
   'databaseChange', pr.database_change, 'sha', pr.sha, 'lastOkSha', r.last_ok_sha, 'bookmarkAt', pr.bookmark_at)`;
 // A store message is about one submission: `<submission id>`, with a suffix after a colon for later kinds of message.
 const storeSubmission = (ref: string) => `substr(${ref}, 1, instr(${ref} || ':', ':') - 1)`;
-// What an offer shows, for the message to be built from. `first`: nothing was ever sent to Apple for this app yet.
+// What an offer shows, for the message to be built from. `first`: nothing was ever sent to Apple for this app yet (a row that failed before it left does not count).
 const storeShows = `json_object('repository', r.owner || '/' || r.name, 'version', rel.version, 'sha', s.sha,
   'listing', json(s.listing), 'first', NOT EXISTS (SELECT 1 FROM app_store_submissions o
-    WHERE o.repository_id = s.repository_id AND o.id <> s.id AND o.dispatched_at IS NOT NULL))`;
+    WHERE o.repository_id = s.repository_id AND o.id <> s.id
+      AND o.state IN ('submitting', 'waiting_for_build', 'in_review', 'approved', 'rejected', 'cancelled')))`;
 // A failed design's message is about one failure: `<planner job>:<its version>`.
 const failedJob = (ref: string) => `substr(${ref}, 1, instr(${ref}, ':') - 1)`;
 const failedVersion = (ref: string) => `CAST(substr(${ref}, instr(${ref}, ':') + 1) AS INTEGER)`;

@@ -220,6 +220,21 @@ test("the App Privacy step is only on the first offer", async () => {
   expect(text(second.message)).not.toContain("App Privacy");
 });
 
+test("the App Privacy step stays off after a rejection whose marker was read", async () => {
+  const w = world();
+  await w.run();
+  const first = w.submissions.latest(w.repository.id)!;
+  await w.click("submit_to_apple", first.id);
+  // What the review follower does: a read marker moves the row, and the baseline moves past it.
+  w.submissions.record(first.id, { step: "store", ok: true, state: "submitted" } as never, later);
+  w.submissions.seen(first.id, later, 9, later);
+  w.submissions.record(first.id, { step: "store", ok: true, state: "rejected" } as never, later);
+  await w.run();
+  const second = offerOf(w)!;
+  expect(second.pending.ref).not.toBe(first.id);
+  expect(text(second.message)).not.toContain("App Privacy");
+});
+
 test("after an approval, a build release sends by itself, with its tap time as after", async () => {
   const w = world();
   const approved = w.submissions.offer(w.repository.id, "r0", sha("0"), at)!;

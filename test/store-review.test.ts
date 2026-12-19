@@ -479,3 +479,13 @@ test("at most ten pages of comments are read", async () => {
   expect(calls).toBe(10);
   expect(found).toHaveLength(1000);
 });
+
+test("a success marker with no known state fails the row", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "something_new" })));
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual(["Sending to Apple failed: The run reported no state."]);
+  expect(w.row()).toMatchObject({ state: "failed", reason: "The run reported no state." });
+});
