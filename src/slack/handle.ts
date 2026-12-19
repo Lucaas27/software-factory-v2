@@ -15,6 +15,7 @@ import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
 import type { SettingsStore } from "../storage/settings.ts";
 import { lookGoal, type SlackStore } from "../storage/slack.ts";
+import type { StoreSubmissionStore } from "../storage/store-submissions.ts";
 
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
 // and each event once.
@@ -54,6 +55,8 @@ export type SlackDeps = {
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
+  /** The offers to send an app to Apple's review. With it and `production`, the Submit buttons work. */
+  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline">;
   /** What `status <app>` reads: the app repositories, and each one's setup checklist checked against GitHub. */
   checklist?: {
     apps(): { id: string; owner: string; name: string; defaultBranch: string }[];
@@ -101,6 +104,8 @@ const clickEvent = z.object({
           "not_yet",
           "set_up_production",
           "restore_database",
+          "submit_to_apple",
+          "not_now_apple",
         ]),
         value: z.string(),
         action_ts: z.string(),
@@ -276,7 +281,9 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
             ? await attempt(() => looksRight(deps, value))
             : action_id === "approve_brief"
               ? await approveBrief(deps, value)
-              : await productionAction(deps, action_id, value),
+              : action_id === "submit_to_apple" || action_id === "not_now_apple"
+                ? await storeAction(deps, action_id, value)
+                : await productionAction(deps, action_id, value),
         message.ts,
       );
     }
@@ -547,6 +554,89 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
   }
 }
 
+/**
+ * The buttons of a Submit offer. Like the production buttons, the stored state changes first in one guarded statement,
+ * so a second tap starts nothing, and the workflow is started after. The offer is put back when GitHub does not start it.
+ */
+async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now_apple", id: string): Promise<string> {
+  const production = deps.production;
+  const submissions = deps.submissions;
+
+  if (!production || !submissions) {
+    return "Sending to Apple is not available here. Open the dashboard.";
+  }
+
+  const offer = submissions.get(id);
+  const repository = offer ? deps.repositories.list().find((one) => one.id === offer.repositoryId) : undefined;
+
+  if (!offer) {
+    return already;
+  }
+  if (!repository) {
+    return "I can't find that app's repository any more, so nothing was changed.";
+  }
+
+  const entry = (what: string, summary: string) =>
+    deps.log({ action: `store.${what}`, summary, repositoryId: repository.id });
+
+  try {
+    if (action === "not_now_apple") {
+      if (offer.state !== "offered") {
+        return already;
+      }
+
+      submissions.decline(id);
+      entry("declined", `Said not now to sending ${repository.name} to Apple from Slack`);
+
+      return "Fine. I'll offer again after the next release.";
+    }
+
+    if (offer.state !== "offered") {
+      return ["submitting", "waiting_for_build", "in_review"].includes(offer.state)
+        ? `${repository.name} is already being sent to Apple. I'll tell you how it goes.`
+        : already;
+    }
+    if (production.store.stepRunning(repository.id)) {
+      return `Another production step is still running for ${repository.name}. Wait for its result.`;
+    }
+
+    const apiUrl = production.store.production(repository.id).apiUrl;
+
+    if (!apiUrl) {
+      return `I don't know the API address of ${repository.name} yet, so nothing was sent. Release it once more, then tap again.`;
+    }
+
+    const where = { owner: repository.owner, name: repository.name };
+    const after = await production.baseline({ ...where, sha: offer.sha });
+    const at = new Date((deps.now ?? Date.now)()).toISOString();
+
+    if (!submissions.tap(id, at, after)) {
+      return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;
+    }
+
+    try {
+      await production.dispatch({
+        ...where,
+        workflow: "store-review.yml",
+        ref: repository.defaultBranch,
+        inputs: { action: "submit", sha: offer.sha, api_url: apiUrl, after: "" },
+      });
+    } catch (error) {
+      submissions.untap(id);
+      entry("submit_failed", `Could not start the send of ${repository.name} to Apple from Slack`);
+
+      return `${notStarted("the send to Apple", error, true)}The offer is still there: tap Submit to Apple again.`;
+    }
+
+    entry("submit_started", `Started sending ${repository.name} to Apple's review from Slack`);
+
+    return "Sending to Apple. I'll tell you when it's in review.";
+  } catch (error) {
+    // Reading the newest comment failed, or the store did: nothing was recorded.
+    return `${notStarted("the send to Apple", error)}Tap the button again.`;
+  }
+}
+
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
 
 function answer(deps: SlackDeps, channel: string, thread: string, text: string): string {
@@ -564,6 +654,42 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
   if (about.kind === "production") {
     return "This is answered with the buttons on it. Tap Release or Not yet, or Set up production first if that is what it offers.";
+  }
+
+  if (about.kind === "store") {
+    // A ref is the submission's id. Messages of later kinds (a rejection) add a suffix after a colon and their own rule.
+    const [id = "", suffix] = about.ref.split(":");
+
+    if (suffix !== undefined) {
+      return already;
+    }
+
+    const offer = deps.submissions?.get(id);
+
+    // Sent to Apple, or over, is too late to change by a goal; a declined offer still can be.
+    if (!offer || !["offered", "declined"].includes(offer.state)) {
+      return "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+    }
+
+    const provider = deps.settings.get().enabledProviders[0];
+
+    if (!provider) {
+      return noAgent;
+    }
+
+    deps.goals.create({
+      repositoryId: offer.repositoryId,
+      title: `Store listing: ${words.split("\n")[0]?.trim().slice(0, 100)}`,
+      description: words,
+      provider,
+    });
+    deps.log({
+      action: "goal.created",
+      summary: "Set a goal from Slack to change the store listing",
+      repositoryId: offer.repositoryId,
+    });
+
+    return "I've set a goal to change that. I'll offer Submit again after its release.";
   }
 
   if (about.kind === "brief") {

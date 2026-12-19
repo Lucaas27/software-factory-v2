@@ -34,6 +34,8 @@ export type StoreSubmission = {
   nextCheckAt: string | null;
   tries: number;
   reason: string | null;
+  // What the offer showed, as JSON; null for a submission that was never offered.
+  listing: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -56,6 +58,7 @@ const row = z.object({
   next_check_at: z.string().nullable(),
   tries: z.number().int(),
   reason: z.string().nullable(),
+  listing: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -78,6 +81,7 @@ function toSubmission(value: unknown): StoreSubmission {
     nextCheckAt: found.next_check_at,
     tries: found.tries,
     reason: found.reason,
+    listing: found.listing,
     createdAt: found.created_at,
     updatedAt: found.updated_at,
   };
@@ -98,13 +102,19 @@ export class StoreSubmissionStore {
   }
 
   /** A new offer. An older unanswered offer is declined, and null means a submission is already on its way. */
-  offer(repositoryId: string, releaseId: string, sha: string, at: string): StoreSubmission | null {
-    return this.begin(repositoryId, releaseId, sha, "offered", "offered", null, null, at);
+  offer(
+    repositoryId: string,
+    releaseId: string,
+    sha: string,
+    at: string,
+    listing: string | null = null,
+  ): StoreSubmission | null {
+    return this.begin(repositoryId, releaseId, sha, "offered", "offered", null, null, at, listing);
   }
 
   /** A submission with no tap, dispatched now. Null when one is already on its way. */
   startAuto(repositoryId: string, releaseId: string, sha: string, after: string, at: string): StoreSubmission | null {
-    return this.begin(repositoryId, releaseId, sha, "auto", "submitting", after, at, at);
+    return this.begin(repositoryId, releaseId, sha, "auto", "submitting", after, at, at, null);
   }
 
   /** The owner's tap. Works once, and only on an offer, so a second tap is refused. */
@@ -117,6 +127,35 @@ export class StoreSubmissionStore {
       .run(at, commentAfter, at, id);
 
     return Number(result.changes) === 1;
+  }
+
+  /**
+   * The workflow could not be started for a tap: the offer can be tapped again. Its message is forgotten if it was
+   * already changed to "sending", so the offer is posted again with its buttons.
+   */
+  untap(id: string): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE app_store_submissions SET state = 'offered', dispatched_at = NULL, updated_at = ?
+         WHERE id = ? AND state = 'submitting' AND mode = 'offered'`,
+      )
+      .run(new Date().toISOString(), id);
+
+    if (Number(result.changes) === 1) {
+      this.db.prepare("DELETE FROM slack_messages WHERE kind = 'store' AND open <> 1 AND ref = ?").run(id);
+    }
+
+    return Number(result.changes) === 1;
+  }
+
+  /** An automatic submission whose workflow could not be started: it ends here, so the next release tries again. */
+  fail(id: string, reason: string, at: string): void {
+    this.db
+      .prepare(
+        `UPDATE app_store_submissions SET state = 'failed', reason = ?, next_check_at = NULL, updated_at = ?
+         WHERE id = ? AND state = 'submitting'`,
+      )
+      .run(reason, at, id);
   }
 
   decline(id: string): void {
@@ -232,6 +271,7 @@ export class StoreSubmissionStore {
     after: string | null,
     dispatchedAt: string | null,
     at: string,
+    listing: string | null,
   ): StoreSubmission | null {
     return inTransaction(this.db, () => {
       const busy = this.db
@@ -252,10 +292,10 @@ export class StoreSubmissionStore {
       this.db
         .prepare(
           `INSERT INTO app_store_submissions
-             (id, repository_id, release_id, sha, mode, state, after_time, dispatched_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, repository_id, release_id, sha, mode, state, after_time, dispatched_at, listing, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, repositoryId, releaseId, sha, mode, state, after, dispatchedAt, at, at);
+        .run(id, repositoryId, releaseId, sha, mode, state, after, dispatchedAt, listing, at, at);
 
       return this.get(id);
     });

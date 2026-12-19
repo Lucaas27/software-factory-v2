@@ -128,6 +128,14 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   next." (the last part only when a restore is offered).
 - **The restore offer** ("Restore database", its own message, ref `<release id>:restore`): only when the marker carried
   a restore point (migrations ran) and the previous version was put back or nothing was deployed. It says it would undo everything written since that time, in UTC.
+- **The Submit to Apple offer** (kind `store`, ref the submission id; the Slack loop posts it from the stored offer, like
+  the proposal): after a release that went well, once the app's launch goal has finished (before the release was
+  proposed), when the app has no approved submission yet or its latest was rejected, cancelled or lost. It shows the
+  name, the age rating the listing's answers lead to ("about": Apple decides) with the answers that raise it, "Price:
+  Free", the screenshot count, and on the first offer the App Privacy step with links. **Submit to Apple** starts
+  `store-review.yml` (`action: submit`) once, refused while a production step runs; **Not now** declines. A reply in
+  its thread becomes a goal "Store listing: ...". After an approval, a release with a new store build is sent by itself
+  and Slack says "Sent v1.2.0's new build to Apple's review." An update release does nothing.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
   failed." with the reason.
 - **The setup failure:** "Setting up production failed." with the reason and "Tap Set up production again to retry."

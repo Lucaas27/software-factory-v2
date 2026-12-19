@@ -260,3 +260,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - App Store launch goal: the Slack command `launch <app>` makes a goal with `storeLaunch` for an app from the template (refused
   for other repositories and while another launch goal is open). Its planner gets `storeLaunchRules`; each job carries a
   `launchPart`, and a plan without pages, listing, screenshots and two chained audits is refused, in the worker and on approval.
+- App Store launch, after a release: `afterRelease` (`src/server/store-submit.ts`, called from the production watch with its
+  own try) offers Submit to Apple, or sends a new store build by itself after an approval. The offer is a pending Slack
+  item of kind `store` (SQL in `src/storage/slack.ts`, posted by the chat loop); its listing facts are read from
+  `apps/mobile/store.config.json` at the release commit (`src/releases/store-listing.ts`) and kept on the submission
+  (migration 071). The `submit_to_apple` and `not_now_apple` buttons and thread replies are in `src/slack/handle.ts`.

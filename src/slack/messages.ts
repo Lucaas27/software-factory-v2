@@ -415,6 +415,93 @@ export function proposalMessage(pending: SlackPending): SlackText {
   return message("A release is ready for production.", blocks);
 }
 
+const storeShows = z.object({
+  repository: z.string(),
+  version: z.string().nullable(),
+  sha: z.string(),
+  listing: z
+    .object({ name: z.string(), rating: z.string(), raisedBy: z.array(z.string()), screenshots: z.number().int() })
+    .nullable(),
+  first: z.union([z.boolean(), z.number()]),
+});
+// The listing's text is the repository's own, so each value is cut.
+const storeValueMax = 120;
+const storeRaisedMax = 12;
+const cut = (text: string) => text.slice(0, storeValueMax);
+
+/**
+ * The offer to send the app to Apple's review, after a release. The name and the age-rating answers come from the
+ * repository, so they sit in plain text and are cut. Its ref is the submission's id; later kinds of store message add
+ * a suffix after a colon. The button value is the id.
+ */
+export function storeOfferMessage(pending: SlackPending): SlackText {
+  const shows = storeShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const listing = shows.listing;
+  const raised = listing?.raisedBy.slice(0, storeRaisedMax) ?? [];
+  const blocks: Block[] = [
+    section(`${cut(pending.title)}${shows.version ? ` v${cut(shows.version)}` : ""} is ready to go to the App Store.`),
+  ];
+
+  if (listing) {
+    blocks.push(
+      section(`Name: ${cut(listing.name)}`),
+      section(
+        `Age rating (about): ${cut(listing.rating)}. Apple decides the real rating.${
+          raised.length ? `\nThese answers raise it:\n${raised.map((line) => `• ${cut(line)}`).join("\n")}` : ""
+        }`,
+      ),
+      section(`Screenshots: ${listing.screenshots}`),
+    );
+  }
+
+  blocks.push(section("Price: Free. For a paid app, set the price in App Store Connect before you tap."));
+
+  if (shows.first) {
+    blocks.push(
+      section(
+        "App Privacy: Apple wants your answers once, and they cannot be sent for you. Copy the draft answers into App Store Connect before you tap.",
+      ),
+    );
+
+    const links = ["<https://appstoreconnect.apple.com/apps|App Store Connect>"];
+
+    // Both come from the database; a link is only made from what has the shape of the thing it names.
+    if (/^[0-9a-f]{7,64}$/.test(shows.sha) && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(shows.repository)) {
+      links.push(
+        `<https://github.com/${shows.repository}/blob/${shows.sha}/apps/mobile/store/app-privacy.md|Draft answers>`,
+      );
+    }
+
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: links.join("  "), verbatim: true } });
+  }
+
+  blocks.push(
+    { type: "context", elements: [plain("Tap Submit to Apple or Not now. To change the name or rating, reply here.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "submit_to_apple",
+          style: "primary",
+          text: plain("Submit to Apple"),
+          value: id,
+          confirm: {
+            title: plain("Submit to Apple?"),
+            text: plain("This sends the app to Apple's review. Once approved, it goes live at once."),
+            confirm: plain("Submit to Apple"),
+            deny: plain("Cancel"),
+          },
+        },
+        { type: "button", action_id: "not_now_apple", text: plain("Not now"), value: id },
+      ],
+    },
+  );
+
+  return message("An app is ready to submit to Apple.", blocks);
+}
+
 /** A time as the owner reads it: UTC, to the minute. Anything that is not a time is left out. */
 export function readableTime(iso: string | null | undefined): string | null {
   const time = Date.parse(iso ?? "");
@@ -625,11 +712,13 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
         ? lookMessage(shown, origin)
         : shown.kind === "design_failed"
           ? designFailedMessage(shown, origin)
-          : shown.kind === "production"
-            ? shown.ref.endsWith(":restore")
-              ? restoreOfferMessage(shown)
-              : proposalMessage(shown)
-            : itemMessage(shown, origin);
+          : shown.kind === "store"
+            ? storeOfferMessage(shown)
+            : shown.kind === "production"
+              ? shown.ref.endsWith(":restore")
+                ? restoreOfferMessage(shown)
+                : proposalMessage(shown)
+              : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

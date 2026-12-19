@@ -6,8 +6,8 @@ import { openDatabase } from "./database.ts";
 
 // What the Slack chat remembers: who the owner is, which message is about what, and which events it has handled.
 
-export type SlackKind = "item" | "question" | "brief" | "notice" | "look" | "design_failed" | "production";
-const slackKind = z.enum(["item", "question", "brief", "notice", "look", "design_failed", "production"]);
+export type SlackKind = "item" | "question" | "brief" | "notice" | "look" | "design_failed" | "production" | "store";
+const slackKind = z.enum(["item", "question", "brief", "notice", "look", "design_failed", "production", "store"]);
 const noticeStatus = z.enum(["goal_finished", "lead_paused", "lead_limit"]);
 
 /** Something the owner is told and has nothing to do about. */
@@ -102,6 +102,12 @@ const productionRelease = (ref: string) => `substr(${ref}, 1, instr(${ref} || ':
 // What a proposal shows, for the message to be built from.
 const proposalShows = `json_object('repository', r.owner || '/' || r.name, 'version', pr.version, 'notes', pr.notes,
   'databaseChange', pr.database_change, 'sha', pr.sha, 'lastOkSha', r.last_ok_sha, 'bookmarkAt', pr.bookmark_at)`;
+// A store message is about one submission: `<submission id>`, with a suffix after a colon for later kinds of message.
+const storeSubmission = (ref: string) => `substr(${ref}, 1, instr(${ref} || ':', ':') - 1)`;
+// What an offer shows, for the message to be built from. `first`: nothing was ever sent to Apple for this app yet.
+const storeShows = `json_object('repository', r.owner || '/' || r.name, 'version', rel.version, 'sha', s.sha,
+  'listing', json(s.listing), 'first', NOT EXISTS (SELECT 1 FROM app_store_submissions o
+    WHERE o.repository_id = s.repository_id AND o.id <> s.id AND o.dispatched_at IS NOT NULL))`;
 // A failed design's message is about one failure: `<planner job>:<its version>`.
 const failedJob = (ref: string) => `substr(${ref}, 1, instr(${ref}, ':') - 1)`;
 const failedVersion = (ref: string) => `CAST(substr(${ref}, instr(${ref}, ':') + 1) AS INTEGER)`;
@@ -243,6 +249,13 @@ export class SlackStore {
           0, NULL, '[]', CAST(strftime('%s', pr.finished_at) AS INTEGER) * 1000, NULL
         FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
         WHERE pr.restore_state = 'offered' AND r.removed = 0
+        UNION ALL
+        -- An offer to send the app to Apple's review, until it is tapped, declined or replaced.
+        SELECT 'store', s.id, NULL, NULL, NULL, r.name, ${storeShows}, NULL, '', '[]', '[]', 0, NULL, '[]',
+          CAST(strftime('%s', s.created_at) AS INTEGER) * 1000, NULL
+        FROM app_store_submissions s JOIN repositories r ON r.id = s.repository_id
+        LEFT JOIN app_production_releases rel ON rel.id = s.release_id
+        WHERE s.state = 'offered' AND r.removed = 0
       ) w
       WHERE NOT EXISTS (SELECT 1 FROM slack_messages m WHERE m.kind = w.kind AND m.ref = w.ref)
       ORDER BY at LIMIT 10
@@ -300,6 +313,13 @@ export class SlackStore {
           0 AS secrets, NULL AS design_version, '[]' AS design_paths
         FROM app_production_releases pr JOIN repositories r ON r.id = pr.repository_id
         WHERE pr.id = ${productionRelease("?1")}`,
+      store: `
+        SELECT 'store' AS kind, ?1 AS ref, NULL AS job_id, NULL AS goal_id, NULL AS number, r.name AS title,
+          ${storeShows} AS question, NULL AS recommendation, '' AS reason, '[]' AS stops, '[]' AS matches,
+          0 AS secrets, NULL AS design_version, '[]' AS design_paths
+        FROM app_store_submissions s JOIN repositories r ON r.id = s.repository_id
+        LEFT JOIN app_production_releases rel ON rel.id = s.release_id
+        WHERE s.id = ${storeSubmission("?1")}`,
       notice: null,
       look: null,
     }[kind];
@@ -438,6 +458,11 @@ export class SlackStore {
               WHEN pr.state = 'proposed' THEN 'Setting up production.'
               ELSE 'This was tapped, and the result follows.'
             END
+            WHEN m.kind = 'store' THEN CASE
+              WHEN s.state = 'declined' THEN 'You said not now, or a newer offer replaced this.'
+              WHEN s.state = 'offered' THEN 'This no longer waits for you.'
+              ELSE 'This was tapped, and the result follows.'
+            END
             WHEN m.kind = 'design_failed' AND fg.state = 'draft' AND fg.archived = 0 THEN 'The planner is trying again.'
             WHEN lg.looked_at IS NOT NULL THEN 'You said it looks right.'
             WHEN q.answer IS NOT NULL THEN 'This was answered.'
@@ -458,6 +483,7 @@ export class SlackStore {
       LEFT JOIN jobs fp ON fp.id = fg.planner_job_id
       LEFT JOIN app_production_releases pr ON m.kind = 'production' AND pr.id = ${productionRelease("m.ref")}
       LEFT JOIN app_production ap ON ap.repository_id = pr.repository_id
+      LEFT JOIN app_store_submissions s ON m.kind = 'store' AND s.id = ${storeSubmission("m.ref")}
       -- open = 3: a brief changed while its goal was a draft keeps its design link until the goal is approved or ended.
       WHERE (m.open = 3 AND (g.id IS NULL OR g.state <> 'draft' OR g.archived = 1)) OR (m.open = 1 AND CASE m.kind
         WHEN 'brief' THEN g.id IS NULL OR g.state <> 'draft' OR g.archived = 1 OR p.state NOT IN ('ready', 'done')
@@ -474,6 +500,8 @@ export class SlackStore {
         WHEN 'production' THEN CASE WHEN m.ref LIKE '%:restore' THEN pr.id IS NULL OR pr.restore_state <> 'offered'
           ELSE pr.id IS NULL OR pr.state <> 'proposed'
             OR (m.ref LIKE '%:setup' AND COALESCE(ap.setup_state, 'none') IN ('starting', 'done')) END
+        -- An offer stops waiting once it is not offered. Later kinds of store message add their own rule by ref.
+        WHEN 'store' THEN s.id IS NULL OR s.state <> 'offered'
         ELSE q.id IS NULL OR q.answer IS NOT NULL OR NOT ${answerable}
           OR q.id <> (SELECT MAX(id) FROM job_questions WHERE job_id = q.job_id)
       END)

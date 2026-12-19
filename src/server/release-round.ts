@@ -4,18 +4,21 @@ import { expoRead } from "../releases/expo-read.ts";
 import { githubReleases } from "../releases/github.ts";
 import { type ProposalDeps, proposeReleases } from "../releases/production-proposal.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
-import { releaseMessage } from "../slack/messages.ts";
+import { releaseMessage, type SlackText } from "../slack/messages.ts";
 import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { ProductionWatchStore } from "../storage/production-watch.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SlackStore } from "../storage/slack.ts";
+import { StoreSubmissionStore } from "../storage/store-submissions.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { githubProduction } from "./production-actions.ts";
 import { checkErrors, errorsMemory } from "./production-errors.ts";
 import { checkUptime } from "./production-uptime.ts";
 import { watchProduction } from "./production-watch.ts";
 import { cause, type ReleaseWatchDeps, watchReleases } from "./release-watch.ts";
+import { afterRelease, type StoreSubmitDeps } from "./store-submit.ts";
 import { checkUsage } from "./usage-check.ts";
 
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
@@ -47,6 +50,8 @@ export function createReleaseRound(
     cloudflareFetcher?: typeof fetch;
     /** Reaches Expo's API with the read token; set only by tests. */
     expoFetcher?: typeof fetch;
+    /** Starts a workflow with the owner's sign-in token; set only by tests. */
+    dispatch?: StoreSubmitDeps["dispatch"];
     now?: () => number;
   },
 ): ReleaseRound {
@@ -57,6 +62,7 @@ export function createReleaseRound(
   const tokens = new TokenStore(databasePath, { secretKey: options.secretKey });
   const slack = new SlackStore(databasePath);
   const watch = new ProductionWatchStore(databasePath);
+  const submissions = new StoreSubmissionStore(databasePath);
   const fetcher = options.fetcher ?? fetch;
   const errors = errorsMemory();
   let running = false;
@@ -208,24 +214,41 @@ export function createReleaseRound(
 
           // Its own try too: what production did is told even when the staging watch or the proposals fail.
           try {
+            const post = async (message: SlackText) => {
+              try {
+                await postMessage(bot, owner, message, fetcher);
+              } catch (error) {
+                // A message Slack will never take would keep this result from being recorded for good.
+                if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
+                  throw error;
+                }
+
+                console.error(`[production] Slack would not take a message: ${error.code}`);
+              }
+            };
+
             await watchProduction({
               production,
               repositories,
               github: reader,
               releases: options.releases?.() ?? githubReleases({ token }),
               ...(options.now ? { now: options.now } : {}),
-              post: async (message) => {
-                try {
-                  await postMessage(bot, owner, message, fetcher);
-                } catch (error) {
-                  // A message Slack will never take would keep this result from being recorded for good.
-                  if (!(error instanceof SlackApiError && neverSent.has(error.code))) {
-                    throw error;
-                  }
-
-                  console.error(`[production] Slack would not take a message: ${error.code}`);
-                }
-              },
+              post,
+              afterRelease: (release) =>
+                afterRelease(
+                  {
+                    submissions,
+                    production,
+                    goals,
+                    repositories,
+                    github: reader,
+                    // The owner's sign-in token, as for the Release button; read for each call.
+                    dispatch: options.dispatch ?? githubProduction(tokens).dispatch,
+                    post,
+                    ...(options.now ? { now: options.now } : {}),
+                  },
+                  release,
+                ),
             });
           } catch (error) {
             console.error(`[production] the production watch failed: ${cause(error)}`);
@@ -258,7 +281,7 @@ export function createReleaseRound(
       // Steps still running find their stores closed, fail inside their own try, and stay quiet.
       closed = true;
 
-      for (const one of [store, production, goals, repositories, tokens, slack, watch]) {
+      for (const one of [store, production, goals, repositories, tokens, slack, watch, submissions]) {
         one.close();
       }
     },

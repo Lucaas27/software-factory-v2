@@ -466,6 +466,30 @@ export class GoalStore {
     );
   }
 
+  /**
+   * Whether a launch goal of the repository was finished before the time (ISO). A goal finishes when its last job
+   * reaches done; the goal's own last change stands in when no such event was kept. A put-away goal still counts.
+   */
+  launchFinishedBefore(repositoryId: string, before: string): boolean {
+    const cutoff = Date.parse(before);
+
+    return [false, true]
+      .flatMap((archived) => this.list({ repositoryId, archived }))
+      .filter((goal) => goal.storeLaunch && goal.progress === "done")
+      .some((goal) => {
+        const row = this.db
+          .prepare(`
+          SELECT MAX(e.created_at) AS at FROM job_events e JOIN jobs j ON j.id = e.job_id
+          WHERE (j.goal_id = ?1 OR j.goal_id IN (SELECT id FROM goals WHERE parent_goal_id = ?1))
+            AND e.type = 'state_changed' AND json_extract(e.data, '$.to') = 'done'
+        `)
+          .get(goal.id);
+        const last = Date.parse(z.object({ at: z.string().nullable() }).parse(row).at ?? "");
+
+        return (Number.isNaN(last) ? goal.updatedAt : last) < cutoff;
+      });
+  }
+
   /** The ids of a repository's goals that are done, newest first. */
   doneGoalIds(repositoryId: string): string[] {
     return this.list({ repositoryId })
