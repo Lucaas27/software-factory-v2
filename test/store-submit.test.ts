@@ -432,6 +432,22 @@ test("a failed dispatch leaves the offer tappable and posted again", async () =>
   expect(w.submissions.get(id)?.state).toBe("submitting");
 });
 
+test("a tap that fails while the settle loop is stripping the buttons still brings the buttons back", async () => {
+  const w = world();
+  await w.run();
+  const id = w.submissions.latest(w.repository.id)!.id;
+  w.slack.posted({ kind: "store", ref: id, channel: "D1", ts: "5.5" });
+  w.submissions.tap(id, at, 1);
+  // The loop has read the settled message and is changing it in Slack...
+  const [settled] = w.slack.settled();
+  expect(settled?.ref).toBe(id);
+  // ...when the tap's workflow fails to start and the offer is put back...
+  w.submissions.untap(id);
+  // ...and only then does the loop record that the message is closed.
+  w.slack.closed(settled!.channel, settled!.ts);
+  expect(w.slack.unposted().some((pending) => pending.kind === "store" && pending.ref === id)).toBe(true);
+});
+
 test("Not now declines the offer, once", async () => {
   const w = world();
   await w.run();

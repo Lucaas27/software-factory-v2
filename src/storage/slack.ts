@@ -534,6 +534,14 @@ export class SlackStore {
   /** The message shows how it ended. `linked`: it still links to a design, to be changed again when that goes. */
   closed(channel: string, ts: string, linked = false): void {
     this.db.prepare("UPDATE slack_messages SET open = ? WHERE channel = ? AND ts = ?").run(linked ? 3 : 0, channel, ts);
+    // A tap that failed after the loop read this message as settled has put the offer back (untap found it still open
+    // and kept it). Its buttons are gone now, so it is forgotten and posted again.
+    this.db
+      .prepare(
+        `DELETE FROM slack_messages WHERE channel = ? AND ts = ? AND kind = 'store'
+           AND ref IN (SELECT id FROM app_store_submissions WHERE state = 'offered')`,
+      )
+      .run(channel, ts);
   }
 
   /** Messages about a job that is done since, and that still show all they asked. */
