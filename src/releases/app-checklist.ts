@@ -49,6 +49,8 @@ export type ChecklistStore = {
 export type ChecklistWatching = {
   cloudflare: (() => Promise<string>) | null;
   expo: (() => Promise<ExpoUsage>) | null;
+  /** The stored App Review contact (JSON text), or undefined when none is saved. */
+  reviewContact: () => string | undefined;
   uptime(
     repositoryId: string,
     target: UptimeTarget,
@@ -250,6 +252,34 @@ export async function appChecklist(
       return usage.updatesMau !== undefined || usage.builds !== undefined
         ? { state: "done" }
         : { state: "failed", detail: "Expo usage could not be read." };
+    }),
+    await check("App Review contact given", async () => {
+      const fields = ["firstName", "lastName", "phone", "email"];
+      const waiting = {
+        state: "owner" as const,
+        detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
+      };
+      const stored = watching.reviewContact();
+
+      if (stored === undefined) {
+        return waiting;
+      }
+
+      try {
+        const parsed: unknown = JSON.parse(stored);
+        const complete =
+          typeof parsed === "object" &&
+          parsed !== null &&
+          fields.every((field) => {
+            const value = (parsed as Record<string, unknown>)[field];
+
+            return typeof value === "string" && value.trim() !== "";
+          });
+
+        return complete ? { state: "done" } : waiting;
+      } catch {
+        return waiting;
+      }
     }),
   ];
 }

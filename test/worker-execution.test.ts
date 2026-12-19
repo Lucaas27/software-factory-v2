@@ -1318,3 +1318,67 @@ test("a designer for a new product gets the design playbook only", async () => {
     d.cleanup();
   }
 });
+
+const launchJobs = (without = "") =>
+  [
+    { title: "Pages", launchPart: "pages" },
+    { title: "Listing", launchPart: "listing" },
+    { title: "Shots", launchPart: "screenshots", dependsOn: [1] },
+    { title: "First audit", launchPart: "audit-1", dependsOn: [0, 1, 2] },
+    { title: "Second audit", launchPart: "audit-2", dependsOn: [3] },
+  ].filter((job) => job.launchPart !== without);
+
+test("a launch plan that lacks a part is sent back with the problem", async () => {
+  const d = designer("existing", [], { design: undefined, product: false, storeLaunch: true });
+  const rounds = [
+    (env: NodeJS.ProcessEnv) =>
+      writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify({ summary: "s", jobs: [{ title: "Pages" }] })),
+    (env: NodeJS.ProcessEnv) =>
+      writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify({ summary: "s", jobs: launchJobs() })),
+  ];
+  const original = d.options.start!;
+  let round = 0;
+  d.options.start = async (config, prompt, ...rest) => {
+    const run = await original(config, prompt, ...rest);
+    rounds[round++]?.(config.env);
+    return run;
+  };
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[1]).toContain('the launch needs exactly one job with "launchPart": "pages"');
+    expect(d.finalReport()).toMatchObject({ state: "ready" });
+  } finally {
+    d.cleanup();
+  }
+});
+
+test("a stray launch part in a new project's plan is sent back too", async () => {
+  const d = designer("new", [], { design: undefined, product: false });
+  const project = { name: "plants", description: "A shop for plants.", private: true };
+  const plan = (launchPart?: string) => ({
+    summary: "s",
+    repository: project,
+    jobs: [{ title: "Set up", launchPart }],
+  });
+  const rounds = [
+    (env: NodeJS.ProcessEnv) => writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(plan("pages"))),
+    (env: NodeJS.ProcessEnv) => writeFileSync(env.FACTORY_PLAN_FILE!, JSON.stringify(plan())),
+  ];
+  const original = d.options.start!;
+  let round = 0;
+  d.options.start = async (config, prompt, ...rest) => {
+    const run = await original(config, prompt, ...rest);
+    rounds[round++]?.(config.env);
+    return run;
+  };
+
+  try {
+    await executeOneJob(d.options);
+
+    expect(d.prompts[1]).toContain('only a goal that launches an app to the App Store has "launchPart"');
+  } finally {
+    d.cleanup();
+  }
+});

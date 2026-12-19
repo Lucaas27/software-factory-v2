@@ -45,6 +45,8 @@ function toCommit(value: z.infer<typeof apiCommit>) {
   };
 }
 
+const commentPages = 10;
+
 export function githubCommits(options: { token: string; fetcher?: typeof fetch }) {
   const fetcher = options.fetcher ?? fetch;
 
@@ -249,21 +251,37 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
       return await response.text();
     },
 
-    /** The comments on a commit, oldest first, with who wrote each. A deleted account reads as an empty name. */
+    /**
+     * The comments on a commit, oldest first, with who wrote each. A deleted account reads as an empty name. Every
+     * page is read, up to ten, because a commit that is checked every hour collects markers for days.
+     */
     async comments(owner: string, name: string, commit: string) {
-      const response = await get(`${base(owner, name)}/commits/${sha.parse(commit)}/comments?per_page=100`);
+      const found: z.infer<typeof apiComments> = [];
 
-      if (!response.ok) {
-        throw new ReleasePublishError(`GitHub answered ${response.status} when reading comments.`);
+      for (let page = 1; page <= commentPages; page++) {
+        const response = await get(
+          `${base(owner, name)}/commits/${sha.parse(commit)}/comments?per_page=100&page=${page}`,
+        );
+
+        if (!response.ok) {
+          throw new ReleasePublishError(`GitHub answered ${response.status} when reading comments.`);
+        }
+
+        const body = apiComments.safeParse(await response.json().catch(() => null));
+
+        if (!body.success) {
+          throw new ReleasePublishError("GitHub's comments could not be read.");
+        }
+
+        found.push(...body.data);
+
+        // A page that is not full is the last one.
+        if (body.data.length < 100) {
+          break;
+        }
       }
 
-      const body = apiComments.safeParse(await response.json().catch(() => null));
-
-      if (!body.success) {
-        throw new ReleasePublishError("GitHub's comments could not be read.");
-      }
-
-      return body.data.map((comment) => ({
+      return found.map((comment) => ({
         id: comment.id,
         author: comment.user?.login ?? "",
         // A person can register a name that looks like the bot's; only the account type tells them apart.

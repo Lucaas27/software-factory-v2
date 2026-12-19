@@ -18,7 +18,7 @@ function leniently<T extends z.ZodType>(schema: T) {
 }
 
 const productionMarker = z.object({
-  step: z.enum(["setup", "release", "restore"]),
+  step: z.enum(["setup", "release", "restore", "store"]),
   ok: z.boolean(),
   version: z
     .string()
@@ -43,6 +43,10 @@ const productionMarker = z.object({
     .transform((value) => value.slice(0, reasonMax))
     .optional(),
   fingerprint: z.string().max(128).optional(),
+  // Where the App Store review stands, for the store step. A value the factory does not know is left out.
+  state: leniently(z.enum(["waiting_for_build", "submitted", "in_review", "approved", "rejected", "cancelled"])),
+  // The App Store app's id, digits only.
+  appId: leniently(z.string().regex(/^\d{1,20}$/)),
   // Like the template, a bad address or database id is left out and never hides the result of a run.
   apiUrl: leniently(address),
   webUrl: leniently(address),

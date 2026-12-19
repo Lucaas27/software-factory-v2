@@ -16,6 +16,8 @@ declare namespace Cloudflare {
     GOOGLE_CLIENT_SECRET?: string;
     RESEND_API_KEY?: string;
     MAIL_FROM?: string;
+    REVIEW_SIGN_IN_CODE?: string;
+    SUPPORT_EMAIL?: string;
     // Test only: set by vitest.config.ts.
     TEST_MIGRATIONS: import("@cloudflare/vitest-plugin").D1Migration[];
   }

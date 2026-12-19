@@ -8,6 +8,9 @@ test("round trips for each step", () => {
     { step: "release", ok: true, version: "1.2.3", kind: "update", rolledBack: false, fingerprint: "abc" },
     { step: "release", ok: false, version: "1.2.4", kind: "build", rolledBack: true, reason: "health failed" },
     { step: "release", ok: false, version: "1.2.5", kind: "none", deployed: true, reason: "phone failed" },
+    { step: "store", ok: true, version: "1.0.0", state: "submitted", appId: "1234567890" },
+    { step: "store", ok: true, state: "waiting_for_build" },
+    { step: "store", ok: false, reason: "Apple refused the build." },
     { step: "restore", ok: true, bookmark: "0000-abc-123", bookmarkAt: "2026-12-18T10:00:00.000Z" },
   ];
   for (const result of cases) assert.deepEqual(parseProductionMarker(productionMarker(result)), result);
@@ -131,4 +134,18 @@ test("valid edge values are kept", () => {
     parseProductionMarker(productionMarker({ step: "setup", ok: true, databaseId: "-".repeat(36) })).databaseId,
     "-".repeat(36),
   );
+});
+
+test("a store marker takes only a known state and a digits-only app id", () => {
+  for (const state of ["waiting_for_build", "submitted", "in_review", "approved", "rejected", "cancelled"]) {
+    assert.equal(parseProductionMarker(productionMarker({ step: "store", ok: true, state })).state, state);
+  }
+  for (const state of ["live", "", 3, null]) {
+    assert.throws(() => productionMarker({ step: "store", ok: true, state }), /state/, String(state));
+  }
+  for (const appId of ["12a", "", "-1", 12, "1".repeat(21)]) {
+    assert.throws(() => productionMarker({ step: "store", ok: true, appId }), /appId/, String(appId));
+  }
+  const raw = `<!-- factory-production ${JSON.stringify({ step: "store", ok: true, state: "nope" })} -->`;
+  assert.equal(parseProductionMarker(raw), null);
 });

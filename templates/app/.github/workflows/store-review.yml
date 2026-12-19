@@ -1,0 +1,381 @@
+# Run only on the factory's dispatch. "submit" pushes the store listing, attaches the newest processed build and asks
+# Apple for a review. "check" reads where that review stands. Each run leaves one store marker on the release commit.
+# A reviewer sign-in code exists on the production Worker only from a submit until a check sees the review end.
+name: Store review
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: submit to send the app to Apple, check to read the review state
+        required: true
+        type: choice
+        options:
+          - submit
+          - check
+      sha:
+        description: The released main-branch commit (it also gets the result marker)
+        required: true
+        type: string
+      api_url:
+        description: The production API address, a plain https address with no path
+        required: true
+        type: string
+      after:
+        description: Only a build uploaded after this ISO time counts (submit; empty for any)
+        required: false
+        type: string
+      version:
+        description: The App Store version to read, like 1.2.3 (check)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production
+  cancel-in-progress: false
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Everything that runs repository code or holds a key only reads the repository.
+    permissions:
+      contents: read
+    outputs:
+      ok: ${{ steps.summary.outputs.ok }}
+      state: ${{ steps.summary.outputs.state }}
+      version: ${{ steps.summary.outputs.version }}
+      app_id: ${{ steps.summary.outputs.app_id }}
+      reason: ${{ steps.summary.outputs.reason }}
+    steps:
+      - name: Check the inputs
+        id: validate
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+          SHA: ${{ inputs.sha }}
+          API_URL: ${{ inputs.api_url }}
+          AFTER: ${{ inputs.after }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$ACTION" =~ ^(submit|check)$ ]] || { echo "action must be submit or check."; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha is not a full commit hash."; exit 1; }
+          [[ "$API_URL" =~ ^https://[a-z0-9.-]{1,200}$ ]] || { echo "api_url is not a plain https address."; exit 1; }
+          [[ -z "$AFTER" || "$AFTER" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z$ ]] || { echo "after is not an ISO time."; exit 1; }
+          [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || { echo "version does not look like 1.2.3."; exit 1; }
+          if [ "$ACTION" = check ] && [ -z "$VERSION" ]; then echo "check needs a version."; exit 1; fi
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit is on the main branch
+        id: ancestor
+        shell: bash
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          # A commit that was force-pushed away must never reach Apple.
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "sha is not on the main branch."; exit 1; }
+      - uses: actions/setup-node@v4
+        id: node
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        id: install
+      - name: Look for the keys
+        id: keys
+        shell: bash
+        # Only tests that the secrets are set; no later step sees their values except the one that uses them.
+        env:
+          ACTION: ${{ inputs.action }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          APP_REVIEW_CONTACT: ${{ secrets.APP_REVIEW_CONTACT }}
+        run: |
+          [ -n "$APP_STORE_CONNECT_KEY" ] && [ -n "$APP_STORE_CONNECT_KEY_ID" ] && [ -n "$APP_STORE_CONNECT_ISSUER" ] || { echo "The App Store Connect key is missing."; exit 1; }
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "The Cloudflare token is missing."; exit 1; }
+          if [ "$ACTION" = submit ]; then
+            [ -n "$EXPO_TOKEN" ] || { echo "The Expo token is missing."; exit 1; }
+            [ -n "$APP_REVIEW_CONTACT" ] || { echo "The App Review contact is missing."; exit 1; }
+          fi
+      - name: Check the store listing
+        id: listing
+        if: inputs.action == 'submit'
+        run: node scripts/store-check.mjs
+      - name: Find the newest processed build
+        id: build
+        if: inputs.action == 'submit'
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          BUNDLE_ID: "{{bundleId}}"
+          AFTER: ${{ inputs.after }}
+        run: |
+          export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
+          OUT=$(node scripts/store-submit.mjs build)
+          APP_ID=$(printf %s "$OUT" | jq -r '.appId')
+          [[ "$APP_ID" =~ ^[0-9]{1,20}$ ]] || { echo "The app id was not digits."; exit 1; }
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          if [ "$(printf %s "$OUT" | jq -r '.waiting // false')" = true ]; then
+            echo "waiting=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BUILD_ID=$(printf %s "$OUT" | jq -r '.buildId')
+          VERSION=$(printf %s "$OUT" | jq -r '.version')
+          [[ "$BUILD_ID" =~ ^[A-Za-z0-9-]{1,64}$ ]] || { echo "The build id is not valid."; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || { echo "The build version does not look like 1.2.3."; exit 1; }
+          echo "waiting=false" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Make the App Store version
+        id: version
+        if: inputs.action == 'submit' && steps.build.outputs.waiting == 'false'
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          APP_ID: ${{ steps.build.outputs.app_id }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
+          OUT=$(node scripts/store-submit.mjs version)
+          VERSION_ID=$(printf %s "$OUT" | jq -r '.versionId')
+          [[ "$VERSION_ID" =~ ^[A-Za-z0-9-]{1,64}$ ]] || { echo "The version id is not valid."; exit 1; }
+          echo "version_id=$VERSION_ID" >> "$GITHUB_OUTPUT"
+      - name: Push the listing and set the reviewer code
+        id: push
+        if: inputs.action == 'submit' && steps.build.outputs.waiting == 'false'
+        shell: bash
+        env:
+          APP_VARIANT: production
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          APP_REVIEW_CONTACT: ${{ secrets.APP_REVIEW_CONTACT }}
+          API_URL: ${{ inputs.api_url }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          # Every personal value is masked before anything else touches it, so no log line can show it.
+          for FIELD in firstName lastName phone email; do
+            VALUE=$(printf %s "$APP_REVIEW_CONTACT" | jq -r --arg f "$FIELD" '.[$f] // empty' 2>/dev/null) || { echo "The App Review contact is not valid JSON."; exit 1; }
+            [ -n "$VALUE" ] || { echo "The App Review contact has no $FIELD."; exit 1; }
+            # Masking covers only the first line of a value, so a second line could reach the logs.
+            case "$VALUE" in *$'\n'*) echo "A field of the App Review contact has more than one line."; exit 1 ;; esac
+            printf '::add-mask::%s\n' "$VALUE"
+          done
+          EMAIL=$(printf %s "$APP_REVIEW_CONTACT" | jq -r '.email')
+          CODE=$(printf '%06d' $(( 0x$(openssl rand -hex 4) % 1000000 )))
+          printf '::add-mask::%s\n' "$CODE"
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          CONFIG=apps/mobile/store.config.json
+          ORIGINAL="$RUNNER_TEMP/store.config.original.json"
+          TEMP="$RUNNER_TEMP/store.config.temp.json"
+          ASC_FILE="$RUNNER_TEMP/asc-key.p8"
+          # The checked-out file is put back and every copy that holds the code or the contact is removed, however the step ends.
+          trap 'cp "$ORIGINAL" "$CONFIG" 2>/dev/null || true; rm -f "$TEMP" "$ORIGINAL" "$ASC_FILE"' EXIT
+          cp "$CONFIG" "$ORIGINAL"
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_FILE"
+          REVIEW_CODE="$CODE" node scripts/store-submit.mjs listing "$ORIGINAL" "$TEMP"
+          # EAS reads the file named in eas.json, so the temporary copy takes its place for the push only.
+          cp "$TEMP" "$CONFIG"
+          (cd apps/mobile && EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER" npx eas-cli metadata:push --profile production --non-interactive)
+          # Set before the first secret is written, so a half-finished write is still cleaned up.
+          echo "code_set=true" >> "$GITHUB_OUTPUT"
+          printf %s "$CODE" | npx wrangler secret put REVIEW_SIGN_IN_CODE --name "$API" > /dev/null
+          printf %s "$EMAIL" | npx wrangler secret put SUPPORT_EMAIL --name "$API" > /dev/null
+      - name: Send the version to Apple's review
+        id: send
+        if: inputs.action == 'submit' && steps.build.outputs.waiting == 'false'
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          APP_ID: ${{ steps.build.outputs.app_id }}
+          BUILD_ID: ${{ steps.build.outputs.build_id }}
+          VERSION_ID: ${{ steps.version.outputs.version_id }}
+        run: |
+          export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
+          node scripts/store-submit.mjs send
+      - name: Remove the reviewer code when nothing went to review
+        id: cleanup
+        # A code with no review behind it must not stay on the production Worker. When the send failed after Apple may
+        # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and the
+        # next check that sees a final state deletes it.
+        if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          BUNDLE_ID: "{{bundleId}}"
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
+          STATE=$(node scripts/store-submit.mjs state 2>/dev/null | jq -r '.state') || STATE=""
+          if [ -z "$STATE" ] || [ "$STATE" = in_review ]; then
+            echo "The review state is in review or unreadable, so the reviewer code stays until a check sees it end."
+            exit 0
+          fi
+          API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+          OUT=$(npx wrangler secret delete REVIEW_SIGN_IN_CODE --name "$API" 2>&1) || { printf %s "$OUT" | grep -qiE "not found|10056" || { echo "The reviewer code could not be removed."; exit 1; }; }
+      - name: Read the review state
+        id: state
+        if: inputs.action == 'check'
+        shell: bash
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BUNDLE_ID: "{{bundleId}}"
+          VERSION: ${{ inputs.version }}
+        run: |
+          export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
+          trap 'rm -f "$ASC_KEY_FILE"' EXIT
+          printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
+          OUT=$(node scripts/store-submit.mjs state)
+          APP_ID=$(printf %s "$OUT" | jq -r '.appId')
+          STATE=$(printf %s "$OUT" | jq -r '.state')
+          [[ "$APP_ID" =~ ^[0-9]{1,20}$ ]] || { echo "The app id was not digits."; exit 1; }
+          [[ "$STATE" =~ ^(in_review|approved|rejected|cancelled)$ ]] || { echo "The review state was not recognised."; exit 1; }
+          # Once the review has ended the reviewer code is deleted. A secret that is already gone is fine. The state is
+          # reported even when the delete fails: the review ended, so there is nothing left to check, and the factory
+          # tells the owner that the code is still in the app. It stops working after 10 wrong tries.
+          CODE_LEFT=false
+          if [ "$STATE" != in_review ]; then
+            API=$(node scripts/names.mjs worker "{{slug}}" api-production)
+            DELETED=$(npx wrangler secret delete REVIEW_SIGN_IN_CODE --name "$API" 2>&1) || { printf %s "$DELETED" | grep -qiE "not found|10056" || CODE_LEFT=true; }
+          fi
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "code_left=$CODE_LEFT" >> "$GITHUB_OUTPUT"
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
+      - name: Note a cancellation
+        if: cancelled()
+        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
+      - name: Summarize what happened
+        id: summary
+        if: always()
+        shell: bash
+        env:
+          ACTION: ${{ inputs.action }}
+          VALIDATE: ${{ steps.validate.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          ANCESTOR: ${{ steps.ancestor.outcome }}
+          NODE: ${{ steps.node.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          KEYS: ${{ steps.keys.outcome }}
+          LISTING: ${{ steps.listing.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          WAITING: ${{ steps.build.outputs.waiting }}
+          VERSION_STEP: ${{ steps.version.outcome }}
+          PUSH: ${{ steps.push.outcome }}
+          SEND: ${{ steps.send.outcome }}
+          CLEANUP: ${{ steps.cleanup.outcome }}
+          STATE_STEP: ${{ steps.state.outcome }}
+          CHECK_STATE: ${{ steps.state.outputs.state }}
+          CHECK_APP_ID: ${{ steps.state.outputs.app_id }}
+          CODE_LEFT: ${{ steps.state.outputs.code_left }}
+          BUILD_APP_ID: ${{ steps.build.outputs.app_id }}
+          BUILD_VERSION: ${{ steps.build.outputs.version }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          OK=false
+          REASON=""
+          STATE=""
+          VERSION=""
+          APP_ID=""
+          # Reasons are fixed sentences; logs never go into the comment.
+          if [ "${CANCELLED:-}" = true ]; then REASON="The run was cancelled before it finished."
+          elif [ "$VALIDATE" != success ]; then REASON="The commit or the inputs are not valid, so nothing was sent."
+          elif [ "$CHECKOUT" != success ] || [ "$ANCESTOR" != success ]; then REASON="The commit is not on the main branch, so nothing was sent."
+          elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed, so nothing was sent."
+          elif [ "$KEYS" != success ]; then REASON="A key the store review needs is missing. Add it in Settings, then try again."
+          elif [ "$ACTION" = check ]; then
+            if [ "$STATE_STEP" != success ]; then REASON="Reading the review state failed. It is tried again later."
+            else
+              OK=true; STATE="$CHECK_STATE"; VERSION="$INPUT_VERSION"; APP_ID="$CHECK_APP_ID"
+              # A fixed sentence the factory knows, so it can tell the owner without failing the review.
+              if [ "$CODE_LEFT" = true ]; then REASON="The reviewer code could not be removed."; fi
+            fi
+          elif [ "$LISTING" != success ]; then REASON="The store listing is not valid, so nothing was sent."
+          elif [ "$BUILD" != success ]; then REASON="Looking for the build in App Store Connect failed, so nothing was sent."
+          elif [ "$WAITING" = true ]; then OK=true; STATE=waiting_for_build; APP_ID="$BUILD_APP_ID"
+          elif [ "$VERSION_STEP" != success ]; then REASON="Making the App Store version failed, so nothing was sent."
+          elif [ "$PUSH" != success ]; then REASON="Pushing the store listing failed, so nothing was sent."
+          elif [ "$SEND" != success ]; then REASON="Sending the version to Apple's review failed. Check App Store Connect before trying again."
+          else OK=true; STATE=submitted; VERSION="$BUILD_VERSION"; APP_ID="$BUILD_APP_ID"
+          fi
+          if [ "$CLEANUP" = failure ]; then REASON="$REASON The reviewer code could not be removed from the production Worker."; fi
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+  marker:
+    # Posts the one marker comment. It runs no install step and only the small scripts it needs.
+    needs: review
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Build the marker line
+        id: build
+        shell: bash
+        env:
+          REVIEW_RESULT: ${{ needs.review.result }}
+          OK: ${{ needs.review.outputs.ok }}
+          STATE: ${{ needs.review.outputs.state }}
+          VERSION: ${{ needs.review.outputs.version }}
+          APP_ID: ${{ needs.review.outputs.app_id }}
+          REASON: ${{ needs.review.outputs.reason }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          # Without a full commit hash there is no commit to leave the marker on.
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha is not a full commit hash, so no marker can be posted."; exit 1; }
+          # No outputs at all means the review job stopped before it could summarize.
+          if [ -z "$OK" ]; then
+            OK=false
+            STATE=""
+            REASON="The store review run stopped before it could report."
+            if [ "$REVIEW_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
+          fi
+          RESULT=$(jq -nc --arg ok "$OK" --arg state "$STATE" --arg version "$VERSION" --arg app "$APP_ID" --arg reason "$REASON" '{step: "store", ok: ($ok == "true")} + (if $state != "" then {state: $state} else {} end) + (if $version != "" then {version: $version} else {} end) + (if $app != "" then {appId: $app} else {} end) + (if $reason != "" then {reason: $reason} else {} end)')
+          # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
+          MARKER=$(node scripts/production-marker.mjs "$RESULT")
+          echo "marker=$MARKER" >> "$GITHUB_OUTPUT"
+      - name: Post the marker on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          MARKER: ${{ steps.build.outputs.marker }}
+        run: gh api "repos/$REPO/commits/$SHA/comments" -f body="$MARKER" --silent

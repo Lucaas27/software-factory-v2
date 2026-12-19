@@ -15,6 +15,7 @@ import type { LeadStore } from "../storage/lead.ts";
 import type { RepositoryStore } from "../storage/repositories.ts";
 import type { SettingsStore } from "../storage/settings.ts";
 import { lookGoal, type SlackStore } from "../storage/slack.ts";
+import type { StoreSubmissionStore } from "../storage/store-submissions.ts";
 
 // What the owner does in Slack, carried out. Only the saved owner is obeyed, only in a direct message with the app,
 // and each event once.
@@ -49,11 +50,13 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "addFix" | "create" | "latestPlan" | "lookedRight" | "say">;
-  repositories: Pick<RepositoryStore, "list">;
+  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say">;
+  repositories: Pick<RepositoryStore, "list" | "isApp">;
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
+  /** The offers to send an app to Apple's review. With it and `production`, the Submit buttons work. */
+  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline">;
   /** What `status <app>` reads: the app repositories, and each one's setup checklist checked against GitHub. */
   checklist?: {
     apps(): { id: string; owner: string; name: string; defaultBranch: string }[];
@@ -101,6 +104,8 @@ const clickEvent = z.object({
           "not_yet",
           "set_up_production",
           "restore_database",
+          "submit_to_apple",
+          "not_now_apple",
         ]),
         value: z.string(),
         action_ts: z.string(),
@@ -130,8 +135,10 @@ const help =
   "Reply in the thread of a message from me to answer it.\n\nOutside a thread:\n" +
   "• status: what is running and what waits for you\n• status <app>: what an app still needs before production\n• pause: stop the lead agent\n• resume: start it again\n" +
   "• product new: what you want: I design a new product, for you to approve\n" +
-  "• product <repository>: what you want: I write a brief and the goals, for you to approve";
+  "• product <repository>: what you want: I write a brief and the goals, for you to approve\n" +
+  "• launch <app>: I plan the app's first App Store launch, for you to approve";
 
+const howToLaunch = "Write: launch <app>\nI'll send you a plan for the app's first App Store launch to approve.";
 const noAgent = "No agent is switched on. Switch one on in the dashboard's Settings first.";
 
 function product(deps: SlackDeps, text: string): string {
@@ -197,6 +204,60 @@ function product(deps: SlackDeps, text: string): string {
   return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;
 }
 
+function launch(deps: SlackDeps, text: string): string {
+  const asked = /^launch\s+(\S+)$/i.exec(text);
+
+  if (!asked) {
+    return howToLaunch;
+  }
+
+  const named = asked[1].toLowerCase();
+  const all = deps.repositories.list();
+  const matching = all.filter(
+    (repository) =>
+      repository.name.toLowerCase() === named || `${repository.owner}/${repository.name}`.toLowerCase() === named,
+  );
+
+  if (matching.length !== 1) {
+    const names = all.map((repository) => `• ${repository.owner}/${repository.name}`).join("\n");
+
+    return `I ${matching.length ? "know more than one" : "don't know a"} repository called that. Use one of these:\n${names}`;
+  }
+
+  const [repository] = matching;
+  const name = `${repository.owner}/${repository.name}`;
+
+  if (!deps.repositories.isApp(repository.id)) {
+    return "Only apps made from the app template can go to the App Store.";
+  }
+
+  if (deps.goals.hasOpenStoreLaunch(repository.id)) {
+    return `The App Store launch of ${name} is not finished yet.`;
+  }
+
+  const provider = deps.settings.get().enabledProviders[0];
+
+  if (!provider) {
+    return noAgent;
+  }
+
+  deps.goals.create({
+    repositoryId: repository.id,
+    title: "First App Store launch",
+    description: `Prepare ${name} for its first App Store launch.`,
+    provider,
+    product: false,
+    storeLaunch: true,
+  });
+  deps.log({
+    action: "goal.created",
+    summary: `Set an App Store launch goal from Slack: ${name}`,
+    repositoryId: repository.id,
+  });
+
+  return `Planning the App Store launch of ${name}. I'll send you the plan to approve.`;
+}
+
 /** One envelope from Slack's socket. Anything that is not the owner talking to the app is ignored. */
 export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<void> {
   const owner = deps.slack.owner();
@@ -220,7 +281,9 @@ export async function handleSlack(deps: SlackDeps, envelope: unknown): Promise<v
             ? await attempt(() => looksRight(deps, value))
             : action_id === "approve_brief"
               ? await approveBrief(deps, value)
-              : await productionAction(deps, action_id, value),
+              : action_id === "submit_to_apple" || action_id === "not_now_apple"
+                ? await storeAction(deps, action_id, value)
+                : await productionAction(deps, action_id, value),
         message.ts,
       );
     }
@@ -491,6 +554,92 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
   }
 }
 
+/**
+ * The buttons of a Submit offer. Like the production buttons, the stored state changes first in one guarded statement,
+ * so a second tap starts nothing, and the workflow is started after. The offer is put back when GitHub does not start it.
+ */
+async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now_apple", id: string): Promise<string> {
+  const production = deps.production;
+  const submissions = deps.submissions;
+
+  if (!production || !submissions) {
+    return "Sending to Apple is not available here. Open the dashboard.";
+  }
+
+  const offer = submissions.get(id);
+  const repository = offer ? deps.repositories.list().find((one) => one.id === offer.repositoryId) : undefined;
+
+  if (!offer) {
+    return already;
+  }
+  if (!repository) {
+    return "I can't find that app's repository any more, so nothing was changed.";
+  }
+
+  const entry = (what: string, summary: string) =>
+    deps.log({ action: `store.${what}`, summary, repositoryId: repository.id });
+
+  try {
+    if (action === "not_now_apple") {
+      if (offer.state !== "offered") {
+        return already;
+      }
+
+      submissions.decline(id);
+      entry("declined", `Said not now to sending ${repository.name} to Apple from Slack`);
+
+      return "Fine. I'll offer again after the next release.";
+    }
+
+    if (offer.state !== "offered") {
+      return ["submitting", "waiting_for_build", "in_review"].includes(offer.state)
+        ? `${repository.name} is already being sent to Apple. I'll tell you how it goes.`
+        : already;
+    }
+    if (production.store.stepRunning(repository.id)) {
+      return `Another production step is still running for ${repository.name}. Wait for its result.`;
+    }
+
+    const apiUrl = production.store.production(repository.id).apiUrl;
+
+    if (!apiUrl) {
+      return `I don't know the API address of ${repository.name} yet, so nothing was sent. Release it once more, then tap again.`;
+    }
+
+    const where = { owner: repository.owner, name: repository.name };
+    const after = await production.baseline({ ...where, sha: offer.sha });
+    const at = new Date((deps.now ?? Date.now)()).toISOString();
+    // A build release's own new build is the one to send, so an older one is never taken.
+    const released = production.store.get(offer.releaseId);
+    const sendAfter = released?.kind === "build" ? (released.tappedAt ?? "") : "";
+
+    if (!submissions.tap(id, at, after)) {
+      return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;
+    }
+
+    try {
+      await production.dispatch({
+        ...where,
+        workflow: "store-review.yml",
+        ref: repository.defaultBranch,
+        inputs: { action: "submit", sha: offer.sha, api_url: apiUrl, after: sendAfter },
+      });
+    } catch (error) {
+      submissions.untap(id);
+      entry("submit_failed", `Could not start the send of ${repository.name} to Apple from Slack`);
+
+      return `${notStarted("the send to Apple", error, true)}The offer is still there: tap Submit to Apple again.`;
+    }
+
+    entry("submit_started", `Started sending ${repository.name} to Apple's review from Slack`);
+
+    return "Sending to Apple. I'll tell you when it's in review.";
+  } catch (error) {
+    // Reading the newest comment failed, or the store did: nothing was recorded.
+    return `${notStarted("the send to Apple", error)}Tap the button again.`;
+  }
+}
+
 const inDashboard = "This asks for a secret, and I don't take those from Slack. Open the dashboard to give it.";
 
 function answer(deps: SlackDeps, channel: string, thread: string, text: string): string {
@@ -508,6 +657,90 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
 
   if (about.kind === "production") {
     return "This is answered with the buttons on it. Tap Release or Not yet, or Set up production first if that is what it offers.";
+  }
+
+  if (about.kind === "store") {
+    // A ref is the submission's id. Messages of later kinds (a rejection) add a suffix after a colon and their own rule.
+    const [id = "", suffix] = about.ref.split(":");
+
+    const nothing =
+      "That one was only to let you know, so there is nothing to answer. Write status to see what waits for you.";
+
+    // Only a rejection and an offer turn a reply into a goal.
+    if (suffix !== undefined && suffix !== "rejected") {
+      return nothing;
+    }
+
+    const offer = deps.submissions?.get(id);
+
+    if (suffix === "rejected") {
+      const reason = words
+        .split("\n")
+        .map((line) => line.trim())
+        .find(Boolean);
+
+      if (offer?.state !== "rejected") {
+        return nothing;
+      }
+
+      if (!reason) {
+        return "Tell me in words what to change, so I can set a goal for it.";
+      }
+
+      const provider = deps.settings.get().enabledProviders[0];
+
+      if (!provider) {
+        return noAgent;
+      }
+
+      deps.goals.create({
+        repositoryId: offer.repositoryId,
+        title: `Fix for Apple's review: ${reason.slice(0, 100)}`,
+        description: `${words}\n\nApple rejected ${offer.version ? `v${offer.version}` : "the build"}.`,
+        provider,
+      });
+      deps.log({
+        action: "goal.created",
+        summary: "Set a goal from Slack to fix what Apple's review rejected",
+        repositoryId: offer.repositoryId,
+      });
+
+      return "I've set a goal to change that. I'll offer Submit again after its release.";
+    }
+
+    // Sent to Apple, or over, is too late to change by a goal; a declined offer still can be.
+    if (!offer || !["offered", "declined"].includes(offer.state)) {
+      return nothing;
+    }
+
+    const firstLine = words
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+
+    if (!firstLine) {
+      return "Tell me in words what to change about the listing, such as the name or the age rating.";
+    }
+
+    const provider = deps.settings.get().enabledProviders[0];
+
+    if (!provider) {
+      return noAgent;
+    }
+
+    deps.goals.create({
+      repositoryId: offer.repositoryId,
+      title: `Store listing: ${firstLine.slice(0, 100)}`,
+      description: words,
+      provider,
+    });
+    deps.log({
+      action: "goal.created",
+      summary: "Set a goal from Slack to change the store listing",
+      repositoryId: offer.repositoryId,
+    });
+
+    return "I've set a goal to change that. I'll offer Submit again after its release.";
   }
 
   if (about.kind === "brief") {
@@ -609,6 +842,10 @@ async function command(deps: SlackDeps, text: string): Promise<string> {
 
   if (/^product\b/.test(word)) {
     return product(deps, text);
+  }
+
+  if (/^launch\b/.test(word)) {
+    return launch(deps, text);
   }
 
   if (word === "pause" || word === "resume") {

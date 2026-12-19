@@ -44,6 +44,7 @@ import {
   productProblem,
   unknownIssues,
 } from "../goals/plan.ts";
+import { storeLaunchProblem } from "../goals/store-launch.ts";
 import type { Job } from "../jobs/model.ts";
 import { joinReview, splitReview } from "../jobs/review.ts";
 import {
@@ -281,6 +282,7 @@ const claimSchema = z.object({
           discussing: z.boolean().default(false),
           phase: z.boolean().default(false),
           product: z.boolean().default(false),
+          storeLaunch: z.boolean().default(false),
           // Set when the planner designs the product as well: a pack of mockups next to the plan.
           design: z.enum(["new", "existing"]).optional(),
           // The newest stored version, and the one the person's latest message names. Screenshots are left out.
@@ -2099,6 +2101,7 @@ export async function executeOneJob(
                     lease.plan.currentPlan,
                     lease.plan.product,
                     lease.plan.design ?? null,
+                    lease.plan.storeLaunch,
                   ),
                   // The answer to a question it asked in an attempt that has ended.
                   lease.feedback,
@@ -2235,13 +2238,17 @@ export async function executeOneJob(
                     : lease.plan.product
                       ? productProblem(parsed.data)
                       : null;
+              // Every goal is held to it: a launch plan needs its parts, any other carries none.
+              const launchProblem = parsed.success ? storeLaunchProblem(parsed.data, lease.plan.storeLaunch) : null;
               planIssue = !parsed.success
                 ? `The plan is not valid: ${planProblem(parsed.error)}.`
                 : missing
                   ? `The plan is not valid: ${missing}.`
-                  : unknown.length
-                    ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
-                    : null;
+                  : launchProblem
+                    ? `The plan is not valid: ${launchProblem}.`
+                    : unknown.length
+                      ? `The plan names issue #${unknown.join(", #")}, which this goal was not given.`
+                      : null;
               parsedPlan = parsed.success ? parsed.data : undefined;
             } catch {
               planIssue = "The plan file is not valid JSON.";

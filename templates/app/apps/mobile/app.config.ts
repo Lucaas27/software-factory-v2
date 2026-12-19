@@ -14,6 +14,12 @@ const displayName = "{{displayName}}";
 const bundleId = "{{bundleId}}";
 // biome-ignore format: a long name must stay on one line
 const slug = "{{slug}}";
+// The release workflow sets APP_VERSION to the release's version. Apple refuses a new build on a version it has approved,
+// and anything but x.y.z would be refused too, so a value that does not look like one is ignored. The runtime version
+// follows the native fingerprint, which leaves this out, so it never decides which updates a build takes.
+const appVersion = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(process.env.APP_VERSION ?? "")
+  ? process.env.APP_VERSION
+  : "1.0.0";
 const appName = staging ? `${displayName} (staging)` : displayName;
 const appId = staging ? `${bundleId}.staging` : bundleId;
 
@@ -21,10 +27,12 @@ const config: ExpoConfig = {
   name: appName,
   slug,
   scheme: slug,
-  version: "1.0.0",
+  version: appVersion,
   orientation: "portrait",
   userInterfaceStyle: "automatic",
-  ios: { bundleIdentifier: appId },
+  // The app uses only standard HTTPS, so it declares no non-exempt encryption. Without this Apple holds every build at
+  // "Missing Compliance" and it cannot be sent to review.
+  ios: { bundleIdentifier: appId, config: { usesNonExemptEncryption: false } },
   android: { package: appId },
   plugins: ["expo-router"],
   // A new native fingerprint means a new build; anything else ships as an update.

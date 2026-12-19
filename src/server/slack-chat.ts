@@ -14,6 +14,7 @@ import {
   restoreOfferMessage,
   type SlackText,
   settledMessage,
+  storeOfferMessage,
 } from "../slack/messages.ts";
 import { SlackSocket, type SocketLike } from "../slack/socket.ts";
 import { AppProductionStore } from "../storage/app-production.ts";
@@ -27,6 +28,7 @@ import { ProductionWatchStore } from "../storage/production-watch.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
 import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
+import { StoreSubmissionStore } from "../storage/store-submissions.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
 import { githubChecklist, githubProduction, watchingChecklist } from "./production-actions.ts";
@@ -75,6 +77,7 @@ export function createSlackChat(
   const appReleases = new AppReleaseStore(databasePath);
   const appProduction = new AppProductionStore(databasePath);
   const watch = new ProductionWatchStore(databasePath);
+  const submissions = new StoreSubmissionStore(databasePath);
   const projects = options.projects ?? githubProjects(tokens);
   const production = options.production ?? githubProduction(tokens);
   const checklist = options.checklist ?? githubChecklist(tokens);
@@ -117,6 +120,7 @@ export function createSlackChat(
     repositories,
     settings,
     production: { store: appProduction, ...production },
+    submissions,
     checklist: {
       apps: () => appReleases.appRepositories(),
       run: (repository) => appChecklist(repository, checklist, appProduction, watchingChecklist(tokens, watch)),
@@ -192,11 +196,13 @@ export function createSlackChat(
                 ? lookMessage(pending, origin)
                 : pending.kind === "design_failed"
                   ? designFailedMessage(pending, origin)
-                  : pending.kind === "production"
-                    ? pending.ref.endsWith(":restore")
-                      ? restoreOfferMessage(pending)
-                      : proposalMessage(pending)
-                    : itemMessage(pending, origin);
+                  : pending.kind === "store"
+                    ? storeOfferMessage(pending)
+                    : pending.kind === "production"
+                      ? pending.ref.endsWith(":restore")
+                        ? restoreOfferMessage(pending)
+                        : proposalMessage(pending)
+                      : itemMessage(pending, origin);
           const sent = await postMessage(botToken, owner, message, fetcher);
           slack.posted({ kind: pending.kind, ref: pending.ref, ...sent });
         } catch (error) {
@@ -288,6 +294,7 @@ export function createSlackChat(
         appReleases,
         appProduction,
         watch,
+        submissions,
       ]) {
         store.close();
       }

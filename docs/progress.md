@@ -257,3 +257,20 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   count when yesterday is empty) and a full answer is logged; the error and usage steps run on their own in-progress flags so uptime
   is never delayed; no Cloudflare read token means nothing is posted daily; `cause()` knows `ExpoReadError`; the Slack chat closes
   its production-watch store; docs drift fixed.
+- App Store launch goal: the Slack command `launch <app>` makes a goal with `storeLaunch` for an app from the template (refused
+  for other repositories and while another launch goal is open). Its planner gets `storeLaunchRules`; each job carries a
+  `launchPart`, and a plan without pages, listing, screenshots and two chained audits is refused, in the worker and on approval.
+- App Store launch, after a release: `afterRelease` (`src/server/store-submit.ts`, called from the production watch with its
+  own try) offers Submit to Apple, or sends a new store build by itself after an approval. The offer is a pending Slack
+  item of kind `store` (SQL in `src/storage/slack.ts`, posted by the chat loop); its listing facts are read from
+  `apps/mobile/store.config.json` at the release commit (`src/releases/store-listing.ts`) and kept on the submission
+  (migration 071). The `submit_to_apple` and `not_now_apple` buttons and thread replies are in `src/slack/handle.ts`.
+- App Store launch, review and docs: `src/server/store-review.ts` follows each submission (an hourly check, a failed start
+  retried after 10 minutes, 2 hours without a marker fails it, 6 waits for a build, 14 days in review, up to 10 pages of
+  commit comments; migration 072); a rejection reply becomes a goal. The checklist has an eleventh item, "App Review
+  contact given", done when the shared secret `app_review_contact` holds all four fields. Docs: the owner steps are in
+  `docs/deployment.md`, the messages in `docs/notifications.md`, what is unproven in `docs/HANDOFF.md`.
+- App Store launch, final review fixes: a failed check is tried again and given up after 6 in a row, a failed start of a
+  send counts as a try and starts failing for a day end the row (migration 073); the reviewer code stops after 10 wrong
+  tries in all (template migration `0002_reviewer_code_tries.sql`); a build release blocked by an open submission says so;
+  a Submit tap sends only builds after its release's tap; each phone build carries its release's version (`APP_VERSION`).

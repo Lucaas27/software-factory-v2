@@ -415,6 +415,93 @@ export function proposalMessage(pending: SlackPending): SlackText {
   return message("A release is ready for production.", blocks);
 }
 
+const storeShows = z.object({
+  repository: z.string(),
+  version: z.string().nullable(),
+  sha: z.string(),
+  listing: z
+    .object({ name: z.string(), rating: z.string(), raisedBy: z.array(z.string()), screenshots: z.number().int() })
+    .nullable(),
+  first: z.union([z.boolean(), z.number()]),
+});
+// The listing's text is the repository's own, so each value is cut.
+const storeValueMax = 120;
+const storeRaisedMax = 12;
+const cut = (text: string) => text.slice(0, storeValueMax);
+
+/**
+ * The offer to send the app to Apple's review, after a release. The name and the age-rating answers come from the
+ * repository, so they sit in plain text and are cut. Its ref is the submission's id; later kinds of store message add
+ * a suffix after a colon. The button value is the id.
+ */
+export function storeOfferMessage(pending: SlackPending): SlackText {
+  const shows = storeShows.parse(JSON.parse(pending.question));
+  const id = pending.ref.split(":")[0] ?? "";
+  const listing = shows.listing;
+  const raised = listing?.raisedBy.slice(0, storeRaisedMax) ?? [];
+  const blocks: Block[] = [
+    section(`${cut(pending.title)}${shows.version ? ` v${cut(shows.version)}` : ""} is ready to go to the App Store.`),
+  ];
+
+  if (listing) {
+    blocks.push(
+      section(`Name: ${cut(listing.name)}`),
+      section(
+        `Age rating (about): ${cut(listing.rating)}. Apple decides the real rating.${
+          raised.length ? `\nThese answers raise it:\n${raised.map((line) => `• ${cut(line)}`).join("\n")}` : ""
+        }`,
+      ),
+      section(`Screenshots: ${listing.screenshots}`),
+    );
+  }
+
+  blocks.push(section("Price: Free. For a paid app, set the price in App Store Connect before you tap."));
+
+  if (shows.first) {
+    blocks.push(
+      section(
+        "App Privacy: Apple wants your answers once, and they cannot be sent for you. Copy the draft answers into App Store Connect before you tap.",
+      ),
+    );
+
+    const links = ["<https://appstoreconnect.apple.com/apps|App Store Connect>"];
+
+    // Both come from the database; a link is only made from what has the shape of the thing it names.
+    if (/^[0-9a-f]{7,64}$/.test(shows.sha) && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(shows.repository)) {
+      links.push(
+        `<https://github.com/${shows.repository}/blob/${shows.sha}/apps/mobile/store/app-privacy.md|Draft answers>`,
+      );
+    }
+
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: links.join("  "), verbatim: true } });
+  }
+
+  blocks.push(
+    { type: "context", elements: [plain("Tap Submit to Apple or Not now. To change the name or rating, reply here.")] },
+    {
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          action_id: "submit_to_apple",
+          style: "primary",
+          text: plain("Submit to Apple"),
+          value: id,
+          confirm: {
+            title: plain("Submit to Apple?"),
+            text: plain("This sends the app to Apple's review. Once approved, it goes live at once."),
+            confirm: plain("Submit to Apple"),
+            deny: plain("Cancel"),
+          },
+        },
+        { type: "button", action_id: "not_now_apple", text: plain("Not now"), value: id },
+      ],
+    },
+  );
+
+  return message("An app is ready to submit to Apple.", blocks);
+}
+
 /** A time as the owner reads it: UTC, to the minute. Anything that is not a time is left out. */
 export function readableTime(iso: string | null | undefined): string | null {
   const time = Date.parse(iso ?? "");
@@ -473,6 +560,86 @@ export function productionNote(summary: string, lines: string[], repository: str
   }
 
   return message(summary, blocks);
+}
+
+export type StoreReviewNews =
+  | {
+      kind: "submitted" | "approved" | "rejected" | "cancelled";
+      version: string | null;
+      appId: string | null;
+      // The check read Apple's state but could not take the reviewer sign-in code out of the app.
+      codeLeft?: boolean;
+    }
+  | { kind: "stopped" | "unreadable"; version: string | null; appId: string | null }
+  | { kind: "gave_up" }
+  | { kind: "failed"; reason: string };
+
+/**
+ * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
+ * untrusted, so it sits in plain text and is cut. The App Store Connect link is built from digits only.
+ */
+export function storeReviewMessage(news: StoreReviewNews): SlackText {
+  if (news.kind === "gave_up") {
+    const words =
+      "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.";
+
+    return productionNote(words, [words]);
+  }
+
+  if (news.kind === "failed") {
+    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}`;
+
+    return productionNote(words, [words]);
+  }
+
+  const what = news.version ? `v${news.version}` : "the new build";
+  const link = news.appId
+    ? `https://appstoreconnect.apple.com/apps/${news.appId}/distribution`
+    : "https://appstoreconnect.apple.com/apps";
+  // Fixed words, so the line sits in the same section as the news.
+  const left =
+    "codeLeft" in news && news.codeLeft
+      ? " The reviewer sign-in code could not be removed from the app; it stops working after 10 wrong tries."
+      : "";
+  const connect = (before: string, after: string): SlackText => ({
+    ...message(`${before} App Store Connect${after}${left}`, [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `${before} <${link}|App Store Connect>${after}${left}`, verbatim: true },
+      },
+    ]),
+  });
+
+  if (news.kind === "submitted") {
+    const text = `Apple has ${what} for review.`;
+
+    return message(text, [section(`${text} This usually takes a day or two.`)]);
+  }
+
+  if (news.kind === "approved") {
+    const text = `Apple approved ${what}. It is going live on the App Store now.${left}`;
+
+    return message(text, [section(text)]);
+  }
+
+  if (news.kind === "cancelled") {
+    const subject = news.version ? `v${news.version}` : "The new build";
+
+    return connect(`${subject} was taken out of Apple's review in`, ".");
+  }
+
+  if (news.kind === "unreadable") {
+    return connect("Apple's review state could not be read 6 times in a row. Look in", ".");
+  }
+
+  if (news.kind === "stopped") {
+    return connect("Still in Apple's review after 14 days. I've stopped checking; look in", ".");
+  }
+
+  return connect(
+    `Apple rejected ${what}. Apple's reason is in`,
+    ". Reply here with what to change and I'll set a goal.",
+  );
 }
 
 /** Production stopped answering. The summary is fixed words; the app name and reason go in a plain-text line. */
@@ -625,11 +792,13 @@ export function settledMessage(outcome: string, shown: SlackPending | null = nul
         ? lookMessage(shown, origin)
         : shown.kind === "design_failed"
           ? designFailedMessage(shown, origin)
-          : shown.kind === "production"
-            ? shown.ref.endsWith(":restore")
-              ? restoreOfferMessage(shown)
-              : proposalMessage(shown)
-            : itemMessage(shown, origin);
+          : shown.kind === "store"
+            ? storeOfferMessage(shown)
+            : shown.kind === "production"
+              ? shown.ref.endsWith(":restore")
+                ? restoreOfferMessage(shown)
+                : proposalMessage(shown)
+              : itemMessage(shown, origin);
   // What to do about it is the last context line, just before the button and the link.
   const hint = blocks.findLastIndex((block) => block.type === "context");
 

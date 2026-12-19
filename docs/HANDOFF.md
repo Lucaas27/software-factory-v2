@@ -42,6 +42,7 @@ title check. Never run `npm audit`.
 | Reference and playbooks | `src/knowledge`, `src/storage/decisions.ts`, `playbook/default.md`, `playbook/app.md` (app repositories; short form in `templates/app/AGENTS.md`), `src/playbook/files.ts` |
 | Design stage | `src/goals/design-pack.ts` (pack checks), `playbook/design.md`, `src/storage/designs.ts` (versions, migration 065), worker upload in `src/workers/execution.ts` and `src/server/workers/api.ts`, pages in `src/server/admin/designs.ts` and `src/app/design/`, `src/server/product-approval.ts`, `src/scm/github-commit.ts`, Slack in `src/slack/` and `src/server/slack-chat.ts`, lead screenshots in `src/server/lead-material.ts`. Design: `docs/superpowers/specs/2026-12-17-design-stage-design.md` |
 | App template and release path | The template: `templates/app` (own `npm run check`, own README; app rules in `playbook/app.md`, short form in its `AGENTS.md`). Renderer: `src/server/app-template.ts` (placeholders `name`, `slug`, `displayName`, `bundleId`, `owner`; drops `apps/web` and marked lines when the product has no web app). Approval wiring: `src/server/product-approval.ts` (checks tokens and the GitHub `workflow` scope, creates the repository, copies shared secrets with `src/scm/github-secrets.ts`, commits template plus `design/`, starts `setup-staging.yml`); shared secrets in Settings, migration 066. Release watcher: `src/server/release-watch.ts`, `release-round.ts`, marker parser `src/releases/marker.ts` (tied to the template's `scripts/release-marker.mjs` by a test), migration 067, run every minute from `claim-maintenance.ts`. Production setup and release: the template's `setup-production.yml`, `release.yml` and `restore-database.yml` (own README), proposals in `src/releases/production-proposal.ts`, buttons in `src/slack/handle.ts` and `src/server/production-actions.ts`, results in `src/server/production-watch.ts`, the checklist in `src/releases/app-checklist.ts`. Production state: `src/releases/production-marker.ts` (tied to `scripts/production-marker.mjs` by a test), `src/storage/app-production.ts`, migration 068. Docs: `deployment.md`, `notifications.md`. Design: `docs/superpowers/specs/2026-12-17-app-template-design.md` |
+| First store launch | Template: `apps/api/src/features/pages` (privacy, support), the reviewer sign-in in `apps/api/src/auth/auth.ts`, `apps/mobile/store.config.json` and `scripts/store-check.mjs`, `.github/workflows/store-review.yml` with `scripts/store-submit.mjs`. Factory: migrations 070 to 073, `src/storage/store-submissions.ts`, `src/goals/store-launch.ts` (the `launch <app>` command is in `src/slack/handle.ts`), `src/server/store-submit.ts` (the offer and the automatic submit), `src/server/store-review.ts` (hourly checks, 2-hour lost-run failure, 6 waits for a build, 14 days in review, a rejection reply becomes a goal), the shared secret `app_review_contact` (`APP_REVIEW_CONTACT`), the checklist item in `src/releases/app-checklist.ts`. Messages: `docs/notifications.md`; owner steps: `docs/deployment.md` |
 | Watching production | Uptime every minute: `src/server/production-uptime.ts` (post first, record after; skips localhost, IP and dotless hosts). New error kinds every 15 minutes: `src/server/production-errors.ts`, read client `src/releases/cloudflare-read.ts`. Free limits once a day: `src/server/usage-check.ts`, limits and prices `src/releases/free-limits.ts`, Expo `src/releases/expo-read.ts`. State: `src/storage/production-watch.ts`, migration 069 (read tokens `cloudflare_read` and `expo_read`, addresses on `app_production`). The three checklist items: `src/releases/app-checklist.ts` with `watchingChecklist` in `src/server/production-actions.ts`. Template side: `/errors`, the mailer's `resend-quota` line, `apps/mobile/src/errors`. Messages: `docs/notifications.md`; owner steps for the tokens: `docs/deployment.md` |
 
 ### Common changes
@@ -106,6 +107,23 @@ README's "Unproven" section lists the same items. Expect to fix these on the fir
 - `eas build --profile production --auto-submit` with an App Store Connect key, uploading without an Apple sign-in.
 - `GITHUB_TOKEN` posting the marker comment on a dispatched run's input commit.
 - The `eas update` group output (the update is published but its output is not parsed).
+
+**First store launch: unproven.** Tests and fakes cover the listing check, the workflow's script, the offers, the
+review follow-up and the checklist item; nothing has run against Apple. The reviewer code's cap of 10 wrong tries in
+all (across new code requests) is proven by `apps/api/src/auth/auth.test.ts`. Verify on the first real launch (the
+template README's "Unproven" section lists the same items):
+
+- `eas metadata:push` with an App Store Connect key from the environment, a config outside the project with an absolute
+  screenshot path (otherwise copy it into `apps/mobile` and remove it after), and the listing going on `apple.version`,
+  which the temporary copy takes from the chosen build (used, never run against Apple).
+- The `APP_IPHONE_67` slot taking 1290x2796 for the 6.9-inch requirement.
+- The `appPriceSchedules` free price-point lookup and the 404 that means "no price schedule".
+- That `reviewSubmissions` with one `appStoreVersion` item is enough, and the filter names (`filter[state]`,
+  `filter[platform]`) that find a half-made submission.
+- The age-rating fields EAS accepts after Apple's 2025 questionnaire change.
+- That `wrangler secret delete` runs without a prompt in CI.
+- That `ios.config.usesNonExemptEncryption: false` is enough to skip export compliance.
+- That `PENDING_APPLE_RELEASE` is where an automatic release waits.
 
 **Watching production: unproven.** Tests and fakes cover the uptime check, error reading, the usage check and the
 checklist items; none of it has run against a real Cloudflare, Resend or Expo account. The template README's "Unproven"

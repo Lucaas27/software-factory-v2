@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release", "restore-database"];
+const NAMES = [
+  "ci",
+  "staging",
+  "setup-staging",
+  "e2e",
+  "setup-production",
+  "release",
+  "restore-database",
+  "store-review",
+];
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -38,7 +49,11 @@ test("staging.yml: the release job only reads, the marker job alone writes and a
   for (const n of NAMES) {
     for (const [id, job] of Object.entries(docs[n].jobs)) {
       if (
-        (n === "staging" || n === "setup-production" || n === "release" || n === "restore-database") &&
+        (n === "staging" ||
+          n === "setup-production" ||
+          n === "release" ||
+          n === "restore-database" ||
+          n === "store-review") &&
         id === "marker"
       )
         continue;
@@ -102,7 +117,7 @@ test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own s
     for (const step of steps(docs[n])) {
       if (!step.run || !needs.test(step.run)) continue;
       seen += 1;
-      const stage = n === "release" ? "production" : "staging";
+      const stage = n === "release" || n === "store-review" ? "production" : "staging";
       const set = step.env?.APP_VARIANT === stage || new RegExp(`APP_VARIANT=${stage}`).test(step.run);
       assert.ok(set, `${n}.yml step "${step.name}" must set APP_VARIANT=${stage}`);
     }
@@ -485,6 +500,49 @@ test("release.yml ships the phone only after the live check passed, from the las
   assert.match(stepOf("summary").run, /OUT_FP="\$FINGERPRINT"/);
 });
 
+test("release.yml gives the phone app the release's own version, so a new build is never an old version", () => {
+  // Apple refuses a new build on a version it has approved. The fingerprint leaves the version out, so this does not
+  // turn an update into a build; the update carries it too, so the version the app shows stays the release's.
+  for (const id of ["phone_build", "phone_update"]) {
+    assert.equal(stepOf(id).env.APP_VERSION, "${{ inputs.version }}", id);
+  }
+  // EAS Build evaluates app.config.ts with the profile's env, so the build step writes the version there, once checked.
+  const run = stepOf("phone_build").run;
+  const check = run.indexOf('[[ "$APP_VERSION" =~ ^[0-9]{1,6}');
+  const write = run.indexOf(".build.production.env.APP_VERSION = $v");
+  assert.ok(check >= 0 && write > check, "the version is validated before it is written");
+  assert.ok(run.indexOf("eas-cli build") > write, "the file is written before the build starts");
+  assert.match(run, /jq --arg v "\$APP_VERSION"/);
+  // Run for real: the rest of eas.json stays as it was.
+  const dir = mkdtempSync(`${tmpdir()}/eas-`);
+  const scratch = mkdtempSync(`${tmpdir()}/eas-temp-`);
+  try {
+    const original = readFileSync(new URL("../apps/mobile/eas.json", import.meta.url), "utf8");
+    writeFileSync(`${dir}/eas.json`, original);
+    const part = run.slice(check, run.indexOf("npx eas-cli build"));
+    const result = spawnSync("bash", ["-c", part], {
+      cwd: dir,
+      env: { ...process.env, APP_VERSION: "2.3.4", RUNNER_TEMP: scratch },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const after = JSON.parse(readFileSync(`${dir}/eas.json`, "utf8"));
+    const before = JSON.parse(original);
+    assert.equal(after.build.production.env.APP_VERSION, "2.3.4");
+    delete after.build.production.env.APP_VERSION;
+    assert.deepEqual(after, before);
+    const bad = spawnSync("bash", ["-c", part], {
+      cwd: dir,
+      env: { ...process.env, APP_VERSION: "1.2", RUNNER_TEMP: scratch },
+      encoding: "utf8",
+    });
+    assert.equal(bad.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("release.yml says exactly what is live when only the phone release failed", () => {
   const { run } = stepOf("summary");
   assert.ok(
@@ -778,4 +836,218 @@ test("setup-production.yml: the database id has its own output step and created 
   const api = setup.steps.find((s) => s.id === "api");
   assert.equal(api.env.DATABASE_ID, "${{ steps.database.outputs.database_id }}");
   assert.doesNotMatch(api.run, /d1 list/);
+});
+
+const store = docs["store-review"];
+const storeSteps = [...steps(store)];
+// The factory fills this in; a long owner or name must not make the formatter fail in the rendered repository.
+// biome-ignore format: a long name must stay on one line
+const bundleId = "{{bundleId}}";
+const storeStep = (id) => store.jobs.review.steps.find((s) => s.id === id);
+
+test("store-review.yml starts by hand only, shares the production group and never cancels a run", () => {
+  assert.deepEqual(Object.keys(store.on), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(store.on.workflow_dispatch.inputs).sort(), [
+    "action",
+    "after",
+    "api_url",
+    "sha",
+    "version",
+  ]);
+  assert.deepEqual(store.on.workflow_dispatch.inputs.action.options, ["submit", "check"]);
+  assert.deepEqual(store.concurrency, { group: "production", "cancel-in-progress": false });
+  assert.equal(store.jobs.review.permissions.contents, "read");
+  assert.equal(store.jobs.marker.permissions.contents, "write");
+  assert.equal(store.jobs.marker.if, "always()");
+  assert.ok([store.jobs.marker.needs].flat().includes("review"));
+});
+
+test("store-review.yml checks every input first, through env, and the commit against main", () => {
+  const first = store.jobs.review.steps[0];
+  assert.equal(first.id, "validate");
+  for (const name of ["ACTION", "SHA", "API_URL", "AFTER", "VERSION"]) assert.ok(first.env[name], name);
+  assert.match(first.run, /\^\[0-9a-f\]\{40\}\$/);
+  assert.match(first.run, /\^https:\/\/\[a-z0-9\.-\]\{1,200\}\$/);
+  for (const step of storeSteps) assert.doesNotMatch(step.run ?? "", /\$\{\{\s*inputs\./, step.name);
+  assert.match(storeStep("ancestor").run, /merge-base --is-ancestor "\$SHA" origin\/main/);
+  assert.equal(storeStep("checkout").with.ref, "${{ inputs.sha }}");
+  assert.equal(storeStep("checkout").with["persist-credentials"], false);
+});
+
+test("store-review.yml masks the reviewer code and each contact field before using them", () => {
+  const push = storeStep("push").run;
+  const code = push.indexOf("CODE=$(printf");
+  const maskCode = push.indexOf("printf '::add-mask::%s\\n' \"$CODE\"");
+  assert.ok(code >= 0 && maskCode > code, "the code is masked right after it is made");
+  for (const use of ['REVIEW_CODE="$CODE"', 'printf %s "$CODE"']) {
+    assert.ok(push.indexOf(use) > maskCode, `${use} comes after the mask`);
+  }
+  const loop = push.indexOf("for FIELD in firstName lastName phone email");
+  const contactMask = push.indexOf("::add-mask::", loop);
+  assert.ok(loop >= 0 && contactMask > loop);
+  for (const use of ["store-submit.mjs listing", "wrangler secret put SUPPORT_EMAIL", "EMAIL=$("]) {
+    assert.ok(push.indexOf(use) > contactMask, `${use} comes after the contact masks`);
+  }
+});
+
+test("store-review.yml removes the temporary listing and the key in the step that made them", () => {
+  const push = storeStep("push").run;
+  assert.match(push, /trap '[^']*rm -f "\$TEMP"[^']*' EXIT/);
+  assert.match(push, /trap '[^']*cp "\$ORIGINAL" "\$CONFIG"[^']*' EXIT/);
+  assert.match(push, /rm -f [^']*"\$ASC_FILE"/);
+  assert.match(push, /\$RUNNER_TEMP\/store\.config\.temp\.json/);
+  assert.match(push, /eas-cli metadata:push --profile production/);
+  assert.equal(storeStep("push").env.APP_VARIANT, "production");
+  assert.match(push, /metadata:push --profile production --non-interactive/);
+  // The listing is pinned to the chosen build's version.
+  assert.equal(storeStep("push").env.VERSION, "${{ steps.build.outputs.version }}");
+  for (const id of ["build", "version", "send", "state"]) {
+    assert.match(storeStep(id).run, /trap 'rm -f "\$ASC_KEY_FILE"' EXIT/, id);
+  }
+});
+
+test("store-review.yml never echoes a secret or a value derived from one", () => {
+  for (const step of storeSteps) {
+    // Only what an echo prints counts; a variable inside an [ -n ... ] test before it is not printed.
+    for (const [, printed] of (step.run ?? "").matchAll(/\becho\s+("[^"]*"|\S+)/g)) {
+      assert.doesNotMatch(
+        printed,
+        /\$\{?(CODE|EMAIL|VALUE|APP_REVIEW_CONTACT|APP_STORE_CONNECT_KEY|EXPO_TOKEN|CLOUDFLARE_API_TOKEN|REVIEW_CODE)\b/,
+        `${step.name}: ${printed}`,
+      );
+    }
+  }
+  // The reviewer code is only ever piped into Wrangler, never an argument.
+  assert.match(
+    storeStep("push").run,
+    /printf %s "\$CODE" \| npx wrangler secret put REVIEW_SIGN_IN_CODE --name "\$API"/,
+  );
+});
+
+test("store-review.yml scopes secrets to the steps that use them", () => {
+  const holders = (name) =>
+    storeSteps.filter((s) => JSON.stringify(s.env ?? {}).includes(`secrets.${name}`)).map((s) => s.id ?? s.name);
+  assert.deepEqual(holders("APP_REVIEW_CONTACT"), ["keys", "push"]);
+  assert.deepEqual(holders("EXPO_TOKEN"), ["keys", "push"]);
+  assert.doesNotMatch(JSON.stringify(storeStep("summary").env), /secrets\./);
+  for (const step of store.jobs.marker.steps) assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\./);
+});
+
+test("store-review.yml removes the reviewer code when the review ends or the send fails, and tolerates a missing one", () => {
+  const cleanup = storeStep("cleanup");
+  assert.match(cleanup.if, /^always\(\)/);
+  assert.match(cleanup.if, /steps\.push\.outputs\.code_set == 'true'/);
+  assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
+  assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
+  assert.match(cleanup.run, /not found/);
+  // After a failed send the version's own state decides; in review or unreadable keeps the code.
+  assert.match(cleanup.run, /store-submit\.mjs state/);
+  assert.match(cleanup.run, /\[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]/);
+  assert.ok(cleanup.run.indexOf("store-submit.mjs state") < cleanup.run.indexOf("wrangler secret delete"));
+  assert.equal(cleanup.env.VERSION, "${{ steps.build.outputs.version }}");
+  const state = storeStep("state").run;
+  assert.match(state, /\[ "\$STATE" != in_review \]/);
+  assert.match(state, /wrangler secret delete REVIEW_SIGN_IN_CODE/);
+  assert.match(state, /not found/);
+  // The state is written only after the delete worked.
+  assert.ok(state.indexOf("wrangler secret delete") < state.indexOf('echo "state=$STATE"'));
+  assert.match(storeStep("push").run, /echo "code_set=true"[\s\S]*wrangler secret put REVIEW_SIGN_IN_CODE/);
+});
+
+test("store-review.yml names the production Worker and the bundle id the way the factory fills them", () => {
+  for (const step of storeSteps.filter((s) => /wrangler/.test(s.run ?? ""))) {
+    assert.match(step.run, /node scripts\/names\.mjs worker "\{\{slug\}\}" api-production/, step.name);
+  }
+  assert.equal(storeStep("build").env.BUNDLE_ID, bundleId);
+  assert.equal(storeStep("state").env.BUNDLE_ID, bundleId);
+});
+
+test("store-review.yml stops with waiting_for_build and a fixed reason for each failing step", () => {
+  const run = storeStep("summary").run;
+  assert.match(run, /STATE=waiting_for_build/);
+  assert.match(run, /STATE=submitted/);
+  for (const env of ["LISTING", "BUILD", "VERSION_STEP", "PUSH", "SEND", "STATE_STEP", "KEYS", "VALIDATE"]) {
+    assert.match(run, new RegExp(`\\$${env}" != success`), env);
+  }
+  assert.match(run, /CANCELLED:-/);
+  assert.match(store.jobs.review.steps.find((s) => s.if === "cancelled()").run, /CANCELLED=true/);
+});
+
+test("store-review.yml posts a store marker on the input sha, from a job with no install", () => {
+  const { marker } = store.jobs;
+  const build = marker.steps.find((s) => /production-marker\.mjs/.test(s.run ?? ""));
+  const post = marker.steps.find((s) => /gh api/.test(s.run ?? ""));
+  assert.ok(build && post && build !== post);
+  assert.equal(build.env?.GH_TOKEN, undefined);
+  assert.ok(post.env?.GH_TOKEN);
+  assert.equal(post.env.SHA, "${{ inputs.sha }}");
+  assert.match(post.run, /commits\/\$SHA\/comments/);
+  assert.match(build.run, /step: "store"/);
+  for (const field of ["state", "version", "appId", "reason"]) assert.match(build.run, new RegExp(field), field);
+  assert.match(build.run, /^\s*MARKER=\$\(node scripts\/production-marker\.mjs "\$RESULT"\)$/m);
+  for (const step of marker.steps)
+    assert.doesNotMatch(step.run ?? "", /npm (?:ci|install)|wrangler|eas-cli/, step.name);
+  assert.equal(marker.steps[0].with["sparse-checkout"], "scripts");
+  assert.equal(marker.steps[0].with["persist-credentials"], false);
+});
+
+test("store-review.yml refuses a contact field with more than one line, before masking it", () => {
+  const push = storeStep("push").run;
+  const loop = push.slice(push.indexOf("for FIELD in"), push.indexOf("EMAIL=$("));
+  assert.match(loop, /\*\$'\\n'\*/);
+  assert.ok(loop.indexOf("$'\\n'") < loop.indexOf("::add-mask::"), "the check comes before the mask");
+  const run = (contact) =>
+    spawnSync("bash", ["-c", loop], { env: { ...process.env, APP_REVIEW_CONTACT: contact }, encoding: "utf8" });
+  const good = { firstName: "A", lastName: "B", phone: "+10000000", email: "a@b.test" };
+  assert.equal(run(JSON.stringify(good)).status, 0);
+  const bad = run(JSON.stringify({ ...good, lastName: "B\nsecond line" }));
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /more than one line/);
+  assert.doesNotMatch(bad.stdout, /second line/);
+});
+
+test("store-review.yml reports the review state even when the reviewer code could not be removed", () => {
+  const state = storeStep("state");
+  assert.doesNotMatch(state.run, /could not be removed\."; exit 1/);
+  assert.match(state.run, /echo "code_left=\$CODE_LEFT" >> "\$GITHUB_OUTPUT"/);
+  const summary = storeStep("summary");
+  assert.equal(summary.env.CODE_LEFT, "${{ steps.state.outputs.code_left }}");
+  const out = (env) => {
+    const dir = mkdtempSync(`${tmpdir()}/store-summary-`);
+    const file = `${dir}/output`;
+    try {
+      spawnSync("bash", ["-c", summary.run], {
+        env: {
+          ...process.env,
+          ACTION: "check",
+          VALIDATE: "success",
+          CHECKOUT: "success",
+          ANCESTOR: "success",
+          NODE: "success",
+          INSTALL: "success",
+          KEYS: "success",
+          STATE_STEP: "success",
+          CHECK_STATE: "approved",
+          CHECK_APP_ID: "42",
+          INPUT_VERSION: "1.2.3",
+          CLEANUP: "skipped",
+          GITHUB_OUTPUT: file,
+          ...env,
+        },
+      });
+      return readFileSync(file, "utf8");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const left = out({ CODE_LEFT: "true" });
+  assert.match(left, /^ok=true$/m);
+  assert.match(left, /^state=approved$/m);
+  assert.match(left, /^reason=The reviewer code could not be removed\.$/m);
+  const clean = out({ CODE_LEFT: "false" });
+  assert.match(clean, /^ok=true$/m);
+  assert.match(clean, /^reason=$/m);
+  // A failed submit run is still a failure.
+  const failed = out({ ACTION: "submit", LISTING: "failure" });
+  assert.match(failed, /^ok=false$/m);
 });

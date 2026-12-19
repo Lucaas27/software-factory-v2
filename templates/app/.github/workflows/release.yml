@@ -226,6 +226,8 @@ jobs:
           APP_VARIANT: production
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           VERSION: ${{ inputs.version }}
+          # The version the app shows, as in the build; the fingerprint leaves it out, so this changes no native decision.
+          APP_VERSION: ${{ inputs.version }}
           # Inlined into the bundle by an update; the phone reports its errors to this address.
           EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
         run: |
@@ -241,12 +243,19 @@ jobs:
           APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          # Apple refuses a new build on a version it has already approved, so each build carries its release's version.
+          APP_VERSION: ${{ inputs.version }}
         run: |
           cd apps/mobile
           ASC_FILE="$RUNNER_TEMP/asc-key.p8"
           trap 'rm -f "$ASC_FILE"' EXIT
           printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_FILE"
           export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
+          # EAS Build reads app.config.ts on its own servers, with the profile's env and not this shell's, so the version
+          # goes into the profile of this throwaway checkout. Nothing is committed.
+          [[ "$APP_VERSION" =~ ^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]] || { echo "version does not look like 1.2.3."; exit 1; }
+          jq --arg v "$APP_VERSION" '.build.production.env.APP_VERSION = $v' eas.json > "$RUNNER_TEMP/eas.json"
+          cp "$RUNNER_TEMP/eas.json" eas.json
           npx eas-cli build --platform ios --profile production --non-interactive --auto-submit
       - name: Note a cancellation
         if: cancelled()

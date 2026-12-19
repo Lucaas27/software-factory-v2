@@ -2,6 +2,7 @@ import { lastProductionMarker, type ProductionMarker, type ProductionStep } from
 import { productionNote, readableTime, type SlackText } from "../slack/messages.ts";
 import { type AppProductionStore, type ProductionRelease, restoreIsSafe } from "../storage/app-production.ts";
 import { cause, type RepoComment } from "./release-watch.ts";
+import type { FinishedRelease } from "./store-submit.ts";
 
 // Reads the `factory-production` markers the app's production workflows leave on a commit and tells Slack how each
 // step went. Each result is posted first and recorded after, so a post Slack refuses leaves the state as it was and
@@ -27,6 +28,8 @@ export type ProductionWatchDeps = {
   };
   /** Tells the owner. Throws when Slack does not take it. */
   post(message: SlackText): Promise<void>;
+  /** What follows a recorded release, such as offering Submit to Apple. A failure here is only logged. */
+  afterRelease?(release: FinishedRelease): Promise<void>;
   now?: () => number;
 };
 
@@ -234,6 +237,7 @@ async function watchRelease(
     await deps.post(productionNote(`${version} is live.`, lines, marker.ok ? null : name(repository)));
     deps.production.finish(release.id, result, at);
     await tag(deps, repository, release, version);
+    await followUp(deps, repository, release, marker.ok, marker.kind ?? null);
 
     return;
   }
@@ -270,6 +274,30 @@ async function watchRelease(
 
   // The restore is offered by finish itself, in the same statement.
   deps.production.finish(release.id, result, at);
+}
+
+/** Its own try, so a failure never undoes the release that was just recorded. Only a release that went well counts. */
+async function followUp(
+  deps: ProductionWatchDeps,
+  repository: Repository,
+  release: ProductionRelease,
+  ok: boolean,
+  kind: FinishedRelease["kind"],
+): Promise<void> {
+  try {
+    await deps.afterRelease?.({
+      id: release.id,
+      repositoryId: release.repositoryId,
+      sha: release.sha,
+      version: release.version,
+      proposedAt: release.proposedAt,
+      tappedAt: release.tappedAt,
+      kind,
+      ok,
+    });
+  } catch (error) {
+    console.error(`[production] the follow-up to the release of ${name(repository)} failed: ${cause(error)}`);
+  }
 }
 
 /** A tag that cannot be made is only logged: the release is live whether or not GitHub lists it. */

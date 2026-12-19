@@ -48,6 +48,8 @@ function world() {
   const posts: { text: string; blocks: unknown }[] = [];
   const tags: { owner: string; name: string; tag: string; target: string; notes: string }[] = [];
   const state = { now: t0, postFails: false, tagFails: false, commentsFail: new Set<string>() };
+  const followed: { id: string; ok: boolean; kind: string | null; proposedAt: string; tappedAt: string | null }[] = [];
+  const after = { fails: false };
   const say = (target: string, body: string, options: { bot?: boolean; author?: string } = {}) =>
     comments.set(target, [
       ...(comments.get(target) ?? []),
@@ -74,6 +76,10 @@ function world() {
         if (state.postFails) throw new Error("slack down");
         posts.push(message);
       },
+      afterRelease: async (release) => {
+        followed.push(release);
+        if (after.fails) throw new Error("follow-up broke");
+      },
       now: () => state.now,
     });
   // A release the owner tapped, waiting for its marker.
@@ -95,8 +101,57 @@ function world() {
     say(`${repository.name}:${release.sha}`, marker(value), options);
   const shown = () => posts.map((post) => JSON.stringify(post)).join("\n");
 
-  return { repositories, store, slack, app, make, say, round, tapped, marked, posts, tags, state, comments, shown };
+  return {
+    repositories,
+    store,
+    slack,
+    app,
+    make,
+    say,
+    round,
+    tapped,
+    marked,
+    posts,
+    tags,
+    state,
+    comments,
+    shown,
+    followed,
+    after,
+  };
 }
+
+test("a release that went well is followed up once, and a follow-up that fails never blocks recording it", async () => {
+  const w = world();
+  const release = w.tapped();
+  w.after.fails = true;
+  w.marked(release, { step: "release", ok: true, kind: "build", deployed: true, version: "1.2.0" });
+  await w.round();
+  expect(w.store.get(release.id)?.state).toBe("released");
+  expect(w.followed).toEqual([
+    {
+      id: release.id,
+      repositoryId: w.app.id,
+      sha: release.sha,
+      version: "1.2.0",
+      proposedAt: at(-10),
+      tappedAt: at(0),
+      kind: "build",
+      ok: true,
+    },
+  ]);
+  await w.round();
+  expect(w.followed).toHaveLength(1);
+});
+
+test("a release whose phone step failed is not followed up as good", async () => {
+  const w = world();
+  const release = w.tapped();
+  w.marked(release, { step: "release", ok: false, deployed: true, reason: "The phone step failed." });
+  await w.round();
+  expect(w.store.get(release.id)?.state).toBe("released");
+  expect(w.followed.map((one) => one.ok)).toEqual([false]);
+});
 
 test("a setup marker that is ok marks setup done and says nothing", async () => {
   const w = world();

@@ -254,6 +254,14 @@ export class RepositoryStore {
     return toRepository(row);
   }
 
+  /** Whether the repository started from the app template. */
+  isApp(id: string): boolean {
+    return (
+      this.db.prepare("SELECT 1 FROM repositories WHERE id = ? AND app_template = 1 AND removed = 0").get(id) !==
+      undefined
+    );
+  }
+
   /** The repositories that release by themselves. */
   autoReleasing(): Repository[] {
     return this.db

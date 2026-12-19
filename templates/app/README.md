@@ -45,10 +45,50 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   marker), both checked first, and `sha` must be on the main branch. Its one Wrangler command is
   `wrangler d1 time-travel restore <slug>-production --bookmark ...`: everything written to the production database
   after the restore point's time is lost. It deploys nothing and leaves a `restore` marker (`deployed: false`).
+- `store-review.yml`: started by the factory only, never by a push. Inputs `action` (`submit` or `check`), `sha` (the
+  released commit; checked out, must be on the main branch, and gets the marker), `api_url` (the production API address),
+  `after` (an ISO time or empty) and `version` (`x.y.z`, needed for `check`), all checked first. It shares the
+  `production` concurrency group, so it never overlaps a release. `submit` runs the listing check, finds the newest
+  processed build of the store app (only one uploaded after `after` when that is set), makes the App Store version from
+  the build's own version, then in one step: makes a 6-digit reviewer code, masks it and each field of the
+  `APP_REVIEW_CONTACT` secret (JSON `firstName`, `lastName`, `phone`, `email`; a field with more than one line is refused, since masking covers only the first line), writes a temporary listing
+  (`scripts/store-submit.mjs listing`: the privacy and support addresses, the contact and, when `review.demoRequired`,
+  `app-review@example.com` with the code), copies it over `apps/mobile/store.config.json` in the throwaway checkout, runs
+  `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
+  secrets `REVIEW_SIGN_IN_CODE` and `SUPPORT_EMAIL`. Then it attaches the build, sets the price to Free only when the app
+  has no price schedule, and sends the version to review. With no build yet the run succeeds with state
+  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted unless the version is in review or the state cannot be read (then the next check handles it). `check` reads the
+  version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
+  secret already gone is fine). The state is reported even when that delete fails: the marker is then `ok: true` with the
+  state and the reason `The reviewer code could not be removed.`, and the factory tells the owner. A check that cannot read
+  Apple's state is a failed marker, which the factory tries again an hour later. Each run leaves one `store` marker.
 - `e2e.yml`: after a successful staging run, the Maestro flows (best effort) and Playwright for the web app.
 
 The bundle ID has letters and digits only in each dot-separated part, so it is valid on iOS and Android. The Cloudflare
 and Expo tokens come from the factory's shared secrets; the App Store Connect key is optional until a phone build is wanted.
+
+## Privacy and support pages, and the reviewer's sign-in
+
+The API serves `GET /privacy` and `GET /support` as plain HTML for every app, with or without a web app. The text lives in
+`apps/api/src/features/pages/privacy.ts` and `support.ts`; the launch job edits it to fit the app. The support page shows
+the Worker variable `SUPPORT_EMAIL` when it is set, and otherwise says to write through the app's settings.
+
+Apple's reviewer signs in as `app-review@example.com`. When the Worker secret `REVIEW_SIGN_IN_CODE` is exactly six digits,
+that address gets the code from the secret and no mail is sent for it. Without the secret, or with any other value, the
+address signs in like anyone else, by mail nobody receives. The secret is set only while a review is pending and removed
+when it ends; the account shows only sample data.
+
+The code is the same at every request, so Better Auth's own limit (3 wrong tries per code, started again by each new code
+request) cannot stop guessing. The reviewer address therefore has a count of its own: 10 wrong codes in all for one code
+value, kept in the D1 table `reviewer_code_tries` under a SHA-256 of the code (migration `0002_reviewer_code_tries.sql`).
+A wrong code on any route that takes one counts. Once the count is reached the fixed code is refused and no longer handed
+out again: a new code request makes a random one that is mailed to nobody. A new review has a new code, so it starts at 0.
+
+## Store listing
+
+`apps/mobile/store.config.json` is the App Store listing that `eas metadata:push` reads (`submit.production.ios.metadataPath` in `eas.json`). It holds the name (`title`), subtitle, description, keywords, categories, age-rating answers (`advisory`, at their lowest values until the launch job sets them), release choice and reviewer notes. Screenshot paths are relative to `apps/mobile`; the starting file lists none, and `store/screenshots/` is where they go. `store/app-privacy.md` is a draft of the App Privacy answers, which Apple takes only in App Store Connect.
+
+The file never holds the privacy and support addresses, contact details or demo sign-in: the launch workflow adds them to a temporary copy at push time. `npm run check` runs `scripts/store-check.mjs`, which fails when the keywords over 100, the description over 4000, the iPhone screenshots are not 0 or 3 to 10 PNG files of exactly 1290x2796, one of those added fields is present, or any value contains an `@` other than `app-review@example.com`. The title and subtitle must be 30 characters or fewer once screenshots are listed; the starting file has none, because a new app's display name may be longer.
 
 ## First phone build
 
@@ -101,7 +141,7 @@ workspace's `typecheck` and `test`.
 
 ## Production marker
 
-`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release` or `restore`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The last marker in a comment wins.
+`node scripts/production-marker.mjs '<json>'` prints the `<!-- factory-production {json} -->` comment that the production workflows leave on a commit. The JSON has `step` (`setup`, `release`, `restore` or `store`) and `ok`, and may carry `version`, `kind` (`update`, `build` or `none`), `rolledBack`, `deployed` (true when the API and web app are live on this commit at the end of the run), `bookmark`, `bookmarkAt` (ISO time), `reason` (cut at 300 characters) and `fingerprint` (at most 128). It may also carry `apiUrl` and `webUrl` (public `https://` addresses with no path, port or trailing slash) and `databaseId` (36 characters of `0-9a-f-`); the factory uses them to check uptime and name apps in usage reports. A field that does not match is dropped, never failing the marker. `setup-production.yml` puts `databaseId` in its marker, and the addresses on the run that deploys (a deploy that prints none just leaves them out); `release.yml` puts the addresses in whenever the deploy steps printed them, on success and on failure. The `store` step may carry `state` (`waiting_for_build`, `submitted`, `in_review`, `approved`, `rejected` or `cancelled`; any other value is refused), `appId` (digits only; anything else is refused) and the `version` it concerns; a failed run has `ok: false` and a `reason`. The last marker in a comment wins.
 
 ## Workers Logs
 
@@ -137,6 +177,30 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   runs it with `--json`, which skips the prompt, and requires the JSON result's `bookmark` to equal the bookmark asked for
   (`restoredBookmark` in `scripts/release-facts.mjs`); that field name is read from Wrangler's source and is unproven
   against a real restore. Any other answer fails the step with a fixed sentence.
+
+- `store-review.yml` and `scripts/store-submit.mjs` have never run against Apple. Not confirmed:
+  - the shapes of the App Store Connect requests: the `include=preReleaseVersion` link that gives a build its version, the
+    `appVersionState` field (the older name `appStoreState` is read too), the 404 that means "no price schedule", the
+    `appPriceSchedules` body with its `${price1}` placeholder, and the review submission calls;
+  - that `PENDING_APPLE_RELEASE` is the state an automatic release waits in (it counts as approved);
+  - that `eas metadata:push --profile production` works with an App Store Connect key from the environment
+    (`EXPO_ASC_API_KEY_PATH`, `EXPO_ASC_KEY_ID`, `EXPO_ASC_ISSUER_ID`) and no prompt, reads the file copied over
+    `apps/mobile/store.config.json` with its relative screenshot paths, and puts the listing on `apple.version`, which the
+    temporary copy sets to the chosen build's version (the field is used but not yet run against Apple);
+  - that `wrangler secret delete` runs without a prompt in CI and says "not found" for a missing secret;
+  - that `ios.config.usesNonExemptEncryption: false` in `app.config.ts` is enough for Apple to skip the export compliance
+    question;
+  - that a retry finds a half-made review submission with `filter[state]=READY_FOR_REVIEW&filter[platform]=IOS`.
+  - that the `APP_IPHONE_67` slot takes 1290x2796 for the 6.9-inch requirement, that the free price-point lookup finds a
+    free tier, that one `appStoreVersion` item is enough in a review submission, and which age-rating fields EAS accepts
+    after Apple's 2025 questionnaire change.
+
+  Proven by a test: the reviewer code stops working after 10 wrong tries in all, across new code requests
+  (`apps/api/src/auth/auth.test.ts`).
+- The production build step writes the release's version into `build.production.env.APP_VERSION` of `apps/mobile/eas.json`
+  in its throwaway checkout, so each build carries its release's version (Apple refuses a new build on an approved
+  version). The version is passed through eas.json's profile env, which is not yet run against EAS: that EAS uploads the
+  edited working tree and builds with it is unconfirmed.
 
 ### Watching production
 

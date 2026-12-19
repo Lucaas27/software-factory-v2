@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { designProblem, type GoalIssue, type GoalPlan, goalPlan, maxIssueBody, unknownIssues } from "../goals/plan.ts";
+import { storeLaunchProblem } from "../goals/store-launch.ts";
 import { agentChoice, type JobState, jobInput, jobState } from "../jobs/model.ts";
 import { inTransaction, openDatabase } from "./database.ts";
 import { recordAgentDecisions } from "./decisions.ts";
@@ -26,6 +27,8 @@ export const goalInput = z
     product: z.boolean().optional(),
     // A product shown first as a design the owner approves: for a new repository, or one that has screens already.
     design: z.enum(["new", "existing"]).optional(),
+    // Prepares the app for the App Store: the plan must hold the fixed launch jobs.
+    storeLaunch: z.boolean().optional(),
   })
   .strict();
 
@@ -53,6 +56,8 @@ export type Goal = {
   design?: "new" | "existing";
   // Builds the sample-data app: the next phase waits until the owner says it looks right, which is `lookedAt`.
   lookCheck?: true;
+  // Prepares the app for the App Store. Set when the goal is made.
+  storeLaunch?: true;
   lookedAt?: number;
   // Made from the owner's words on how a look-check goal differs from its design.
   fixesGoalId?: string;
@@ -202,6 +207,7 @@ const goalRow = z.object({
   product: z.number().int().default(0),
   design: z.enum(["new", "existing"]).nullable().default(null),
   look_check: z.number().int().default(0),
+  store_launch: z.number().int().default(0),
   looked_at: z.number().int().nullable().default(null),
   fixes_goal_id: z.string().nullable().default(null),
 });
@@ -241,6 +247,7 @@ function toGoal(value: unknown): Goal {
     ...(row.product ? { product: true } : {}),
     ...(row.design ? { design: row.design } : {}),
     ...(row.look_check ? { lookCheck: true } : {}),
+    ...(row.store_launch ? { storeLaunch: true } : {}),
     ...(row.looked_at === null ? {} : { lookedAt: row.looked_at }),
     ...(row.fixes_goal_id ? { fixesGoalId: row.fixes_goal_id } : {}),
     ...(row.parent_goal_id ? { parentId: row.parent_goal_id, phase: row.phase ?? 1 } : {}),
@@ -268,8 +275,8 @@ export class GoalStore {
       this.db
         .prepare(`
         INSERT INTO goals (id, repository_id, title, description, provider, state, planner_job_id, created_at, updated_at,
-          model, effort, planner_provider, planner_model, planner_effort, product, design)
-        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          model, effort, planner_provider, planner_model, planner_effort, product, design, store_launch)
+        VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           id,
@@ -287,6 +294,7 @@ export class GoalStore {
           data.planner?.effort ?? null,
           data.product && (data.repositoryId !== NEW_PROJECT_ID || data.design === "new") ? 1 : 0,
           data.design ?? null,
+          data.storeLaunch ? 1 : 0,
         );
 
       // A designed product has no chat first: its planner asks its questions itself.
@@ -449,6 +457,37 @@ export class GoalStore {
       .all(input.archived ? 1 : 0, ...(repositoryId ? [repositoryId] : []));
 
     return rows.map((row) => this.summarize(toGoal(row)));
+  }
+
+  /** Whether a launch goal for the repository is still going: not done and not cancelled. */
+  hasOpenStoreLaunch(repositoryId: string): boolean {
+    return this.list({ repositoryId }).some(
+      (goal) => goal.storeLaunch && goal.progress !== "done" && goal.progress !== "cancelled",
+    );
+  }
+
+  /**
+   * Whether a launch goal of the repository was finished before the time (ISO). A goal finishes when its last job
+   * reaches done; the goal's own last change stands in when no such event was kept. A put-away goal still counts.
+   */
+  launchFinishedBefore(repositoryId: string, before: string): boolean {
+    const cutoff = Date.parse(before);
+
+    return [false, true]
+      .flatMap((archived) => this.list({ repositoryId, archived }))
+      .filter((goal) => goal.storeLaunch && goal.progress === "done")
+      .some((goal) => {
+        const row = this.db
+          .prepare(`
+          SELECT MAX(e.created_at) AS at FROM job_events e JOIN jobs j ON j.id = e.job_id
+          WHERE (j.goal_id = ?1 OR j.goal_id IN (SELECT id FROM goals WHERE parent_goal_id = ?1))
+            AND e.type = 'state_changed' AND json_extract(e.data, '$.to') = 'done'
+        `)
+          .get(goal.id);
+        const last = Date.parse(z.object({ at: z.string().nullable() }).parse(row).at ?? "");
+
+        return (Number.isNaN(last) ? goal.updatedAt : last) < cutoff;
+      });
   }
 
   /** The ids of a repository's goals that are done, newest first. */
@@ -883,6 +922,12 @@ export class GoalStore {
         throw new GoalStateError("This project's repository has not been created yet");
       }
 
+      const launchProblem = storeLaunchProblem(plan, goal.storeLaunch === true);
+
+      if (launchProblem) {
+        throw new GoalStateError(launchProblem);
+      }
+
       const given = this.issuesOf(goalId);
       const unknown = unknownIssues(plan, given);
 
@@ -947,6 +992,10 @@ export class GoalStore {
     return this.transaction(() => {
       this.assertApprovable(goalId);
       const goal = this.get(goalId)!;
+
+      if (goal.storeLaunch) {
+        throw new GoalStateError("A launch plan lists its jobs, not phases.");
+      }
 
       if (goal.parentId) {
         throw new GoalStateError("A phase cannot be split again; plan its jobs");

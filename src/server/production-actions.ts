@@ -69,6 +69,7 @@ export function watchingChecklist(
   return {
     cloudflare: cloudflare ? () => cloudflareRead({ token: cloudflare, fetcher }).account() : null,
     expo: expo ? () => expoRead({ token: expo, fetcher }).usage() : null,
+    reviewContact: () => tokens.read("app_review_contact"),
     uptime: (repositoryId, target) => watch.uptime(repositoryId, target),
   };
 }

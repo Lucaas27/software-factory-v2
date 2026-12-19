@@ -18,7 +18,8 @@ type SharedToken =
   | "resend"
   | "app_store_connect_key"
   | "app_store_connect_key_id"
-  | "app_store_connect_issuer";
+  | "app_store_connect_issuer"
+  | "app_review_contact";
 
 const labels: Record<ShownToken, { title: string; use: string }> = {
   claude_oauth: {
@@ -73,6 +74,13 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   app_store_connect_issuer: {
     title: "App Store Connect issuer ID",
     use: "The issuer ID, shown at the top of the same Integrations page in App Store Connect.",
+  },
+  app_review_contact: {
+    title: "App Review contact",
+    use:
+      "Who Apple may call about a review, as JSON with firstName, lastName, phone and email. " +
+      'For example {"firstName":"Ada","lastName":"Lovelace","phone":"+15550100","email":"you@example.com"}. ' +
+      "The email in it is also shown on the app's support page, so use an address you're happy to publish.",
   },
 };
 
