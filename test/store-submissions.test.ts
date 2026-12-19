@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
+import { GoalStore } from "../src/storage/goals.ts";
 import { migration } from "../src/storage/migrations/070-store-launch.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { actionsSecretNames, isSharedSecret, sharedSecretLabel, TokenStore } from "../src/storage/tokens.ts";
 
@@ -68,11 +70,32 @@ test("a tap works once, and only from an offer", () => {
   expect(store.tap("missing", at(2), 0)).toBe(false);
 });
 
+test("declining stamps the time it is given", () => {
+  const store = new StoreSubmissionStore(path);
+  const offer = store.offer(repo, "r1", "sha1", at(0));
+
+  store.decline(offer?.id ?? "", at(5));
+
+  expect(store.get(offer?.id ?? "")?.updatedAt).toBe(at(5));
+});
+
+test("a run that starts clears the failing-since mark, so a day counts failures in a row", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  store.record(row?.id ?? "", { step: "store", ok: true, state: "in_review" }, at(0));
+  store.dispatchFailed(row?.id ?? "", at(hour), 1, at(hour + 1));
+  expect(store.get(row?.id ?? "")?.dispatchFailingSince).toBe(at(hour));
+  store.dispatched(row?.id ?? "", at(hour + 2), 1, null);
+
+  expect(store.get(row?.id ?? "")?.dispatchFailingSince).toBeNull();
+});
+
 test("a declined offer can be replaced and stays out of the open list", () => {
   const store = new StoreSubmissionStore(path);
   const offer = store.offer(repo, "r1", "sha1", at(0));
 
-  store.decline(offer?.id ?? "");
+  store.decline(offer?.id ?? "", at(1));
 
   expect(store.get(offer?.id ?? "")?.state).toBe("declined");
   expect(store.tap(offer?.id ?? "", at(1), 0)).toBe(false);
@@ -145,8 +168,11 @@ test("due and open list what needs a look", () => {
       .sort();
 
   expect(ids(hour)).toEqual(["c", "d"]);
-  expect(ids(2 * hour)).toEqual(["a", "c", "d"]);
-  expect(ids(3 * hour)).toEqual(["a", "b", "c", "d"]);
+  // Older than two hours, not exactly two hours.
+  expect(ids(2 * hour)).toEqual(["c", "d"]);
+  expect(ids(2 * hour + 1)).toEqual(["a", "c", "d"]);
+  expect(ids(3 * hour)).toEqual(["a", "c", "d"]);
+  expect(ids(3 * hour + 1)).toEqual(["a", "b", "c", "d"]);
   expect(
     store
       .open()
@@ -159,11 +185,11 @@ test("due and open list what needs a look", () => {
 
   store.dispatched(waiting?.id ?? "", at(2 * hour), 9, at(3 * hour));
   expect(store.get(waiting?.id ?? "")).toMatchObject({ dispatchedAt: at(2 * hour), commentAfter: 9 });
-  expect(ids(2 * hour)).toEqual(["a", "d"]);
+  expect(ids(2 * hour + 1)).toEqual(["a", "d"]);
   store.dispatched(review?.id ?? "", at(2 * hour), 9, null);
   expect(ids(3 * hour)).toContain("a");
   expect(ids(3 * hour)).not.toContain("d");
-  expect(ids(4 * hour)).toContain("d");
+  expect(ids(4 * hour + 1)).toContain("d");
 });
 
 test("a row with no next check and no marker comes due two hours after it was sent", () => {
@@ -173,8 +199,8 @@ test("a row with no next check and no marker comes due two hours after it was se
   store.record(row?.id ?? "", { step: "store", ok: true, state: "in_review" }, at(0));
   store.dispatched(row?.id ?? "", at(hour), 3, null);
 
-  expect(store.due(at(2 * hour)).map((found) => found.id)).toEqual([]);
-  expect(store.due(at(3 * hour)).map((found) => found.id)).toEqual([row?.id]);
+  expect(store.due(at(3 * hour)).map((found) => found.id)).toEqual([]);
+  expect(store.due(at(3 * hour + 1)).map((found) => found.id)).toEqual([row?.id]);
 });
 
 test("a marker of another step leaves the submission unchanged", () => {
@@ -229,9 +255,7 @@ test("the review contact is a shared secret copied as APP_REVIEW_CONTACT", () =>
   expect(() => tokens.set("app_review_contact", "not json at all")).toThrow();
 });
 
-test("a goal remembers that it is a store launch", async () => {
-  const { GoalStore } = await import("../src/storage/goals.ts");
-  const { RepositoryStore } = await import("../src/storage/repositories.ts");
+test("a goal remembers that it is a store launch", () => {
   const repository = new RepositoryStore(path).create({
     provider: "github",
     owner: "acme",

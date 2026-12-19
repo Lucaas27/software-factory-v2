@@ -156,7 +156,14 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
       return;
     }
 
-    deps.submissions.dispatchFailed(row.id, round.at, newest, new Date(round.nowMs + retryAfter).toISOString());
+    // dispatched() above cleared the mark, so the first failure of the streak is passed back in.
+    deps.submissions.dispatchFailed(
+      row.id,
+      round.at,
+      newest,
+      new Date(round.nowMs + retryAfter).toISOString(),
+      row.dispatchFailingSince ?? round.at,
+    );
   }
 }
 

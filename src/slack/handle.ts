@@ -585,7 +585,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
         return already;
       }
 
-      submissions.decline(id);
+      submissions.decline(id, new Date((deps.now ?? Date.now)()).toISOString());
       entry("declined", `Said not now to sending ${repository.name} to Apple from Slack`);
 
       return "Fine. I'll offer again after the next release.";

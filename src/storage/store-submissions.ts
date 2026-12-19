@@ -103,7 +103,9 @@ const hour = 3_600_000;
 // A run that left no marker this long after it started is treated as lost.
 const lostAfter = 2 * hour;
 const sent = "('submitting', 'waiting_for_build', 'in_review')";
-const columns = "*";
+const columns = `id, repository_id, release_id, sha, mode, state, version, app_id, after_time, comment_after,
+  dispatched_at, next_check_at, tries, reason, listing, review_started_at, check_fails, dispatch_failing_since,
+  created_at, updated_at`;
 
 /** Where each app's trips to Apple's review stand. Times are ISO strings, which sort the way time does. */
 export class StoreSubmissionStore {
@@ -170,17 +172,21 @@ export class StoreSubmissionStore {
       .run(reason, at, id);
   }
 
-  decline(id: string): void {
+  decline(id: string, at: string): void {
     this.db
       .prepare("UPDATE app_store_submissions SET state = 'declined', updated_at = ? WHERE id = ? AND state = 'offered'")
-      .run(new Date().toISOString(), id);
+      .run(at, id);
   }
 
-  /** Notes one run of the workflow was started again, and when to look next (null: wait for its marker). */
+  /**
+   * Notes one run of the workflow was started again, and when to look next (null: wait for its marker). A start
+   * clears the failing-since mark; a start that then fails sets it again through dispatchFailed's `since`.
+   */
   dispatched(id: string, at: string, commentAfter: number, nextCheckAt: string | null): void {
     this.db
       .prepare(
-        `UPDATE app_store_submissions SET dispatched_at = ?, comment_after = ?, next_check_at = ?, updated_at = ?
+        `UPDATE app_store_submissions SET dispatched_at = ?, comment_after = ?, next_check_at = ?, updated_at = ?,
+           dispatch_failing_since = NULL
          WHERE id = ? AND state IN ${sent}`,
       )
       .run(at, commentAfter, nextCheckAt, at, id);
@@ -214,7 +220,7 @@ export class StoreSubmissionStore {
    * A run could not be started. Remembers since when that has been so, and looks again at `nextCheckAt`. A row that
    * waits for a build counts it as a try, since the send is tried again each time.
    */
-  dispatchFailed(id: string, at: string, commentAfter: number, nextCheckAt: string): void {
+  dispatchFailed(id: string, at: string, commentAfter: number, nextCheckAt: string, since: string = at): void {
     this.db
       .prepare(
         `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?,
@@ -222,7 +228,7 @@ export class StoreSubmissionStore {
            tries = CASE WHEN state = 'waiting_for_build' THEN tries + 1 ELSE tries END
          WHERE id = ? AND state IN ${sent}`,
       )
-      .run(commentAfter, nextCheckAt, at, at, id);
+      .run(commentAfter, nextCheckAt, at, since, id);
   }
 
   /**
@@ -265,16 +271,16 @@ export class StoreSubmissionStore {
     }
   }
 
-  /** Rows to look at now: lost runs, and builds or reviews whose next check has come. */
+  /** Rows to look at now: runs out for more than two hours, and builds or reviews whose next check has come. */
   due(now: string): StoreSubmission[] {
     const lost = new Date(Date.parse(now) - lostAfter).toISOString();
 
     return this.db
       .prepare(
         `SELECT ${columns} FROM app_store_submissions
-         WHERE (state = 'submitting' AND dispatched_at <= ?)
+         WHERE (state = 'submitting' AND dispatched_at < ?)
             OR (state IN ('waiting_for_build', 'in_review') AND next_check_at IS NOT NULL AND next_check_at <= ?)
-            OR (state IN ('waiting_for_build', 'in_review') AND next_check_at IS NULL AND dispatched_at <= ?)
+            OR (state IN ('waiting_for_build', 'in_review') AND next_check_at IS NULL AND dispatched_at < ?)
          ORDER BY created_at`,
       )
       .all(lost, now, lost)
