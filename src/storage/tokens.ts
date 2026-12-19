@@ -182,8 +182,8 @@ export class TokenStore {
       return {
         name,
         source,
-        // A contact saved before it had no hint stored a brace.
-        hint: saved ? (name === "app_review_contact" ? "" : saved.hint) : null,
+        // The same rule as on saving: a contact saved when its hint was a brace shows none now. Other hints are 4 characters.
+        hint: saved ? hintOf(name, saved.hint) : null,
         updatedAt: saved?.updated_at ?? null,
       };
     });

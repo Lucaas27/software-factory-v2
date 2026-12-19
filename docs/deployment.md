@@ -224,8 +224,8 @@ holds; the factory holds no Apple key and never calls App Store Connect. Four st
    with `firstName`, `lastName`, `phone` and `email`. Apple requires it. It is copied into each app repository as the
    Actions secret `APP_REVIEW_CONTACT`, is never shown here again or put in the repository, and the checklist item "App
    Review contact given" is done once all four fields are filled and the repository has the secret (if it is missing, save
-   the contact again and it is copied). Settings shows it as "Saved", with no last characters. The email in it is also shown on the app's support
-   page, so use an address you're happy to publish. The other three fields are not published.
+   the contact again and it is copied). Settings shows it as "Saved", with no last characters. The email in it is also
+   shown on the app's support page, so use an address you're happy to publish. The other three fields are not published.
 2. **Type `launch <app>` in Slack when the app is ready.** The factory plans the launch (privacy and support pages, the
    store listing, screenshots, a reviewer account with sample data when the app has sign-in, and two separate security
    audits). Approve the plan like any other. The pages are served by the app's API, at `/privacy` and `/support`.
