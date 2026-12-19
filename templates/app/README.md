@@ -197,9 +197,10 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
 
   Proven by a test: the reviewer code stops working after 10 wrong tries in all, across new code requests
   (`apps/api/src/auth/auth.test.ts`).
-- The production build step sets `APP_VERSION` so each build carries its release's version (Apple refuses a new build on an
-  approved version). That EAS Build's servers see this variable from the Actions step is not confirmed; if a build still
-  carries 1.0.0, put the version in the build another way.
+- The production build step writes the release's version into `build.production.env.APP_VERSION` of `apps/mobile/eas.json`
+  in its throwaway checkout, so each build carries its release's version (Apple refuses a new build on an approved
+  version). The version is passed through eas.json's profile env, which is not yet run against EAS: that EAS uploads the
+  edited working tree and builds with it is unconfirmed.
 
 ### Watching production
 

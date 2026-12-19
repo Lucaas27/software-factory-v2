@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -505,6 +505,41 @@ test("release.yml gives the phone app the release's own version, so a new build 
   // turn an update into a build; the update carries it too, so the version the app shows stays the release's.
   for (const id of ["phone_build", "phone_update"]) {
     assert.equal(stepOf(id).env.APP_VERSION, "${{ inputs.version }}", id);
+  }
+  // EAS Build evaluates app.config.ts with the profile's env, so the build step writes the version there, once checked.
+  const run = stepOf("phone_build").run;
+  const check = run.indexOf('[[ "$APP_VERSION" =~ ^[0-9]{1,6}');
+  const write = run.indexOf(".build.production.env.APP_VERSION = $v");
+  assert.ok(check >= 0 && write > check, "the version is validated before it is written");
+  assert.ok(run.indexOf("eas-cli build") > write, "the file is written before the build starts");
+  assert.match(run, /jq --arg v "\$APP_VERSION"/);
+  // Run for real: the rest of eas.json stays as it was.
+  const dir = mkdtempSync(`${tmpdir()}/eas-`);
+  const scratch = mkdtempSync(`${tmpdir()}/eas-temp-`);
+  try {
+    const original = readFileSync(new URL("../apps/mobile/eas.json", import.meta.url), "utf8");
+    writeFileSync(`${dir}/eas.json`, original);
+    const part = run.slice(check, run.indexOf("npx eas-cli build"));
+    const result = spawnSync("bash", ["-c", part], {
+      cwd: dir,
+      env: { ...process.env, APP_VERSION: "2.3.4", RUNNER_TEMP: scratch },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const after = JSON.parse(readFileSync(`${dir}/eas.json`, "utf8"));
+    const before = JSON.parse(original);
+    assert.equal(after.build.production.env.APP_VERSION, "2.3.4");
+    delete after.build.production.env.APP_VERSION;
+    assert.deepEqual(after, before);
+    const bad = spawnSync("bash", ["-c", part], {
+      cwd: dir,
+      env: { ...process.env, APP_VERSION: "1.2", RUNNER_TEMP: scratch },
+      encoding: "utf8",
+    });
+    assert.equal(bad.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 
