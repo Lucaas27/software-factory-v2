@@ -155,9 +155,9 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   times in a row. Look in App Store Connect." When a check reads the end of the review but cannot remove the reviewer's
   sign-in code, the approved, rejected or cancelled message ends with "The reviewer sign-in code could not be removed
   from the app; it stops working after 10 wrong tries." Once the send is with Apple, a check that cannot be started for
-  a day in a row ends the follow-up with "Following Apple's review stopped: Couldn't start the check on GitHub for a
+  a day in a row ends the follow-up with "Following Apple's review stopped for v1.2.0: Couldn't start the check on GitHub for a
   day. Look in App Store Connect." A first reply to a rejection makes a goal; a second reply while that goal is not
-  finished gets "A fix for this rejection is already under way: <goal id>" and makes nothing. A reply to an approved or
+  finished gets "A fix for this rejection is already under way: goal <goal id>" and makes nothing. A reply to an approved or
   "submitted" message gets "nothing to answer". Slack text read from the repository is escaped and cut at 120
   characters.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore

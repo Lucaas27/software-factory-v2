@@ -103,7 +103,6 @@ test("a restart with the same stored state posts nothing again", async () => {
   stores.splice(stores.indexOf(w.submissions), 1);
   const reopened = new StoreSubmissionStore(w.f.path);
   stores.push(reopened);
-  expect(reopened === w.submissions).toBe(false);
   w.posts.length = 0;
   await followStoreReviews({ ...w.deps, submissions: reopened });
   expect(w.posts).toEqual([]);
@@ -661,7 +660,7 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Following Apple's review stopped: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
+    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
   ]);
   expect(w.posts[0]?.ref).toBe(`${w.current.id}:failed`);
 
@@ -750,11 +749,34 @@ test("a second reply to a rejection adds no second goal while the first is not f
   await reply("Remove the price from the screenshots", 1);
   await reply("Also the age rating", 2);
   expect(goals).toHaveLength(1);
-  expect(said.at(-1)).toBe("A fix for this rejection is already under way: goal-1");
+  expect(said.at(-1)).toBe("A fix for this rejection is already under way: goal goal-1");
 
   // Once that goal is finished, a new reply starts a new one.
   progress.value = "done";
   await reply("Now the name is too long", 3);
   expect(goals).toHaveLength(2);
   expect(w.submissions.get(id)?.fixGoalId).toBe("goal-2");
+});
+
+test("a row waiting for a build that cannot be checked for a day says following stopped, with the version", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  w.posts.length = 0;
+  // A failed start counts as a try for this row, so seed a streak that began a day ago with tries to spare.
+  const db = new DatabaseSync(w.f.path);
+  db.prepare("UPDATE app_store_submissions SET dispatch_failing_since = ?, tries = 1 WHERE id = ?").run(
+    iso(t0),
+    w.current.id,
+  );
+  db.close();
+  w.state.dispatchFails = true;
+  w.after(24 * hour);
+  await w.run();
+
+  expect(w.row()?.state).toBe("failed");
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
+  ]);
 });

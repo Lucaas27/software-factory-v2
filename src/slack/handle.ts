@@ -698,7 +698,7 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
       const earlier = offer.fixGoalId ? deps.goals.summary(offer.fixGoalId) : null;
 
       if (offer.fixGoalId && earlier && earlier.progress !== "done" && earlier.progress !== "cancelled") {
-        return `A fix for this rejection is already under way: ${offer.fixGoalId}`;
+        return `A fix for this rejection is already under way: goal ${offer.fixGoalId}`;
       }
 
       const fix = deps.goals.create({

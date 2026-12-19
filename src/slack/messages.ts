@@ -574,7 +574,7 @@ export type StoreReviewNews =
   | { kind: "gave_up" }
   | { kind: "failed"; reason: string }
   // Following a row that was sent already stopped, because its checks could not be started.
-  | { kind: "lost_follow"; appId: string | null };
+  | { kind: "lost_follow"; version: string | null; appId: string | null };
 
 /**
  * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
@@ -613,7 +613,12 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   });
 
   if (news.kind === "lost_follow") {
-    return connect("Following Apple's review stopped: Couldn't start the check on GitHub for a day. Look in", ".");
+    const named = news.version ? ` for v${news.version}` : "";
+
+    return connect(
+      `Following Apple's review stopped${named}: Couldn't start the check on GitHub for a day. Look in`,
+      ".",
+    );
   }
 
   if (news.kind === "submitted") {

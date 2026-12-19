@@ -145,7 +145,7 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
       if (row.state === "submitting") {
         await fail(deps, row, reason, round.at);
       } else {
-        await end(deps, row, { kind: "lost_follow", appId: row.appId }, reason, round.at);
+        await end(deps, row, { kind: "lost_follow", version: row.version, appId: row.appId }, reason, round.at);
       }
 
       return;
