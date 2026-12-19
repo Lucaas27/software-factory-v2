@@ -15,11 +15,19 @@ const buildTries = 6;
 const lostAfter = 2 * hour;
 // A run that could not be started is tried again after this.
 const retryAfter = 10 * 60_000;
+// Checks of a row in review that could not read Apple's state, in a row, before it is given up.
+const checkTries = 6;
+// Runs that could not be started for this long, in a row, end the row.
+const dispatchGiveUp = 24 * hour;
+const codeLeft = "The reviewer code could not be removed.";
 
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
 export type StoreReviewDeps = {
-  submissions: Pick<StoreSubmissionStore, "open" | "due" | "record" | "dispatched" | "seen" | "get">;
+  submissions: Pick<
+    StoreSubmissionStore,
+    "open" | "due" | "record" | "dispatched" | "seen" | "get" | "checkFailed" | "dispatchFailed"
+  >;
   production: { production(repositoryId: string): { apiUrl: string | null } };
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
@@ -125,9 +133,30 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
           : { action: "check", sha: row.sha, api_url: apiUrl, version: row.version ?? "" },
     });
   } catch (error) {
-    // Not the row's end: it is due again next round.
+    // Not the row's end at once: it is due again soon, until it has been so for a day.
     console.error(`[store] could not start the run for submission ${row.id}: ${cause(error)}`);
-    deps.submissions.seen(row.id, round.at, newest, new Date(round.nowMs + retryAfter).toISOString());
+
+    const since = Date.parse(row.dispatchFailingSince ?? round.at);
+
+    if (round.nowMs - since >= dispatchGiveUp) {
+      await fail(
+        deps,
+        row,
+        "Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
+        round.at,
+      );
+
+      return;
+    }
+
+    // The failed start is a try for a row that waits for a build, like a report that it is still waiting.
+    if (row.state === "waiting_for_build" && row.tries + 1 >= buildTries) {
+      await giveUp(deps, row, round.at);
+
+      return;
+    }
+
+    deps.submissions.dispatchFailed(row.id, round.at, newest, new Date(round.nowMs + retryAfter).toISOString());
   }
 }
 
@@ -139,7 +168,39 @@ async function seen(
 ): Promise<void> {
   const version = marker.version ?? row.version;
   const appId = marker.appId ?? row.appId;
-  const note = (kind: "submitted" | "approved" | "rejected" | "cancelled") => ({ kind, version, appId });
+  const note = (kind: "submitted" | "approved" | "rejected" | "cancelled") => ({
+    kind,
+    version,
+    appId,
+    // The state was read, so it is reported; only the owner needs to know the code is still in the app.
+    ...(marker.reason === codeLeft ? { codeLeft: true } : {}),
+  });
+
+  if (!marker.ok && row.state === "in_review") {
+    // A check that could not read Apple's state is tried again, not the end of the follow-up.
+    if (row.checkFails + 1 >= checkTries) {
+      await end(
+        deps,
+        row,
+        { kind: "unreadable", version, appId },
+        "The review state could not be read 6 times in a row.",
+        round.at,
+        marker,
+      );
+
+      return;
+    }
+
+    if (overdue(row, round.nowMs)) {
+      await end(deps, row, { kind: "stopped", version, appId }, "The review took longer than 14 days.", round.at);
+
+      return;
+    }
+
+    deps.submissions.checkFailed(row.id, round.at, round.newest, round.later);
+
+    return;
+  }
 
   if (!marker.ok) {
     await fail(deps, row, marker.reason ?? "The store step failed.", round.at, marker);
@@ -157,13 +218,7 @@ async function seen(
   if (marker.state === "waiting_for_build") {
     // Told before it is recorded, so a post that fails leaves the count where it was.
     if (row.tries + 1 >= buildTries) {
-      await deps.post(storeReviewMessage({ kind: "gave_up" }), `${row.id}:failed`);
-      deps.submissions.record(row.id, marker, round.at);
-      deps.submissions.record(
-        row.id,
-        { step: "store", ok: false, reason: "Apple has not finished processing the build after 6 hours." },
-        round.at,
-      );
+      await giveUp(deps, row, round.at, marker);
 
       return;
     }
@@ -193,6 +248,21 @@ async function seen(
 
   // Still open: the marker is used up, no run is out, and the next look is an hour on.
   deps.submissions.seen(row.id, round.at, round.newest, round.later);
+}
+
+/** A build that Apple has not finished processing in 6 tries. Told before it is recorded, so a failed post is retried. */
+async function giveUp(deps: StoreReviewDeps, row: StoreSubmission, at: string, marker?: ProductionMarker) {
+  await deps.post(storeReviewMessage({ kind: "gave_up" }), `${row.id}:failed`);
+
+  if (marker) {
+    deps.submissions.record(row.id, marker, at);
+  }
+
+  deps.submissions.record(
+    row.id,
+    { step: "store", ok: false, reason: "Apple has not finished processing the build after 6 hours." },
+    at,
+  );
 }
 
 function overdue(row: StoreSubmission, nowMs: number): boolean {

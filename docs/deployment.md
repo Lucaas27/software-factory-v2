@@ -162,7 +162,7 @@ Approving a new product (not one for an existing repository) first checks that t
 and that GitHub lists `workflow` among the account token's scopes (one call to `GET /user`; a fine-grained token that
 lists none is not refused). It then creates the repository, sets its playbook from `playbook/app.md`, copies the shared
 secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when set `RESEND_API_KEY`,
-`APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER`), commits the rendered template with
+`APP_STORE_CONNECT_KEY`, `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER`, `APP_REVIEW_CONTACT`), commits the rendered template with
 `design/` in one commit, and starts `setup-staging.yml`. A failure before the commit can be approved again: the
 repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
 the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
@@ -222,8 +222,9 @@ holds; the factory holds no Apple key and never calls App Store Connect. Four st
 
 1. **Enter the App Review contact once.** In Settings, "Shared by every app", save "App Review contact": a JSON object
    with `firstName`, `lastName`, `phone` and `email`. Apple requires it. It is copied into each app repository as the
-   Actions secret `APP_REVIEW_CONTACT`, is never shown again or put in the repository, and the checklist item "App
-   Review contact given" is done once all four fields are filled.
+   Actions secret `APP_REVIEW_CONTACT`, is never shown here again or put in the repository, and the checklist item "App
+   Review contact given" is done once all four fields are filled. The email in it is also shown on the app's support
+   page, so use an address you're happy to publish. The other three fields are not published.
 2. **Type `launch <app>` in Slack when the app is ready.** The factory plans the launch (privacy and support pages, the
    store listing, screenshots, a reviewer account with sample data when the app has sign-in, and two separate security
    audits). Approve the plan like any other. The pages are served by the app's API, at `/privacy` and `/support`.
@@ -238,9 +239,13 @@ to and "Price: Free". To change the name or rating, reply in that thread; the re
 again after its release. Tapping Submit starts the workflow, which sets a fresh six-digit sign-in code for Apple's
 reviewer on the production API (never shown in Slack), pushes the listing, sends the newest processed build to review
 and leaves a marker. The code is deleted when a check sees the review end. About once an hour while a review is pending
-the factory starts a check (a failed start is retried after 10 minutes); a run that leaves no marker for 2 hours fails
-the submission, 6 hourly waits for Apple to process a build end with a message, and checking stops after 14 days in
-review. Slack tells you when Apple takes the app, approves it, rejects it (with a link to the reason) or cancels it. A
+the factory starts a check (a failed start is retried after 10 minutes, and starts that fail for a day in a row end the
+submission); a check that cannot read Apple's state is tried again an hour later and ends the submission after 6 in a row;
+a run that leaves no marker for 2 hours fails the submission, 6 hourly waits for Apple to process a build end with a
+message, and checking stops after 14 days in review. If a check reads the end of the review but cannot remove the
+reviewer's sign-in code, the message says so; the code stops working after 10 wrong tries. A build release that finds a
+submission still with Apple says it was not sent, and a store listing with no screenshots is not offered.
+Slack tells you when Apple takes the app, approves it, rejects it (with a link to the reason) or cancels it. A
 later release that makes a new store build goes to review by itself once an approval exists: your Release tap was the
 consent. An update release needs no review. Apps that never ran `launch` are never sent to Apple.
 

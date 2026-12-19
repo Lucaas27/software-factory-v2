@@ -140,14 +140,21 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   it is dealt with, a new offer replaces one nobody tapped, and an untapped offer is never sent without a tap. **Submit to Apple** starts
   `store-review.yml` (`action: submit`) once, refused while a production step runs; **Not now** declines. A reply in
   its thread becomes a goal "Store listing: ...". After an approval, a release with a new store build is sent by itself
-  and Slack says "Sent v1.2.0's new build to Apple's review." An update release does nothing.
+  and Slack says "Sent v1.2.0's new build to Apple's review." An update release does nothing. A release that finds a
+  submission still with Apple says "v1.3.0 was not sent to Apple: v1.2.0 is still with Apple. The next release after
+  Apple decides will be offered.", and a listing with no screenshots says "The store listing has no screenshots yet, so
+  nothing was offered."
 - **Apple's review** (one message per step, each told once): "Apple has v1.2.0 for review." when the review starts,
   "Apple approved v1.2.0. It is going live on the App Store now.", "Apple rejected v1.2.0. Apple's reason is in App Store
   Connect (link). Reply here with what to change and I'll set a goal." (Apple's API gives the state but not the
   reason, so the reason is read in App Store Connect), "v1.2.0 was taken out of Apple's review in App Store Connect.",
   and "Still in Apple's review after 14 days. I've stopped checking." Two failures are told too: "Sending to Apple failed:
-  <reason>" (also when no result arrives for 2 hours) and "Apple has not finished processing the build after 6 hours"
-  (6 hourly waits). A reply to an approved or "submitted" message gets "nothing to answer". Slack text read from the
+  <reason>" (also when no result arrives for 2 hours, and when starting the check failed for a day) and "Apple has not
+  finished processing the build after 6 hours" (6 hourly waits, which failed starts of a send also count). A check that
+  cannot read the state is tried again an hour later; after 6 in a row it says "Apple's review state could not be read 6
+  times in a row. Look in App Store Connect." When a check reads the end of the review but cannot remove the reviewer's
+  sign-in code, the approved, rejected or cancelled message ends with "The reviewer sign-in code could not be removed
+  from the app; it stops working after 10 wrong tries." A reply to an approved or "submitted" message gets "nothing to answer". Slack text read from the
   repository is escaped and cut at 120 characters.
 - **The restore result:** "The database is restored." with "The database is back to <time>.", or "The database restore
   failed." with the reason.

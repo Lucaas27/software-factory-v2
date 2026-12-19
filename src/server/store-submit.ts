@@ -95,18 +95,42 @@ export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelea
     return;
   }
 
-  const at = new Date((deps.now ?? Date.now)()).toISOString();
-
-  if (!automatic) {
-    // Null: a submission is already with Apple, so there is nothing to offer.
-    deps.submissions.offer(repository.id, release.id, release.sha, at, JSON.stringify(listing satisfies StoreListing));
+  // Apple refuses a build without screenshots, so there is nothing to offer yet.
+  if (listing.screenshots === 0) {
+    await deps.post(
+      productionNote("The store listing has no screenshots.", [
+        "The store listing has no screenshots yet, so nothing was offered.",
+      ]),
+    );
 
     return;
   }
 
-  const sent = deps.submissions.startAuto(repository.id, release.id, release.sha, release.tappedAt ?? at, at);
+  const at = new Date((deps.now ?? Date.now)()).toISOString();
+  // Null from either call: a submission is already with Apple.
+  const sent = automatic
+    ? deps.submissions.startAuto(repository.id, release.id, release.sha, release.tappedAt ?? at, at)
+    : deps.submissions.offer(
+        repository.id,
+        release.id,
+        release.sha,
+        at,
+        JSON.stringify(listing satisfies StoreListing),
+      );
 
   if (!sent) {
+    const open = deps.submissions.latest(repository.id)?.version;
+
+    await deps.post(
+      productionNote("The release was not sent to Apple.", [
+        `v${release.version} was not sent to Apple: ${open ? `v${open}` : "an earlier version"} is still with Apple. The next release after Apple decides will be offered.`,
+      ]),
+    );
+
+    return;
+  }
+
+  if (!automatic) {
     return;
   }
 

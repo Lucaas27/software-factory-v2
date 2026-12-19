@@ -79,7 +79,8 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
     title: "App Review contact",
     use:
       "Who Apple may call about a review, as JSON with firstName, lastName, phone and email. " +
-      'For example {"firstName":"Ada","lastName":"Lovelace","phone":"+15550100","email":"you@example.com"}.',
+      'For example {"firstName":"Ada","lastName":"Lovelace","phone":"+15550100","email":"you@example.com"}. ' +
+      "The email in it is also shown on the app's support page, so use an address you're happy to publish.",
   },
 };
 

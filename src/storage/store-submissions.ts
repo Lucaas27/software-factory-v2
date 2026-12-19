@@ -38,6 +38,10 @@ export type StoreSubmission = {
   listing: string | null;
   // When the row first became in review; the 14-day limit counts from here.
   reviewStartedAt: string | null;
+  // Checks of a row in review that could not read Apple's state, in a row.
+  checkFails: number;
+  // When starting the row's runs first failed, in a row; null while they start.
+  dispatchFailingSince: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -62,6 +66,8 @@ const row = z.object({
   reason: z.string().nullable(),
   listing: z.string().nullable(),
   review_started_at: z.string().nullable(),
+  check_fails: z.number().int(),
+  dispatch_failing_since: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -86,6 +92,8 @@ function toSubmission(value: unknown): StoreSubmission {
     reason: found.reason,
     listing: found.listing,
     reviewStartedAt: found.review_started_at,
+    checkFails: found.check_fails,
+    dispatchFailingSince: found.dispatch_failing_since,
     createdAt: found.created_at,
     updatedAt: found.updated_at,
   };
@@ -182,10 +190,39 @@ export class StoreSubmissionStore {
   seen(id: string, at: string, commentAfter: number, nextCheckAt: string): void {
     this.db
       .prepare(
-        `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?
+        `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?,
+           dispatch_failing_since = NULL
          WHERE id = ? AND state IN ${sent}`,
       )
       .run(commentAfter, nextCheckAt, at, id);
+  }
+
+  /** A check run reported that it could not read Apple's state. Counts it, and the next look is at `nextCheckAt`. */
+  checkFailed(id: string, at: string, commentAfter: number, nextCheckAt: string): number {
+    this.db
+      .prepare(
+        `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?,
+           dispatch_failing_since = NULL, check_fails = check_fails + 1
+         WHERE id = ? AND state IN ${sent}`,
+      )
+      .run(commentAfter, nextCheckAt, at, id);
+
+    return this.get(id)?.checkFails ?? 0;
+  }
+
+  /**
+   * A run could not be started. Remembers since when that has been so, and looks again at `nextCheckAt`. A row that
+   * waits for a build counts it as a try, since the send is tried again each time.
+   */
+  dispatchFailed(id: string, at: string, commentAfter: number, nextCheckAt: string): void {
+    this.db
+      .prepare(
+        `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?,
+           dispatch_failing_since = COALESCE(dispatch_failing_since, ?),
+           tries = CASE WHEN state = 'waiting_for_build' THEN tries + 1 ELSE tries END
+         WHERE id = ? AND state IN ${sent}`,
+      )
+      .run(commentAfter, nextCheckAt, at, at, id);
   }
 
   /**
@@ -210,7 +247,7 @@ export class StoreSubmissionStore {
       this.db
         .prepare(
           `UPDATE app_store_submissions SET state = ?, version = ?, app_id = ?, tries = ?, next_check_at = ?,
-             reason = ?, updated_at = ?,
+             reason = ?, updated_at = ?, check_fails = 0, dispatch_failing_since = NULL,
              review_started_at = CASE WHEN ? = 'in_review' THEN COALESCE(review_started_at, ?) ELSE review_started_at END
            WHERE id = ?`,
         )

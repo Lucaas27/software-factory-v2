@@ -149,6 +149,9 @@ test("item 11: the App Review contact is the owner's until it is stored with all
     expect(item.state).toBe("owner");
     expect(item.detail).toContain("Settings → Shared by every app");
     expect(item.detail).toContain("firstName, lastName, phone, email");
+    expect(item.detail).toContain(
+      "The email in it is also shown on the app's support page, so use an address you're happy to publish.",
+    );
     expect(JSON.stringify(item)).not.toContain("a@b.c");
   }
 });

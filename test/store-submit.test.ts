@@ -588,3 +588,75 @@ test("launchFinishedBefore: a done launch goal counts once its last job finished
   expect(w.goals.launchFinishedBefore(w.repository.id, "2026-12-18T10:59:00.000Z")).toBe(false);
   expect(w.goals.launchFinishedBefore("11111111-1111-4111-8111-111111111111", later)).toBe(false);
 });
+
+const approvedAlready = (w: ReturnType<typeof world>) => {
+  const first = w.submissions.offer(w.repository.id, "r0", sha("0"), at)!;
+  w.submissions.tap(first.id, at, 1);
+  w.submissions.record(first.id, { step: "store", ok: true, state: "approved" } as never, at);
+};
+
+test("a build release while a submission is with Apple says it was not sent, and names the open version", async () => {
+  const w = world();
+  approvedAlready(w);
+  const open = w.submissions.startAuto(w.repository.id, "r1", sha("1"), at, at)!;
+  w.submissions.record(open.id, { step: "store", ok: true, state: "in_review", version: "1.1.0" } as never, at);
+  await w.run({ kind: "build", version: "1.2.0" });
+
+  expect(w.dispatched).toEqual([]);
+  expect(w.posts).toHaveLength(1);
+  expect(text(w.posts[0]!)).toContain(
+    "v1.2.0 was not sent to Apple: v1.1.0 is still with Apple. The next release after Apple decides will be offered.",
+  );
+});
+
+test("an offer that is blocked by an open submission says so too, and without a version says an earlier one", async () => {
+  const w = world();
+  const open = w.submissions.offer(w.repository.id, "r1", sha("1"), at)!;
+  w.submissions.tap(open.id, at, 1);
+  await w.run({ version: "1.3.0" });
+
+  expect(w.posts).toHaveLength(1);
+  expect(text(w.posts[0]!)).toContain(
+    "v1.3.0 was not sent to Apple: an earlier version is still with Apple. The next release after Apple decides will be offered.",
+  );
+});
+
+test("a listing with no screenshots offers nothing and says so", async () => {
+  const none = JSON.stringify({
+    configVersion: 0,
+    apple: { info: { "en-US": { title: "Streaks", screenshots: { APP_IPHONE_67: [] } } }, advisory: {} },
+  });
+  const w = world({ file: none });
+  await w.run();
+  expect(w.submissions.latest(w.repository.id)).toBeNull();
+  expect(w.posts).toHaveLength(1);
+  expect(text(w.posts[0]!)).toContain("The store listing has no screenshots yet, so nothing was offered.");
+
+  const auto = world({ file: none });
+  approvedAlready(auto);
+  await auto.run({ kind: "build" });
+  expect(auto.dispatched).toEqual([]);
+  expect(text(auto.posts[0]!)).toContain("no screenshots yet");
+});
+
+test("a Submit tap sends only builds after the release's tap when it carried a build, and any build otherwise", async () => {
+  for (const kind of ["build", "update"] as const) {
+    const w = world();
+    const release = w.production.propose({
+      repositoryId: w.repository.id,
+      goalId: "g1",
+      sha: sha("1"),
+      version: "1.2.0",
+      notes: "",
+      databaseChange: "none",
+      at,
+    })!;
+    w.production.tap(release.id, "2026-12-18T10:30:00.000Z");
+    w.production.finish(release.id, { ok: true, kind }, later);
+    const offer = w.submissions.offer(w.repository.id, release.id, sha("1"), later, "{}")!;
+    await w.click("submit_to_apple", offer.id);
+
+    expect(w.dispatched[0]?.inputs?.after).toBe(kind === "build" ? "2026-12-18T10:30:00.000Z" : "");
+    cleanLead();
+  }
+});

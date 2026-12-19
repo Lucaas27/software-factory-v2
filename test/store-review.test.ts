@@ -489,3 +489,181 @@ test("a success marker with no known state fails the row", async () => {
   expect(w.posts.map((p) => p.text)).toEqual(["Sending to Apple failed: The run reported no state."]);
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run reported no state." });
 });
+
+const unreadable = "The reviewer code could not be removed.";
+const codeLine = "The reviewer sign-in code could not be removed from the app; it stops working after 10 wrong tries.";
+
+test("a failed check of a row in review is tried again in an hour and says nothing", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.posts.length = 0;
+  w.after(hour);
+  await w.run();
+  w.comments.push(bot(7, marker({ ok: false, reason: "Apple did not answer." })));
+  w.after(hour + 5 * 60_000);
+  await w.run();
+
+  expect(w.posts).toEqual([]);
+  expect(w.row()).toMatchObject({
+    state: "in_review",
+    checkFails: 1,
+    dispatchedAt: null,
+    nextCheckAt: iso(t0 + 2 * hour + 5 * 60_000),
+  });
+});
+
+test("six failed checks in a row fail the row, and a good check in between starts the count again", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "4242" })));
+  await w.run();
+  w.posts.length = 0;
+  let id = 7;
+  let step = 1;
+  const check = async (body: object) => {
+    w.after(step++ * hour);
+    w.comments.push(bot(id++, marker(body)));
+    await w.run();
+  };
+
+  for (let n = 0; n < 5; n++) await check({ ok: false, reason: "Apple did not answer." });
+  expect(w.row()).toMatchObject({ state: "in_review", checkFails: 5 });
+  await check({ state: "in_review", version: "1.0.0" });
+  expect(w.row()).toMatchObject({ state: "in_review", checkFails: 0 });
+  for (let n = 0; n < 5; n++) await check({ ok: false, reason: "Apple did not answer." });
+  expect(w.row()).toMatchObject({ state: "in_review", checkFails: 5 });
+  expect(w.posts).toEqual([]);
+  await check({ ok: false, reason: "Apple did not answer." });
+
+  expect(w.row()).toMatchObject({ state: "failed" });
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Apple's review state could not be read 6 times in a row. Look in App Store Connect.",
+  ]);
+  expect(w.posts[0]?.ref).toBe(`${w.current.id}:failed`);
+});
+
+test("a failed check still ends the row once 14 days in review have passed", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.posts.length = 0;
+  w.after(14 * 24 * hour + 1);
+  w.comments.push(bot(7, marker({ ok: false, reason: "Apple did not answer." })));
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Still in Apple's review after 14 days. I've stopped checking; look in App Store Connect.",
+  ]);
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a failed submit run still fails the row, whether it was sending or waiting for a build", async () => {
+  const waiting = world();
+  waiting.start({ auto: true });
+  waiting.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await waiting.run();
+  waiting.after(hour);
+  await waiting.run();
+  waiting.comments.push(bot(7, marker({ ok: false, reason: "Apple refused the key." })));
+  await waiting.run();
+
+  expect(waiting.row()).toMatchObject({ state: "failed", reason: "Apple refused the key." });
+  expect(waiting.posts.at(-1)?.text).toBe("Sending to Apple failed: Apple refused the key.");
+});
+
+test("a check that read the state but could not remove the reviewer code still reports the state", async () => {
+  const lines = {
+    approved: `Apple approved v1.0.0. It is going live on the App Store now. ${codeLine}`,
+    rejected: `Apple rejected v1.0.0. Apple's reason is in App Store Connect. Reply here with what to change and I'll set a goal. ${codeLine}`,
+    cancelled: `v1.0.0 was taken out of Apple's review in App Store Connect. ${codeLine}`,
+  } as const;
+
+  for (const state of ["approved", "rejected", "cancelled"] as const) {
+    const w = world();
+    w.start();
+    w.comments.push(bot(6, marker({ state, version: "1.0.0", reason: unreadable })));
+    await w.run();
+
+    expect(w.posts.map((p) => p.text)).toEqual([lines[state]]);
+    expect(w.row()?.state).toBe(state);
+  }
+
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "approved", version: "1.0.0", reason: unreadable })));
+  await w.run();
+  expect(w.submissions.everApproved(w.f.repository.id)).toBe(true);
+});
+
+test("a dispatch that keeps failing for a waiting row counts as a try, and six tries give up", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  expect(w.row()?.tries).toBe(1);
+  w.state.dispatchFails = true;
+  w.after(hour);
+
+  for (let n = 2; n <= 5; n++) {
+    await w.run();
+    expect(w.row()).toMatchObject({ state: "waiting_for_build", tries: n });
+    w.after(hour + (n - 1) * 10 * 60_000);
+  }
+
+  expect(w.posts).toEqual([]);
+  await w.run();
+
+  expect(w.row()).toMatchObject({ state: "failed" });
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
+  ]);
+});
+
+test("dispatches that fail for a day in a row fail the row, and one that works starts the day again", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.posts.length = 0;
+  w.state.dispatchFails = true;
+  let now = hour;
+  w.after(now);
+  await w.run();
+  expect(w.row()?.dispatchFailingSince).toBe(iso(t0 + hour));
+
+  while (now < hour + 24 * hour - 10 * 60_000) {
+    now += 10 * 60_000;
+    w.after(now);
+    await w.run();
+  }
+
+  expect(w.row()?.state).toBe("in_review");
+  expect(w.posts).toEqual([]);
+  now += 10 * 60_000;
+  w.after(now);
+  await w.run();
+
+  expect(w.row()).toMatchObject({ state: "failed" });
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Sending to Apple failed: Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
+  ]);
+
+  const again = world();
+  again.start();
+  again.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await again.run();
+  again.state.dispatchFails = true;
+  again.after(hour);
+  await again.run();
+  expect(again.row()?.dispatchFailingSince).toBe(iso(t0 + hour));
+  again.state.dispatchFails = false;
+  again.after(hour + 10 * 60_000);
+  await again.run();
+  again.comments.push(bot(7, marker({ state: "in_review", version: "1.0.0" })));
+  again.after(hour + 20 * 60_000);
+  await again.run();
+  expect(again.row()?.dispatchFailingSince).toBeNull();
+});

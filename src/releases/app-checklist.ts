@@ -257,7 +257,7 @@ export async function appChecklist(
       const fields = ["firstName", "lastName", "phone", "email"];
       const waiting = {
         state: "owner" as const,
-        detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app.`,
+        detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
       };
       const stored = watching.reviewContact();
 

@@ -609,6 +609,9 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
     const where = { owner: repository.owner, name: repository.name };
     const after = await production.baseline({ ...where, sha: offer.sha });
     const at = new Date((deps.now ?? Date.now)()).toISOString();
+    // A build release's own new build is the one to send, so an older one is never taken.
+    const released = production.store.get(offer.releaseId);
+    const sendAfter = released?.kind === "build" ? (released.tappedAt ?? "") : "";
 
     if (!submissions.tap(id, at, after)) {
       return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;
@@ -619,7 +622,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
         ...where,
         workflow: "store-review.yml",
         ref: repository.defaultBranch,
-        inputs: { action: "submit", sha: offer.sha, api_url: apiUrl, after: "" },
+        inputs: { action: "submit", sha: offer.sha, api_url: apiUrl, after: sendAfter },
       });
     } catch (error) {
       submissions.untap(id);

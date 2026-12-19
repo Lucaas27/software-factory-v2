@@ -270,3 +270,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   commit comments; migration 072); a rejection reply becomes a goal. The checklist has an eleventh item, "App Review
   contact given", done when the shared secret `app_review_contact` holds all four fields. Docs: the owner steps are in
   `docs/deployment.md`, the messages in `docs/notifications.md`, what is unproven in `docs/HANDOFF.md`.
+- App Store launch, final review fixes: a failed check is tried again and given up after 6 in a row, a failed start of a
+  send counts as a try and starts failing for a day end the row (migration 073); the reviewer code stops after 10 wrong
+  tries in all (template migration `0002_reviewer_code_tries.sql`); a build release blocked by an open submission says so;
+  a Submit tap sends only builds after its release's tap; each phone build carries its release's version (`APP_VERSION`).

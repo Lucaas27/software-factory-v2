@@ -563,8 +563,14 @@ export function productionNote(summary: string, lines: string[], repository: str
 }
 
 export type StoreReviewNews =
-  | { kind: "submitted" | "approved" | "rejected" | "cancelled"; version: string | null; appId: string | null }
-  | { kind: "stopped"; version: string | null; appId: string | null }
+  | {
+      kind: "submitted" | "approved" | "rejected" | "cancelled";
+      version: string | null;
+      appId: string | null;
+      // The check read Apple's state but could not take the reviewer sign-in code out of the app.
+      codeLeft?: boolean;
+    }
+  | { kind: "stopped" | "unreadable"; version: string | null; appId: string | null }
   | { kind: "gave_up" }
   | { kind: "failed"; reason: string };
 
@@ -590,11 +596,16 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   const link = news.appId
     ? `https://appstoreconnect.apple.com/apps/${news.appId}/distribution`
     : "https://appstoreconnect.apple.com/apps";
+  // Fixed words, so the line sits in the same section as the news.
+  const left =
+    "codeLeft" in news && news.codeLeft
+      ? " The reviewer sign-in code could not be removed from the app; it stops working after 10 wrong tries."
+      : "";
   const connect = (before: string, after: string): SlackText => ({
-    ...message(`${before} App Store Connect${after}`, [
+    ...message(`${before} App Store Connect${after}${left}`, [
       {
         type: "section",
-        text: { type: "mrkdwn", text: `${before} <${link}|App Store Connect>${after}`, verbatim: true },
+        text: { type: "mrkdwn", text: `${before} <${link}|App Store Connect>${after}${left}`, verbatim: true },
       },
     ]),
   });
@@ -606,7 +617,7 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   }
 
   if (news.kind === "approved") {
-    const text = `Apple approved ${what}. It is going live on the App Store now.`;
+    const text = `Apple approved ${what}. It is going live on the App Store now.${left}`;
 
     return message(text, [section(text)]);
   }
@@ -615,6 +626,10 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
     const subject = news.version ? `v${news.version}` : "The new build";
 
     return connect(`${subject} was taken out of Apple's review in`, ".");
+  }
+
+  if (news.kind === "unreadable") {
+    return connect("Apple's review state could not be read 6 times in a row. Look in", ".");
   }
 
   if (news.kind === "stopped") {
