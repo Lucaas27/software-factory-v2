@@ -178,6 +178,16 @@ export class StoreSubmissionStore {
       .run(at, commentAfter, nextCheckAt, at, id);
   }
 
+  /** A marker was read: the baseline moves past it, no run is out, and the next look is at `nextCheckAt`. */
+  seen(id: string, at: string, commentAfter: number, nextCheckAt: string): void {
+    this.db
+      .prepare(
+        `UPDATE app_store_submissions SET dispatched_at = NULL, comment_after = ?, next_check_at = ?, updated_at = ?
+         WHERE id = ? AND state IN ${sent}`,
+      )
+      .run(commentAfter, nextCheckAt, at, id);
+  }
+
   /**
    * Moves a row by what the workflow reported. Apple having the app ("submitted") is the same as in review. A failed
    * run ends the row, and a marker that arrives after the row ended changes nothing.

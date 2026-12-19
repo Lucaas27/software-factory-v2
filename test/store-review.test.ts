@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { githubCommits } from "../src/releases/commits.ts";
 import { followStoreReviews, type StoreReviewDeps } from "../src/server/store-review.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
 import { SlackStore } from "../src/storage/slack.ts";
@@ -256,7 +257,7 @@ test("a check dispatch carries the stored version, and the baseline moves before
   expect(w.dispatched).toHaveLength(1);
 });
 
-test("a dispatch that throws is logged, leaves the row alive and due on the next round", async () => {
+test("a dispatch that throws is logged, leaves the row alive, and is tried again ten minutes later", async () => {
   const w = world();
   w.start();
   w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0" })));
@@ -266,10 +267,103 @@ test("a dispatch that throws is logged, leaves the row alive and due on the next
   await w.run();
 
   expect(w.row()?.state).toBe("in_review");
+  expect(w.row()?.nextCheckAt).toBe(iso(t0 + hour + 10 * 60_000));
   expect(w.posts.map((p) => p.text)).toEqual(["Apple has v1.0.0 for review."]);
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
   w.state.dispatchFails = false;
+  w.after(hour + 10 * 60_000);
   await w.run();
   expect(w.dispatched).toHaveLength(2);
+});
+
+test("a check run that never reports fails the row two hours after its dispatch", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0" })));
+  await w.run();
+  w.after(hour);
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
+  // The run is still out: nothing is sent again while it may yet report.
+  w.after(2 * hour);
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
+  expect(w.row()?.state).toBe("in_review");
+  w.after(3 * hour);
+  await w.run();
+
+  expect(w.dispatched).toHaveLength(1);
+  expect(w.posts.at(-1)?.text).toBe("Sending to Apple failed: The run stopped before it reported.");
+  expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
+});
+
+test("a send-again run that never reports fails a waiting row two hours after its dispatch", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  w.after(hour);
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
+  w.after(2 * hour);
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
+  w.after(3 * hour);
+  await w.run();
+
+  expect(w.dispatched).toHaveLength(1);
+  expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
+});
+
+test("comments are read only for rows that need them", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0" })));
+  let reads = 0;
+  w.deps.github = {
+    comments: async () => {
+      reads += 1;
+      return w.comments;
+    },
+  };
+  await w.run();
+  expect(reads).toBe(1);
+  // In review and not due, with no run out: nothing is read.
+  w.after(10 * 60_000);
+  await w.run();
+  await w.run();
+  expect(reads).toBe(1);
+  w.after(hour);
+  await w.run();
+  expect(reads).toBe(2);
+  // The check is out, so it is read to see whether it reported.
+  await w.run();
+  expect(reads).toBe(3);
+});
+
+test("a gave up message that cannot be posted leaves the count where it was", async () => {
+  const w = world();
+  w.start({ auto: true });
+  for (let id = 6; id <= 9; id++) {
+    w.comments.length = 0;
+    w.comments.push(bot(id, marker({ state: "waiting_for_build", version: "1.0.0" })));
+    await w.run();
+    w.after((id - 5) * hour);
+    await w.run();
+  }
+  w.comments.push(bot(10, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  expect(w.row()).toMatchObject({ state: "waiting_for_build", tries: 5 });
+  w.after(5 * hour);
+  await w.run();
+  w.comments.push(bot(11, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  w.state.postFails = true;
+  await w.run();
+  expect(w.row()).toMatchObject({ state: "waiting_for_build", tries: 5 });
+  w.state.postFails = false;
+  await w.run();
+  expect(w.row()).toMatchObject({ state: "failed", tries: 6 });
 });
 
 test("14 days in review means it stops and says so", async () => {
@@ -355,4 +449,33 @@ test("a due row for an app without an API address cannot send again and ends", a
 
   expect(w.dispatched).toEqual([]);
   expect(w.row()?.state).toBe("failed");
+});
+
+test("every page of a commit's comments is read, oldest first, so the newest marker is found", async () => {
+  const comment = (id: number) => ({ id, body: `c${id}`, user: { login: "github-actions[bot]", type: "Bot" } });
+  const pages = [Array.from({ length: 100 }, (_, i) => comment(i + 1)), [comment(101)]];
+  const asked: string[] = [];
+  const fetcher = (async (url: URL) => {
+    asked.push(`${url.pathname}${url.search}`);
+    const page = Number(url.searchParams.get("page") ?? "1");
+    return Response.json(pages[page - 1] ?? []);
+  }) as unknown as typeof fetch;
+  const found = await githubCommits({ token: "t", fetcher }).comments("acme", "shop", "a".repeat(40));
+
+  expect(found).toHaveLength(101);
+  expect(found.at(-1)?.id).toBe(101);
+  expect(found[0]?.id).toBe(1);
+  expect(asked).toHaveLength(2);
+});
+
+test("at most ten pages of comments are read", async () => {
+  let calls = 0;
+  const fetcher = (async () => {
+    calls += 1;
+    return Response.json(Array.from({ length: 100 }, (_, i) => ({ id: calls * 1000 + i, body: "x", user: null })));
+  }) as unknown as typeof fetch;
+  const found = await githubCommits({ token: "t", fetcher }).comments("acme", "shop", "a".repeat(40));
+
+  expect(calls).toBe(10);
+  expect(found).toHaveLength(1000);
 });

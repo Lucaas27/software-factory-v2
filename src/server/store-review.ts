@@ -11,11 +11,15 @@ import { cause, type RepoComment } from "./release-watch.ts";
 const hour = 3_600_000;
 const reviewLimit = 14 * 24 * hour;
 const buildTries = 6;
+// A run that left no marker this long after it started is treated as lost.
+const lostAfter = 2 * hour;
+// A run that could not be started is tried again after this.
+const retryAfter = 10 * 60_000;
 
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
 export type StoreReviewDeps = {
-  submissions: Pick<StoreSubmissionStore, "open" | "due" | "record" | "dispatched" | "get">;
+  submissions: Pick<StoreSubmissionStore, "open" | "due" | "record" | "dispatched" | "seen" | "get">;
   production: { production(repositoryId: string): { apiUrl: string | null } };
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
@@ -55,6 +59,11 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
     return;
   }
 
+  // Only a row that is due, or has a run out that may have reported, is worth a read.
+  if (!round.due && row.dispatchedAt === null) {
+    return;
+  }
+
   const comments = await deps.github.comments(repository.owner, repository.name, row.sha);
   const newest = comments.reduce((highest, comment) => Math.max(highest, comment.id ?? 0), row.commentAfter);
   const marker = lastProductionMarker(
@@ -81,13 +90,15 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
     return;
   }
 
-  if (!round.due) {
+  // A run that was started and left no marker for two hours is lost, whatever the row was waiting for.
+  if (row.dispatchedAt !== null && round.nowMs - Date.parse(row.dispatchedAt) >= lostAfter) {
+    await fail(deps, row, "The run stopped before it reported.", round.at);
+
     return;
   }
 
-  if (row.state === "submitting") {
-    await fail(deps, row, "The run stopped before it reported.", round.at);
-
+  // A run is out: wait for its marker rather than start another.
+  if (!round.due || row.dispatchedAt !== null) {
     return;
   }
 
@@ -116,7 +127,7 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
   } catch (error) {
     // Not the row's end: it is due again next round.
     console.error(`[store] could not start the run for submission ${row.id}: ${cause(error)}`);
-    deps.submissions.dispatched(row.id, round.at, newest, round.at);
+    deps.submissions.seen(row.id, round.at, newest, new Date(round.nowMs + retryAfter).toISOString());
   }
 }
 
@@ -144,15 +155,22 @@ async function seen(
   }
 
   if (marker.state === "waiting_for_build") {
-    deps.submissions.record(row.id, marker, round.at);
-
+    // Told before it is recorded, so a post that fails leaves the count where it was.
     if (row.tries + 1 >= buildTries) {
-      await end(deps, row, { kind: "gave_up" }, "Apple has not finished processing the build after 6 hours.", round.at);
+      await deps.post(storeReviewMessage({ kind: "gave_up" }), `${row.id}:failed`);
+      deps.submissions.record(row.id, marker, round.at);
+      deps.submissions.record(
+        row.id,
+        { step: "store", ok: false, reason: "Apple has not finished processing the build after 6 hours." },
+        round.at,
+      );
 
       return;
     }
-  } else {
-    // Apple has it. Only the first word of it is news; later checks that find it still in review say nothing.
+
+    deps.submissions.record(row.id, marker, round.at);
+  } else if (marker.state === "submitted" || marker.state === "in_review") {
+    // Only the first word of it is news; later checks that find it still in review say nothing.
     if (marker.state === "submitted") {
       await deps.post(storeReviewMessage(note("submitted")), `${row.id}:submitted`);
     }
@@ -166,10 +184,15 @@ async function seen(
 
       return;
     }
+  } else {
+    // A success that names no state tells nothing, and nothing would ever move the row again.
+    await fail(deps, row, "The run reported no state.", round.at, marker);
+
+    return;
   }
 
-  // Still open: the marker is used up, and the next look is an hour on.
-  deps.submissions.dispatched(row.id, round.at, round.newest, round.later);
+  // Still open: the marker is used up, no run is out, and the next look is an hour on.
+  deps.submissions.seen(row.id, round.at, round.newest, round.later);
 }
 
 function overdue(row: StoreSubmission, nowMs: number): boolean {
