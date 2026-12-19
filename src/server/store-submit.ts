@@ -21,7 +21,7 @@ export type FinishedRelease = {
 };
 
 export type StoreSubmitDeps = {
-  submissions: Pick<StoreSubmissionStore, "offer" | "startAuto" | "fail" | "latest" | "everApproved">;
+  submissions: Pick<StoreSubmissionStore, "offer" | "startAuto" | "fail" | "latest" | "everApproved" | "noticed">;
   production: { production(repositoryId: string): { apiUrl: string | null } };
   goals: { launchFinishedBefore(repositoryId: string, before: string): boolean };
   repositories: { list(): Repository[] };
@@ -33,8 +33,8 @@ export type StoreSubmitDeps = {
     ref: string;
     inputs?: Record<string, string>;
   }): Promise<void>;
-  /** Tells the owner. Throws when Slack does not take it. */
-  post(message: SlackText): Promise<void>;
+  /** Tells the owner. Throws when Slack does not take it. `ref` is given when a reply to the message should be understood. */
+  post(message: SlackText, ref?: string): Promise<void>;
   now?: () => number;
 };
 
@@ -119,13 +119,24 @@ export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelea
       );
 
   if (!sent) {
-    const open = deps.submissions.latest(repository.id)?.version;
+    const blocker = deps.submissions.latest(repository.id);
+    const open = blocker?.version;
+
+    // Once per blocking submission: every release meanwhile would say the same.
+    if (blocker?.blockedNoticeAt) {
+      return;
+    }
 
     await deps.post(
       productionNote("The release was not sent to Apple.", [
         `v${release.version} was not sent to Apple: ${open ? `v${open}` : "an earlier version"} is still with Apple. The next release after Apple decides will be offered.`,
       ]),
     );
+
+    // After the post, so a notice that failed is tried again.
+    if (blocker) {
+      deps.submissions.noticed(blocker.id, at);
+    }
 
     return;
   }
@@ -157,5 +168,6 @@ export async function afterRelease(deps: StoreSubmitDeps, release: FinishedRelea
     productionNote("Sent to Apple's review.", [
       `Sent v${release.version}'s new build to Apple's review. I'll tell you when Apple decides.`,
     ]),
+    `${sent.id}:sent`,
   );
 }

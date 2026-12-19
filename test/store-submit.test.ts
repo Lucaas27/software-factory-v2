@@ -46,6 +46,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
   const dispatched: { owner: string; name: string; workflow: string; ref: string; inputs?: Record<string, string> }[] =
     [];
   const posts: { text: string; blocks: unknown }[] = [];
+  const refs: (string | undefined)[] = [];
   const state = {
     launched: options.launched ?? true,
     file: options.file ?? config(),
@@ -68,7 +69,10 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
       dispatched.push(input);
       if (state.dispatchFails) throw state.dispatchFails;
     },
-    post: async (message: { text: string; blocks: unknown }) => void posts.push(message),
+    post: async (message: { text: string; blocks: unknown }, ref?: string) => {
+      posts.push(message);
+      refs.push(ref);
+    },
     now: () => Date.parse(later),
   };
   const release = (over: Partial<FinishedRelease> = {}): FinishedRelease => ({
@@ -84,7 +88,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
   });
   const said: { channel: string; thread?: string; text: string }[] = [];
   const logged: string[] = [];
-  const github = { fail: null as Error | null, baselineFails: false };
+  const github = { fail: null as Error | null, baselineFails: false, whileReading: null as (() => void) | null };
   const deps: SlackDeps = {
     slack,
     lead: f.lead,
@@ -102,6 +106,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
     production: {
       store: production,
       baseline: async () => {
+        github.whileReading?.();
         if (github.baselineFails) throw new ActionsSecretError("GitHub could not be reached. Try again.");
         return 7;
       },
@@ -149,6 +154,7 @@ function world(options: { apiUrl?: string | null; file?: string | Error; launche
     submissions,
     dispatched,
     posts,
+    refs,
     state,
     run,
     deps,
@@ -257,6 +263,74 @@ test("after an approval, a build release sends by itself, with its tap time as a
   });
   expect(w.posts).toHaveLength(1);
   expect(text(w.posts[0]!)).toContain("Sent v1.2.0's new build to Apple's review. I'll tell you when Apple decides.");
+});
+
+test("the automatic send's message is posted under its submission, so a reply to it is understood", async () => {
+  const w = world();
+  approvedAlready(w);
+  await w.run({ kind: "build" });
+  const sent = w.submissions.latest(w.repository.id)!;
+  expect(w.refs).toEqual([`${sent.id}:sent`]);
+});
+
+test("the automatic send is not blocked by the release that just finished, and then counts as a running step", async () => {
+  const w = world();
+  approvedAlready(w);
+  w.production.markSetupStarting(w.repository.id, sha("s"), at);
+  w.production.markSetup(w.repository.id, true);
+  const proposed = w.production.propose({
+    repositoryId: w.repository.id,
+    goalId: "g1",
+    sha: sha("1"),
+    version: "1.2.0",
+    notes: "",
+    databaseChange: "none",
+    at,
+  })!;
+  w.production.tap(proposed.id, at);
+  expect(w.production.stepRunning(w.repository.id)).toBe(true);
+  w.production.finish(proposed.id, { ok: true, kind: "build", deployed: true } as never, later);
+  expect(w.production.stepRunning(w.repository.id)).toBe(false);
+
+  await w.run({ kind: "build" });
+  expect(w.dispatched).toHaveLength(1);
+  expect(w.production.stepRunning(w.repository.id)).toBe(true);
+});
+
+test("a reply to the automatic send's message gets the answer for a message that only lets the owner know", async () => {
+  const w = world();
+  approvedAlready(w);
+  await w.run({ kind: "build" });
+  const sent = w.submissions.latest(w.repository.id)!;
+  w.slack.noted({ kind: "store", ref: w.refs[0]!, channel: "D1", ts: "6.6" });
+  expect(w.refs[0]).toBe(`${sent.id}:sent`);
+  await w.reply("6.6", "change the name");
+  expect(w.said.at(-1)?.text).toContain("nothing to answer");
+  expect(w.goals.list({ repositoryId: w.repository.id })).toEqual([]);
+});
+
+test("a release tapped while a Submit tap reads the baseline wins: the Submit changes nothing and says why", async () => {
+  const w = world();
+  await w.run();
+  const id = w.submissions.latest(w.repository.id)!.id;
+  w.production.markSetupStarting(w.repository.id, sha("s"), at);
+  w.production.markSetup(w.repository.id, true);
+  const release = w.production.propose({
+    repositoryId: w.repository.id,
+    goalId: "g1",
+    sha: sha("2"),
+    version: "1.3.0",
+    notes: "",
+    databaseChange: "none",
+    at,
+  })!;
+  w.github.whileReading = () => void w.production.tap(release.id, at);
+  await w.click("submit_to_apple", id);
+
+  expect(w.said[0]?.text).toContain("Another production step or App Store check is still running for shop");
+  expect(w.dispatched).toEqual([]);
+  expect(w.submissions.get(id)).toMatchObject({ state: "offered", dispatchedAt: null });
+  expect(w.submissions.tap(id, at, 1)).toBe(false);
 });
 
 test("a failed automatic dispatch ends the submission and tells the owner", async () => {
@@ -409,7 +483,7 @@ test("a tap while a production step is running is refused and changes nothing", 
   w.production.markSetup(w.repository.id, true);
   w.production.tap(release.id, at);
   await w.click("submit_to_apple", id);
-  expect(w.said[0]?.text).toContain("Another production step is still running for shop");
+  expect(w.said[0]?.text).toContain("Another production step or App Store check is still running for shop");
   expect(w.dispatched).toEqual([]);
   expect(w.submissions.get(id)?.state).toBe("offered");
 });
@@ -430,6 +504,22 @@ test("a failed dispatch leaves the offer tappable and posted again", async () =>
   w.github.fail = null;
   await w.click("submit_to_apple", id);
   expect(w.submissions.get(id)?.state).toBe("submitting");
+});
+
+test("a tap that fails while the settle loop is stripping the buttons still brings the buttons back", async () => {
+  const w = world();
+  await w.run();
+  const id = w.submissions.latest(w.repository.id)!.id;
+  w.slack.posted({ kind: "store", ref: id, channel: "D1", ts: "5.5" });
+  w.submissions.tap(id, at, 1);
+  // The loop has read the settled message and is changing it in Slack...
+  const [settled] = w.slack.settled();
+  expect(settled?.ref).toBe(id);
+  // ...when the tap's workflow fails to start and the offer is put back...
+  w.submissions.untap(id);
+  // ...and only then does the loop record that the message is closed.
+  w.slack.closed(settled!.channel, settled!.ts);
+  expect(w.slack.unposted().some((pending) => pending.kind === "store" && pending.ref === id)).toBe(true);
 });
 
 test("Not now declines the offer, once", async () => {
@@ -595,6 +685,33 @@ const approvedAlready = (w: ReturnType<typeof world>) => {
   w.submissions.record(first.id, { step: "store", ok: true, state: "approved" } as never, at);
 };
 
+test("an offer Slack refuses is set aside and not posted again on later rounds", async () => {
+  const w = world();
+  await w.run();
+  const secretKey = Buffer.alloc(32, 7);
+  const tokens = new TokenStore(w.path, { secretKey });
+  stores.push(tokens);
+  tokens.set("slack_bot", "xoxb-test-value");
+  tokens.set("slack_app", "xapp-test-value");
+  let attempts = 0;
+  const chat = createSlackChat(w.path, {
+    secretKey,
+    open: () => ({ send: () => {}, close: () => {}, addEventListener: () => {} }),
+    fetcher: async (url) => {
+      if (url.endsWith("chat.postMessage")) {
+        attempts += 1;
+        return Response.json({ ok: false, error: "msg_too_long" });
+      }
+      return Response.json({ ok: true, url: "wss://example.test/link" });
+    },
+  });
+  stores.push({ close: () => chat.close() });
+  await chat.run();
+  await chat.run();
+  await chat.run();
+  expect(attempts).toBe(1);
+});
+
 test("a build release while a submission is with Apple says it was not sent, and names the open version", async () => {
   const w = world();
   approvedAlready(w);
@@ -607,6 +724,38 @@ test("a build release while a submission is with Apple says it was not sent, and
   expect(text(w.posts[0]!)).toContain(
     "v1.2.0 was not sent to Apple: v1.1.0 is still with Apple. The next release after Apple decides will be offered.",
   );
+});
+
+test("the cannot-be-sent notice is posted once per blocking submission, and a new blocker gets its own", async () => {
+  const w = world();
+  approvedAlready(w);
+  const open = w.submissions.startAuto(w.repository.id, "r1", sha("1"), at, at)!;
+  w.submissions.record(open.id, { step: "store", ok: true, state: "in_review", version: "1.1.0" } as never, at);
+  await w.run({ kind: "build", version: "1.2.0" });
+  await w.run({ kind: "build", version: "1.2.1" });
+  expect(w.posts).toHaveLength(1);
+  expect(w.submissions.get(open.id)?.blockedNoticeAt).not.toBeNull();
+
+  // Apple decides, the next send is blocked by another submission: that one is told about again.
+  w.submissions.record(open.id, { step: "store", ok: true, state: "approved" } as never, at);
+  const next = w.submissions.startAuto(w.repository.id, "r2", sha("2"), at, at)!;
+  w.submissions.record(next.id, { step: "store", ok: true, state: "in_review", version: "1.2.1" } as never, at);
+  await w.run({ kind: "build", version: "1.3.0" });
+  expect(w.posts).toHaveLength(2);
+});
+
+test("a notice that Slack would not take is tried again on the next release", async () => {
+  const w = world();
+  const open = w.submissions.offer(w.repository.id, "r1", sha("1"), at)!;
+  w.submissions.tap(open.id, at, 1);
+  const post = w.base.post;
+  w.base.post = async () => {
+    throw new Error("slack down");
+  };
+  await expect(w.run({ version: "1.3.0" })).rejects.toThrow("slack down");
+  w.base.post = post;
+  await w.run({ version: "1.3.1" });
+  expect(w.posts).toHaveLength(1);
 });
 
 test("an offer that is blocked by an open submission says so too, and without a version says an earlier one", async () => {

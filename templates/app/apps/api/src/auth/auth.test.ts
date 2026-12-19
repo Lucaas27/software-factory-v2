@@ -153,11 +153,29 @@ describe("auth switched on", () => {
       expect(after?.n).toBe(before?.n);
     });
 
-    it("keeps no readable code in the table", async () => {
-      const auth = createAuth({ ...options(createFakeMailer()), reviewCode: "246814" });
-      await wrongTries(auth, 1);
-      const rows = await env.DB.prepare("SELECT * FROM reviewer_code_tries").all();
-      expect(JSON.stringify(rows.results)).not.toContain("246814");
+    it("keys the tries on an HMAC: not the SHA-256 of the code, and different for another secret", async () => {
+      const keyFor = async (secret: string, code: string) => {
+        await env.DB.prepare("DELETE FROM reviewer_code_tries").run();
+        const auth = createAuth({ ...options(createFakeMailer()), secret, reviewCode: code });
+        await wrongTries(auth, 1);
+        const row = await env.DB.prepare("SELECT codeHash FROM reviewer_code_tries").first<{ codeHash: string }>();
+        return row?.codeHash;
+      };
+      const plain = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("246814"));
+      const sha = [...new Uint8Array(plain)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const first = await keyFor("secret-one-secret-one-secret-one-0000", "246814");
+      const second = await keyFor("secret-two-secret-two-secret-two-0000", "246814");
+      expect(first).toBeTruthy();
+      expect(first).not.toBe(sha);
+      expect(first).not.toContain("246814");
+      expect(second).not.toBe(first);
+    });
+
+    it("keeps the fixed code off when there is no secret", async () => {
+      const mailer = createFakeMailer();
+      const auth = createAuth({ ...options(mailer), secret: undefined, reviewCode: "123456" });
+      await askForCode(auth, reviewerEmail);
+      expect(mailer.sent).toHaveLength(1);
     });
 
     it("matches the address without regard to case", async () => {

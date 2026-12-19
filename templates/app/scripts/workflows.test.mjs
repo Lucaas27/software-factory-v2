@@ -938,12 +938,26 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.if, /^always\(\)/);
   assert.match(cleanup.if, /steps\.push\.outputs\.code_set == 'true'/);
   assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
+  // When the submit PATCH got no answer, Apple may be reviewing, so the code stays and the summary says so.
+  assert.equal(cleanup.env.SUBMIT_SENT, "${{ steps.send.outputs.submit_sent }}");
+  assert.match(cleanup.run, /\[ "\$SUBMIT_SENT" = true \] \|\| \[ "\$SEND_OUTCOME" = cancelled \]/);
+  // A cancelled or timed-out send may have the PATCH in flight, and always() still runs the cleanup then.
+  assert.equal(cleanup.env.SEND_OUTCOME, "${{ steps.send.outcome }}");
+  assert.match(cleanup.if, /^always\(\)/);
+  assert.ok(cleanup.run.indexOf('"$SUBMIT_SENT" = true') < cleanup.run.indexOf("store-submit.mjs state"));
+  assert.match(cleanup.run, /echo "kept=true" >> "\$GITHUB_OUTPUT"/);
+  const summary = storeStep("summary");
+  assert.equal(summary.env.CODE_KEPT, "${{ steps.cleanup.outputs.kept }}");
+  assert.match(summary.run, /\[ "\$CODE_KEPT" = true \].*The reviewer code is still set on the production Worker\./);
   assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
   assert.match(cleanup.run, /not found/);
   // After a failed send the version's own state decides; in review or unreadable keeps the code.
   assert.match(cleanup.run, /store-submit\.mjs state/);
-  assert.match(cleanup.run, /\[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]/);
   assert.ok(cleanup.run.indexOf("store-submit.mjs state") < cleanup.run.indexOf("wrangler secret delete"));
+  // A send that never reached Apple's review deletes the code even though the version reads as in review.
+  assert.match(cleanup.run, /store-submit\.mjs unsent/);
+  assert.match(cleanup.run, /\[ "\$UNSENT" != true \] && \{ \[ -z "\$STATE" \] \|\| \[ "\$STATE" = in_review \]; \}/);
+  assert.ok(cleanup.run.indexOf("store-submit.mjs unsent") < cleanup.run.indexOf("wrangler secret delete"));
   assert.equal(cleanup.env.VERSION, "${{ steps.build.outputs.version }}");
   const state = storeStep("state").run;
   assert.match(state, /\[ "\$STATE" != in_review \]/);

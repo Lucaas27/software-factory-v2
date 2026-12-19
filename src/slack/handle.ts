@@ -50,13 +50,13 @@ export type SlackDeps = {
   slack: SlackStore;
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
-  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say">;
+  goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say" | "summary">;
   repositories: Pick<RepositoryStore, "list" | "isApp">;
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
   /** The offers to send an app to Apple's review. With it and `production`, the Submit buttons work. */
-  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline">;
+  submissions?: Pick<StoreSubmissionStore, "get" | "tap" | "untap" | "decline" | "linkFix">;
   /** What `status <app>` reads: the app repositories, and each one's setup checklist checked against GitHub. */
   checklist?: {
     apps(): { id: string; owner: string; name: string; defaultBranch: string }[];
@@ -437,7 +437,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
     const waiting = offered === "proposed" ? now?.state === "proposed" : now?.restoreState === "offered";
 
     return waiting && production.store.stepRunning(repositoryId)
-      ? `Another production step is still running for ${repository.name}. Wait for its result.`
+      ? `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`
       : already;
   };
   const entry = (what: string, summary: string) =>
@@ -585,7 +585,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
         return already;
       }
 
-      submissions.decline(id);
+      submissions.decline(id, new Date((deps.now ?? Date.now)()).toISOString());
       entry("declined", `Said not now to sending ${repository.name} to Apple from Slack`);
 
       return "Fine. I'll offer again after the next release.";
@@ -597,7 +597,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
         : already;
     }
     if (production.store.stepRunning(repository.id)) {
-      return `Another production step is still running for ${repository.name}. Wait for its result.`;
+      return `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`;
     }
 
     const apiUrl = production.store.production(repository.id).apiUrl;
@@ -614,6 +614,11 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
     const sendAfter = released?.kind === "build" ? (released.tappedAt ?? "") : "";
 
     if (!submissions.tap(id, at, after)) {
+      // A release or restore may have been tapped while the baseline was read.
+      if (production.store.stepRunning(repository.id)) {
+        return `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`;
+      }
+
       return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;
     }
 
@@ -693,12 +698,21 @@ function answer(deps: SlackDeps, channel: string, thread: string, text: string):
         return noAgent;
       }
 
-      deps.goals.create({
+      // A goal made from this rejection that is still going takes the place of a second one. A reply to a goal's own
+      // thread has no path for a goal like this, so the answer points at it.
+      const earlier = offer.fixGoalId ? deps.goals.summary(offer.fixGoalId) : null;
+
+      if (offer.fixGoalId && earlier && earlier.progress !== "done" && earlier.progress !== "cancelled") {
+        return `A fix for this rejection is already under way: goal ${offer.fixGoalId}`;
+      }
+
+      const fix = deps.goals.create({
         repositoryId: offer.repositoryId,
         title: `Fix for Apple's review: ${reason.slice(0, 100)}`,
         description: `${words}\n\nApple rejected ${offer.version ? `v${offer.version}` : "the build"}.`,
         provider,
       });
+      deps.submissions?.linkFix(offer.id, fix.id);
       deps.log({
         action: "goal.created",
         summary: "Set a goal from Slack to fix what Apple's review rejected",

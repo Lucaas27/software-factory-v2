@@ -1,7 +1,9 @@
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test } from "vitest";
 import { githubCommits } from "../src/releases/commits.ts";
 import { followStoreReviews, type StoreReviewDeps } from "../src/server/store-review.ts";
 import { handleSlack, type SlackDeps } from "../src/slack/handle.ts";
+import { AppProductionStore } from "../src/storage/app-production.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { cleanLead, openLead } from "./lead-fixture.ts";
@@ -30,10 +32,15 @@ function world() {
   const comments: ReturnType<typeof bot>[] = [];
   const posts: { text: string; ref: string }[] = [];
   const dispatched: { workflow: string; inputs?: Record<string, string>; baseline: number }[] = [];
-  const state = { dispatchFails: false, postFails: false, apiUrl: "https://api.shop.test" as string | null };
+  const state = {
+    dispatchFails: false,
+    postFails: false,
+    stepRunning: false,
+    apiUrl: "https://api.shop.test" as string | null,
+  };
   const deps: StoreReviewDeps = {
     submissions,
-    production: { production: () => ({ apiUrl: state.apiUrl }) },
+    production: { production: () => ({ apiUrl: state.apiUrl }), stepRunning: () => state.stepRunning },
     repositories: f.repositories,
     github: { comments: async () => comments },
     dispatch: async (input) => {
@@ -97,11 +104,16 @@ test("a restart with the same stored state posts nothing again", async () => {
   w.comments.push(bot(6, marker({ state: "approved", version: "1.0.0" })));
   await w.run();
   expect(w.posts).toHaveLength(1);
-  // Everything is read afresh from the database, as after a restart.
+  // A restart: the database is closed and a new store opens the same file.
+  w.submissions.close();
+  stores.splice(stores.indexOf(w.submissions), 1);
+  const reopened = new StoreSubmissionStore(w.f.path);
+  stores.push(reopened);
   w.posts.length = 0;
-  await w.run();
+  await followStoreReviews({ ...w.deps, submissions: reopened });
   expect(w.posts).toEqual([]);
   expect(w.dispatched).toEqual([]);
+  expect(reopened.get(w.current.id)?.state).toBe("approved");
 });
 
 test("a marker from before the baseline is never read", async () => {
@@ -191,17 +203,62 @@ test("a post that fails leaves the state as it was, so the next round tries agai
   expect(w.row()?.state).toBe("approved");
 });
 
-test("two hours without a marker after the dispatch means failed", async () => {
+test("a send with no marker for more than two hours means failed", async () => {
   const w = world();
   w.start();
-  w.after(2 * hour - 1);
+  w.after(2 * hour);
   await w.run();
   expect(w.row()?.state).toBe("submitting");
-  w.after(2 * hour);
+  w.after(2 * hour + 1);
   await w.run();
 
   expect(w.posts.map((p) => p.text)).toEqual(["Sending to Apple failed: The run stopped before it reported."]);
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
+});
+
+test("a lost check of a row Apple already has says the follow-up stopped, not that the send failed", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.after(hour);
+  await w.run();
+  expect(w.row()?.dispatchedAt).not.toBeNull();
+  w.after(hour + 2 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Apple has v1.0.0 for review.",
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
+  ]);
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a failed send that left the reviewer code says it is still set", async () => {
+  const w = world();
+  w.start();
+  const reason =
+    "Sending the version to Apple's review failed. Check App Store Connect before trying again. The reviewer code is still set on the production Worker.";
+  w.comments.push(bot(6, marker({ ok: false, reason })));
+  await w.run();
+
+  expect(w.posts).toHaveLength(1);
+  expect(w.posts[0]?.text).toContain("Sending to Apple failed: Sending the version to Apple's review failed.");
+  expect(w.posts[0]?.text).toContain("The reviewer sign-in code is still set on the API; the next send replaces it.");
+  expect(w.posts[0]?.text).not.toContain("still set on the production Worker");
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a run that never reported ends its row after two hours, and stops counting as a production step", async () => {
+  const w = world();
+  const production = new AppProductionStore(w.f.path);
+  stores.push(production);
+  w.start();
+  expect(production.stepRunning(w.f.repository.id)).toBe(true);
+  w.after(2 * hour + 1);
+  await w.run();
+  expect(w.row()?.state).toBe("failed");
+  expect(production.stepRunning(w.f.repository.id)).toBe(false);
 });
 
 test("waiting for a build is tried again an hour later with the same send, and six waits mean failed", async () => {
@@ -231,8 +288,29 @@ test("waiting for a build is tried again an hour later with the same send, and s
 
   expect(w.row()).toMatchObject({ state: "failed", tries: 6 });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
+    "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.",
   ]);
+});
+
+test("a run is not started while a production step of the repository runs, and is started once it ends", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.after(hour);
+  w.state.stepRunning = true;
+  await w.run();
+  w.after(2 * hour);
+  await w.run();
+
+  expect(w.dispatched).toEqual([]);
+  // Left due: neither a failure nor a try.
+  expect(w.row()).toMatchObject({ state: "in_review", tries: 0, checkFails: 0, dispatchFailingSince: null });
+  expect(w.submissions.due(iso(t0 + 2 * hour))).toHaveLength(1);
+
+  w.state.stepRunning = false;
+  await w.run();
+  expect(w.dispatched).toHaveLength(1);
 });
 
 test("a check dispatch carries the stored version, and the baseline moves before it starts", async () => {
@@ -290,11 +368,13 @@ test("a check run that never reports fails the row two hours after its dispatch"
   await w.run();
   expect(w.dispatched).toHaveLength(1);
   expect(w.row()?.state).toBe("in_review");
-  w.after(3 * hour);
+  w.after(3 * hour + 1);
   await w.run();
 
   expect(w.dispatched).toHaveLength(1);
-  expect(w.posts.at(-1)?.text).toBe("Sending to Apple failed: The run stopped before it reported.");
+  expect(w.posts.at(-1)?.text).toBe(
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
+  );
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
 });
 
@@ -309,7 +389,7 @@ test("a send-again run that never reports fails a waiting row two hours after it
   w.after(2 * hour);
   await w.run();
   expect(w.dispatched).toHaveLength(1);
-  w.after(3 * hour);
+  w.after(3 * hour + 1);
   await w.run();
 
   expect(w.dispatched).toHaveLength(1);
@@ -396,7 +476,13 @@ test("a reply to a rejection creates a goal, and a reply to an approval says the
   noted(`${id}:approved`, "2.2");
   const deps = {
     slack: w.slack,
-    goals: { create: (goal: (typeof goals)[number]) => void goals.push(goal) },
+    goals: {
+      create: (goal: (typeof goals)[number]) => {
+        goals.push(goal);
+        return { id: "goal-1" };
+      },
+      summary: () => null,
+    },
     settings: w.f.settings,
     submissions: w.submissions,
     repositories: w.f.repositories,
@@ -618,7 +704,7 @@ test("a dispatch that keeps failing for a waiting row counts as a try, and six t
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.",
+    "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.",
   ]);
 });
 
@@ -648,8 +734,9 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
 
   expect(w.row()).toMatchObject({ state: "failed" });
   expect(w.posts.map((p) => p.text)).toEqual([
-    "Sending to Apple failed: Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
+    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect. The reviewer sign-in code is still set on the API; the next send replaces it.",
   ]);
+  expect(w.posts[0]?.ref).toBe(`${w.current.id}:failed`);
 
   const again = world();
   again.start();
@@ -666,4 +753,120 @@ test("dispatches that fail for a day in a row fail the row, and one that works s
   again.after(hour + 20 * 60_000);
   await again.run();
   expect(again.row()?.dispatchFailingSince).toBeNull();
+});
+
+test("a row in review without a start time counts its 14 days from when it was created", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  // A row from before the start time was kept.
+  const db = new DatabaseSync(w.f.path);
+  db.prepare("UPDATE app_store_submissions SET review_started_at = NULL WHERE id = ?").run(w.current.id);
+  db.close();
+  w.posts.length = 0;
+  // A check that was started recently must not move the 14 days on.
+  w.after(13 * 24 * hour);
+  await w.run();
+  expect(w.row()?.dispatchedAt).toBe(iso(t0 + 13 * 24 * hour));
+  w.after(14 * 24 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Still in Apple's review after 14 days. I've stopped checking; look in App Store Connect.",
+  ]);
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a second reply to a rejection adds no second goal while the first is not finished", async () => {
+  const w = world();
+  const id = w.start();
+  w.comments.push(bot(6, marker({ state: "rejected", version: "1.0.0" })));
+  await w.run();
+  const said: string[] = [];
+  const goals: { title: string }[] = [];
+  const progress = { value: "planning" };
+  w.slack.noted({ kind: "store", ref: `${id}:rejected`, channel: "D1", ts: "1.1" });
+  const deps = {
+    slack: w.slack,
+    goals: {
+      create: (goal: { title: string }) => {
+        goals.push(goal);
+        return { id: `goal-${goals.length}` };
+      },
+      summary: (goalId: string) => ({ id: goalId, progress: progress.value }),
+    },
+    settings: w.f.settings,
+    submissions: w.submissions,
+    repositories: w.f.repositories,
+    log: () => undefined,
+    now: () => t0,
+    say: async (_c: string, text: string) => void said.push(text),
+  } as unknown as SlackDeps;
+  const reply = (text: string, n: number) =>
+    handleSlack(deps, {
+      type: "events_api",
+      payload: {
+        event_id: `e${n}`,
+        event: {
+          type: "message",
+          channel_type: "im",
+          channel: "D1",
+          user: owner,
+          text,
+          ts: `9.${n}`,
+          thread_ts: "1.1",
+        },
+      },
+    });
+
+  await reply("Remove the price from the screenshots", 1);
+  await reply("Also the age rating", 2);
+  expect(goals).toHaveLength(1);
+  expect(said.at(-1)).toBe("A fix for this rejection is already under way: goal goal-1");
+
+  // Once that goal is finished, a new reply starts a new one.
+  progress.value = "done";
+  await reply("Now the name is too long", 3);
+  expect(goals).toHaveLength(2);
+  expect(w.submissions.get(id)?.fixGoalId).toBe("goal-2");
+});
+
+test("a row waiting for a build that cannot be checked for a day says following stopped, with the version", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  w.posts.length = 0;
+  // A failed start counts as a try for this row, so seed a streak that began a day ago with tries to spare.
+  const db = new DatabaseSync(w.f.path);
+  db.prepare("UPDATE app_store_submissions SET dispatch_failing_since = ?, tries = 1 WHERE id = ?").run(
+    iso(t0),
+    w.current.id,
+  );
+  db.close();
+  w.state.dispatchFails = true;
+  w.after(24 * hour);
+  await w.run();
+
+  expect(w.row()?.state).toBe("failed");
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Following Apple's review stopped for v1.0.0: Couldn't start the check on GitHub for a day. Look in App Store Connect.",
+  ]);
+});
+
+test("a lost run of a row still waiting for a build leaves no line about the reviewer code, which is not set yet", async () => {
+  const w = world();
+  w.start({ auto: true });
+  w.comments.push(bot(6, marker({ state: "waiting_for_build", version: "1.0.0" })));
+  await w.run();
+  w.posts.length = 0;
+  w.after(hour);
+  await w.run();
+  w.after(hour + 2 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
+  ]);
 });

@@ -23,7 +23,13 @@ export function readPngSize(bytes) {
 function* strings(value) {
   if (typeof value === "string") yield value;
   else if (Array.isArray(value)) for (const item of value) yield* strings(item);
-  else if (value && typeof value === "object") for (const item of Object.values(value)) yield* strings(item);
+  else if (value && typeof value === "object") {
+    // Keys count too: a key like "me@mail.test" is as personal as a value.
+    for (const [key, item] of Object.entries(value)) {
+      yield key;
+      yield* strings(item);
+    }
+  }
 }
 
 const defaultReadImageSize = (path) => readPngSize(readFileSync(path));
@@ -69,8 +75,9 @@ export function checkStore(config, readImageSize = defaultReadImageSize, baseDir
   }
 
   for (const key of FORBIDDEN_REVIEW) {
-    if (apple.review && key in apple.review)
+    if (apple.review && key in apple.review) {
       problems.push(`review.${key} must not be committed; the workflow adds it.`);
+    }
   }
   for (const key of FORBIDDEN_INFO) {
     if (key in info) problems.push(`info.${key} must not be committed; the workflow adds it.`);

@@ -68,11 +68,15 @@ export function restoreIsSafe(result: FinishResult): boolean {
   return Boolean(result.bookmark) && (result.rolledBack === true || result.deployed === false);
 }
 
-// No release or restore of the repository is running, and its setup is not starting. `repository` is an SQL expression.
-const noStepRunning = (repository: string) => `NOT EXISTS (
+// No release or restore of the repository is running, its setup is not starting, and no store run is out (it shares
+// the production concurrency group, and GitHub drops a waiting run when a newer one queues behind it). `repository` is
+// an SQL expression.
+export const noStepRunning = (repository: string) => `NOT EXISTS (
   SELECT 1 FROM app_production_releases o WHERE o.repository_id = ${repository}
     AND (o.state = 'releasing' OR o.restore_state = 'restoring')
-  UNION ALL SELECT 1 FROM app_production p WHERE p.repository_id = ${repository} AND p.setup_state = 'starting')`;
+  UNION ALL SELECT 1 FROM app_production p WHERE p.repository_id = ${repository} AND p.setup_state = 'starting'
+  UNION ALL SELECT 1 FROM app_store_submissions s WHERE s.repository_id = ${repository} AND s.dispatched_at IS NOT NULL
+    AND s.state IN ('submitting', 'waiting_for_build', 'in_review'))`;
 
 const productionRow = z.object({
   setup_state: z.enum(["none", "starting", "done", "failed"]),
@@ -395,9 +399,9 @@ export class AppProductionStore {
     );
   }
 
-  /** True while a release or restore of the repository is running, or its setup is starting. */
+  /** True while a release or restore of the repository is running, its setup is starting, or a store run is out. */
   stepRunning(repositoryId: string): boolean {
-    return this.db.prepare(`SELECT 1 WHERE NOT ${noStepRunning("?")}`).get(repositoryId, repositoryId) !== undefined;
+    return this.db.prepare(`SELECT 1 WHERE NOT ${noStepRunning("?1")}`).get(repositoryId) !== undefined;
   }
 
   /** The release could not be started on GitHub: it can be tapped again. Applies only while no marker was recorded. */

@@ -276,10 +276,21 @@ export async function appChecklist(
             return typeof value === "string" && value.trim() !== "";
           });
 
-        return complete ? { state: "done" } : waiting;
+        if (!complete) {
+          return waiting;
+        }
       } catch {
         return waiting;
       }
+
+      // The factory's value is complete; the app's workflow reads the repository's own secret. An unreadable list
+      // fails the item through check(), like the other secret items.
+      return (await secrets()).includes(actionsSecretNames.app_review_contact)
+        ? { state: "done" }
+        : {
+            state: "owner",
+            detail: `The App Review contact is saved, but the app has no ${actionsSecretNames.app_review_contact} secret yet. Save it again in ${settingsLink}, then it is copied to the app.`,
+          };
     }),
   ];
 }

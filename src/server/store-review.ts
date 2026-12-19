@@ -20,6 +20,8 @@ const checkTries = 6;
 // Runs that could not be started for this long, in a row, end the row.
 const dispatchGiveUp = 24 * hour;
 const codeLeft = "The reviewer code could not be removed.";
+// The template adds this sentence to a failed send's reason when it kept the reviewer code.
+const codeKept = " The reviewer code is still set on the production Worker.";
 
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
@@ -28,7 +30,10 @@ export type StoreReviewDeps = {
     StoreSubmissionStore,
     "open" | "due" | "record" | "dispatched" | "seen" | "get" | "checkFailed" | "dispatchFailed"
   >;
-  production: { production(repositoryId: string): { apiUrl: string | null } };
+  production: {
+    production(repositoryId: string): { apiUrl: string | null };
+    stepRunning(repositoryId: string): boolean;
+  };
   repositories: { list(): Repository[] };
   github: { comments(owner: string, name: string, sha: string): Promise<RepoComment[]> };
   dispatch(input: {
@@ -99,14 +104,33 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
   }
 
   // A run that was started and left no marker for two hours is lost, whatever the row was waiting for.
-  if (row.dispatchedAt !== null && round.nowMs - Date.parse(row.dispatchedAt) >= lostAfter) {
-    await fail(deps, row, "The run stopped before it reported.", round.at);
+  if (row.dispatchedAt !== null && round.nowMs - Date.parse(row.dispatchedAt) > lostAfter) {
+    const reason = "The run stopped before it reported.";
+
+    // Only a row still being sent is a failed send; later ones were sent, and only the following stops.
+    if (row.state === "submitting") {
+      await fail(deps, row, reason, round.at);
+    } else {
+      await end(
+        deps,
+        row,
+        { kind: "lost_follow", version: row.version, appId: row.appId, lost: true, ...kept(row) },
+        reason,
+        round.at,
+      );
+    }
 
     return;
   }
 
   // A run is out: wait for its marker rather than start another.
   if (!round.due || row.dispatchedAt !== null) {
+    return;
+  }
+
+  // The store run shares the production concurrency group: started during a release it could cancel a waiting one.
+  // The row stays due, and this is neither a failure nor a try.
+  if (deps.production.stepRunning(row.repositoryId)) {
     return;
   }
 
@@ -139,12 +163,20 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
     const since = Date.parse(row.dispatchFailingSince ?? round.at);
 
     if (round.nowMs - since >= dispatchGiveUp) {
-      await fail(
-        deps,
-        row,
-        "Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.",
-        round.at,
-      );
+      // Only a row still being sent is a failed send; a later one was sent, and only the following stops.
+      const reason = "Couldn't start the check on GitHub for a day, so I stopped. Check the factory's GitHub access.";
+
+      if (row.state === "submitting") {
+        await fail(deps, row, reason, round.at);
+      } else {
+        await end(
+          deps,
+          row,
+          { kind: "lost_follow", version: row.version, appId: row.appId, ...kept(row) },
+          reason,
+          round.at,
+        );
+      }
 
       return;
     }
@@ -156,7 +188,14 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
       return;
     }
 
-    deps.submissions.dispatchFailed(row.id, round.at, newest, new Date(round.nowMs + retryAfter).toISOString());
+    // dispatched() above cleared the mark, so the first failure of the streak is passed back in.
+    deps.submissions.dispatchFailed(
+      row.id,
+      round.at,
+      newest,
+      new Date(round.nowMs + retryAfter).toISOString(),
+      row.dispatchFailingSince ?? round.at,
+    );
   }
 }
 
@@ -260,14 +299,23 @@ async function giveUp(deps: StoreReviewDeps, row: StoreSubmission, at: string, m
 
   deps.submissions.record(
     row.id,
-    { step: "store", ok: false, reason: "Apple has not finished processing the build after 6 hours." },
+    {
+      step: "store",
+      ok: false,
+      reason: "Apple has not finished processing the build after 6 failed hourly checks in a row.",
+    },
     at,
   );
 }
 
+// The reviewer code is set when the send starts, after the build is ready, so a row still waiting for a build has none.
+const kept = (row: StoreSubmission) =>
+  row.state === "in_review" || row.reviewStartedAt !== null ? { codeKept: true } : {};
+
 function overdue(row: StoreSubmission, nowMs: number): boolean {
-  // A row that is in review always has its start; the dispatch time is only for one written before that was kept.
-  const started = Date.parse(row.reviewStartedAt ?? row.dispatchedAt ?? row.createdAt);
+  // A row from before the start was kept counts from its creation, the earliest it could have entered review. The
+  // dispatch time is no stand-in: each check moves it on, so the limit would never come.
+  const started = Date.parse(row.reviewStartedAt ?? row.createdAt);
 
   return nowMs - started >= reviewLimit;
 }
@@ -279,7 +327,16 @@ async function fail(
   at: string,
   marker?: ProductionMarker,
 ): Promise<void> {
-  await end(deps, row, { kind: "failed", reason }, reason, at, marker);
+  const kept = reason.includes(codeKept);
+
+  await end(
+    deps,
+    row,
+    { kind: "failed", reason: kept ? reason.replace(codeKept, "") : reason, ...(kept ? { codeKept: true } : {}) },
+    reason,
+    at,
+    marker,
+  );
 }
 
 /** Tells the owner, then ends the row as failed. */

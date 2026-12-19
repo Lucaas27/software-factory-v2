@@ -34,9 +34,9 @@ test("each shared secret stores, reads back and shows only its last four charact
     expect(sharedSecretNames).toHaveLength(7);
 
     for (const name of sharedSecretNames) {
-      // The review contact is JSON and shows no part of its value.
+      // The review contact is JSON and shows no part of its value, not even a hint.
       const value = name === "app_review_contact" ? '{"firstName":"Ada","phone":"wxyz"}' : "secretvalue-wxyz";
-      const hint = name === "app_review_contact" ? "}" : "wxyz";
+      const hint = name === "app_review_contact" ? "" : "wxyz";
 
       expect(tokens.set(name, value)).toMatchObject({ name, source: "settings", hint });
       expect(tokens.read(name)).toBe(value);

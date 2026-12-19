@@ -120,6 +120,8 @@ template README's "Unproven" section lists the same items):
 - The `appPriceSchedules` free price-point lookup and the 404 that means "no price schedule".
 - That `reviewSubmissions` with one `appStoreVersion` item is enough, and the filter names (`filter[state]`,
   `filter[platform]`) that find a half-made submission.
+- That `filter[state]=WAITING_FOR_REVIEW,IN_REVIEW` takes a comma-separated list, and that
+  `DELETE /v1/reviewSubmissionItems/{id}` removes an item from a ready-to-send submission.
 - The age-rating fields EAS accepts after Apple's 2025 questionnaire change.
 - That `wrangler secret delete` runs without a prompt in CI.
 - That `ios.config.usesNonExemptEncryption: false` is enough to skip export compliance.

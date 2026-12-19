@@ -8,6 +8,7 @@ import {
 import { CloudflareReadError } from "../src/releases/cloudflare-read.ts";
 import { ExpoReadError } from "../src/releases/expo-read.ts";
 import { ReleasePublishError } from "../src/releases/github.ts";
+import { ActionsSecretError } from "../src/scm/github-secrets.ts";
 import type { ProductionRelease } from "../src/storage/app-production.ts";
 import { actionsSecretNames } from "../src/storage/tokens.ts";
 
@@ -154,6 +155,26 @@ test("item 11: the App Review contact is the owner's until it is stored with all
     );
     expect(JSON.stringify(item)).not.toContain("a@b.c");
   }
+});
+
+test("item 11: a complete contact that the repository does not have is the owner's, and says how it gets copied", async () => {
+  const without = allSecrets.filter((secret) => secret !== "APP_REVIEW_CONTACT");
+  const item = byItem(await world({ secrets: without }).run(), "review contact");
+
+  expect(item.state).toBe("owner");
+  expect(item.detail).toContain("APP_REVIEW_CONTACT");
+  expect(item.detail).toContain("Settings → Shared by every app");
+  expect(item.detail).toContain("copied to the app");
+  expect(JSON.stringify(item)).not.toContain("a@b.c");
+  expect(byItem(await world({ secrets: allSecrets }).run(), "review contact")).toMatchObject({ state: "done" });
+});
+
+test("item 11: names that cannot be read fail the item with the error's words", async () => {
+  const unreadable = world({ secrets: new ActionsSecretError("GitHub refused the token.") });
+  expect(byItem(await unreadable.run(), "review contact")).toMatchObject({
+    state: "failed",
+    detail: "GitHub refused the token.",
+  });
 });
 
 test("item 1: a missing required secret is the owner's, with where to add it", async () => {

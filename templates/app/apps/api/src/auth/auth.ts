@@ -19,9 +19,18 @@ const codeRoutes = new Set([
   "/email-otp/reset-password",
 ]);
 
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+// Rotating BETTER_AUTH_SECRET resets the tries for the current code; fine, since only the owner can rotate it.
+// Keyed with the auth secret, so a reader of the database cannot reverse a 6-digit code from its key.
+async function codeKeyFor(secret: string, code: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(code));
+  return [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export type Auth = { handler(request: Request): Promise<Response> };
@@ -60,10 +69,12 @@ export function createAuth(options: AuthOptions): Auth {
   // The code exists only while a review is pending, and the account holds only
   // sample data. Anything but six digits is ignored, so a bad value cannot open it.
   // Each Worker request makes its own instance, so the flag below is never shared between requests.
-  const reviewCode = options.reviewCode && /^\d{6}$/.test(options.reviewCode) ? options.reviewCode : undefined;
+  // Without the secret the code stays off: sign-in needs the secret anyway.
+  const reviewCode =
+    options.secret && options.reviewCode && /^\d{6}$/.test(options.reviewCode) ? options.reviewCode : undefined;
   const isReviewer = (email: string) => reviewCode !== undefined && email.toLowerCase() === reviewerEmail;
   const db = options.database;
-  const codeKey = reviewCode ? sha256(reviewCode) : undefined;
+  const codeKey = reviewCode && options.secret ? codeKeyFor(options.secret, reviewCode) : undefined;
   const wrongTries = async () => {
     if (!db || !codeKey) return 0;
     const found = await db

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { TokenList } from "./tokens-card";
+import { SharedSecretList, TokenList } from "./tokens-card";
 
 const token = (name: "claude_oauth" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish") => ({
   name,
@@ -29,4 +29,22 @@ it("shows nothing for GitHub, which signing in connects, and keeps the Bitbucket
   expect(html).not.toContain("GitHub account");
   expect(html).toContain("Bitbucket publish token");
   expect(html.match(/Add token/g)).toHaveLength(2);
+});
+
+it("shows Saved with no ends-in for a secret that has no hint, and the last four for one that has", () => {
+  const saved = (name: "app_review_contact" | "expo", hint: string) => ({
+    name,
+    variable: "X",
+    source: "settings" as const,
+    hint,
+    updatedAt: 1,
+  });
+  const contact = renderToStaticMarkup(
+    <SharedSecretList tokens={[saved("app_review_contact", "")]} onChanged={() => {}} />,
+  );
+  const expo = renderToStaticMarkup(<SharedSecretList tokens={[saved("expo", "1234")]} onChanged={() => {}} />);
+
+  expect(contact).toContain("Saved");
+  expect(contact).not.toContain("ends in");
+  expect(expo).toContain("Saved, ends in 1234");
 });

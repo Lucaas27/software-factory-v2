@@ -30,6 +30,9 @@ on:
         type: string
 permissions:
   contents: read
+# Shares the group with release, restore and setup, because wrangler secret put/delete can race a Worker deploy. GitHub
+# keeps one waiting run per group and a newer one cancels it, so the factory never starts a store run while another
+# production step runs.
 concurrency:
   group: production
   cancel-in-progress: false
@@ -216,8 +219,12 @@ jobs:
       - name: Remove the reviewer code when nothing went to review
         id: cleanup
         # A code with no review behind it must not stay on the production Worker. When the send failed after Apple may
-        # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and the
-        # next check that sees a final state deletes it.
+        # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and stays
+        # until the next send replaces it. A send that never reached Apple's review (the version is still
+        # editable and no submission waits or is in review) deletes the code at once, like a finished review does.
+        # When the submit request got no answer (submit_sent) or the send was cancelled or timed out mid-request, Apple
+        # may have taken it, so the code stays whatever the state reads. A kept code stays until the next send replaces
+        # it, and the summary tells the owner.
         if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
         shell: bash
         env:
@@ -227,13 +234,22 @@ jobs:
           ASC_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
           BUNDLE_ID: "{{bundleId}}"
           VERSION: ${{ steps.build.outputs.version }}
+          SUBMIT_SENT: ${{ steps.send.outputs.submit_sent }}
+          SEND_OUTCOME: ${{ steps.send.outcome }}
         run: |
+          if [ "$SUBMIT_SENT" = true ] || [ "$SEND_OUTCOME" = cancelled ]; then
+            echo "The submit request may have reached Apple, so the reviewer code stays."
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           export ASC_KEY_FILE="$RUNNER_TEMP/asc-key.p8"
           trap 'rm -f "$ASC_KEY_FILE"' EXIT
           printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_KEY_FILE"
           STATE=$(node scripts/store-submit.mjs state 2>/dev/null | jq -r '.state') || STATE=""
-          if [ -z "$STATE" ] || [ "$STATE" = in_review ]; then
-            echo "The review state is in review or unreadable, so the reviewer code stays until a check sees it end."
+          UNSENT=$(node scripts/store-submit.mjs unsent 2>/dev/null | jq -r '.unsent') || UNSENT=""
+          if [ "$UNSENT" != true ] && { [ -z "$STATE" ] || [ "$STATE" = in_review ]; }; then
+            echo "The review state is in review or unreadable, so the reviewer code stays."
+            echo "kept=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           API=$(node scripts/names.mjs worker "{{slug}}" api-production)
@@ -291,6 +307,7 @@ jobs:
           PUSH: ${{ steps.push.outcome }}
           SEND: ${{ steps.send.outcome }}
           CLEANUP: ${{ steps.cleanup.outcome }}
+          CODE_KEPT: ${{ steps.cleanup.outputs.kept }}
           STATE_STEP: ${{ steps.state.outcome }}
           CHECK_STATE: ${{ steps.state.outputs.state }}
           CHECK_APP_ID: ${{ steps.state.outputs.app_id }}
@@ -325,6 +342,8 @@ jobs:
           elif [ "$SEND" != success ]; then REASON="Sending the version to Apple's review failed. Check App Store Connect before trying again."
           else OK=true; STATE=submitted; VERSION="$BUILD_VERSION"; APP_ID="$BUILD_APP_ID"
           fi
+          # A fixed sentence the factory matches, so it can tell the owner the code is still set.
+          if [ "$CODE_KEPT" = true ]; then REASON="$REASON The reviewer code is still set on the production Worker."; fi
           if [ "$CLEANUP" = failure ]; then REASON="$REASON The reviewer code could not be removed from the production Worker."; fi
           echo "ok=$OK" >> "$GITHUB_OUTPUT"
           echo "state=$STATE" >> "$GITHUB_OUTPUT"

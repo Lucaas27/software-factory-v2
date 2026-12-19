@@ -3,8 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { AppProductionStore } from "../src/storage/app-production.ts";
 import { openDatabase } from "../src/storage/database.ts";
+import { GoalStore } from "../src/storage/goals.ts";
 import { migration } from "../src/storage/migrations/070-store-launch.ts";
+import { migration as fixGoal } from "../src/storage/migrations/074-store-fix-goal.ts";
+import { migration as blockedNotice } from "../src/storage/migrations/075-store-blocked-notice.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { actionsSecretNames, isSharedSecret, sharedSecretLabel, TokenStore } from "../src/storage/tokens.ts";
 
@@ -22,6 +27,16 @@ const t0 = Date.parse("2026-12-18T10:00:00.000Z");
 const at = (ms: number) => new Date(t0 + ms).toISOString();
 const repo = "repo-1";
 
+test("a submission remembers the goal that fixes its rejection", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  expect(row?.fixGoalId).toBeNull();
+  store.linkFix(row?.id ?? "", "goal-1");
+
+  expect(store.get(row?.id ?? "")?.fixGoalId).toBe("goal-1");
+});
+
 test("migrating twice works and keeps the table", () => {
   openDatabase(path).close();
   const db = openDatabase(path);
@@ -30,6 +45,10 @@ test("migrating twice works and keeps the table", () => {
   expect(db.prepare("SELECT 1 FROM pragma_table_info('goals') WHERE name = 'store_launch'").get()).toBeDefined();
   migration.up(db);
   migration.up(db);
+  fixGoal.up(db);
+  fixGoal.up(db);
+  blockedNotice.up(db);
+  blockedNotice.up(db);
   expect(db.prepare("SELECT count(*) AS n FROM app_store_submissions").get()).toEqual({ n: 0 });
   db.close();
 });
@@ -68,11 +87,32 @@ test("a tap works once, and only from an offer", () => {
   expect(store.tap("missing", at(2), 0)).toBe(false);
 });
 
+test("declining stamps the time it is given", () => {
+  const store = new StoreSubmissionStore(path);
+  const offer = store.offer(repo, "r1", "sha1", at(0));
+
+  store.decline(offer?.id ?? "", at(5));
+
+  expect(store.get(offer?.id ?? "")?.updatedAt).toBe(at(5));
+});
+
+test("a run that starts clears the failing-since mark, so a day counts failures in a row", () => {
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  store.record(row?.id ?? "", { step: "store", ok: true, state: "in_review" }, at(0));
+  store.dispatchFailed(row?.id ?? "", at(hour), 1, at(hour + 1));
+  expect(store.get(row?.id ?? "")?.dispatchFailingSince).toBe(at(hour));
+  store.dispatched(row?.id ?? "", at(hour + 2), 1, null);
+
+  expect(store.get(row?.id ?? "")?.dispatchFailingSince).toBeNull();
+});
+
 test("a declined offer can be replaced and stays out of the open list", () => {
   const store = new StoreSubmissionStore(path);
   const offer = store.offer(repo, "r1", "sha1", at(0));
 
-  store.decline(offer?.id ?? "");
+  store.decline(offer?.id ?? "", at(1));
 
   expect(store.get(offer?.id ?? "")?.state).toBe("declined");
   expect(store.tap(offer?.id ?? "", at(1), 0)).toBe(false);
@@ -145,8 +185,11 @@ test("due and open list what needs a look", () => {
       .sort();
 
   expect(ids(hour)).toEqual(["c", "d"]);
-  expect(ids(2 * hour)).toEqual(["a", "c", "d"]);
-  expect(ids(3 * hour)).toEqual(["a", "b", "c", "d"]);
+  // Older than two hours, not exactly two hours.
+  expect(ids(2 * hour)).toEqual(["c", "d"]);
+  expect(ids(2 * hour + 1)).toEqual(["a", "c", "d"]);
+  expect(ids(3 * hour)).toEqual(["a", "c", "d"]);
+  expect(ids(3 * hour + 1)).toEqual(["a", "b", "c", "d"]);
   expect(
     store
       .open()
@@ -159,11 +202,11 @@ test("due and open list what needs a look", () => {
 
   store.dispatched(waiting?.id ?? "", at(2 * hour), 9, at(3 * hour));
   expect(store.get(waiting?.id ?? "")).toMatchObject({ dispatchedAt: at(2 * hour), commentAfter: 9 });
-  expect(ids(2 * hour)).toEqual(["a", "d"]);
+  expect(ids(2 * hour + 1)).toEqual(["a", "d"]);
   store.dispatched(review?.id ?? "", at(2 * hour), 9, null);
   expect(ids(3 * hour)).toContain("a");
   expect(ids(3 * hour)).not.toContain("d");
-  expect(ids(4 * hour)).toContain("d");
+  expect(ids(4 * hour + 1)).toContain("d");
 });
 
 test("a row with no next check and no marker comes due two hours after it was sent", () => {
@@ -173,8 +216,8 @@ test("a row with no next check and no marker comes due two hours after it was se
   store.record(row?.id ?? "", { step: "store", ok: true, state: "in_review" }, at(0));
   store.dispatched(row?.id ?? "", at(hour), 3, null);
 
-  expect(store.due(at(2 * hour)).map((found) => found.id)).toEqual([]);
-  expect(store.due(at(3 * hour)).map((found) => found.id)).toEqual([row?.id]);
+  expect(store.due(at(3 * hour)).map((found) => found.id)).toEqual([]);
+  expect(store.due(at(3 * hour + 1)).map((found) => found.id)).toEqual([row?.id]);
 });
 
 test("a marker of another step leaves the submission unchanged", () => {
@@ -229,9 +272,23 @@ test("the review contact is a shared secret copied as APP_REVIEW_CONTACT", () =>
   expect(() => tokens.set("app_review_contact", "not json at all")).toThrow();
 });
 
-test("a goal remembers that it is a store launch", async () => {
-  const { GoalStore } = await import("../src/storage/goals.ts");
-  const { RepositoryStore } = await import("../src/storage/repositories.ts");
+test("the review contact has no hint, whether saved now or before the hint was dropped", () => {
+  const tokens = new TokenStore(path, { secretKey: Buffer.alloc(32, 5) });
+  const contact = JSON.stringify({ firstName: "Ada", lastName: "L", phone: "+1 555 0100", email: "a@b.c" });
+  const hintOfContact = () => tokens.list().find((one) => one.name === "app_review_contact")?.hint;
+
+  expect(tokens.set("app_review_contact", contact)).toMatchObject({ source: "settings", hint: "" });
+  // A row saved when the hint was a closing brace.
+  const db = openDatabase(path);
+  db.prepare("UPDATE stored_tokens SET hint = '}' WHERE name = 'app_review_contact'").run();
+  db.close();
+  expect(hintOfContact()).toBe("");
+  tokens.set("expo", "expo-token-1234");
+  expect(tokens.list().find((one) => one.name === "expo")?.hint).toBe("1234");
+  tokens.close();
+});
+
+test("a goal remembers that it is a store launch", () => {
   const repository = new RepositoryStore(path).create({
     provider: "github",
     owner: "acme",
@@ -245,4 +302,50 @@ test("a goal remembers that it is a store launch", async () => {
   expect(plain.storeLaunch).toBeUndefined();
   expect(launch.storeLaunch).toBe(true);
   expect(goals.get(launch.id)?.storeLaunch).toBe(true);
+});
+
+test("the production store counts a store run in flight as a running step, until its marker is read", () => {
+  const production = new AppProductionStore(path);
+  const store = new StoreSubmissionStore(path);
+  const row = store.startAuto(repo, "r", "sha", at(0), at(0));
+
+  expect(production.stepRunning(repo)).toBe(true);
+  expect(production.stepRunning("other-repo")).toBe(false);
+  store.seen(row?.id ?? "", at(1), 3, at(hour));
+  expect(production.stepRunning(repo)).toBe(false);
+  store.dispatched(row?.id ?? "", at(hour), 3, null);
+  expect(production.stepRunning(repo)).toBe(true);
+  // A finished row keeps its dispatch time, and no longer counts.
+  store.record(row?.id ?? "", { step: "store", ok: true, state: "approved" }, at(2 * hour));
+  expect(production.stepRunning(repo)).toBe(false);
+  production.close();
+  store.close();
+});
+
+test("a release or restore tap is refused while a store run is in flight", () => {
+  const production = new AppProductionStore(path);
+  const store = new StoreSubmissionStore(path);
+  const repositories = new RepositoryStore(path);
+  const app = repositories.ensure({ provider: "github", owner: "acme", name: "streaks", defaultBranch: "main" }).id;
+  const propose = (n: number) =>
+    production.propose({
+      repositoryId: app,
+      goalId: "g",
+      sha: `${n}`.repeat(40),
+      version: "1.0.0",
+      notes: "",
+      databaseChange: "none",
+      at: at(0),
+    });
+  production.markSetupStarting(app, "s".repeat(40), at(0));
+  production.markSetup(app, true);
+  const release = propose(1);
+  const row = store.startAuto(app, "r", "sha", at(0), at(0));
+
+  expect(production.tap(release?.id ?? "", at(1))).toBeNull();
+  store.seen(row?.id ?? "", at(2), 1, at(hour));
+  expect(production.tap(release?.id ?? "", at(3))).not.toBeNull();
+  production.close();
+  store.close();
+  repositories.close();
 });

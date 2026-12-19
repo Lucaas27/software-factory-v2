@@ -88,6 +88,13 @@ test("an email address anywhere fails, except the reviewer's", () => {
   config.apple.review.notes = "app-review@example.com and other@x.test";
   assert.equal(checkStore(config, good).length, 1);
 });
+test("an email address in an object key fails too", () => {
+  const config = starting();
+  config.apple.review.notes = { "who@mail.test": "x" };
+  assert.equal(checkStore(config, good).length, 1);
+  config.apple.review.notes = { "app-review@example.com": "x" };
+  assert.deepEqual(checkStore(config, good), []);
+});
 test("readPngSize reads width then height after the signature", () => {
   const png = Buffer.alloc(24);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);

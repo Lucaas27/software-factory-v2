@@ -562,6 +562,9 @@ export function productionNote(summary: string, lines: string[], repository: str
   return message(summary, blocks);
 }
 
+// A send or a follow-up ended while the reviewer sign-in code may still be set; no later check will remove it.
+const keptLine = " The reviewer sign-in code is still set on the API; the next send replaces it.";
+
 export type StoreReviewNews =
   | {
       kind: "submitted" | "approved" | "rejected" | "cancelled";
@@ -572,7 +575,10 @@ export type StoreReviewNews =
     }
   | { kind: "stopped" | "unreadable"; version: string | null; appId: string | null }
   | { kind: "gave_up" }
-  | { kind: "failed"; reason: string };
+  // `codeKept`: the failed send left the reviewer sign-in code set, and the reason had the template's sentence for it.
+  | { kind: "failed"; reason: string; codeKept?: boolean }
+  // Following a row that was sent already stopped, because its checks could not be started.
+  | { kind: "lost_follow"; version: string | null; appId: string | null; lost?: boolean; codeKept?: boolean };
 
 /**
  * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
@@ -581,18 +587,20 @@ export type StoreReviewNews =
 export function storeReviewMessage(news: StoreReviewNews): SlackText {
   if (news.kind === "gave_up") {
     const words =
-      "Apple has not finished processing the build after 6 hours. Nothing more will be sent for this release; the next release offers Submit again.";
+      "Apple has not finished processing the build after 6 failed hourly checks in a row. Nothing more will be sent for this release; the next release offers Submit again.";
 
     return productionNote(words, [words]);
   }
 
   if (news.kind === "failed") {
-    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}`;
+    // The line is fixed words, so it is never cut with the reason.
+    const kept = news.codeKept ? keptLine : "";
+    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}${kept}`;
 
     return productionNote(words, [words]);
   }
 
-  const what = news.version ? `v${news.version}` : "the new build";
+  const what = "version" in news && news.version ? `v${news.version}` : "the new build";
   const link = news.appId
     ? `https://appstoreconnect.apple.com/apps/${news.appId}/distribution`
     : "https://appstoreconnect.apple.com/apps";
@@ -600,7 +608,9 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   const left =
     "codeLeft" in news && news.codeLeft
       ? " The reviewer sign-in code could not be removed from the app; it stops working after 10 wrong tries."
-      : "";
+      : news.kind === "lost_follow" && news.codeKept
+        ? keptLine
+        : "";
   const connect = (before: string, after: string): SlackText => ({
     ...message(`${before} App Store Connect${after}${left}`, [
       {
@@ -609,6 +619,15 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
       },
     ]),
   });
+
+  if (news.kind === "lost_follow") {
+    const named = news.version ? ` for v${news.version}` : "";
+
+    // A run that started and never reported is not a start that failed.
+    const why = news.lost ? "The check stopped before it reported." : "Couldn't start the check on GitHub for a day.";
+
+    return connect(`Following Apple's review stopped${named}: ${why} Look in`, ".");
+  }
 
   if (news.kind === "submitted") {
     const text = `Apple has ${what} for review.`;

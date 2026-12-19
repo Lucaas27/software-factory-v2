@@ -9,6 +9,7 @@ import {
   findApp,
   listingWithContact,
   makeApi,
+  neverSent,
   newestBuild,
   reviewState,
   submitForReview,
@@ -282,6 +283,125 @@ test("submitForReview reuses a waiting submission and adds the item only when it
     without.calls.some((c) => c.path === "/v1/reviewSubmissions" && c.method === "POST"),
     false,
   );
+});
+
+test("submitForReview removes a stale item left by another version before adding the right one", async () => {
+  const stale = { id: "i9", relationships: { appStoreVersion: { data: { type: "appStoreVersions", id: "v0" } } } };
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [stale] },
+    "DELETE /v1/reviewSubmissionItems/i9": null,
+    "POST /v1/reviewSubmissionItems": { data: { id: "i2" } },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.deepEqual(
+    api.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`),
+    [
+      "GET /v1/apps/123/reviewSubmissions",
+      "GET /v1/reviewSubmissions/rs7/items",
+      "DELETE /v1/reviewSubmissionItems/i9",
+      "POST /v1/reviewSubmissionItems",
+      "PATCH /v1/reviewSubmissions/rs7",
+    ],
+  );
+});
+
+test("submitForReview keeps the right item, deletes the stale one and adds nothing", async () => {
+  const item = (id, version) => ({ id, relationships: { appStoreVersion: { data: { id: version } } } });
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [item("i1", "v1"), item("i9", "v0")] },
+    "DELETE /v1/reviewSubmissionItems/i9": null,
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.deepEqual(
+    api.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`),
+    [
+      "GET /v1/apps/123/reviewSubmissions",
+      "GET /v1/reviewSubmissions/rs7/items",
+      "DELETE /v1/reviewSubmissionItems/i9",
+      "PATCH /v1/reviewSubmissions/rs7",
+    ],
+  );
+});
+
+test("submitForReview reports a failed submit PATCH only when Apple gave no answer or a 5xx", async () => {
+  const run = async (failure) => {
+    const seen = [];
+    const api = fakeApi({
+      "GET /v1/apps/123/reviewSubmissions": { data: [] },
+      "POST /v1/reviewSubmissions": { data: { id: "rs1" } },
+      "POST /v1/reviewSubmissionItems": { data: { id: "i1" } },
+      "PATCH /v1/reviewSubmissions/rs1": () => {
+        if (failure) throw failure;
+        return { data: { id: "rs1" } };
+      },
+    });
+    const outcome = await submitForReview(api, "123", "v1", () => seen.push("no answer")).then(
+      () => "ok",
+      (error) => error.message,
+    );
+    return { seen, outcome };
+  };
+  assert.deepEqual(await run(new Error("did not answer")), { seen: ["no answer"], outcome: "did not answer" });
+  assert.deepEqual(await run(Object.assign(new Error("down"), { status: 503 })), {
+    seen: ["no answer"],
+    outcome: "down",
+  });
+  assert.deepEqual(await run(Object.assign(new Error("refused"), { status: 409 })), { seen: [], outcome: "refused" });
+  assert.deepEqual(await run(null), { seen: [], outcome: "ok" });
+  const early = fakeApi({ "GET /v1/apps/123/reviewSubmissions": new Error("boom") });
+  const seen = [];
+  await assert.rejects(() => submitForReview(early, "123", "v1", () => seen.push("x")), /boom/);
+  assert.deepEqual(seen, []);
+});
+
+test("submitForReview leaves items that are not for an App Store version alone", async () => {
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": {
+      data: [
+        { id: "i1", relationships: { appStoreVersion: { data: { id: "v1" } } } },
+        { id: "i5", relationships: { appEvent: { data: { id: "e1" } } } },
+        { id: "i6", relationships: { appStoreVersion: { data: null } } },
+      ],
+    },
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.equal(
+    api.calls.some((c) => c.method === "DELETE"),
+    false,
+  );
+});
+
+test("neverSent is true only for an editable version with no submission waiting or in review", async () => {
+  const ask = (state, submissions) =>
+    neverSent(
+      fakeApi({
+        "GET /v1/apps/123/appStoreVersions": {
+          data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: state } }],
+        },
+        "GET /v1/apps/123/reviewSubmissions": { data: submissions },
+      }),
+      "123",
+      "1.0.0",
+    );
+  assert.equal(await ask("PREPARE_FOR_SUBMISSION", []), true);
+  assert.equal(await ask("READY_FOR_REVIEW", []), true);
+  assert.equal(await ask("PREPARE_FOR_SUBMISSION", [{ id: "rs1" }]), false);
+  assert.equal(await ask("WAITING_FOR_REVIEW", []), false);
+  assert.equal(await ask("SOMETHING_NEW", []), false);
+  const api = fakeApi({
+    "GET /v1/apps/123/appStoreVersions": {
+      data: [{ id: "v1", attributes: { versionString: "1.0.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+    },
+    "GET /v1/apps/123/reviewSubmissions": { data: [] },
+  });
+  await neverSent(api, "123", "1.0.0");
+  assert.match(api.calls[1].path, /filter\[state\]=WAITING_FOR_REVIEW,IN_REVIEW/);
 });
 
 test("ensureVersion reuses a version a half-finished run left ready for review", async () => {
