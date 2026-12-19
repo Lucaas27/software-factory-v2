@@ -223,7 +223,8 @@ jobs:
         # until the next send replaces it. A send that never reached Apple's review (the version is still
         # editable and no submission waits or is in review) deletes the code at once, like a finished review does.
         # When the submit request got no answer (submit_sent) or the send was cancelled or timed out mid-request, Apple
-        # may have taken it, so the code stays whatever the state reads. A kept code stays until the next send replaces it, and the summary tells the owner.
+        # may have taken it, so the code stays whatever the state reads. A kept code stays until the next send replaces
+        # it, and the summary tells the owner.
         if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
         shell: bash
         env:
