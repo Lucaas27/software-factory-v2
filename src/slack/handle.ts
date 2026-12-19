@@ -437,7 +437,7 @@ async function productionAction(deps: SlackDeps, action: string, id: string): Pr
     const waiting = offered === "proposed" ? now?.state === "proposed" : now?.restoreState === "offered";
 
     return waiting && production.store.stepRunning(repositoryId)
-      ? `Another production step is still running for ${repository.name}. Wait for its result.`
+      ? `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`
       : already;
   };
   const entry = (what: string, summary: string) =>
@@ -597,7 +597,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
         : already;
     }
     if (production.store.stepRunning(repository.id)) {
-      return `Another production step is still running for ${repository.name}. Wait for its result.`;
+      return `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`;
     }
 
     const apiUrl = production.store.production(repository.id).apiUrl;
@@ -616,7 +616,7 @@ async function storeAction(deps: SlackDeps, action: "submit_to_apple" | "not_now
     if (!submissions.tap(id, at, after)) {
       // A release or restore may have been tapped while the baseline was read.
       if (production.store.stepRunning(repository.id)) {
-        return `Another production step is still running for ${repository.name}. Wait for its result.`;
+        return `Another production step or App Store check is still running for ${repository.name}. Try again in a few minutes.`;
       }
 
       return `${repository.name} is already being sent to Apple, or this offer was replaced. Nothing was changed.`;

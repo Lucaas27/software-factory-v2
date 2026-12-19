@@ -93,8 +93,9 @@ still sends this one." The buttons:
 
 - **Release** starts the app's `release.yml` for exactly that commit and version. A second tap, or a tap on a proposal
   that was declined or replaced by a newer one, starts nothing and says so. Only one production step runs per app at a
-  time: while a release or restore of that app runs (or its setup is starting), Release and Restore database answer
-  "Another production step is still running for <app>. Wait for its result." and start nothing. No new proposal is made
+  time: while a release or restore of that app runs (or its setup is starting, or a store run is out), Release, Restore
+  database and Submit to Apple answer "Another production step or App Store check is still running for <app>. Try again
+  in a few minutes." and start nothing. No new proposal is made
   while a release of the app runs. If GitHub does not start it, the proposal
   is put back and the message says so.
 - **Set up production** replaces Release while production is not set up. It starts `setup-production.yml` on the
@@ -152,7 +153,9 @@ marker, from the Actions bot only, on the commit the tap recorded. These are all
   Store Connect (link). Reply here with what to change and I'll set a goal." (Apple's API gives the state but not the
   reason, so the reason is read in App Store Connect), "v1.2.0 was taken out of Apple's review in App Store Connect.",
   and "Still in Apple's review after 14 days. I've stopped checking." Two failures are told too: "Sending to Apple
-  failed: <reason>" (also when no result arrives for 2 hours) and "Apple has not finished processing the build after 6
+  failed: <reason>" (also when no result arrives for more than 2 hours; for a row Apple already has, "Following Apple's review stopped for
+  v1.2.0: The check stopped before it reported. Look in App Store Connect." instead). When a failed send left the reviewer
+  code set, the message adds "The reviewer sign-in code is still set on the API; the next send replaces it." and "Apple has not finished processing the build after 6
   failed hourly checks in a row" (a send that could not be started also counts as one). A check that
   cannot read the state is tried again an hour later; after 6 in a row it says "Apple's review state could not be read 6
   times in a row. Look in App Store Connect." When a check reads the end of the review but cannot remove the reviewer's

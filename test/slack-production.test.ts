@@ -497,7 +497,9 @@ test("Release is refused while another release of the app is running, and Restor
   await f.click("release", second.id);
   expect(f.dispatched).toHaveLength(1);
   expect(f.store.get(second.id)?.state).toBe("proposed");
-  expect(f.said[1]?.text).toBe("Another production step is still running for shop. Wait for its result.");
+  expect(f.said[1]?.text).toBe(
+    "Another production step or App Store check is still running for shop. Try again in a few minutes.",
+  );
   // The first release ends: the second can now be tapped.
   f.store.finish(f.release.id, { ok: true, kind: "none" }, at);
   await f.click("release", second.id);
@@ -528,7 +530,9 @@ test("Restore database is refused while a release of the app runs", async () => 
   db.close();
   await f.click("restore_database");
   expect(f.dispatched).toEqual([]);
-  expect(f.said[0]?.text).toBe("Another production step is still running for shop. Wait for its result.");
+  expect(f.said[0]?.text).toBe(
+    "Another production step or App Store check is still running for shop. Try again in a few minutes.",
+  );
   expect(f.store.get(f.release.id)?.restoreState).toBe("offered");
 });
 
