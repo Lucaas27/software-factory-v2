@@ -2,7 +2,7 @@
 // version, set the free price, send the version to Apple's review, and read the review state later.
 // Every call goes through one api() with a timeout. Error messages never hold the token, the key or the reviewer code.
 import { createPrivateKey, sign } from "node:crypto";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const BASE = "https://api.appstoreconnect.apple.com";
@@ -213,7 +213,8 @@ export async function ensureFreePrice(api, appId) {
   return true;
 }
 
-export async function submitForReview(api, appId, versionId) {
+// `beforeSubmit` runs just before the submit PATCH, so a caller can tell afterwards that Apple may have taken it.
+export async function submitForReview(api, appId, versionId, beforeSubmit = () => {}) {
   // A run that stopped after making the submission leaves one waiting; it is reused, never doubled.
   // Unproven: the filter names, from Apple's documentation.
   const open = await api(
@@ -262,6 +263,7 @@ export async function submitForReview(api, appId, versionId) {
       },
     });
   }
+  beforeSubmit();
   await api(`/v1/reviewSubmissions/${id}`, {
     method: "PATCH",
     body: { data: { type: "reviewSubmissions", id, attributes: { submitted: true } } },
@@ -357,7 +359,10 @@ const commands = {
     const appId = required("APP_ID");
     await attachBuild(api, required("VERSION_ID"), required("BUILD_ID"));
     const priced = await ensureFreePrice(api, appId);
-    await submitForReview(api, appId, required("VERSION_ID"));
+    // A lost answer to the PATCH leaves Apple's state unknown, so the workflow must keep the reviewer code from here on.
+    await submitForReview(api, appId, required("VERSION_ID"), () => {
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "submit_sent=true\n");
+    });
     return { priced };
   },
   async state() {

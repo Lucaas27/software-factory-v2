@@ -222,7 +222,8 @@ jobs:
         # have taken it, the version's state decides: the code is kept while it is in review or cannot be read, and the
         # next check that sees a final state deletes it. A send that never reached Apple's review (the version is still
         # editable and no submission waits or is in review) deletes the code at once, like a finished review does.
-        if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success'
+        # Once the submit request was sent (output submit_sent), a lost answer may hide that Apple took it, so the code stays.
+        if: always() && inputs.action == 'submit' && steps.push.outputs.code_set == 'true' && steps.send.outcome != 'success' && steps.send.outputs.submit_sent != 'true'
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

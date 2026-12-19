@@ -19,6 +19,7 @@ const codeRoutes = new Set([
   "/email-otp/reset-password",
 ]);
 
+// Rotating BETTER_AUTH_SECRET resets the tries for the current code; fine, since only the owner can rotate it.
 // Keyed with the auth secret, so a reader of the database cannot reverse a 6-digit code from its key.
 async function codeKeyFor(secret: string, code: string): Promise<string> {
   const key = await crypto.subtle.importKey(

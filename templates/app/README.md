@@ -57,7 +57,7 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
   `eas metadata:push --profile production`, puts the original file back and removes every copy, and sets the Worker
   secrets `REVIEW_SIGN_IN_CODE` and `SUPPORT_EMAIL`. Then it attaches the build, sets the price to Free only when the app
   has no price schedule, and sends the version to review. With no build yet the run succeeds with state
-  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted when the send never reached Apple's review (the version is still editable and no submission is waiting or in review) or the review has ended; it stays while Apple may be reviewing or the state cannot be read (then the next check handles it). A leftover ready-to-send submission for another version has that item removed first. `check` reads the
+  `waiting_for_build`. If the code was set and the send failed, the version's state is read: the code is deleted when the send never reached Apple's review (the version is still editable and no submission is waiting or in review) or the review has ended; it stays while Apple may be reviewing, the state cannot be read, or the submit request was already sent (a lost answer may hide that Apple took it) (then the next check handles it). A leftover ready-to-send submission for another version has that item removed first. `check` reads the
   version's review state and, once it is `approved`, `rejected` or `cancelled`, deletes `REVIEW_SIGN_IN_CODE` first (a
   secret already gone is fine). The state is reported even when that delete fails: the marker is then `ok: true` with the
   state and the reason `The reviewer code could not be removed.`, and the factory tells the owner. A check that cannot read
@@ -190,7 +190,9 @@ These shapes come from the Wrangler and EAS CLI documentation and source, not fr
   - that `wrangler secret delete` runs without a prompt in CI and says "not found" for a missing secret;
   - that `ios.config.usesNonExemptEncryption: false` in `app.config.ts` is enough for Apple to skip the export compliance
     question;
-  - that a retry finds a half-made review submission with `filter[state]=READY_FOR_REVIEW&filter[platform]=IOS`.
+  - that a retry finds a half-made review submission with `filter[state]=READY_FOR_REVIEW&filter[platform]=IOS`;
+  - that `filter[state]=WAITING_FOR_REVIEW,IN_REVIEW` takes a comma-separated list (`unsent` uses it), and that
+    `DELETE /v1/reviewSubmissionItems/{id}` removes an item from a READY_FOR_REVIEW submission.
   - that the `APP_IPHONE_67` slot takes 1290x2796 for the 6.9-inch requirement, that the free price-point lookup finds a
     free tier, that one `appStoreVersion` item is enough in a review submission, and which age-rating fields EAS accepts
     after Apple's 2025 questionnaire change.

@@ -938,6 +938,8 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
   assert.match(cleanup.if, /^always\(\)/);
   assert.match(cleanup.if, /steps\.push\.outputs\.code_set == 'true'/);
   assert.match(cleanup.if, /steps\.send\.outcome != 'success'/);
+  // Once the submit PATCH was sent, Apple may be reviewing whatever it answered, so the code stays.
+  assert.match(cleanup.if, /steps\.send\.outputs\.submit_sent != 'true'/);
   assert.match(cleanup.run, /wrangler secret delete REVIEW_SIGN_IN_CODE --name "\$API"/);
   assert.match(cleanup.run, /not found/);
   // After a failed send the version's own state decides; in review or unreadable keeps the code.

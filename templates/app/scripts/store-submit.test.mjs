@@ -307,6 +307,45 @@ test("submitForReview removes a stale item left by another version before adding
   );
 });
 
+test("submitForReview keeps the right item, deletes the stale one and adds nothing", async () => {
+  const item = (id, version) => ({ id, relationships: { appStoreVersion: { data: { id: version } } } });
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [{ id: "rs7" }] },
+    "GET /v1/reviewSubmissions/rs7/items": { data: [item("i1", "v1"), item("i9", "v0")] },
+    "DELETE /v1/reviewSubmissionItems/i9": null,
+    "PATCH /v1/reviewSubmissions/rs7": { data: { id: "rs7" } },
+  });
+  await submitForReview(api, "123", "v1");
+  assert.deepEqual(
+    api.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`),
+    [
+      "GET /v1/apps/123/reviewSubmissions",
+      "GET /v1/reviewSubmissions/rs7/items",
+      "DELETE /v1/reviewSubmissionItems/i9",
+      "PATCH /v1/reviewSubmissions/rs7",
+    ],
+  );
+});
+
+test("submitForReview tells the caller before it sends the submit PATCH, even when the PATCH then fails", async () => {
+  const events = [];
+  const api = fakeApi({
+    "GET /v1/apps/123/reviewSubmissions": { data: [] },
+    "POST /v1/reviewSubmissions": { data: { id: "rs1" } },
+    "POST /v1/reviewSubmissionItems": { data: { id: "i1" } },
+    "PATCH /v1/reviewSubmissions/rs1": () => {
+      events.push("patch");
+      throw new Error("timed out");
+    },
+  });
+  await assert.rejects(() => submitForReview(api, "123", "v1", () => events.push("before")), /timed out/);
+  assert.deepEqual(events, ["before", "patch"]);
+  const early = fakeApi({ "GET /v1/apps/123/reviewSubmissions": new Error("boom") });
+  const seen = [];
+  await assert.rejects(() => submitForReview(early, "123", "v1", () => seen.push("before")), /boom/);
+  assert.deepEqual(seen, []);
+});
+
 test("neverSent is true only for an editable version with no submission waiting or in review", async () => {
   const ask = (state, submissions) =>
     neverSent(
