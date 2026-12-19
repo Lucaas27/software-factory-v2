@@ -7,6 +7,7 @@ import { openDatabase } from "../src/storage/database.ts";
 import { GoalStore } from "../src/storage/goals.ts";
 import { migration } from "../src/storage/migrations/070-store-launch.ts";
 import { migration as fixGoal } from "../src/storage/migrations/074-store-fix-goal.ts";
+import { migration as blockedNotice } from "../src/storage/migrations/075-store-blocked-notice.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
 import { StoreSubmissionStore } from "../src/storage/store-submissions.ts";
 import { actionsSecretNames, isSharedSecret, sharedSecretLabel, TokenStore } from "../src/storage/tokens.ts";
@@ -45,6 +46,8 @@ test("migrating twice works and keeps the table", () => {
   migration.up(db);
   fixGoal.up(db);
   fixGoal.up(db);
+  blockedNotice.up(db);
+  blockedNotice.up(db);
   expect(db.prepare("SELECT count(*) AS n FROM app_store_submissions").get()).toEqual({ n: 0 });
   db.close();
 });

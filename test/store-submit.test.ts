@@ -625,6 +625,38 @@ test("a build release while a submission is with Apple says it was not sent, and
   );
 });
 
+test("the cannot-be-sent notice is posted once per blocking submission, and a new blocker gets its own", async () => {
+  const w = world();
+  approvedAlready(w);
+  const open = w.submissions.startAuto(w.repository.id, "r1", sha("1"), at, at)!;
+  w.submissions.record(open.id, { step: "store", ok: true, state: "in_review", version: "1.1.0" } as never, at);
+  await w.run({ kind: "build", version: "1.2.0" });
+  await w.run({ kind: "build", version: "1.2.1" });
+  expect(w.posts).toHaveLength(1);
+  expect(w.submissions.get(open.id)?.blockedNoticeAt).not.toBeNull();
+
+  // Apple decides, the next send is blocked by another submission: that one is told about again.
+  w.submissions.record(open.id, { step: "store", ok: true, state: "approved" } as never, at);
+  const next = w.submissions.startAuto(w.repository.id, "r2", sha("2"), at, at)!;
+  w.submissions.record(next.id, { step: "store", ok: true, state: "in_review", version: "1.2.1" } as never, at);
+  await w.run({ kind: "build", version: "1.3.0" });
+  expect(w.posts).toHaveLength(2);
+});
+
+test("a notice that Slack would not take is tried again on the next release", async () => {
+  const w = world();
+  const open = w.submissions.offer(w.repository.id, "r1", sha("1"), at)!;
+  w.submissions.tap(open.id, at, 1);
+  const post = w.base.post;
+  w.base.post = async () => {
+    throw new Error("slack down");
+  };
+  await expect(w.run({ version: "1.3.0" })).rejects.toThrow("slack down");
+  w.base.post = post;
+  await w.run({ version: "1.3.1" });
+  expect(w.posts).toHaveLength(1);
+});
+
 test("an offer that is blocked by an open submission says so too, and without a version says an earlier one", async () => {
   const w = world();
   const open = w.submissions.offer(w.repository.id, "r1", sha("1"), at)!;

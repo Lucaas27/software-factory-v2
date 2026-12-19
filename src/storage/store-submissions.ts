@@ -44,6 +44,8 @@ export type StoreSubmission = {
   dispatchFailingSince: string | null;
   // The goal made from the owner's reply to a rejection.
   fixGoalId: string | null;
+  // When the owner was told that a later release could not be sent while this one is open.
+  blockedNoticeAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -71,6 +73,7 @@ const row = z.object({
   check_fails: z.number().int(),
   dispatch_failing_since: z.string().nullable(),
   fix_goal_id: z.string().nullable(),
+  blocked_notice_at: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -98,6 +101,7 @@ function toSubmission(value: unknown): StoreSubmission {
     checkFails: found.check_fails,
     dispatchFailingSince: found.dispatch_failing_since,
     fixGoalId: found.fix_goal_id,
+    blockedNoticeAt: found.blocked_notice_at,
     createdAt: found.created_at,
     updatedAt: found.updated_at,
   };
@@ -109,7 +113,7 @@ const lostAfter = 2 * hour;
 const sent = "('submitting', 'waiting_for_build', 'in_review')";
 const columns = `id, repository_id, release_id, sha, mode, state, version, app_id, after_time, comment_after,
   dispatched_at, next_check_at, tries, reason, listing, review_started_at, check_fails, dispatch_failing_since,
-  fix_goal_id, created_at, updated_at`;
+  fix_goal_id, blocked_notice_at, created_at, updated_at`;
 
 /** Where each app's trips to Apple's review stand. Times are ISO strings, which sort the way time does. */
 export class StoreSubmissionStore {
@@ -289,6 +293,11 @@ export class StoreSubmissionStore {
       )
       .all(lost, now, lost)
       .map(toSubmission);
+  }
+
+  /** The owner was told that a release could not be sent while this submission is open. */
+  noticed(id: string, at: string): void {
+    this.db.prepare("UPDATE app_store_submissions SET blocked_notice_at = ? WHERE id = ?").run(at, id);
   }
 
   /** Notes the goal made from the reply to this row's rejection. */
