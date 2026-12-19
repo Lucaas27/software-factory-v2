@@ -1,3 +1,4 @@
+import { factoryCommit } from "../build-info.ts";
 import { readTrustedOrigin } from "../notifications/slack.ts";
 import { appChecklist, type ChecklistGithub } from "../releases/app-checklist.ts";
 import { neverSent, postMessage, SlackApiError, type SlackFetch, socketUrl, updateMessage } from "../slack/client.ts";
@@ -21,6 +22,7 @@ import { AppProductionStore } from "../storage/app-production.ts";
 import { AppReleaseStore } from "../storage/app-releases.ts";
 import { AuditStore } from "../storage/audit.ts";
 import { DesignStore } from "../storage/designs.ts";
+import { FactoryProcessStore } from "../storage/factory-processes.ts";
 import { GoalStore } from "../storage/goals.ts";
 import { JobStore } from "../storage/jobs.ts";
 import { LeadStore } from "../storage/lead.ts";
@@ -30,6 +32,7 @@ import { SettingsStore } from "../storage/settings.ts";
 import { type SlackPosted, SlackStore } from "../storage/slack.ts";
 import { StoreSubmissionStore } from "../storage/store-submissions.ts";
 import { TokenStore } from "../storage/tokens.ts";
+import { factoryInfo } from "./factory-info.ts";
 import { approveProduct, githubProjects, type ProductProjects } from "./product-approval.ts";
 import { githubChecklist, githubProduction, watchingChecklist } from "./production-actions.ts";
 
@@ -78,6 +81,8 @@ export function createSlackChat(
   const appProduction = new AppProductionStore(databasePath);
   const watch = new ProductionWatchStore(databasePath);
   const submissions = new StoreSubmissionStore(databasePath);
+  const processes = new FactoryProcessStore(databasePath);
+  const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
   const projects = options.projects ?? githubProjects(tokens);
   const production = options.production ?? githubProduction(tokens);
   const checklist = options.checklist ?? githubChecklist(tokens);
@@ -121,6 +126,7 @@ export function createSlackChat(
     settings,
     production: { store: appProduction, ...production },
     submissions,
+    info: () => factoryInfo({ commit: factoryCommit(), startedAt, worker: processes.worker() }),
     checklist: {
       apps: () => appReleases.appRepositories(),
       run: (repository) => appChecklist(repository, checklist, appProduction, watchingChecklist(tokens, watch)),
@@ -295,6 +301,7 @@ export function createSlackChat(
         appProduction,
         watch,
         submissions,
+        processes,
       ]) {
         store.close();
       }

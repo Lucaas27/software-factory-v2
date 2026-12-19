@@ -10,7 +10,7 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 
 /** Settings: agents and their sign-in, models, limits, tokens, storage and the settings themselves. */
 export function settingsHandlers(context: Context): Handler {
-  const { settings, tokens, agents, agentModels, limits, storageSize, copySharedSecrets, log } = context;
+  const { settings, tokens, agents, agentModels, limits, storageSize, info, copySharedSecrets, log } = context;
 
   const copyToApps = async (copy: NonNullable<typeof copySharedSecrets>) => {
     let result: SecretsCopied;
@@ -165,6 +165,14 @@ export function settingsHandlers(context: Context): Handler {
       }
 
       return Response.json(storageSize(), { headers: { "cache-control": "no-store" } });
+    }
+
+    if (action === "getInfo") {
+      if (!info) {
+        throw new RequestError(409, "info_unavailable", "This server cannot say which commit it runs");
+      }
+
+      return Response.json(info(), { headers: { "cache-control": "no-store" } });
     }
 
     if (action === "listTokens" || action === "setToken" || action === "removeToken") {

@@ -10,4 +10,5 @@ node_modules/
 *.tsbuildinfo
 tunnel.env
 notify.env
+deploy.env
 .worker-commit

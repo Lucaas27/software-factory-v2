@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseSecretKey } from "../../secrets/crypto.ts";
 import { ClaimStore } from "../../storage/claims.ts";
+import { FactoryProcessStore } from "../../storage/factory-processes.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
 import { createWorkerApi } from "./api.ts";
 
@@ -28,12 +29,19 @@ function workerApi(): WorkerApi {
     authorityDirectory: join(dirname(path), "proxy"),
   });
 
+  const processes = new FactoryProcessStore(path);
+
   try {
-    const api = createWorkerApi({ claims });
+    const api = createWorkerApi({
+      claims,
+      now: Date.now,
+      workerSeen: (commit) => processes.workerSeen(commit, new Date().toISOString()),
+    });
     startClaimMaintenance(path);
     globalThis.factoryWorkerApi = api;
     return api;
   } catch (error) {
+    processes.close();
     claims.close();
     throw error;
   }

@@ -27,6 +27,7 @@ import type { SettingsStore } from "../../storage/settings.ts";
 import type { SignInStore } from "../../storage/sign-ins.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
+import type { FactoryInfo } from "../factory-info.ts";
 import type { ProductProjects, SecretsCopied } from "../product-approval.ts";
 
 type AdminAuth = {
@@ -260,6 +261,8 @@ export type Dependencies = {
   limits?: { list(): unknown[] };
   // How big the database file is. Absent in tests that do not need it.
   storageSize?: () => { bytes: number; freeBytes: number };
+  // Which commit the dashboard and the worker run, for GET /api/v1/info.
+  info?: () => FactoryInfo;
   isIdempotencyConflict(error: unknown): boolean;
 };
 
@@ -333,6 +336,7 @@ export type AdminAction =
   | "getSource"
   | "getReleases"
   | "getStorage"
+  | "getInfo"
   | "publishRelease"
   | "createDecision"
   | "archiveDecision"

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AgentSignIns } from "../../agents/sign-in.ts";
+import { factoryCommit } from "../../build-info.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { appChecklist } from "../../releases/app-checklist.ts";
 import { githubReleases } from "../../releases/github.ts";
@@ -15,6 +16,7 @@ import { AuditStore } from "../../storage/audit.ts";
 import { ConnectionStore } from "../../storage/connections.ts";
 import { DecisionStore } from "../../storage/decisions.ts";
 import { DesignStore } from "../../storage/designs.ts";
+import { FactoryProcessStore } from "../../storage/factory-processes.ts";
 import { GoalStore } from "../../storage/goals.ts";
 import { IdempotencyConflictError, JobStore } from "../../storage/jobs.ts";
 import { LeadStore } from "../../storage/lead.ts";
@@ -32,6 +34,7 @@ import { WorkerCredentialStore } from "../../workers/credentials.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
+import { factoryInfo } from "../factory-info.ts";
 import { copySharedSecretsToApps, githubApp, githubProjects } from "../product-approval.ts";
 import { githubChecklist, watchingChecklist } from "../production-actions.ts";
 import { createAdminApi } from "./api.ts";
@@ -179,6 +182,13 @@ function adminApi(): AdminApi {
       storageSize: (() => {
         const storage = new StorageMaintenance(databasePath);
         return () => storage.size();
+      })(),
+      info: (() => {
+        const processes = new FactoryProcessStore(databasePath);
+        const commit = factoryCommit();
+        // Close enough to when this process started: the admin API is built on the first request.
+        const startedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
+        return () => factoryInfo({ commit, startedAt, worker: processes.worker() });
       })(),
       releasePublisher: () => {
         const token = storedTokens.read("github_publish");

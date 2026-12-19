@@ -50,10 +50,11 @@ const env = {
   FACTORY_SECRET_KEY: readFileSync(keyFile, "utf8").trim(),
 };
 
-// The Slack alert address is for the dashboard only. A worker or gateway process never keeps it, even if it was set.
+// The Slack alert address and the deploy secret are for the dashboard only. A worker or gateway process never keeps
+// them, even if they were set.
 if (workerOnly || gatewayOnly) {
   for (const name of Object.keys(env)) {
-    if (name.startsWith("FACTORY_NOTIFY_SLACK_")) {
+    if (name.startsWith("FACTORY_NOTIFY_SLACK_") || name === "FACTORY_DEPLOY_SECRET") {
       Reflect.deleteProperty(env, name);
     }
   }

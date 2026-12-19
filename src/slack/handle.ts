@@ -6,6 +6,7 @@ import type { ChecklistItem } from "../releases/app-checklist.ts";
 import { CommitError } from "../scm/github-commit.ts";
 import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github-create.ts";
 import { ActionsSecretError } from "../scm/github-secrets.ts";
+import { type FactoryInfo, infoLine } from "../server/factory-info.ts";
 import type { Approved } from "../server/product-approval.ts";
 import type { AppProductionStore } from "../storage/app-production.ts";
 import type { AuditRecord } from "../storage/audit.ts";
@@ -65,6 +66,8 @@ export type SlackDeps = {
   /** The one approval of a product, shared with the dashboard. */
   approveProduct(goalId: string, plan: GoalPlan): Promise<Approved>;
   log(entry: AuditRecord): void;
+  /** Which commit the dashboard and the worker run, for `status`. */
+  info?: () => FactoryInfo;
   now?: () => number;
   /** Writes to the owner, in the thread of `thread` when given. */
   say(channel: string, text: string, thread?: string): Promise<void>;
@@ -880,6 +883,7 @@ async function command(deps: SlackDeps, text: string): Promise<string> {
       ...waiting.slice(0, 15).map((item) => `• ${numbered(item.jobNumber, item.title)}`),
       "",
       ...activity(deps),
+      ...(deps.info ? ["", infoLine(deps.info())] : []),
     ].join("\n");
   }
 

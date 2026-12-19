@@ -113,3 +113,7 @@ USER node
 EXPOSE 3000
 # Sign-in is required as soon as a public origin is set; without one the factory is open on this machine only.
 CMD ["sh", "-c", "exec node scripts/local.mjs ${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]
+# The commit this image was built from, shown by GET /api/v1/info. scripts/deploy.sh passes it. Last, so a new commit
+# rebuilds only this layer.
+ARG FACTORY_COMMIT=unknown
+ENV FACTORY_COMMIT=${FACTORY_COMMIT}

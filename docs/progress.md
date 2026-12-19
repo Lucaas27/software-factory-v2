@@ -291,3 +291,6 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - App Store launch minors (final fixes): a failed send that kept the reviewer code says so in Slack; an offer Slack
   refuses stays set aside; a lost check of a row Apple has says the follow-up stopped; "more than 2 hours" is strict
   everywhere; a refused tap says "Another production step or App Store check is still running".
+- Automatic factory deploy: after a merge to `main` passes CI, a signed request through Cloudflare Access leaves a
+  deploy request in the data volume, a systemd path unit on the host runs `scripts/deploy.sh`, and Slack is told how
+  it went. `GET /api/v1/info` and Slack `status` say which commit the dashboard and the worker run (migration 076).

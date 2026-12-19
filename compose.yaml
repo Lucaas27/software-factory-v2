@@ -22,14 +22,18 @@ services:
   # made before agents had a user of their own.
   prepare:
     <<: *app
-    build: .
+    build: &build
+      context: .
+      # The commit the image is built from, set by scripts/deploy.sh; see GET /api/v1/info.
+      args:
+        FACTORY_COMMIT: ${FACTORY_COMMIT:-unknown}
     user: root
     restart: "no"
     command: ["sh", "scripts/prepare-volumes.sh"]
 
   factory:
     <<: *app
-    build: .
+    build: *build
     depends_on:
       prepare:
         condition: service_completed_successfully
@@ -40,6 +44,10 @@ services:
       - path: .env
         required: false
       - path: notify.env
+        required: false
+      # FACTORY_DEPLOY_SECRET, which checks CI's deploy requests. Kept from the worker and gateway like notify.env.
+      # See docs/deployment.md.
+      - path: deploy.env
         required: false
     # Reachable from this machine only. The tunnel reaches it over the Compose network.
     ports:
@@ -70,7 +78,7 @@ services:
   # nothing an agent works in.
   gateway:
     <<: *app
-    build: .
+    build: *build
     command: ["sh", "-c", "exec node scripts/local.mjs --gateway"]
     # It reads what outside servers send. Past this it restarts alone, and the machine's other work goes on.
     mem_limit: 1g

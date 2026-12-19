@@ -26,6 +26,8 @@ type WorkerAction = "claim" | "heartbeat" | "report" | "proof" | "design" | "usa
 type Dependencies = {
   claims: ClaimStore;
   now?: () => number;
+  // Notes the commit a worker says it runs, for GET /api/v1/info.
+  workerSeen?: (commit: string) => void;
 };
 
 const requestIdSchema = z
@@ -109,7 +111,7 @@ function bearer(request: Request): string {
   return match[1];
 }
 
-export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
+export function createWorkerApi({ claims, now = Date.now, workerSeen }: Dependencies) {
   return async function handle(action: WorkerAction, request: Request): Promise<Response> {
     const requestId = randomUUID();
 
@@ -135,6 +137,7 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       if (action === "claim") {
         const input = requestIdSchema.parse(body);
         const lease = claims.claimForCredential(credential, input.requestId, input.providers, input.lane);
+        noteCommit(request, workerSeen);
         return Response.json(
           { lease, serverNow: now() },
           {
@@ -259,4 +262,20 @@ export function createWorkerApi({ claims, now = Date.now }: Dependencies) {
       );
     }
   };
+}
+
+// Only after the credential was accepted, so nobody else can set what the worker is said to run. A failure here must
+// never cost the worker its claim.
+function noteCommit(request: Request, workerSeen: ((commit: string) => void) | undefined): void {
+  const commit = request.headers.get("x-factory-commit")?.trim().toLowerCase() ?? "";
+
+  if (!workerSeen || !/^[0-9a-f]{40}$/.test(commit)) {
+    return;
+  }
+
+  try {
+    workerSeen(commit);
+  } catch {
+    // Only the info answer is out of date.
+  }
 }

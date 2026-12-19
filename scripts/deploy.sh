@@ -75,10 +75,12 @@ main() {
 
   # Paths only the dashboard uses. Anything else (the worker, agents, storage, scripts, dependencies, the image, the
   # playbooks) means the worker must restart too.
-  web_only='^(src/(app|components|server)/|src/proxy\.ts$|docs/|test/|\.github/|scripts/deploy\.sh$|[^/]*\.md$|biome\.jsonc$|\.env\.example$|next-env\.d\.ts$|next\.config\.mjs$|postcss\.config\.mjs$|tsconfig)'
+  web_only='^(src/(app|components|server)/|src/proxy\.ts$|docs/|test/|\.github/|scripts/(deploy|deploy-watch|install-deploy-watch)\.sh$|[^/]*\.md$|biome\.jsonc$|\.env\.example$|next-env\.d\.ts$|next\.config\.mjs$|postcss\.config\.mjs$|tsconfig)'
   worker_changes=$(g diff --name-only "$base" "$new" | grep -Ev "$web_only" || true)
 
   echo "Building $new..."
+  # Baked into the image, so the factory can say which commit it runs (GET /api/v1/info).
+  export FACTORY_COMMIT="$new"
   docker compose build -q
 
   if [ -n "$worker_changes" ] || ! docker compose ps --status running --services | grep -qx worker; then
