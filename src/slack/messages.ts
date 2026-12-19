@@ -572,9 +572,10 @@ export type StoreReviewNews =
     }
   | { kind: "stopped" | "unreadable"; version: string | null; appId: string | null }
   | { kind: "gave_up" }
-  | { kind: "failed"; reason: string }
+  // `codeKept`: the failed send left the reviewer sign-in code set, and the reason had the template's sentence for it.
+  | { kind: "failed"; reason: string; codeKept?: boolean }
   // Following a row that was sent already stopped, because its checks could not be started.
-  | { kind: "lost_follow"; version: string | null; appId: string | null };
+  | { kind: "lost_follow"; version: string | null; appId: string | null; lost?: boolean };
 
 /**
  * What the owner is told about Apple's review. The version and app id come from a checked marker; a reason is
@@ -589,7 +590,9 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   }
 
   if (news.kind === "failed") {
-    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}`;
+    // The line is fixed words, so it is never cut with the reason.
+    const kept = news.codeKept ? " The reviewer sign-in code is still set on the API; the next send replaces it." : "";
+    const words = `Sending to Apple failed: ${news.reason.slice(0, 120)}${kept}`;
 
     return productionNote(words, [words]);
   }
@@ -615,10 +618,10 @@ export function storeReviewMessage(news: StoreReviewNews): SlackText {
   if (news.kind === "lost_follow") {
     const named = news.version ? ` for v${news.version}` : "";
 
-    return connect(
-      `Following Apple's review stopped${named}: Couldn't start the check on GitHub for a day. Look in`,
-      ".",
-    );
+    // A run that started and never reported is not a start that failed.
+    const why = news.lost ? "The check stopped before it reported." : "Couldn't start the check on GitHub for a day.";
+
+    return connect(`Following Apple's review stopped${named}: ${why} Look in`, ".");
   }
 
   if (news.kind === "submitted") {

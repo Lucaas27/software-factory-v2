@@ -20,6 +20,8 @@ const checkTries = 6;
 // Runs that could not be started for this long, in a row, end the row.
 const dispatchGiveUp = 24 * hour;
 const codeLeft = "The reviewer code could not be removed.";
+// The template adds this sentence to a failed send's reason when it kept the reviewer code.
+const codeKept = " The reviewer code is still set on the production Worker.";
 
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
@@ -102,8 +104,21 @@ async function follow(deps: StoreReviewDeps, row: StoreSubmission, round: Round)
   }
 
   // A run that was started and left no marker for two hours is lost, whatever the row was waiting for.
-  if (row.dispatchedAt !== null && round.nowMs - Date.parse(row.dispatchedAt) >= lostAfter) {
-    await fail(deps, row, "The run stopped before it reported.", round.at);
+  if (row.dispatchedAt !== null && round.nowMs - Date.parse(row.dispatchedAt) > lostAfter) {
+    const reason = "The run stopped before it reported.";
+
+    // Only a row still being sent is a failed send; later ones were sent, and only the following stops.
+    if (row.state === "submitting") {
+      await fail(deps, row, reason, round.at);
+    } else {
+      await end(
+        deps,
+        row,
+        { kind: "lost_follow", version: row.version, appId: row.appId, lost: true },
+        reason,
+        round.at,
+      );
+    }
 
     return;
   }
@@ -302,7 +317,16 @@ async function fail(
   at: string,
   marker?: ProductionMarker,
 ): Promise<void> {
-  await end(deps, row, { kind: "failed", reason }, reason, at, marker);
+  const kept = reason.includes(codeKept);
+
+  await end(
+    deps,
+    row,
+    { kind: "failed", reason: kept ? reason.replace(codeKept, "") : reason, ...(kept ? { codeKept: true } : {}) },
+    reason,
+    at,
+    marker,
+  );
 }
 
 /** Tells the owner, then ends the row as failed. */

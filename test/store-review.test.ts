@@ -203,17 +203,50 @@ test("a post that fails leaves the state as it was, so the next round tries agai
   expect(w.row()?.state).toBe("approved");
 });
 
-test("two hours without a marker after the dispatch means failed", async () => {
+test("a send with no marker for more than two hours means failed", async () => {
   const w = world();
   w.start();
-  w.after(2 * hour - 1);
+  w.after(2 * hour);
   await w.run();
   expect(w.row()?.state).toBe("submitting");
-  w.after(2 * hour);
+  w.after(2 * hour + 1);
   await w.run();
 
   expect(w.posts.map((p) => p.text)).toEqual(["Sending to Apple failed: The run stopped before it reported."]);
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
+});
+
+test("a lost check of a row Apple already has says the follow-up stopped, not that the send failed", async () => {
+  const w = world();
+  w.start();
+  w.comments.push(bot(6, marker({ state: "submitted", version: "1.0.0", appId: "9" })));
+  await w.run();
+  w.after(hour);
+  await w.run();
+  expect(w.row()?.dispatchedAt).not.toBeNull();
+  w.after(hour + 2 * hour + 1);
+  await w.run();
+
+  expect(w.posts.map((p) => p.text)).toEqual([
+    "Apple has v1.0.0 for review.",
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
+  ]);
+  expect(w.row()?.state).toBe("failed");
+});
+
+test("a failed send that left the reviewer code says it is still set", async () => {
+  const w = world();
+  w.start();
+  const reason =
+    "Sending the version to Apple's review failed. Check App Store Connect before trying again. The reviewer code is still set on the production Worker.";
+  w.comments.push(bot(6, marker({ ok: false, reason })));
+  await w.run();
+
+  expect(w.posts).toHaveLength(1);
+  expect(w.posts[0]?.text).toContain("Sending to Apple failed: Sending the version to Apple's review failed.");
+  expect(w.posts[0]?.text).toContain("The reviewer sign-in code is still set on the API; the next send replaces it.");
+  expect(w.posts[0]?.text).not.toContain("still set on the production Worker");
+  expect(w.row()?.state).toBe("failed");
 });
 
 test("a run that never reported ends its row after two hours, and stops counting as a production step", async () => {
@@ -222,7 +255,7 @@ test("a run that never reported ends its row after two hours, and stops counting
   stores.push(production);
   w.start();
   expect(production.stepRunning(w.f.repository.id)).toBe(true);
-  w.after(2 * hour);
+  w.after(2 * hour + 1);
   await w.run();
   expect(w.row()?.state).toBe("failed");
   expect(production.stepRunning(w.f.repository.id)).toBe(false);
@@ -335,11 +368,13 @@ test("a check run that never reports fails the row two hours after its dispatch"
   await w.run();
   expect(w.dispatched).toHaveLength(1);
   expect(w.row()?.state).toBe("in_review");
-  w.after(3 * hour);
+  w.after(3 * hour + 1);
   await w.run();
 
   expect(w.dispatched).toHaveLength(1);
-  expect(w.posts.at(-1)?.text).toBe("Sending to Apple failed: The run stopped before it reported.");
+  expect(w.posts.at(-1)?.text).toBe(
+    "Following Apple's review stopped for v1.0.0: The check stopped before it reported. Look in App Store Connect.",
+  );
   expect(w.row()).toMatchObject({ state: "failed", reason: "The run stopped before it reported." });
 });
 
@@ -354,7 +389,7 @@ test("a send-again run that never reports fails a waiting row two hours after it
   w.after(2 * hour);
   await w.run();
   expect(w.dispatched).toHaveLength(1);
-  w.after(3 * hour);
+  w.after(3 * hour + 1);
   await w.run();
 
   expect(w.dispatched).toHaveLength(1);
