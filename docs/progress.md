@@ -301,3 +301,7 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   Analytics: Read and Workers Observability: Read. (2) Job alerts are sent by the Slack app to its owner instead of
   through a webhook, so `FACTORY_NOTIFY_SLACK_WEBHOOK_URL` is gone and only the on switch remains. (3) The deploy
   request needs no Cloudflare service token: Access lets that one path through (Bypass) and the signed body is the proof.
+- Settings: the four Apple secrets are set apart under "App Store" as optional; the App Store Connect key takes the
+  `.p8` file as it is (no base64 step); the App Review contact is four boxes instead of JSON, which also fixes the long
+  example that ran off the card on a phone.
+- Connections: a failed browser sign-in now writes a one-line reason to the server log (no code, state or address), since the page only says it did not finish.

@@ -153,8 +153,8 @@ test("Settings shows the group, marks the required two and never a value", () =>
   }
   expect(output.match(/Required/g)).toHaveLength(2);
   expect(output).toContain("Saved, ends in wxyz");
-  expect(output).toContain("base64 -i AuthKey_XXXX.p8");
-  expect(output).toContain("base64 -w0 AuthKey_XXXX.p8");
+  expect(output).toContain("paste all of it, including the BEGIN and END lines");
+  expect(output).not.toContain("base64 -i");
   expect(output).toContain("Users and Access");
   expect(output).toContain("Apple Developer Program");
 });

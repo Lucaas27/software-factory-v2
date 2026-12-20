@@ -116,6 +116,11 @@ export function connectionHandlers(context: Context): Handler {
         status: 303,
         headers: { ...headers, location: `${origin}/settings?signin=${outcome}`, "set-cookie": flowCookie("", 0) },
       });
+    // The page only says "did not finish", so the log says why. The reasons are fixed sentences: no code, state or address.
+    const failed = (reason: string) => {
+      console.error(`[connections] sign-in failed: ${reason}`);
+      return done("failed");
+    };
     const query = new URL(request.url).searchParams;
     const state = query.get("state");
     const code = query.get("code");
@@ -125,7 +130,9 @@ export function connectionHandlers(context: Context): Handler {
     const flow = state && binding ? signIns.takeFlow(state, binding) : null;
 
     if (!flow) {
-      return done("failed");
+      return failed(
+        binding ? "this sign-in was not found or was already used" : "no sign-in was started in this browser",
+      );
     }
 
     const { client } = flow;
@@ -134,11 +141,17 @@ export function connectionHandlers(context: Context): Handler {
 
     // Guards against an answer from a different service being taken for this one's.
     if (issuer === null ? client.issParameter : issuer !== client.issuer) {
-      return done("failed");
+      return failed("the answer came from a different service than the one asked");
     }
 
-    if (query.has("error") || !code || code.length > 4_096) {
-      return done("failed");
+    if (query.has("error")) {
+      const given = query.get("error") ?? "";
+
+      return failed(`the service answered ${/^[a-z_]{1,40}$/.test(given) ? given : "with an error"}`);
+    }
+
+    if (!code || code.length > 4_096) {
+      return failed("the answer carried no usable code");
     }
 
     try {
@@ -146,12 +159,13 @@ export function connectionHandlers(context: Context): Handler {
       const tokens = await exchange(client, { code, verifier: flow.verifier }, fetcher);
 
       if (changesSwitchedOff(before)) {
-        return done("failed");
+        return failed("changes were switched off meanwhile");
       }
 
       signIns.saveSignIn(flow.connectionId, client, tokens);
-    } catch {
-      return done("failed");
+    } catch (error) {
+      // Only the kind of failure: a message from below may carry an address or a value.
+      return failed(`the code could not be exchanged for a token (${error instanceof Error ? error.name : "error"})`);
     }
 
     log({ action: "connection.signed_in", summary: `Signed in to ${connections!.get(flow.connectionId).name}` });

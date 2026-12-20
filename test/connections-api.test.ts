@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { listTools } from "../src/gateway/tools.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import type { AdminAction } from "../src/server/admin/types.ts";
@@ -411,6 +411,28 @@ test("an answer with the wrong state, browser or issuer, or a refusal, changes n
     expect(world.oauth.tokens()).toEqual([]);
     expect(world.connections.get(world.id).auth).toBe("none");
   } finally {
+    world.remove();
+  }
+});
+
+test("a failed sign-in leaves a one-line reason in the log, never the code", async () => {
+  const world = await signingIn();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  try {
+    const left = await world.leave(world.id);
+    const state = new URL(left.body.url).searchParams.get("state")!;
+
+    await world.comeBack({ code: "secret-code", state, iss: issuer });
+    await world.comeBack({ state, error: "access_denied", iss: issuer }, left.cookie);
+
+    const lines = logged.mock.calls.map((call) => String(call[0]));
+
+    expect(lines).toContain("[connections] sign-in failed: no sign-in was started in this browser");
+    expect(lines).toContain("[connections] sign-in failed: the service answered access_denied");
+    expect(lines.join("\n")).not.toContain("secret-code");
+  } finally {
+    logged.mockRestore();
     world.remove();
   }
 });

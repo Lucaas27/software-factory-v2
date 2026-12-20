@@ -48,3 +48,32 @@ it("shows Saved with no ends-in for a secret that has no hint, and the last four
   expect(contact).not.toContain("ends in");
   expect(expo).toContain("Saved, ends in 1234");
 });
+
+it("sets the four App Store secrets apart as optional, and has no long JSON example to overflow the card", () => {
+  const apple = (
+    name: "app_store_connect_key" | "app_store_connect_key_id" | "app_store_connect_issuer" | "app_review_contact",
+  ) => ({
+    name,
+    source: null,
+    hint: null,
+    updatedAt: null,
+  });
+  const html = renderToStaticMarkup(
+    <SharedSecretList
+      tokens={[
+        { name: "expo", source: null, hint: null, updatedAt: null },
+        apple("app_store_connect_key"),
+        apple("app_store_connect_key_id"),
+        apple("app_store_connect_issuer"),
+        apple("app_review_contact"),
+      ]}
+      onChanged={() => {}}
+    />,
+  );
+
+  expect(html).toContain("App Store");
+  expect(html).toContain("Optional");
+  expect(html.indexOf("Expo token")).toBeLessThan(html.indexOf("App Store</h4>"));
+  expect(html).not.toContain("firstName");
+  expect(html).not.toContain("base64");
+});
