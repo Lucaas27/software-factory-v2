@@ -129,7 +129,7 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
     scopeChecks: 0,
     puts: [] as { owner: string; name: string; secrets: Record<string, string> }[],
     dispatched: [] as { owner: string; name: string; workflow: string; ref: string }[],
-    renders: [] as { owner: string; name: string; displayName: string; web: boolean }[],
+    renders: [] as { owner: string; name: string; displayName: string; web: boolean; mobile: boolean }[],
     failPut: null as Error | null,
     failDispatch: null as Error | null,
   };
@@ -183,7 +183,9 @@ test("a new product: a public repository with the lead on, the design committed,
 
   const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
 
-  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false, web: true }]);
+  expect(f.created).toEqual([
+    { name: "streaks", description: "Streaks for runners", private: false, web: true, mobile: true },
+  ]);
   const repository = f.repositories.list().find((one) => one.name === "streaks")!;
   expect(repository).toMatchObject({ provider: "github", owner: "acme", lead: true, deliveryMode: "auto_merge" });
   // Saved before the commit, so a retry does not create the repository again.
@@ -444,7 +446,9 @@ test("the dashboard approves a design the same way", async () => {
 
   expect(response.status).toBe(200);
   expect(((await response.json()) as { goalIds: string[] }).goalIds).toHaveLength(4);
-  expect(f.created).toEqual([{ name: "streaks", description: "Streaks for runners", private: false, web: true }]);
+  expect(f.created).toEqual([
+    { name: "streaks", description: "Streaks for runners", private: false, web: true, mobile: true },
+  ]);
   expect(f.calls).toEqual(["create", "commit"]);
   expect(f.designs.latest(goal.id)).toBeNull();
 });
@@ -556,7 +560,7 @@ test("a new product gets the template, its secrets and its staging setup, in ord
   expect(atSecrets).toEqual({ saved: true, lead: true, playbook: "App rules.", commits: 0 });
   // The workflow starts once the files are on the branch, before the goals are approved.
   expect(stateAtDispatch).toBe("draft/1");
-  expect(state.renders).toEqual([{ owner: "acme", name: "streaks", displayName: "Streaks", web: true }]);
+  expect(state.renders).toEqual([{ owner: "acme", name: "streaks", displayName: "Streaks", web: true, mobile: true }]);
   // Optional secrets are copied only when set; the Apple trio was not.
   expect(state.puts).toEqual([
     {
@@ -607,6 +611,17 @@ test("the Apple secrets are copied when they are set", async () => {
     "EXPO_TOKEN",
     "RESEND_API_KEY",
   ]);
+});
+
+test("a plan with no phone app reaches the template as web only", async () => {
+  const f = open();
+  const state = withApp(f);
+  const webOnly = { ...plan, repository: { ...plan.repository, mobile: false } };
+  const goal = f.product("new", { written: webOnly });
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(webOnly));
+
+  expect(state.renders[0]).toMatchObject({ web: true, mobile: false });
 });
 
 test("the plan's web flag reaches the template, and a name with dots and capitals gets a valid bundle ID", async () => {

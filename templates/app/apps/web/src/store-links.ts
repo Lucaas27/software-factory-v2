@@ -2,6 +2,7 @@
 // name cannot fail the check.
 // biome-ignore format: a long name must stay on one line
 export const appName = "{{displayName}}";
+// phone-start
 // biome-ignore format: a long name must stay on one line
 export const bundleId = "{{bundleId}}";
 
@@ -11,3 +12,4 @@ export const bundleId = "{{bundleId}}";
 // the app.
 export const storeCountry = "gb";
 export const storeLinks: { appStore: string | null } = { appStore: null };
+// phone-end

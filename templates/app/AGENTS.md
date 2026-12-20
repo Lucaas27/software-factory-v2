@@ -13,6 +13,6 @@ are the same.
 - No import of another feature's files. Share through `packages/shared` or `packages/ui`.
 - The developer screens exist and are left out of production. `@app/shared/dev` is reached only through `devEnabled()` or the dev screen, never for real data.
 - Build to `design/` and match the approved mockups. Never change `design/`.
-- Data on the phone first: goal 1 uses sample data and no API calls.
+- Data on the phone first: goal 1 uses sample data and no API calls. <!-- phone -->
 - Run `npm run check` before you finish. It must pass.
 - No secrets in the repository.

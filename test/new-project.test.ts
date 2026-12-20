@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
-import { NEW_PROJECT_ID, projectRepository } from "../src/goals/new-project.ts";
+import { NEW_PROJECT_ID, newProjectProblem, projectRepository } from "../src/goals/new-project.ts";
 import { createGitHubRepository, RepositoryNameTakenError } from "../src/scm/github-create.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
@@ -19,7 +19,7 @@ import { executeOneJob } from "../src/workers/execution.ts";
 import { scratchRepository } from "../src/workers/local-repositories.ts";
 import { createLocalWorkspace, runGit } from "../src/workspaces/local.ts";
 
-const repository_ = { name: "side-quest", description: "Track side quests", private: true, web: false };
+const repository_ = { name: "side-quest", description: "Track side quests", private: true, web: false, mobile: true };
 const plan_ = {
   summary: "Set up the app, then add quests and sign-in.",
   repository: repository_,
@@ -298,4 +298,18 @@ test("a message sent while the planner is replying gets its own reply", async ()
 test("a new app has its web app, the front page with the download links, unless the plan leaves it out", () => {
   expect(projectRepository.parse({ name: "side-quest" }).web).toBe(true);
   expect(projectRepository.parse({ name: "side-quest", web: false }).web).toBe(false);
+});
+
+test("a repository has a phone app unless the plan says it is web only, and web only needs a web app", () => {
+  expect(projectRepository.parse({ name: "side-quest" }).mobile).toBe(true);
+  expect(projectRepository.parse({ name: "side-quest", mobile: false }).mobile).toBe(false);
+  expect(projectRepository.safeParse({ name: "side-quest", mobile: "no" }).success).toBe(false);
+
+  const jobs = [{ dependsOn: [] }];
+  expect(
+    newProjectProblem({ repository: projectRepository.parse({ name: "side-quest", mobile: false }), jobs }),
+  ).toBeNull();
+  expect(
+    newProjectProblem({ repository: projectRepository.parse({ name: "side-quest", mobile: false, web: false }), jobs }),
+  ).toBe("repository: a product with no phone app needs its web app");
 });

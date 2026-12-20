@@ -121,11 +121,16 @@ as a name inside double curly braces in any text file.
 
 Package names inside the template are fixed (`app`, `@app/shared`) because npm rejects placeholders in names.
 
-## Web-only lines
+## Marked lines
 
 A line that exists only for the web app ends with `# web` (YAML), `// web` (TypeScript) or `<!-- web -->` (Markdown). The factory drops
 those lines when the product has no web app. JSON files carry no marker: the `apps/*` workspace glob
 simply matches nothing when `apps/web` is absent.
+
+Lines that exist only for the phone app work the same way with `# phone`, `// phone` or `<!-- phone -->`. A run of lines sits between a
+`phone-start` and a `phone-end` comment line. The factory drops them, the folder `apps/mobile`, the store scripts and `store-review.yml`
+when the plan says the product has no phone app, and puts `README.web-only.md` in place of this file. It also takes the phone packages out of
+the root `package.json`.
 
 ## Scripts
 

@@ -1,6 +1,7 @@
 # Run only when the owner taps Release. Puts one main-branch commit on production: restore point, migrations, deploy,
 # phone update or build, live checks, and an automatic rollback when a live check fails. The database is never restored here.
-# Lines ending in "# web" are dropped when the product has no web app.
+# Lines ending in "# web" are dropped when the product has no web app, and lines ending in "# phone" or between
+# phone-start and phone-end comments when it has no phone app.
 name: Release
 on:
   workflow_dispatch:
@@ -31,7 +32,7 @@ jobs:
       reason: ${{ steps.summary.outputs.reason }}
       rolled_back: ${{ steps.summary.outputs.rolled_back }}
       deployed: ${{ steps.summary.outputs.deployed }}
-      fingerprint: ${{ steps.summary.outputs.fingerprint }}
+      fingerprint: ${{ steps.summary.outputs.fingerprint }} # phone
       bookmark: ${{ steps.summary.outputs.bookmark }}
       bookmark_at: ${{ steps.summary.outputs.bookmark_at }}
       api_url: ${{ steps.summary.outputs.api_url }}
@@ -75,6 +76,7 @@ jobs:
         env: # web
           APP_VARIANT: production # web
         run: npm run build -w @app/web # web
+      # phone-start
       - name: Look for the phone keys
         id: keys
         shell: bash
@@ -108,6 +110,7 @@ jobs:
           echo "fingerprint=$FP" >> "$GITHUB_OUTPUT"
           echo "kind=$KIND" >> "$GITHUB_OUTPUT"
           echo "why=$WHY" >> "$GITHUB_OUTPUT"
+      # phone-end
       - name: Find the production database
         id: db
         shell: bash
@@ -217,6 +220,7 @@ jobs:
           if [ "$NOTHING" = true ]; then RESULT=nothing; fi
           if [ "$FAILED" = true ]; then RESULT=failed; fi
           echo "result=$RESULT" >> "$GITHUB_OUTPUT"
+      # phone-start
       - name: Update the phone app
         id: phone_update
         # The phone only moves once the Workers are live and checked.
@@ -257,6 +261,7 @@ jobs:
           jq --arg v "$APP_VERSION" '.build.production.env.APP_VERSION = $v' eas.json > "$RUNNER_TEMP/eas.json"
           cp "$RUNNER_TEMP/eas.json" eas.json
           npx eas-cli build --platform ios --profile production --non-interactive --auto-submit
+      # phone-end
       - name: Note a cancellation
         if: cancelled()
         run: echo "CANCELLED=true" >> "$GITHUB_ENV"
@@ -272,8 +277,8 @@ jobs:
           INSTALL: ${{ steps.install.outcome }}
           CHECK: ${{ steps.check.outcome }}
           WEBBUILD: ${{ steps.webbuild.outcome }} # web
-          KEYS: ${{ steps.keys.outcome }}
-          DECIDE: ${{ steps.decide.outcome }}
+          KEYS: ${{ steps.keys.outcome }} # phone
+          DECIDE: ${{ steps.decide.outcome }} # phone
           DB: ${{ steps.db.outcome }}
           RESTORE: ${{ steps.restore.outcome }}
           MIGRATE: ${{ steps.migrate.outcome }}
@@ -284,11 +289,11 @@ jobs:
           LIVE: ${{ steps.live.outcome }}
           ROLLBACK: ${{ steps.rollback.outcome }}
           ROLLBACK_RESULT: ${{ steps.rollback.outputs.result }}
-          PHONE_UPDATE: ${{ steps.phone_update.outcome }}
-          PHONE_BUILD: ${{ steps.phone_build.outcome }}
-          KIND: ${{ steps.decide.outputs.kind }}
-          WHY: ${{ steps.decide.outputs.why }}
-          FINGERPRINT: ${{ steps.decide.outputs.fingerprint }}
+          PHONE_UPDATE: ${{ steps.phone_update.outcome }} # phone
+          PHONE_BUILD: ${{ steps.phone_build.outcome }} # phone
+          KIND: ${{ steps.decide.outputs.kind }} # phone
+          WHY: ${{ steps.decide.outputs.why }} # phone
+          FINGERPRINT: ${{ steps.decide.outputs.fingerprint }} # phone
           BOOKMARK: ${{ steps.restore.outputs.bookmark }}
           BOOKMARK_AT: ${{ steps.restore.outputs.bookmark_at }}
           VERSION: ${{ inputs.version }}
@@ -297,10 +302,10 @@ jobs:
         run: |
           OK=false
           REASON=""
-          PHONE_FAILED=false
-          PHONE_OK=false
-          if [ "$PHONE_UPDATE" = failure ] || [ "$PHONE_BUILD" = failure ]; then PHONE_FAILED=true; fi
-          if [ "$PHONE_UPDATE" = success ] || [ "$PHONE_BUILD" = success ]; then PHONE_OK=true; fi
+          PHONE_FAILED=false # phone
+          PHONE_OK=false # phone
+          if [ "$PHONE_UPDATE" = failure ] || [ "$PHONE_BUILD" = failure ]; then PHONE_FAILED=true; fi # phone
+          if [ "$PHONE_UPDATE" = success ] || [ "$PHONE_BUILD" = success ]; then PHONE_OK=true; fi # phone
           # Reasons are fixed sentences; logs never go into the comment.
           if [ "${CANCELLED:-}" = true ]; then REASON="The run was cancelled before it finished."
           elif [ "$VALIDATE" != success ]; then REASON="The commit or the version is not valid, so nothing was released."
@@ -308,7 +313,7 @@ jobs:
           elif [ "$NODE" != success ] || [ "$INSTALL" != success ]; then REASON="Installing Node or the dependencies failed, so nothing was released."
           elif [ "$CHECK" != success ]; then REASON="The checks failed on this commit, so nothing was released."
           elif [ "$WEBBUILD" != success ]; then REASON="Building the production web app failed, so nothing was released."; # web
-          elif [ "$KEYS" != success ] || [ "$DECIDE" != success ]; then REASON="Comparing the phone app with the last release failed, so nothing was released."
+          elif [ "$KEYS" != success ] || [ "$DECIDE" != success ]; then REASON="Comparing the phone app with the last release failed, so nothing was released." # phone
           elif [ "$DB" != success ]; then REASON="The production database was not found. Run Set up production first."
           elif [ "$RESTORE" != success ]; then REASON="Reading the restore point or the running versions failed, so nothing was released."
           elif [ "$MIGRATE" != success ]; then REASON="The database migrations failed, so nothing was released."
@@ -317,9 +322,9 @@ jobs:
           elif [ "$WEB" != success ] && [ "$WEB_DEPLOYED" = true ]; then REASON="The production web address was not printed by the deploy, so it could not be checked."; # web
           elif [ "$WEB" != success ]; then REASON="Deploying the production web app failed."; # web
           elif [ "$LIVE" != success ]; then REASON="A live check failed after the release."
-          elif [ "$PHONE_FAILED" = true ]; then REASON="The API and web app are live on v$VERSION, but the phone release failed, so phones stay on the last version."
-          elif [ "$KIND" = none ] && [ "$WHY" = asc ]; then OK=true; REASON="The phone app needs a new build, but the App Store Connect key is missing. Add it in Settings → Shared by every app, then release again."
-          elif [ "$KIND" = none ] && [ "$WHY" = expo ]; then OK=true; REASON="The phone app was not updated because the Expo token is missing. Add it in Settings → Shared by every app, then release again."
+          elif [ "$PHONE_FAILED" = true ]; then REASON="The API and web app are live on v$VERSION, but the phone release failed, so phones stay on the last version." # phone
+          elif [ "$KIND" = none ] && [ "$WHY" = asc ]; then OK=true; REASON="The phone app needs a new build, but the App Store Connect key is missing. Add it in Settings → Shared by every app, then release again." # phone
+          elif [ "$KIND" = none ] && [ "$WHY" = expo ]; then OK=true; REASON="The phone app was not updated because the Expo token is missing. Add it in Settings → Shared by every app, then release again." # phone
           else OK=true
           fi
           ROLLED_BACK=""
@@ -337,7 +342,7 @@ jobs:
           # The phone only counts as released when its step worked, so a skipped build is built next time.
           OUT_KIND=none
           OUT_FP=""
-          if [ "$PHONE_OK" = true ]; then OUT_KIND="$KIND"; OUT_FP="$FINGERPRINT"; fi
+          if [ "$PHONE_OK" = true ]; then OUT_KIND="$KIND"; OUT_FP="$FINGERPRINT"; fi # phone
           # The restore point is only offered once the migrations were attempted.
           OUT_BOOKMARK=""
           OUT_BOOKMARK_AT=""
@@ -379,7 +384,7 @@ jobs:
           REASON: ${{ needs.release.outputs.reason }}
           ROLLED_BACK: ${{ needs.release.outputs.rolled_back }}
           DEPLOYED: ${{ needs.release.outputs.deployed }}
-          FINGERPRINT: ${{ needs.release.outputs.fingerprint }}
+          FINGERPRINT: ${{ needs.release.outputs.fingerprint }} # phone
           BOOKMARK: ${{ needs.release.outputs.bookmark }}
           BOOKMARK_AT: ${{ needs.release.outputs.bookmark_at }}
           API_URL: ${{ needs.release.outputs.api_url }}

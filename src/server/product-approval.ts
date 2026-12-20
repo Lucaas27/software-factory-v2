@@ -39,7 +39,7 @@ export type ProductApp = {
   shared: { missing(): TokenName[]; read(name: TokenName): string | undefined };
   /** The scopes GitHub lists for the owner's token (x-oauth-scopes), or undefined when it lists none. */
   scopes(): Promise<string[] | undefined>;
-  appFiles(input: Repo & { displayName: string; web: boolean }): Promise<CommitInput["files"]>;
+  appFiles(input: Repo & { displayName: string; web: boolean; mobile: boolean }): Promise<CommitInput["files"]>;
   putSecrets(input: Repo & { secrets: Record<string, string> }): Promise<void>;
   dispatch(input: Repo & { workflow: string; ref: string }): Promise<void>;
   /** The rules for jobs in app repositories. */
@@ -172,7 +172,12 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
       const displayName = appDisplayName(goal.title);
       // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
       deps.apps?.markApp(repositoryId);
-      const template = await app.appFiles({ ...where, displayName, web: plan.repository?.web === true });
+      const template = await app.appFiles({
+        ...where,
+        displayName,
+        web: plan.repository?.web === true,
+        mobile: plan.repository?.mobile !== false,
+      });
       deps.repositories.setPlaybook(repositoryId, await app.playbook());
       await copySecrets(deps, app, where, repositoryId);
       // The design comes last and wins: a template path under design/ is dropped.

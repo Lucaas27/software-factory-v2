@@ -1,5 +1,6 @@
 # Runs after the Staging workflow succeeds on main. Neither job blocks a merge.
-# Lines ending in "# web" are dropped when the product has no web app.
+# Lines ending in "# web" are dropped when the product has no web app, and the lines between the phone-start and
+# phone-end comments (or ending in "# phone") when it has no phone app.
 name: E2E
 on:
   workflow_run:
@@ -8,6 +9,7 @@ on:
 permissions:
   contents: read
 jobs:
+  # phone-start
   maestro:
     # Best effort: Maestro on an Android emulator builds its own debug-signed APK, so a failure here
     # says little about the iPhone build. It never turns the run red.
@@ -58,6 +60,7 @@ jobs:
           script: |
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             maestro test apps/mobile/maestro
+  # phone-end
   web: # web
     name: Playwright on the staging web app # web
     if: github.event.workflow_run.conclusion == 'success' # web

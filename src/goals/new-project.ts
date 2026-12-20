@@ -21,6 +21,8 @@ export const projectRepository = z
     private: z.boolean().default(true),
     // Every app has its web app: its front page sends people to the store. A plan sets false only to leave it out.
     web: z.boolean().default(true),
+    // Every app also has a phone app. A plan sets false only for a product that is its web app alone.
+    mobile: z.boolean().default(true),
   })
   .strict();
 
@@ -33,6 +35,10 @@ export function newProjectProblem(plan: {
 }): string | null {
   if (!plan.repository) {
     return "repository: a new project needs a repository name";
+  }
+
+  if (!plan.repository.mobile && !plan.repository.web) {
+    return "repository: a product with no phone app needs its web app";
   }
 
   return plan.jobs[0]?.dependsOn.length
