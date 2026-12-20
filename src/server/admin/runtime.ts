@@ -4,6 +4,7 @@ import { AgentSignIns } from "../../agents/sign-in.ts";
 import { factoryCommit } from "../../build-info.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { appChecklist } from "../../releases/app-checklist.ts";
+import { cloudflareRead } from "../../releases/cloudflare-read.ts";
 import { githubReleases } from "../../releases/github.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
 import { parseSecretKey } from "../../secrets/crypto.ts";
@@ -29,14 +30,17 @@ import { RepositorySecretStore } from "../../storage/repository-secrets.ts";
 import { SettingsStore } from "../../storage/settings.ts";
 import { SignInStore } from "../../storage/sign-ins.ts";
 import { SlackStore } from "../../storage/slack.ts";
+import { StoreSubmissionStore } from "../../storage/store-submissions.ts";
 import { TokenStore } from "../../storage/tokens.ts";
 import { WorkerCredentialStore } from "../../workers/credentials.ts";
+import { appOverview } from "../app-overview.ts";
 import { readServerAuthConfig } from "../auth/config.ts";
 import { getAuthHttp } from "../auth/singleton.ts";
 import { startClaimMaintenance } from "../claim-maintenance.ts";
 import { factoryInfo } from "../factory-info.ts";
 import { copySharedSecretsToApps, githubApp, githubProjects } from "../product-approval.ts";
 import { githubChecklist, watchingChecklist } from "../production-actions.ts";
+import { reachChecker } from "../reach.ts";
 import { createAdminApi } from "./api.ts";
 
 type AdminApi = ReturnType<typeof createAdminApi>;
@@ -122,8 +126,45 @@ function adminApi(): AdminApi {
         const app = githubApp(storedTokens);
         const appProduction = new AppProductionStore(databasePath);
         const watch = new ProductionWatchStore(databasePath);
+        const submissions = new StoreSubmissionStore(databasePath);
+        const reach = reachChecker();
+        // The account and its workers.dev name rarely change, so they are asked about once in a while.
+        let known: { token: string; at: number; facts: { account: string; subdomain: string } } | undefined;
 
         return {
+          apps: {
+            overview: () => {
+              const token = storedTokens.read("cloudflare");
+              const read = token ? cloudflareRead({ token }) : null;
+
+              return appOverview({
+                apps: () => appReleases.appRepositories(),
+                production: (id) => appProduction.production(id),
+                lastReleased: (id) => appProduction.lastReleased(id),
+                latestRelease: (id) => appProduction.latestRelease(id),
+                uptime: (id, target) => watch.uptime(id, target),
+                errorKinds: (id, stage) => watch.kinds(id, stage),
+                submission: (id) => submissions.latest(id),
+                cloudflare:
+                  read && token
+                    ? {
+                        facts: async () => {
+                          if (known && known.token === token && Date.now() - known.at < 600_000) {
+                            return known.facts;
+                          }
+
+                          const account = await read.account();
+                          const facts = { account, subdomain: await read.subdomain(account) };
+                          known = { token, at: Date.now(), facts };
+
+                          return facts;
+                        },
+                      }
+                    : null,
+                reach,
+              });
+            },
+          },
           appReleases,
           checklist: {
             isApp: (id: string) => appReleases.isApp(id),

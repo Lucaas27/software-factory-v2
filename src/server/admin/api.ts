@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AuditRecord } from "../../storage/audit.ts";
 import { errorResponse, RequestError } from "../http.ts";
+import { appHandlers } from "./apps.ts";
 import { connectionHandlers } from "./connections.ts";
 import { designHandlers } from "./designs.ts";
 import { errorFor } from "./errors.ts";
@@ -56,6 +57,7 @@ export function createAdminApi(dependencies: Dependencies) {
     settingsHandlers(context),
     referenceHandlers(context),
     connectionHandlers(context),
+    appHandlers(context),
   ];
 
   return async function handle(action: AdminAction, request: Request, params: Params = {}): Promise<Response> {

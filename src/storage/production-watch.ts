@@ -16,6 +16,22 @@ const uptimeRow = z.object({
 });
 
 const kindRow = z.object({ fingerprint: z.string(), sample: z.string(), count: z.number().int() });
+const storedKindRow = z.object({
+  fingerprint: z.string(),
+  sample: z.string(),
+  count: z.number().int(),
+  first_seen: z.number(),
+  last_seen: z.number(),
+  announced: z.number().int(),
+});
+export type StoredKind = {
+  fingerprint: string;
+  sample: string;
+  count: number;
+  firstSeen: number;
+  lastSeen: number;
+  announced: boolean;
+};
 
 /** What the production watchers remember: where each check stands, which error kinds were seen, which warnings given. */
 export class ProductionWatchStore {
@@ -159,6 +175,28 @@ export class ProductionWatchStore {
 
       return fresh;
     });
+  }
+
+  /** Every kind recorded for a stage, with when each was first and last seen. */
+  kinds(repositoryId: string, stage: WatchStage): StoredKind[] {
+    return this.db
+      .prepare(
+        `SELECT fingerprint, sample, count, first_seen, last_seen, announced FROM production_error_kinds
+         WHERE repository_id = ? AND stage = ? ORDER BY last_seen DESC, rowid DESC`,
+      )
+      .all(repositoryId, stage)
+      .map((value) => {
+        const found = storedKindRow.parse(value);
+
+        return {
+          fingerprint: found.fingerprint,
+          sample: found.sample,
+          count: found.count,
+          firstSeen: found.first_seen,
+          lastSeen: found.last_seen,
+          announced: found.announced === 1,
+        };
+      });
   }
 
   /** Kinds recorded but not yet told, oldest first. A post that failed is found here and tried again. */
