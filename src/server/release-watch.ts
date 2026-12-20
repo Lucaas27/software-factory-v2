@@ -1,7 +1,7 @@
 import { CloudflareReadError } from "../releases/cloudflare-read.ts";
 import { ExpoReadError } from "../releases/expo-read.ts";
 import { ReleasePublishError } from "../releases/github.ts";
-import { lastReleaseMarker } from "../releases/marker.ts";
+import { lastReleaseMarker, type ReleaseMarker } from "../releases/marker.ts";
 import { SlackApiError } from "../slack/client.ts";
 import type { AppRepository } from "../storage/app-releases.ts";
 
@@ -24,6 +24,8 @@ export type Release = {
   preview?: string;
   reason?: string;
   noResult?: boolean;
+  /** The phone steps still to do; the web app and the API were released. */
+  waiting?: ReleaseMarker["waiting"];
 };
 
 export type ReleaseWatchDeps = {
@@ -90,6 +92,7 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
           ok: marker.ok,
           ...(marker.preview ? { preview: marker.preview } : {}),
           ...(marker.reason ? { reason: marker.reason } : {}),
+          ...(marker.waiting?.length ? { waiting: marker.waiting } : {}),
         }
       : { sha: commit.sha, title: commit.title, kind: "none", ok: false, noResult: true };
 
@@ -100,7 +103,9 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
 
     if (release.ok) {
       deps.store.markOk(repository.id, commit.sha, stamp);
-    } else {
+    } else if (!release.waiting) {
+      // Waiting only for the phone steps is not a failure, but not a candidate either: a phone app with no phone
+      // build is not ready for production.
       deps.store.markFailed(repository.id, stamp);
     }
 

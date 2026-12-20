@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -159,6 +159,42 @@ test("steps that pipe use bash with pipefail", () => {
 // phone-end
 
 // phone-start
+test("staging.yml names the phone steps still to do when the App Store Connect key is missing", () => {
+  const summary = docs.staging.jobs.release.steps.find((s) => s.id === "summary");
+  const out = (config) => {
+    const root = mkdtempSync(`${tmpdir()}/staging-summary-`);
+    try {
+      mkdirSync(`${root}/apps/mobile`, { recursive: true });
+      writeFileSync(`${root}/apps/mobile/app.config.ts`, config);
+      spawnSync("bash", ["-c", summary.run], {
+        cwd: root,
+        env: {
+          ...process.env,
+          CHECK: "success",
+          API: "success",
+          WEB: "success",
+          READY: "false",
+          PHONE: "skipped",
+          KIND: "",
+          GITHUB_OUTPUT: `${root}/output`,
+        },
+      });
+      return readFileSync(`${root}/output`, "utf8");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const fresh = out('url: "https://u.expo.dev/EAS_PROJECT_ID_PLACEHOLDER"');
+  // Not ok, so no production release is proposed for a phone app with no phone build.
+  assert.match(fresh, /^ok=false$/m);
+  assert.match(fresh, /^waiting=app_store_connect_key,expo_project$/m);
+  const linked = out('url: "https://u.expo.dev/1234abcd-0000-4000-8000-000000000000"');
+  assert.match(linked, /^waiting=app_store_connect_key$/m);
+  const ready = docs.staging.jobs.marker.steps.find((s) => s.id === "build");
+  assert.match(ready.run, /waiting/);
+  assert.ok("waiting" in docs.staging.jobs.release.outputs);
+});
+
 test("staging.yml reads the marker and the release decision from the scripts", () => {
   assert.match(text.staging, /native-changed\.mjs/);
   assert.match(text.staging, /release-marker\.mjs/);
