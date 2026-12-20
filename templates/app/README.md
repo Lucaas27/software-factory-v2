@@ -6,7 +6,7 @@ Monorepo for {{displayName}} ({{owner}}/{{name}}), created from the factory's ap
 
 - `apps/*`: the apps (`api`, `mobile`, and `web` when the product has one).
 - `apps/web`: the web app (Vite + React on Cloudflare static assets). `/` is a front page with the app's name and a download button; `/home` is the sample feature. `/dev` exists only outside production builds. <!-- web -->
-- The front page finds its own download link: it asks Apple (`itunes.apple.com/lookup`) for the app by its bundle ID, and until the app is live it says "Coming soon on the App Store". Nothing needs changing when the app goes live. The lookup uses the US storefront, so an app on sale only in other countries is not found: set `storeLinks.appStore` in `apps/web/src/store-links.ts` to its store page's https address instead. The page is a Cloudflare Worker serving static files, named `<slug>-web-production`. <!-- web -->
+- The front page finds its own download link: it asks Apple (`itunes.apple.com/lookup`) for the app by its bundle ID, and until the app is live it says "Coming soon on the App Store". Nothing needs changing when the app goes live. The lookup asks the UK storefront (`storeCountry` in `apps/web/src/store-links.ts`, `"gb"`; use `"us"` or another two-letter code to change it). An app that is not on sale there is not found: change the country, or set `storeLinks.appStore` to its store page's https address. The page is a Cloudflare Worker serving static files, named `<slug>-web-production`. <!-- web -->
 - `packages/shared`: data shapes (zod schemas) and business rules shared by every app.
 
 Run `npm install` once, then `npm run check` for format, lint, type check and every test.
