@@ -240,6 +240,34 @@ test("an unknown placeholder stops the render and names the file", async () => {
   }
 });
 
+test("the design pack and the factory's notes do not fail the rendered repository's checks", async () => {
+  // Approval commits the planner's mockups to design/ and jobs write notes to .factory/; neither is the app's code,
+  // and Biome failing on them turned a new product's first CI run red before any job ran.
+  const files = await renderTemplate(input);
+  const scratch = mkdtempSync(join(tmpdir(), "rendered-"));
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(scratch, file.path)), { recursive: true });
+      writeFileSync(join(scratch, file.path), file.bytes);
+    }
+    mkdirSync(join(scratch, "design"));
+    writeFileSync(
+      join(scratch, "design", "home.html"),
+      '<html><head><style>a b { color: red; } b { color: blue; }</style></head><body><a href="x.html"></a></body></html>',
+    );
+    writeFileSync(join(scratch, "design", "style.md"), "# Style\n## Colours\n- primary\n");
+    mkdirSync(join(scratch, ".factory", "decisions"), { recursive: true });
+    writeFileSync(join(scratch, ".factory", "decisions", "2026-12-20-tests.md"), "Tests: scripts/*.test.mjs\n");
+    const result = spawnSync("npx", ["biome", "check", `--config-path=${scratch}`, scratch], {
+      cwd: join(import.meta.dirname, ".."),
+      encoding: "utf8",
+    });
+    expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 120_000);
+
 test("a very long owner, name and display name still pass the rendered repository's format check", async () => {
   // The rendered repository runs Biome on itself; a name that pushes a line past the width would turn every run red.
   const owner = "o".repeat(39);
