@@ -2,10 +2,15 @@ import { useEffect, useState } from "react";
 import { storeLinkFromLookup } from "./landing.logic";
 
 /**
- * The App Store page of the app. A link set by hand wins. Otherwise the page asks Apple for the app by its bundle ID:
- * Apple knows nothing of it until it is live, so the page says "coming soon" until then and needs no change when it is.
+ * The App Store page of the app. A link set by hand wins. Otherwise the page asks Apple for the app by its bundle ID
+ * in one storefront (a country). Apple knows nothing of it until it is live there, so the page says "coming soon" until then and needs no change when it is.
  */
-export function useStoreLink(bundleId: string, setByHand: string | null, fetcher: typeof fetch = fetch): string | null {
+export function useStoreLink(
+  bundleId: string,
+  setByHand: string | null,
+  country: string,
+  fetcher: typeof fetch = fetch,
+): string | null {
   const [found, setFound] = useState<string | null>(null);
 
   useEffect(() => {
@@ -15,7 +20,9 @@ export function useStoreLink(bundleId: string, setByHand: string | null, fetcher
 
     let current = true;
 
-    fetcher(`https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(bundleId)}`)
+    fetcher(
+      `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(bundleId)}&country=${encodeURIComponent(country)}`,
+    )
       .then((response) => response.json())
       .then((answer) => {
         if (current) setFound(storeLinkFromLookup(answer));
@@ -25,7 +32,7 @@ export function useStoreLink(bundleId: string, setByHand: string | null, fetcher
     return () => {
       current = false;
     };
-  }, [bundleId, setByHand, fetcher]);
+  }, [bundleId, setByHand, country, fetcher]);
 
   return setByHand ?? found;
 }

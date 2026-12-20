@@ -7,14 +7,17 @@ export function LandingScreen({
   name,
   bundleId,
   links,
+  country = "gb",
   fetcher,
 }: {
   name: string;
   bundleId: string;
   links: { appStore: string | null };
+  // The App Store country asked about, as Apple spells it: "gb" is the UK.
+  country?: string;
   fetcher?: typeof fetch;
 }) {
-  const appStore = useStoreLink(bundleId, links.appStore, fetcher);
+  const appStore = useStoreLink(bundleId, links.appStore, country, fetcher);
 
   return (
     <main
