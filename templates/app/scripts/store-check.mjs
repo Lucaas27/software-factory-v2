@@ -39,7 +39,7 @@ const defaultReadImageSize = (path) => readPngSize(readFileSync(path));
 export function checkStore(config, readImageSize = defaultReadImageSize, baseDir = ".") {
   const problems = [];
   const apple = config?.apple ?? {};
-  const info = apple.info?.["en-US"] ?? {};
+  const info = apple.info?.["en-GB"] ?? apple.info?.["en-US"] ?? {};
 
   const keywords = Array.isArray(info.keywords) ? info.keywords.join(",") : (info.keywords ?? "");
   if (keywords.length > 100) problems.push("The keywords are over 100 characters, counting the commas.");

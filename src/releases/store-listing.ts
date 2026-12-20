@@ -14,18 +14,21 @@ export type StoreListing = {
 };
 
 const path = "apps/mobile/store.config.json";
+const listing = z.object({
+  title: z.string().trim().min(1),
+  screenshots: z
+    .object({ APP_IPHONE_67: z.array(z.unknown()).default([]) })
+    .partial()
+    .default({}),
+});
 const config = z.object({
   apple: z.object({
     advisory: z.record(z.string(), z.union([z.string(), z.boolean(), z.number(), z.null()])).default({}),
-    info: z.object({
-      "en-US": z.object({
-        title: z.string().trim().min(1),
-        screenshots: z
-          .object({ APP_IPHONE_67: z.array(z.unknown()).default([]) })
-          .partial()
-          .default({}),
-      }),
-    }),
+    // Apps made before the UK default still have the US key.
+    info: z.union([
+      z.object({ "en-GB": listing }),
+      z.object({ "en-US": listing }).transform((info) => ({ "en-GB": info["en-US"] })),
+    ]),
   }),
 });
 
@@ -118,8 +121,8 @@ export async function readStoreListing(
   const { info, advisory } = found.data.apple;
 
   return {
-    name: info["en-US"].title,
+    name: info["en-GB"].title,
     ...ageRating(advisory),
-    screenshots: info["en-US"].screenshots.APP_IPHONE_67?.length ?? 0,
+    screenshots: info["en-GB"].screenshots.APP_IPHONE_67?.length ?? 0,
   };
 }

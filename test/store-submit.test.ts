@@ -770,6 +770,19 @@ test("an offer that is blocked by an open submission says so too, and without a 
   );
 });
 
+test("the listing is read from the UK key, or the older US one", async () => {
+  for (const locale of ["en-GB", "en-US"]) {
+    const file = JSON.stringify({
+      configVersion: 0,
+      apple: { info: { [locale]: { title: "Streaks", screenshots: { APP_IPHONE_67: ["a.png"] } } }, advisory: {} },
+    });
+    const w = world({ file });
+    await w.run();
+    expect(offerOf(w)).toBeDefined();
+    expect(text(offerOf(w)!.message)).toContain("Name: Streaks");
+  }
+});
+
 test("a listing with no screenshots offers nothing and says so", async () => {
   const none = JSON.stringify({
     configVersion: 0,

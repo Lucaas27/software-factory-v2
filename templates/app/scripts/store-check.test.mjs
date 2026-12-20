@@ -11,7 +11,7 @@ const good = () => ({ width: 1290, height: 2796 });
 const shots = (n) => Array.from({ length: n }, (_, i) => `store/screenshots/${i}.png`);
 const withInfo = (patch) => {
   const config = starting();
-  Object.assign(config.apple.info["en-US"], patch);
+  Object.assign(config.apple.info["en-GB"], patch);
   return config;
 };
 
