@@ -73,7 +73,10 @@ it("sets the four App Store secrets apart as optional, and has no long JSON exam
 
   expect(html).toContain("App Store");
   expect(html).toContain("Optional");
-  expect(html.indexOf("Expo token")).toBeLessThan(html.indexOf("App Store</h4>"));
+  expect(html).toContain("phone apps only");
+  expect(html).toContain("Expo token");
+  expect(html).toContain("builds the phone app");
+  expect(html.indexOf("Expo token")).toBeLessThan(html.indexOf("App Store (phone apps only)"));
   expect(html).not.toContain("firstName");
   expect(html).not.toContain("base64");
 });
