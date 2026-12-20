@@ -498,6 +498,18 @@ export class GoalStore {
   }
 
   /** Put a finished or cancelled goal away with its finished jobs, or bring them all back. */
+  /** Gives the goal the product's name, so the dashboard and Slack show it instead of the request's first line. */
+  rename(goalId: string, title: string, now = Date.now()): void {
+    const name = z.string().trim().min(1).max(120).parse(title);
+    const changed = this.db
+      .prepare("UPDATE goals SET title = ?, updated_at = ? WHERE id = ?")
+      .run(name, now, z.string().uuid().parse(goalId)).changes;
+
+    if (changed === 0) {
+      throw new GoalNotFoundError();
+    }
+  }
+
   setArchived(id: string, archived: boolean): void {
     this.transaction(() => {
       const goal = this.summary(z.string().uuid().parse(id));

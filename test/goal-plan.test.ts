@@ -118,6 +118,27 @@ describe("design plans", () => {
     expect(prompt).not.toContain('"private": true');
   });
 
+  it("asks a new product's planner for the product's name, and lets a reply change it", () => {
+    const prompt = plannerPrompt(goal, "", [], true, false, "", true, "new");
+    expect(prompt).toContain('"displayName"');
+    expect(prompt).toMatch(/asks for a new name/);
+  });
+
+  it("tells a designing planner to change only what the person asked for", () => {
+    const prompt = plannerPrompt(goal, "", [], true, false, "", true, "new");
+    expect(prompt).toMatch(/change only what the person asked for/);
+  });
+
+  it("takes a product name on one line of at most 30 characters", () => {
+    const parse = (displayName: string) =>
+      goalPlan.safeParse({ summary: "s", brief: "b", phases: phases(true), repository: { ...repository, displayName } })
+        .success;
+    expect(parse("Sidequest")).toBe(true);
+    expect(parse("A".repeat(31))).toBe(false);
+    expect(parse("Side\nquest")).toBe(false);
+    expect(parse("  ")).toBe(false);
+  });
+
   it("tells a designing planner the page rules the factory checks", () => {
     const prompt = plannerPrompt(goal, "", [], true, false, "", true, "new");
     for (const rule of ["<style>", "inline SVG", "&amp;", "shots/", "390", "1280", "-empty.html", "backslash"]) {

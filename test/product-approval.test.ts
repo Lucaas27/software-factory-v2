@@ -781,9 +781,37 @@ test("a product name too long for the app is refused before anything is created,
   const error = await approveProduct(f.deps, goal.id, goalPlan.parse(plan)).catch((caught) => caught);
 
   expect(error).toBeInstanceOf(ProductApprovalError);
-  expect(error.message).toMatch(/shorten|rename/i);
+  // There is no rename button: a reply in the design's thread is the way to change the name.
+  expect(error.message).toMatch(/reply in the design's thread/i);
   expect(f.calls).toEqual([]);
   expect(state.scopeChecks).toBe(0);
+});
+
+test("the name the plan gives the product is the app's name, whatever the first line of the request was", async () => {
+  const f = open();
+  const state = withApp(f);
+  const named = { ...plan, repository: { ...plan.repository, displayName: "Sidequest" } };
+  const goal = f.goals.create({
+    repositoryId: NEW_PROJECT_ID,
+    title: `Sidequest, a UK phone app for finding something to do nearby. ${"More words. ".repeat(10)}`,
+    description: "Long",
+    provider: "claude",
+    product: true,
+    design: "new",
+  });
+  f.writePlan(goal.id, named);
+  const stored = f.goals.latestPlan(goal.id)!;
+  for (const path of [...requiredDesignFiles, ...screens]) {
+    f.designs.stage(goal.id, stored.jobId, stored.generation, path, page(path === "tokens.json" ? "{}" : "<p>x</p>"));
+  }
+  f.designs.seal(goal.id, stored.jobId, stored.generation, stored.id);
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(named));
+
+  expect(state.renders[0]).toMatchObject({ displayName: "Sidequest" });
+  expect(result.app).toMatchObject({ displayName: "Sidequest" });
+  // The goal takes the name too, so Slack and the dashboard show it.
+  expect(f.goals.get(goal.id)?.title).toBe("Sidequest");
 });
 
 test("the scope check says plainly when there is no sign-in, GitHub refuses it or cannot be reached", async () => {

@@ -128,6 +128,7 @@ type AdminGoals = {
   writePlan: GoalStore["writePlan"];
   assertApprovable: GoalStore["assertApprovable"];
   assignRepository: GoalStore["assignRepository"];
+  rename: GoalStore["rename"];
   say(id: string, text: string): { message: GoalMessage; replanning: boolean };
   approve(id: string, plan: unknown, options?: { held?: boolean; replaced?: number[] }): string[];
   cancel(id: string): Goal;
