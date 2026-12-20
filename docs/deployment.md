@@ -255,8 +255,9 @@ tokens you saved in Settings.
    deploy). Only one production step runs per app at a time. The phone moves only after that check passes: an update when only code changed, or a build
    uploaded to App Store Connect when the native part changed. A phone failure leaves the API and web live and phones on
    the last version. Restoring the database undoes everything written since the restore point, so read the offer first.
-4. **App Store Connect key** (only for a phone build). In Settings, "Shared by every app", save the App Store Connect
-   key, key ID and issuer ID. They are copied into each app repository as the Actions secrets `APP_STORE_CONNECT_KEY`
+4. **App Store Connect key** (only for a phone build). In Settings, "Shared by every app", under "App Store", save the
+   App Store Connect key, key ID and issuer ID. Paste the whole `.p8` file into the key box; the form turns it into
+   base64 for you (a value that is already base64 is also accepted). They are copied into each app repository as the Actions secrets `APP_STORE_CONNECT_KEY`
    (the key file, base64), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER`. They need the Apple Developer
    Program. Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
    was skipped, and the next release builds. Also create the app in App Store Connect and the Expo project first (see the
@@ -270,8 +271,8 @@ The factory prepares the listing and sends the app to Apple's review only when y
 review state is read by the app repository's `store-review.yml`, with the App Store Connect key the repository already
 holds; the factory holds no Apple key and never calls App Store Connect. Four steps are yours:
 
-1. **Enter the App Review contact once.** In Settings, "Shared by every app", save "App Review contact": a JSON object
-   with `firstName`, `lastName`, `phone` and `email`. Apple requires it. It is copied into each app repository as the
+1. **Enter the App Review contact once.** In Settings, "Shared by every app", save "App Review contact" with the four
+   boxes for first name, last name, phone (with country code) and email. Apple requires it. It is copied into each app repository as the
    Actions secret `APP_REVIEW_CONTACT`, is never shown here again or put in the repository, and the checklist item "App
    Review contact given" is done once all four fields are filled and the repository has the secret (if it is missing, save
    the contact again and it is copied). Settings shows it as "Saved", with no last characters. The email in it is also

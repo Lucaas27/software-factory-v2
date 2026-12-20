@@ -9,6 +9,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../ui/card";
 import { useEnabledProviders } from "../worker-settings/enabled-providers";
+import { appStoreKeyValue, type ReviewContact, reviewContactValue } from "./apple-values";
 
 // Signing in connects GitHub, so there is nothing to set up for it here, and Slack's two have a card of their own.
 type ShownToken = "claude_oauth" | "codex_api_key" | "copilot_token" | "bitbucket_publish";
@@ -42,7 +43,8 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   },
 };
 
-type RowLabel = { title: string; use: string; required?: boolean; commands?: string[] };
+// `form` picks how a value is entered: a few lines for the Apple key, four fields for the review contact.
+type RowLabel = { title: string; use: string; required?: boolean; form?: "key" | "contact" };
 
 // Secrets every new app repository gets a copy of. The first two are needed before an app can be created.
 const sharedLabels: Record<SharedToken, RowLabel> = {
@@ -64,10 +66,11 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   },
   app_store_connect_key: {
     title: "App Store Connect key",
+    form: "key",
     use:
-      "The key file (.p8) entered as base64, from App Store Connect, Users and Access, Integrations. " +
+      "The key file you download once from App Store Connect, under Users and Access, Integrations. " +
+      "Open the .p8 file in a text editor and paste all of it, including the BEGIN and END lines. " +
       "Needs the Apple Developer Program.",
-    commands: ["base64 -i AuthKey_XXXX.p8", "base64 -w0 AuthKey_XXXX.p8"],
   },
   app_store_connect_key_id: {
     title: "App Store Connect key ID",
@@ -79,16 +82,32 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   },
   app_review_contact: {
     title: "App Review contact",
+    form: "contact",
     use:
-      "Who Apple may call about a review, as JSON with firstName, lastName, phone and email. " +
-      'For example {"firstName":"Ada","lastName":"Lovelace","phone":"+15550100","email":"you@example.com"}. ' +
-      "The email in it is also shown on the app's support page, so use an address you're happy to publish.",
+      "Who Apple may call about a review. The email is also shown on the app's support page, " +
+      "so use an address you're happy to publish.",
   },
 };
+
+// Only needed to submit an app to the App Store, so they are set apart from the ones every app needs.
+const appleNames: readonly SharedToken[] = [
+  "app_store_connect_key",
+  "app_store_connect_key_id",
+  "app_store_connect_issuer",
+  "app_review_contact",
+];
+
+const contactFields: { key: keyof ReviewContact; text: string; hint: string; type: string }[] = [
+  { key: "firstName", text: "First name", hint: "First name", type: "text" },
+  { key: "lastName", text: "Last name", hint: "Last name", type: "text" },
+  { key: "phone", text: "Phone", hint: "Phone, with country code (+44…)", type: "tel" },
+  { key: "email", text: "Email", hint: "Email", type: "email" },
+];
 
 function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: () => void; label: RowLabel }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
+  const [contact, setContact] = useState<ReviewContact>({ firstName: "", lastName: "", phone: "", email: "" });
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const expiry = claudeExpiry([token], Date.now());
@@ -100,6 +119,7 @@ function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: 
     try {
       await action();
       setValue("");
+      setContact({ firstName: "", lastName: "", phone: "", email: "" });
       setEditing(false);
       onChanged();
     } catch (error) {
@@ -142,31 +162,72 @@ function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: 
           {new Date(expiry.expiresAt).toLocaleDateString()}.
         </p>
       )}
-      <p className="m-0 text-xs text-muted-foreground">{label.use}</p>
-      {label.commands && (
-        <p className="m-0 text-xs text-muted-foreground">
-          To make the value, run <code className="font-mono">{label.commands[0]}</code> on a Mac or{" "}
-          <code className="font-mono">{label.commands[1]}</code> on Linux, and paste what it prints.
-        </p>
+      <p className="m-0 break-words text-xs text-muted-foreground">{label.use}</p>
+      {editing && label.form === "contact" && (
+        <form
+          className="grid gap-2 sm:grid-cols-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const json = reviewContactValue(contact);
+
+            if (json) void run(() => saveToken(token.name, json));
+          }}
+        >
+          {contactFields.map(({ key, text, type, hint }) => (
+            <input
+              key={key}
+              type={type}
+              autoComplete="off"
+              aria-label={text}
+              placeholder={hint}
+              value={contact[key]}
+              onChange={(event) => setContact({ ...contact, [key]: event.target.value })}
+              className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-xs"
+            />
+          ))}
+          <span className="flex gap-2 sm:col-span-2">
+            <Button size="sm" type="submit" disabled={pending || reviewContactValue(contact) === null}>
+              Save
+            </Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </span>
+        </form>
       )}
-      {editing && (
+      {editing && label.form !== "contact" && (
         <form
           className="flex flex-wrap gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(() => saveToken(token.name, value));
+            void run(() => saveToken(token.name, label.form === "key" ? appStoreKeyValue(value) : value));
           }}
         >
-          <input
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={label.title}
-            placeholder="Paste the token"
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-            className="h-8 min-w-64 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs"
-          />
+          {label.form === "key" ? (
+            // A one-line box would join the lines of the file. The text is masked like a password.
+            <textarea
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={label.title}
+              placeholder="Paste the contents of the .p8 file"
+              rows={4}
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              style={{ WebkitTextSecurity: "disc" } as React.CSSProperties}
+              className="min-w-0 flex-1 basis-64 rounded-md border border-input bg-background px-2 py-1 font-mono text-xs"
+            />
+          ) : (
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={label.title}
+              placeholder="Paste the token"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              className="h-8 min-w-0 flex-1 basis-64 rounded-md border border-input bg-background px-2 font-mono text-xs"
+            />
+          )}
           <Button size="sm" type="submit" disabled={pending || value.trim().length < 8}>
             Save
           </Button>
@@ -238,6 +299,10 @@ export function TokenList({
 
 /** The secrets every app gets a copy of, each with where to get it. Values are never shown. */
 export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+  const shared = tokens.filter((token): token is TokenStatus & { name: SharedToken } => token.name in sharedLabels);
+  const apple = shared.filter((token) => appleNames.includes(token.name));
+  const others = shared.filter((token) => !appleNames.includes(token.name));
+
   return (
     <section aria-label="Shared by every app" className="mt-6">
       <h3 className="m-0 text-sm font-semibold">Shared by every app</h3>
@@ -245,12 +310,23 @@ export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[];
         Copied to each new app's repository so its builds can deploy. No agent sees them.
       </p>
       <ul className="m-0 list-none p-0">
-        {tokens
-          .filter((token): token is TokenStatus & { name: SharedToken } => token.name in sharedLabels)
-          .map((token) => (
-            <TokenRow key={token.name} token={token} onChanged={onChanged} label={sharedLabels[token.name]} />
-          ))}
+        {others.map((token) => (
+          <TokenRow key={token.name} token={token} onChanged={onChanged} label={sharedLabels[token.name]} />
+        ))}
       </ul>
+      {apple.length > 0 && (
+        <section aria-label="App Store" className="mt-4">
+          <h4 className="m-0 text-sm font-semibold">App Store</h4>
+          <p className="m-0 text-xs text-muted-foreground">
+            Optional. Only needed to submit an app to Apple; the four go together.
+          </p>
+          <ul className="m-0 list-none p-0">
+            {apple.map((token) => (
+              <TokenRow key={token.name} token={token} onChanged={onChanged} label={sharedLabels[token.name]} />
+            ))}
+          </ul>
+        </section>
+      )}
     </section>
   );
 }
