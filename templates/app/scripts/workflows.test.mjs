@@ -5,16 +5,10 @@ import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { parse } from "yaml";
 
-const NAMES = [
-  "ci",
-  "staging",
-  "setup-staging",
-  "e2e",
-  "setup-production",
-  "release",
-  "restore-database",
-  "store-review",
-];
+const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release", "restore-database"];
+// phone-start
+NAMES.push("store-review");
+// phone-end
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
 const docs = Object.fromEntries(NAMES.map((n) => [n, parse(text[n])]));
@@ -85,6 +79,8 @@ test("run blocks never contain untrusted expressions or secrets", () => {
 
 test("dropping the lines marked # web leaves valid YAML", () => {
   for (const n of NAMES) {
+    // A repository made from the template has no markers left, so there is nothing to drop.
+    if (!/#\s*web\s*$/m.test(text[n])) continue;
     const kept = text[n]
       .split("\n")
       .filter((line) => !/#\s*web\s*$/.test(line))
@@ -110,6 +106,7 @@ test("dropping the lines marked # web leaves valid YAML", () => {
   }
 });
 
+// phone-start
 test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own stage", () => {
   const needs = /eas-cli|npx expo|expo export|fingerprint\.mjs|vite build|build:staging/;
   let seen = 0;
@@ -124,17 +121,50 @@ test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own s
   }
   assert.ok(seen >= 4, "found the build, fingerprint and eas steps");
 });
+// phone-end
 
+// phone-start
+test("dropping the phone lines and blocks leaves valid YAML with no phone step left", () => {
+  for (const n of NAMES) {
+    let skipping = false;
+    const kept = text[n]
+      .split("\n")
+      .filter((line) => {
+        if (/^\s*#\s*phone-start\s*$/.test(line)) skipping = true;
+        const drop = skipping || /#\s*phone\s*$/.test(line);
+        if (/^\s*#\s*phone-end\s*$/.test(line)) skipping = false;
+
+        return !drop;
+      })
+      .join("\n");
+    if (kept === text[n]) continue;
+    const doc = parse(kept);
+    assert.ok(doc.jobs, `${n}.yml still has jobs`);
+    assert.doesNotMatch(kept, /eas-cli|EXPO|APP_STORE|apps\/mobile|native-changed|maestro/i, `${n}.yml`);
+    for (const [id, job] of Object.entries(doc.jobs)) {
+      for (const target of [job.needs ?? []].flat()) assert.ok(doc.jobs[target], `${n}.yml ${id} needs ${target}`);
+      const ids = new Set((job.steps ?? []).map((step) => step.id).filter(Boolean));
+      for (const [, ref] of JSON.stringify(job).matchAll(/steps\.([\w-]+)\./g))
+        assert.ok(ids.has(ref), `${n}.yml ${id}: steps.${ref} missing`);
+    }
+  }
+});
+// phone-end
+
+// phone-start
 test("steps that pipe use bash with pipefail", () => {
   const decide = [...steps(docs.staging)].find((s) => s.id === "decide");
   assert.equal(decide.shell, "bash");
 });
+// phone-end
 
+// phone-start
 test("staging.yml reads the marker and the release decision from the scripts", () => {
   assert.match(text.staging, /native-changed\.mjs/);
   assert.match(text.staging, /release-marker\.mjs/);
   assert.match(text.staging, /last-marker\.mjs/);
 });
+// phone-end
 
 function walk(node, visit, path = []) {
   visit(node, path);
@@ -297,21 +327,21 @@ test("setup-production.yml touches only production names and configs", () => {
   for (const line of run.split("\n").filter((l) => /wrangler deploy\b(?!ments)/.test(l))) {
     assert.match(line, /--config (wrangler\.production\.jsonc|"\$CONFIG")/, line);
   }
-  assert.match(run, /names\.mjs worker "\{\{slug\}\}" production/);
+  assert.match(run, /names\.mjs worker "[a-z0-9{}-]+" production/);
   assert.match(run, /production-database-id/);
   assert.match(run, /npm run build -w @app\/web/);
 });
 
 test("both production wrangler configs name the {{slug}} production resources", () => {
   const api = readFileSync(new URL("../apps/api/wrangler.production.jsonc", import.meta.url), "utf8");
-  assert.match(api, /"name": "\{\{slug\}\}-api-production"/);
-  assert.match(api, /"database_name": "\{\{slug\}\}-production"/);
+  assert.match(api, /"name": "[a-z0-9{}-]+-api-production"/);
+  assert.match(api, /"database_name": "[a-z0-9{}-]+-production"/);
   assert.match(api, /"database_id": "production-database-id"/);
-  assert.match(api, /"bucket_name": "\{\{slug\}\}-production-files"/);
+  assert.match(api, /"bucket_name": "[a-z0-9{}-]+-production-files"/);
   assert.match(api, /"AUTH_ENABLED": "false"/);
   assert.doesNotMatch(api, /staging/);
   const web = readFileSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url), "utf8");
-  assert.match(web, /"name": "\{\{slug\}\}-web-production"/);
+  assert.match(web, /"name": "[a-z0-9{}-]+-web-production"/);
   assert.doesNotMatch(web, /staging/);
   assert.ok(existsSync(new URL("../apps/web/wrangler.production.jsonc", import.meta.url)));
 });
@@ -408,11 +438,12 @@ test("release.yml checks out exactly the input sha without credentials and refus
 });
 
 test("release.yml orders check, restore point, migrations, deploys, live checks, rollback, then the phone", () => {
-  const order = ["install", "check", "restore", "migrate", "api", "web", "live", "rollback", "phone_update", "summary"];
+  const order = ["install", "check", "restore", "migrate", "api", "web", "live", "rollback", "summary"];
   for (const id of order) assert.ok(at(id) >= 0, `step ${id} exists`);
   for (let i = 1; i < order.length; i += 1)
     assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
-  assert.ok(at("phone_build") > at("rollback") && at("phone_build") < at("summary"));
+  assert.ok(at("phone_update") > at("rollback") && at("phone_update") < at("summary")); // phone
+  assert.ok(at("phone_build") > at("rollback") && at("phone_build") < at("summary")); // phone
   assert.match(stepOf("restore").run, /d1 time-travel info "\$DB" --json/);
   assert.match(stepOf("restore").run, /deployments list --name "\$API" --json/);
   assert.match(stepOf("restore").run, /deployments list --name "\$WEB" --json/);
@@ -435,19 +466,19 @@ test("release.yml keeps the job under 70 minutes", () => {
 });
 
 test("release.yml scopes secrets to the steps that use them", () => {
-  for (const id of ["decide", "keys"]) assert.equal(stepOf(id).env?.CLOUDFLARE_API_TOKEN, undefined, id);
-  assert.equal(stepOf("decide").env.APP_STORE_CONNECT_KEY, undefined);
-  assert.equal(stepOf("decide").env.EXPO_TOKEN, undefined);
+  for (const id of ["decide", "keys"]) assert.equal(stepOf(id).env?.CLOUDFLARE_API_TOKEN, undefined, id); // phone
+  assert.equal(stepOf("decide").env.APP_STORE_CONNECT_KEY, undefined); // phone
+  assert.equal(stepOf("decide").env.EXPO_TOKEN, undefined); // phone
   assert.equal(stepOf("webbuild").env.CLOUDFLARE_API_TOKEN, undefined);
   assert.ok(stepOf("web").env.CLOUDFLARE_API_TOKEN);
-  assert.equal(stepOf("phone_update").env.APP_STORE_CONNECT_KEY, undefined);
+  assert.equal(stepOf("phone_update").env.APP_STORE_CONNECT_KEY, undefined); // phone
   assert.equal(stepOf("rollback").env.EXPO_TOKEN, undefined);
   assert.equal(stepOf("restore").env.EXPO_TOKEN, undefined);
   for (const step of rel.steps) {
     if (["keys", "phone_build"].includes(step.id)) continue;
     assert.doesNotMatch(JSON.stringify(step.env ?? {}), /secrets\.APP_STORE_CONNECT/, step.id);
   }
-  assert.match(JSON.stringify(stepOf("keys").env), /APP_STORE_CONNECT_KEY/);
+  assert.match(JSON.stringify(stepOf("keys").env), /APP_STORE_CONNECT_KEY/); // phone
 });
 
 test("release.yml only deploys with production configs and never restores the database", () => {
@@ -481,6 +512,7 @@ test("release.yml marks a rollback only when its commands worked, and says when 
   assert.match(run, /could not be put back/);
 });
 
+// phone-start
 test("release.yml ships the phone only after the live check passed, from the last production release marker", () => {
   const decide = stepOf("decide");
   assert.equal(decide.shell, "bash");
@@ -555,6 +587,7 @@ test("release.yml says exactly what is live when only the phone release failed",
   assert.match(run, /ROLLED_BACK" = true \]; then DEPLOYED=false/);
   assert.ok(run.indexOf("$LIVE") < run.indexOf("The API and web app are live"));
 });
+// phone-end
 
 test("release.yml puts the bookmark in the marker only when the migrations were attempted", () => {
   const { run } = stepOf("summary");
@@ -611,13 +644,13 @@ test("release.yml summary reasons cover every step that can stop the run", () =>
     "node",
     "install",
     "check",
-    "decide",
+    "decide", // phone
     "db",
     "restore",
     "migrate",
     "api",
-    "phone_update",
-    "phone_build",
+    "phone_update", // phone
+    "phone_build", // phone
     "live",
     "rollback",
   ]) {
@@ -626,7 +659,7 @@ test("release.yml summary reasons cover every step that can stop the run", () =>
   const { run } = summary;
   assert.ok(run.indexOf("$VALIDATE") < run.indexOf("$CHECKOUT"));
   assert.ok(run.indexOf("$RESTORE") < run.indexOf("$MIGRATE"));
-  assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE_FAILED"));
+  assert.ok(run.indexOf("$LIVE") < run.indexOf("$PHONE_FAILED")); // phone
 });
 
 test("no workflow hides a failing command inside an output echo", () => {
@@ -688,7 +721,7 @@ test("restore-database.yml runs one wrangler command, a time-travel restore of t
     wrangler[0],
     /^\s*RESULT=\$\(npx wrangler d1 time-travel restore "\$DB" --bookmark "\$BOOKMARK" --json\) \|\| \{/,
   );
-  assert.match(run, /DB=\$\(node scripts\/names\.mjs worker "\{\{slug\}\}" production\)/);
+  assert.match(run, /DB=\$\(node scripts\/names\.mjs worker "[a-z0-9{}-]+" production\)/);
   assert.match(run, /release-facts\.mjs restored-bookmark "\$BOOKMARK"/);
   assert.doesNotMatch(run, /echo[^\n]*\$RESULT/);
   assert.equal(res.steps.find((s) => s.id === "restore").env.BOOKMARK, "${{ inputs.bookmark }}");
@@ -746,7 +779,7 @@ test("restore-database.yml posts a restore marker with deployed false on the inp
 test("restore-database.yml finds the database name without the token, and bounds the restore step", () => {
   const db = res.steps.find((s) => s.id === "db");
   assert.equal(db.env, undefined);
-  assert.match(db.run, /names\.mjs worker "\{\{slug\}\}" production/);
+  assert.match(db.run, /names\.mjs worker "[a-z0-9{}-]+" production/);
   const step = res.steps.find((s) => s.id === "restore");
   assert.equal(step.env.DB, "${{ steps.db.outputs.name }}");
   assert.equal(step["timeout-minutes"], 10);
@@ -764,6 +797,7 @@ test("restore-database.yml notes a cancellation just before the summary, and the
   assert.equal(restore.jobs.marker["timeout-minutes"], 10);
 });
 
+// phone-start
 test("both eas update steps get the API address from the deploy step's output, through env", () => {
   for (const [n, id] of [
     ["staging", "phone"],
@@ -787,6 +821,7 @@ test("staging.yml's api step warns instead of failing when the deploy prints no 
   assert.match(api.run, /::warning::The staging API address was not printed/);
   assert.match(api.run, /echo "url=\$URL" >> "\$GITHUB_OUTPUT"/);
 });
+// phone-end
 
 test("setup-production.yml passes the database id and addresses to the marker job through outputs and env", () => {
   const { setup, marker } = docs["setup-production"].jobs;
@@ -838,6 +873,7 @@ test("setup-production.yml: the database id has its own output step and created 
   assert.doesNotMatch(api.run, /d1 list/);
 });
 
+// phone-start
 const store = docs["store-review"];
 const storeSteps = [...steps(store)];
 // The factory fills this in; a long owner or name must not make the formatter fail in the rendered repository.
@@ -970,7 +1006,7 @@ test("store-review.yml removes the reviewer code when the review ends or the sen
 
 test("store-review.yml names the production Worker and the bundle id the way the factory fills them", () => {
   for (const step of storeSteps.filter((s) => /wrangler/.test(s.run ?? ""))) {
-    assert.match(step.run, /node scripts\/names\.mjs worker "\{\{slug\}\}" api-production/, step.name);
+    assert.match(step.run, /node scripts\/names\.mjs worker "[a-z0-9{}-]+" api-production/, step.name);
   }
   assert.equal(storeStep("build").env.BUNDLE_ID, bundleId);
   assert.equal(storeStep("state").env.BUNDLE_ID, bundleId);
@@ -1065,3 +1101,4 @@ test("store-review.yml reports the review state even when the reviewer code coul
   const failed = out({ ACTION: "submit", LISTING: "failure" });
   assert.match(failed, /^ok=false$/m);
 });
+// phone-end

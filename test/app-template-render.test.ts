@@ -100,6 +100,63 @@ test("with a web app, apps/web stays and the markers are removed cleanly", async
   expect(text(files, "README.md")).not.toMatch(/<!-- web -->\s*$/m);
 });
 
+test("without a phone app, nothing of it is left: no folder, scripts, workflows or store text", async () => {
+  const files = await renderTemplate({ ...input, web: true, mobile: false });
+  const paths = files.map((file) => file.path);
+  expect(paths.some((path) => path.startsWith("apps/mobile"))).toBe(false);
+  for (const path of [
+    ".github/workflows/store-review.yml",
+    "scripts/store-submit.mjs",
+    "scripts/store-check.mjs",
+    "scripts/fingerprint.mjs",
+    "scripts/native-changed.mjs",
+    "apps/web/src/features/landing/landing.screen.tsx",
+    "README.web-only.md",
+  ]) {
+    expect(paths).not.toContain(path);
+  }
+  // The short README stands in for the long one.
+  expect(text(files, "README.md")).toContain("a web product");
+  expect(text(files, "README.md")).not.toMatch(/Expo|App Store|TestFlight/);
+
+  const root = JSON.parse(text(files, "package.json"));
+  expect(root.devDependencies).not.toHaveProperty("eas-cli");
+  expect(root.devDependencies).not.toHaveProperty("@expo/fingerprint");
+  expect(root.overrides).not.toHaveProperty("react-native");
+  expect(root.scripts.check).not.toContain("store-check");
+  expect(root.scripts.check).toContain("check-migrations");
+
+  for (const path of paths.filter((one) => one.startsWith(".github/workflows/"))) {
+    const body = text(files, path);
+    expect(body, path).not.toMatch(/eas-cli|EXPO_TOKEN|APP_STORE_CONNECT|apps\/mobile|native-changed|maestro/i);
+    expect(body, path).not.toMatch(/^\s*#\s*phone-(start|end)\s*$|#\s*phone\s*$/m);
+  }
+  expect(text(files, "apps/web/src/App.tsx")).not.toContain("Landing");
+  expect(text(files, "apps/web/src/App.tsx")).toContain("<HomeScreen />");
+  expect(text(files, "apps/web/src/store-links.ts")).not.toContain("bundleId");
+  expect(text(files, "AGENTS.md")).not.toContain("on the phone first");
+});
+
+test("with a phone app (the default) every phone file stays and no marker is left", async () => {
+  for (const mobile of [undefined, true]) {
+    const files = await renderTemplate({ ...input, web: true, mobile });
+    const paths = files.map((file) => file.path);
+    expect(paths).toContain("apps/mobile/app.config.ts");
+    expect(paths).toContain(".github/workflows/store-review.yml");
+    expect(paths).toContain("apps/web/src/features/landing/landing.screen.tsx");
+    expect(paths).not.toContain("README.web-only.md");
+    expect(JSON.parse(text(files, "package.json")).devDependencies).toHaveProperty("eas-cli");
+    for (const file of files) {
+      const body = file.bytes.toString("utf8");
+      if (file.path === "src/server/app-template.ts") continue;
+      expect(body, file.path).not.toMatch(/^\s*(#|\/\/|<!--) phone-(start|end)( -->)?\s*$/m);
+      expect(body, file.path).not.toMatch(/(# |\/\/ |<!-- )phone( -->)?\s*$/m);
+    }
+    // No dropped block leaves two blank lines side by side.
+    expect(text(files, "apps/web/src/App.tsx")).not.toMatch(/\n\n\n/);
+  }
+});
+
 test("never renders dependencies, build output or ignored files", async () => {
   const files = await renderTemplate({ ...input, web: true });
   expect(files.some((file) => /(^|\/)(node_modules|dist|\.expo|\.wrangler|coverage)\//.test(file.path))).toBe(false);
@@ -188,8 +245,12 @@ test("a very long owner, name and display name still pass the rendered repositor
   const owner = "o".repeat(39);
   const name = "n".repeat(100);
   const displayName = "D".repeat(100);
-  for (const web of [true, false]) {
-    const files = await renderTemplate({ ...input, owner, name, displayName, web });
+  for (const [web, mobile] of [
+    [true, true],
+    [false, true],
+    [true, false],
+  ] as const) {
+    const files = await renderTemplate({ ...input, owner, name, displayName, web, mobile });
     const scratch = mkdtempSync(join(tmpdir(), "rendered-"));
     try {
       for (const file of files) {

@@ -91,16 +91,47 @@ function asText(bytes: Buffer): string | null {
 
 const leftover = /(?<!\$)\{\{\s*[A-Za-z_]\w*\s*\}\}/;
 
-const webMarker = /[ \t\r]*(?:# web|\/\/ web|<!-- web -->)[ \t\r]*$/;
+// A marker ends a line, in the comment style of its file. "web" lines only belong to a product with a web app and
+// "phone" lines only to one with a phone app. A block of lines sits between "phone-start" and "phone-end" lines.
+const lineMarker = /[ \t\r]*(?:# |\/\/ |<!-- )(web|phone)(?: -->)?[ \t\r]*$/;
+const blockMarker = /^[ \t]*(?:# |\/\/ |<!-- )phone-(start|end)(?: -->)?[ \t\r]*$/;
 
-/** Drops or cleans the lines a web-only marker ends. A kept line loses its marker and the space before it. */
-function applyWebMarkers(content: string, web: boolean): string {
+/** Drops or cleans the lines the markers end. A kept line loses its marker and the space before it. */
+function applyMarkers(content: string, parts: { web: boolean; mobile: boolean }): string {
   const lines: string[] = [];
+  let skipping = false;
+  let afterBlock = false;
   for (const line of content.split("\n")) {
-    if (!webMarker.test(line)) lines.push(line);
-    else if (web) lines.push(line.replace(webMarker, line.endsWith("\r") ? "\r" : ""));
+    const block = blockMarker.exec(line);
+    if (block) {
+      afterBlock = true;
+      skipping = block[1] === "start" && !parts.mobile;
+      continue;
+    }
+    if (skipping) continue;
+    // A block marker never leaves two blank lines side by side.
+    if (afterBlock && line.trim() === "" && lines.at(-1)?.trim() === "") continue;
+    afterBlock = false;
+    const marker = lineMarker.exec(line);
+    if (!marker) lines.push(line);
+    else if (marker[1] === "web" ? parts.web : parts.mobile)
+      lines.push(line.replace(lineMarker, line.endsWith("\r") ? "\r" : ""));
   }
   return lines.join("\n");
+}
+
+/** The root package.json without what only the phone app needs. JSON has no comments, so it is edited as data. */
+function withoutPhone(content: string): string {
+  const root = JSON.parse(content) as {
+    scripts?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    overrides?: Record<string, string>;
+  };
+  for (const name of ["eas-cli", "@expo/fingerprint"]) delete root.devDependencies?.[name];
+  delete root.overrides?.["react-native"];
+  if (root.scripts?.check) root.scripts.check = root.scripts.check.replace(" && node scripts/store-check.mjs", "");
+
+  return `${JSON.stringify(root, null, 2)}\n`;
 }
 
 /** The name as the template shows it: one line, trimmed. The same cleaning `renderTemplate` applies. */
@@ -108,13 +139,40 @@ export function appDisplayName(value: string): string {
   return displayNameShape.parse(value);
 }
 
-export type RenderInput = { directory: string; owner: string; name: string; displayName: string; web: boolean };
+export type RenderInput = {
+  directory: string;
+  owner: string;
+  name: string;
+  displayName: string;
+  web: boolean;
+  /** The phone app. Left out, the product is its web app alone. Defaults to true. */
+  mobile?: boolean;
+};
+
+// Files that only a phone app needs. The folder apps/mobile is left out with them.
+const phoneOnly = new Set([
+  ".github/workflows/store-review.yml",
+  "scripts/fingerprint.mjs",
+  "scripts/fingerprint.test.mjs",
+  "scripts/native-changed.mjs",
+  "scripts/native-changed.test.mjs",
+  "scripts/store-check.mjs",
+  "scripts/store-check.test.mjs",
+  "scripts/store-submit.mjs",
+  "scripts/store-submit.test.mjs",
+  "apps/web/src/features/landing/landing.logic.test.ts",
+  "apps/web/src/features/landing/landing.logic.ts",
+  "apps/web/src/features/landing/landing.screen.test.tsx",
+  "apps/web/src/features/landing/landing.screen.tsx",
+  "apps/web/src/features/landing/use-store-link.ts",
+]);
 
 /** The template's files with placeholders filled. Binary files are passed through unchanged. */
 export async function renderTemplate(input: RenderInput): Promise<{ path: string; bytes: Buffer }[]> {
   const owner = ownerShape.parse(input.owner);
   const name = nameShape.parse(input.name);
   const displayName = displayNameShape.parse(input.displayName);
+  const mobile = input.mobile !== false;
   // Backslash and quote are escaped because the name lands inside quoted strings.
   const quoted = displayName.replace(/[\\"]/g, "\\$&");
   const values: Record<string, string> = {
@@ -130,13 +188,18 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
   const files: { path: string; bytes: Buffer }[] = [];
   for (const path of paths) {
     if (!input.web && (path === "apps/web" || path.startsWith("apps/web/"))) continue;
+    // The short README stands in for the long one when there is no phone app.
+    if (path === "README.web-only.md" && mobile) continue;
+    if (!mobile && path === "README.md") continue;
+    if (!mobile && (phoneOnly.has(path) || path === "apps/mobile" || path.startsWith("apps/mobile/"))) continue;
     const bytes = await readFile(join(input.directory, path));
     const content = asText(bytes);
     if (content === null) {
       files.push({ path, bytes });
       continue;
     }
-    const kept = applyWebMarkers(content, input.web);
+    const kept =
+      path === "package.json" && !mobile ? withoutPhone(content) : applyMarkers(content, { web: input.web, mobile });
     // A function replacer keeps "$&" and friends in a name from being read as patterns.
     const filled = kept.replace(
       /\{\{(name|slug|displayName|bundleId|owner)\}\}/g,
@@ -145,7 +208,10 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
     // A misspelt placeholder would ship as text, so stop. Actions' "dollar double brace" and JSX styles do not match.
     const left = leftover.exec(filled);
     if (left) throw new Error(`${path} still has the placeholder ${left[0]} after rendering.`);
-    files.push({ path, bytes: Buffer.from(filled, "utf8") });
+    files.push({
+      path: !mobile && path === "README.web-only.md" ? "README.md" : path,
+      bytes: Buffer.from(filled, "utf8"),
+    });
   }
   return files;
 }

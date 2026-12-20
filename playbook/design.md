@@ -32,6 +32,8 @@ Then list what is left out, so the person can ask for it.
 
 Every app gets a web app, and its front page tells people where to download the phone app, so leave `repository.web` out of the plan. Set it to false only if the person says they do not want a web page.
 
+Every app also has a phone app. Set `repository.mobile` to false only if the person wants a web product with no phone app at all. Then the web app is the product: design its pages for a browser, at 1280 wide, and leave out everything about stores and downloads.
+
 ## Checklist
 
 Check every screen against this list:
