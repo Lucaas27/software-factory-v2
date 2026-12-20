@@ -1,8 +1,21 @@
 import { colors, radius, spacing } from "@app/ui";
 import { downloadButtons } from "./landing.logic";
+import { useStoreLink } from "./use-store-link";
 
 // The front page: the app's name and where to get it. Pricing, screenshots and more can be added here later.
-export function LandingScreen({ name, links }: { name: string; links: { appStore: string | null } }) {
+export function LandingScreen({
+  name,
+  bundleId,
+  links,
+  fetcher,
+}: {
+  name: string;
+  bundleId: string;
+  links: { appStore: string | null };
+  fetcher?: typeof fetch;
+}) {
+  const appStore = useStoreLink(bundleId, links.appStore, fetcher);
+
   return (
     <main
       style={{
@@ -20,7 +33,7 @@ export function LandingScreen({ name, links }: { name: string; links: { appStore
     >
       <h1 style={{ margin: 0, fontSize: 32 }}>{name}</h1>
       <p style={{ margin: 0, opacity: 0.7 }}>Get the app on your phone.</p>
-      {downloadButtons(links).map((button) => {
+      {downloadButtons({ appStore }).map((button) => {
         const style = {
           display: "inline-block",
           padding: `${spacing.sm}px ${spacing.md}px`,

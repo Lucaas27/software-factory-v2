@@ -224,7 +224,7 @@ is done (the template README has the steps under "First phone build").
 Before approving a product, in your Cloudflare account: enable R2 once (it is free to start, but the account may ask for
 a payment method), or setup fails at the bucket step. The free plan also limits how many Workers and D1 databases an
 account can hold, so setup for a later product can stop once a limit is reached; check the current limits in the
-Cloudflare dashboard before adding many products. Every app also gets its web app, whose front page names the app and links to its store page (`repository.web`
+Cloudflare dashboard before adding many products. Every app also gets its web app, hosted on Cloudflare as a Worker that serves static files (`<app>-web-production`, at your account's `workers.dev` address; no custom domain is set up). Its front page names the app and finds its App Store link by asking Apple for the app by its bundle ID, so it says "coming soon" until the app is live and then links to the store page by itself (`repository.web`
 defaults to true; a plan sets it to false to leave the web app out), and a pull request gets no web preview, because the CI workflow holds no secret. After that the factory reads each app repository's merges with the publish token and tells the Slack
 owner what they did on the phone (see `docs/notifications.md`); no extra setting is needed. Saving a shared secret in Settings
 afterwards copies it into every app repository too.
