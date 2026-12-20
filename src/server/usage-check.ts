@@ -30,7 +30,7 @@ export type UsageDeps = {
   production: Pick<AppProductionStore, "watchable" | "production">;
   watch: Pick<ProductionWatchStore, "warned" | "recordWarning">;
   repositories: { list(): Repository[] };
-  /** Absent without the Cloudflare read token. */
+  /** Absent without the Cloudflare token. */
   cloudflare:
     | {
         account(): Promise<string>;
@@ -38,7 +38,7 @@ export type UsageDeps = {
         quotaLines(account: string, query: { scripts: string[]; from: number; to: number }): Promise<QuotaLine[]>;
       }
     | undefined;
-  /** Absent without the Expo read token. */
+  /** Absent without the Expo token. */
   expo: { usage(): Promise<{ updatesMau?: number; builds?: number }> } | undefined;
   now: () => number;
   /** Tells the owner. Throws when Slack does not take it. */
@@ -384,7 +384,7 @@ export async function checkUsage(deps: UsageDeps): Promise<void> {
     }
   }
 
-  // Without a Cloudflare read token nothing is read or posted: the checklist already says so, as it does for Expo.
+  // Without a Cloudflare token nothing is read or posted: the checklist already says so, as it does for Expo.
   if (deps.cloudflare) {
     await readCloudflare(deps.cloudflare);
   }

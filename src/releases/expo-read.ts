@@ -73,7 +73,7 @@ export function expoRead(options: { token: string; fetcher?: typeof fetch }) {
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
 
-      throw new ExpoReadError(`Expo refused the read token's request (status ${response.status}).`);
+      throw new ExpoReadError(`Expo refused the token's request (status ${response.status}).`);
     }
 
     let body: unknown;
@@ -100,7 +100,7 @@ export function expoRead(options: { token: string; fetcher?: typeof fetch }) {
       const account = accounts.data.meActor.accounts[0];
 
       if (!account) {
-        throw new ExpoReadError("The Expo read token has no account.");
+        throw new ExpoReadError("The Expo token has no account.");
       }
 
       const answer = await ask(usageAnswer, usageQuery, {

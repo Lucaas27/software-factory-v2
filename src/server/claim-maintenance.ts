@@ -11,6 +11,7 @@ import { StorageMaintenance } from "../storage/maintenance.ts";
 import { NotificationStore } from "../storage/notifications.ts";
 import { ReleaseStore } from "../storage/releases.ts";
 import { RepositoryStore } from "../storage/repositories.ts";
+import { SlackStore } from "../storage/slack.ts";
 import { TokenStore } from "../storage/tokens.ts";
 import { activityLog } from "./activity-log.ts";
 import { GithubRenewal } from "./github-renewal.ts";
@@ -69,6 +70,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
   const releases = new ReleaseStore(databasePath);
   const audit = new AuditStore(databasePath);
   const notifications = new NotificationStore(databasePath);
+  const slackOwner = new SlackStore(databasePath);
   const activity = activityLog(databasePath);
   let tokens: TokenStore | undefined;
   // The publish token that opened the pull request also reads whether it was merged. Without one, nothing is asked.
@@ -195,6 +197,7 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     releaseWatch.close();
     tokens?.close();
     notifications.close();
+    slackOwner.close();
     goals.close();
     audit.close();
     activity.close();
@@ -269,10 +272,10 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     }
   };
 
-  // Off unless switched on in the environment. Sending is a side task: it runs apart from the jobs, and a failure
-  // stays here.
-  const slack = readSlackConfig(process.env);
+  // Off unless switched on in the environment. They go through the Slack chat's bot to its owner, so they wait for
+  // that to be set up. Sending is a side task: it runs apart from the jobs, and a failure stays here.
   let notifying = false;
+  let notifyState = "";
   const notifyRound = async () => {
     if (notifying) {
       return;
@@ -281,6 +284,27 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     notifying = true;
 
     try {
+      tokens ??= new TokenStore(databasePath, { secretKey: parseSecretKey(process.env.FACTORY_SECRET_KEY) });
+      const token = tokens.read("slack_bot");
+      const to = slackOwner.owner();
+      const slack = readSlackConfig(process.env, token && to ? { token, to } : null);
+      // Said once per change, not every few seconds.
+      const state = slack.enabled ? `on ${slack.originProblem ?? ""}` : `off ${slack.problem ?? ""}`;
+
+      if (state !== notifyState) {
+        notifyState = state;
+
+        if (slack.enabled) {
+          console.log("[notify] Slack notifications are on");
+
+          if (slack.originProblem) {
+            console.error(`[notify] ${slack.originProblem}`);
+          }
+        } else if (slack.problem) {
+          console.error(`[notify] Slack notifications stay off: ${slack.problem}`);
+        }
+      }
+
       await deliverDue(notifications, slack);
     } catch {
       console.error("Sending notifications failed");
@@ -288,16 +312,6 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
       notifying = false;
     }
   };
-
-  if (slack.enabled) {
-    console.log("[notify] Slack notifications are on");
-
-    if (slack.originProblem) {
-      console.error(`[notify] ${slack.originProblem}`);
-    }
-  } else if (slack.problem) {
-    console.error(`[notify] Slack notifications stay off: ${slack.problem}`);
-  }
 
   let notifyTimer: ReturnType<typeof setInterval> | undefined;
   let renewal: GithubRenewal | null | undefined;
@@ -358,7 +372,8 @@ export function startClaimMaintenance(databasePath: string, mergeChecker?: () =>
     activityTimer = setInterval(printActivity, activityEveryMs);
     activityTimer.unref();
 
-    if (slack.enabled) {
+    // The Slack chat may be set up after the start, so it is the switch in the environment that starts the rounds.
+    if (process.env.FACTORY_NOTIFY_SLACK_ENABLED === "true") {
       notifyTimer = setInterval(() => void notifyRound(), notifyEveryMs);
       notifyTimer.unref();
     }

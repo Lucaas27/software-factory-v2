@@ -28,7 +28,7 @@ import { checkUsage } from "./usage-check.ts";
 // The round that tells the owner, in Slack, what each merge to an app repository did on the phone. It reads GitHub with
 // the publish token and posts as the Slack app to the owner. Without either, or without the owner, it does nothing and
 // marks nothing, so nothing is lost: it follows the repository's commits from the root on once all three are there.
-// The uptime check needs only the owner and the bot token; the error check also needs the Cloudflare read token.
+// The uptime check needs only the owner and the bot token; the error check also needs the Cloudflare token.
 // The error and usage checks call Cloudflare and Expo, which can be slow, so each runs on its own: a round starts it
 // without waiting, and skips it while its last run is still going. A slow answer never delays the uptime check.
 
@@ -142,9 +142,10 @@ export function createReleaseRound(
           );
         }
 
-        // New kinds of error are read from Cloudflare with its own read token, not GitHub. Without the token, or while it
-        // is refused, this step is quiet; a refusal is logged once an hour per cause.
-        const cloudflareToken = tokens.read("cloudflare_read");
+        // New kinds of error are read from Cloudflare with the shared Cloudflare token, not GitHub. Without the token, or
+        // while it is refused (it lacks the read permissions), this step is quiet; a refusal is logged once an hour per
+        // cause.
+        const cloudflareToken = tokens.read("cloudflare");
 
         if (owner && bot && cloudflareToken) {
           start("errors", () =>
@@ -162,10 +163,10 @@ export function createReleaseRound(
           );
         }
 
-        // The daily usage check: Cloudflare's own numbers (read token), Resend's through Workers Logs, Expo's with its read
+        // The daily usage check: Cloudflare's own numbers, Resend's through Workers Logs, Expo's, each with the shared
         // token. It runs without either token and lists what it could not read.
         if (owner && bot) {
-          const expoToken = tokens.read("expo_read");
+          const expoToken = tokens.read("expo");
 
           start("usage", () =>
             checkUsage({

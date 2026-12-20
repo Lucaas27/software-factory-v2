@@ -2,18 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { copySharedSecretsToApps } from "../src/server/product-approval.ts";
 import { AppProductionStore } from "../src/storage/app-production.ts";
 import { openDatabase } from "../src/storage/database.ts";
 import { ProductionWatchStore } from "../src/storage/production-watch.ts";
 import { RepositoryStore } from "../src/storage/repositories.ts";
-import {
-  actionsSecretNames,
-  isSharedSecret,
-  sharedSecretNames,
-  TokenStore,
-  tokenValueFor,
-} from "../src/storage/tokens.ts";
+import { TokenStore } from "../src/storage/tokens.ts";
 
 let dir = "";
 let path = "";
@@ -137,7 +130,7 @@ test("a usage warning is remembered per metric, period and level across restarts
 
 test("migration 069 can run twice and keeps what is stored", () => {
   const tokens = new TokenStore(path, { secretKey: Buffer.alloc(32, 7) });
-  tokens.set("cloudflare_read", "read-token-value-1");
+  tokens.set("cloudflare", "read-token-value-1");
   tokens.close();
   const db = openDatabase(path);
 
@@ -149,8 +142,8 @@ test("migration 069 can run twice and keeps what is stored", () => {
   }
 
   const again = new TokenStore(path, { secretKey: Buffer.alloc(32, 7) });
-  expect(again.read("cloudflare_read")).toBe("read-token-value-1");
-  again.set("expo_read", "expo-read-value-1");
+  expect(again.read("cloudflare")).toBe("read-token-value-1");
+  again.set("expo", "expo-read-value-1");
   again.close();
   use((s) => s.recordWarning("m", "p", 1, t0));
   expect(use((s) => s.warned("m", "p", 1))).toBe(true);
@@ -183,45 +176,4 @@ test("addresses fill only the fields given and keep the last good value", () => 
     production.close();
     repositories.close();
   }
-});
-
-test("the read tokens are factory-only: not shared, not copied, not in the checklist's secret list", async () => {
-  expect(isSharedSecret("cloudflare_read")).toBe(false);
-  expect(isSharedSecret("expo_read")).toBe(false);
-  expect(sharedSecretNames).not.toContain("cloudflare_read");
-  expect(sharedSecretNames).not.toContain("expo_read");
-  expect(Object.keys(actionsSecretNames)).not.toContain("cloudflare_read");
-  expect(Object.keys(actionsSecretNames)).not.toContain("expo_read");
-  expect(tokenValueFor("cloudflare_read")).toBe(tokenValueFor("cloudflare"));
-
-  const puts: Record<string, string>[] = [];
-  const values: Record<string, string> = {
-    cloudflare: "cf-1",
-    expo: "expo-1",
-    cloudflare_read: "cf-read-1",
-    expo_read: "expo-read-1",
-  };
-  await copySharedSecretsToApps({
-    app: {
-      shared: { missing: () => [], read: (name) => values[name] },
-      putSecrets: async (input) => void puts.push(input.secrets),
-    },
-    apps: {
-      appRepositories: () => [
-        {
-          id: "1",
-          owner: "acme",
-          name: "a",
-          defaultBranch: "main",
-          releasedSha: null,
-          lastOkSha: null,
-          lastOkAt: null,
-          lastFailedAt: null,
-        },
-      ],
-    },
-  });
-
-  expect(puts).toEqual([{ CLOUDFLARE_API_TOKEN: "cf-1", EXPO_TOKEN: "expo-1" }]);
-  expect(JSON.stringify(puts)).not.toContain("read-1");
 });

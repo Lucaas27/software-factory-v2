@@ -41,13 +41,21 @@ test("the deploy step never prints its secrets", () => {
   const steps = ci.jobs.deploy!.steps ?? [];
   const script = steps.map((step) => step.run ?? "").join("\n");
 
-  expect(script).not.toMatch(/echo[^\n]*\$\{?(DEPLOY_SECRET|ACCESS_CLIENT_SECRET|ACCESS_CLIENT_ID)/);
+  expect(script).not.toMatch(/echo[^\n]*\$\{?DEPLOY_SECRET/);
   expect(script).not.toContain("set -x");
   for (const step of steps) {
     for (const value of Object.values(step.env ?? {})) {
       expect(value.startsWith("${{ secrets.") || !/secret/i.test(value)).toBe(true);
     }
   }
+});
+
+test("the deploy request needs no Cloudflare service token, only the signed body", () => {
+  const steps = ci.jobs.deploy!.steps ?? [];
+  const everything = JSON.stringify(steps);
+
+  expect(everything).not.toMatch(/ACCESS_CLIENT|CF-Access/i);
+  expect(everything).toContain("x-factory-signature");
 });
 
 test("the image carries the commit it was built from", () => {

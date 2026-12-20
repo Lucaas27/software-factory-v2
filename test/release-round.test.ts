@@ -40,7 +40,7 @@ function open(
   if (options.bot !== false) tokens.set("slack_bot", "xoxb-bot-token-1");
   if (options.publish !== false) tokens.set("github_publish", "gh-publish-token-1");
 
-  if (options.read === true) tokens.set("cloudflare_read", "cf-read-token-1");
+  if (options.read === true) tokens.set("cloudflare", "cf-read-token-1");
 
   const log = {
     cloudflare: [] as string[],
@@ -259,7 +259,7 @@ test("new production errors are told without the GitHub publish token, and only 
   expect(log.posts.filter((post) => post.text === "New errors in production.")).toHaveLength(1);
 });
 
-test("without the Cloudflare read token the error check is skipped and asks nothing", async () => {
+test("without the Cloudflare token the error check is skipped and asks nothing", async () => {
   const { round, log, path, repository } = open({ publish: false });
   setUp(path, repository.id);
 

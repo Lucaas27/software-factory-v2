@@ -1,3 +1,5 @@
+import { postMessage, SlackApiError, type SlackFetch } from "../slack/client.ts";
+import type { SlackText } from "../slack/messages.ts";
 import type {
   LeadAlert,
   NotificationStore,
@@ -6,14 +8,15 @@ import type {
   OutboxPolicy,
 } from "../storage/notifications.ts";
 
-// Tells the owner, in a private Slack channel, that a job needs a look. It is an alert, not a request: the message
+// Tells the owner, as a direct message from the Slack app, that a job needs a look. It is an alert, not a request: the message
 // carries no job text except the one short summary a person typed on purpose for Slack, and the receiver must check
 // the signed-in dashboard before it acts.
 
 export type SlackConfig =
   | { enabled: false; problem?: string }
+  // `token` is the Slack app's bot token and `to` the owner's member ID, both from the Slack chat's setup.
   // `origin` is the dashboard's own public origin. Without a valid one the alert still goes out, with no link.
-  | { enabled: true; webhookUrl: string; origin?: string; originProblem?: string };
+  | { enabled: true; token: string; to: string; origin?: string; originProblem?: string };
 
 /** The only address a link may point to: the configured https origin of this dashboard, with nothing else on it. */
 export function readTrustedOrigin(raw: string | undefined): { origin: string } | { problem: string } {
@@ -40,9 +43,6 @@ export function readTrustedOrigin(raw: string | undefined): { origin: string } |
     return { problem: "FACTORY_PUBLIC_ORIGIN is not a plain https origin, so alerts have no job link" };
   }
 }
-
-/** Slack's own host for incoming webhooks. Nothing else is ever called. */
-const slackHost = "hooks.slack.com";
 
 export const defaultPolicy: OutboxPolicy = {
   maxAttempts: 6,
@@ -76,47 +76,27 @@ const sentences: Record<NotifiedStatus, string> = {
 };
 
 /**
- * Off unless FACTORY_NOTIFY_SLACK_ENABLED is exactly "true" and FACTORY_NOTIFY_SLACK_WEBHOOK_URL is a Slack
- * incoming-webhook address. The address is a secret: a problem names the setting, never its value.
+ * Whether job alerts are on: switched on in the environment, and the Slack chat is set up (a bot token and the owner),
+ * since the alerts are sent through it. Without the chat, the problem says so.
  */
-export function readSlackConfig(env: Record<string, string | undefined>): SlackConfig {
+export function readSlackConfig(
+  env: Record<string, string | undefined>,
+  target: { token: string; to: string } | null,
+): SlackConfig {
   if (env.FACTORY_NOTIFY_SLACK_ENABLED !== "true") {
     return { enabled: false };
   }
 
-  const raw = env.FACTORY_NOTIFY_SLACK_WEBHOOK_URL;
-
-  if (!raw) {
-    return { enabled: false, problem: "FACTORY_NOTIFY_SLACK_WEBHOOK_URL is not set" };
-  }
-
-  let url: URL;
-
-  try {
-    url = new URL(raw);
-  } catch {
-    return { enabled: false, problem: "FACTORY_NOTIFY_SLACK_WEBHOOK_URL is not a web address" };
-  }
-
-  if (
-    url.protocol !== "https:" ||
-    url.hostname !== slackHost ||
-    url.port !== "" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    !url.pathname.startsWith("/services/")
-  ) {
-    return {
-      enabled: false,
-      problem: `FACTORY_NOTIFY_SLACK_WEBHOOK_URL must be an https://${slackHost}/services/... address`,
-    };
+  if (!target) {
+    return { enabled: false, problem: "the Slack chat has no bot token or owner yet (see Settings, Slack)" };
   }
 
   const origin = readTrustedOrigin(env.FACTORY_PUBLIC_ORIGIN);
 
   return {
     enabled: true,
-    webhookUrl: url.toString(),
+    token: target.token,
+    to: target.to,
     ...("origin" in origin ? { origin: origin.origin } : { originProblem: origin.problem }),
   };
 }
@@ -230,41 +210,39 @@ export function slackMessage(entry: OutboxEntry, origin?: string): SlackMessage 
 /** `retry` is a failure that may pass; `refused` is one that will not. */
 export type SendResult = { outcome: "sent" } | { outcome: "retry"; waitMs?: number } | { outcome: "refused" };
 
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+export type Fetch = SlackFetch;
 
-const sendTimeoutMs = 10_000;
+// Slack's words for trouble on its side or on the way there, which a later try may get past.
+const passing = new Set([
+  "unreachable",
+  "ratelimited",
+  "internal_error",
+  "service_unavailable",
+  "fatal_error",
+  "request_timeout",
+]);
 // A server asking for a longer wait than this is treated as asking for this long.
 const longestWaitMs = 15 * 60 * 1_000;
 
-/** One post to the webhook. It never follows a redirect, never reads the reply and never throws. */
-export async function postToSlack(webhookUrl: string, message: object, fetcher: Fetch = fetch): Promise<SendResult> {
+/** One message to the owner. It never throws. A refused token, an unknown person or a message Slack will not take is not retried. */
+export async function postToOwner(
+  config: { token: string; to: string },
+  message: object,
+  fetcher: Fetch = fetch,
+): Promise<SendResult> {
   try {
-    const response = await fetcher(webhookUrl, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(message),
-      signal: AbortSignal.timeout(sendTimeoutMs),
-    });
-    await response.body?.cancel().catch(() => {});
+    await postMessage(config.token, config.to, message as SlackText, fetcher);
 
-    if (response.status >= 200 && response.status < 300) {
-      return { outcome: "sent" };
-    }
-
-    if (response.status === 429) {
-      const seconds = Number(response.headers.get("retry-after"));
-
-      return Number.isFinite(seconds) && seconds > 0
-        ? { outcome: "retry", waitMs: Math.min(seconds * 1_000, longestWaitMs) }
+    return { outcome: "sent" };
+  } catch (error) {
+    // Nothing from the error is kept beyond Slack's short code: nothing in it can carry the token.
+    if (error instanceof SlackApiError && passing.has(error.code)) {
+      return error.retryAfter
+        ? { outcome: "retry", waitMs: Math.min(error.retryAfter * 1_000, longestWaitMs) }
         : { outcome: "retry" };
     }
 
-    // A redirect, a wrong address or a revoked webhook will not mend by trying again.
-    return response.status === 408 || response.status >= 500 ? { outcome: "retry" } : { outcome: "refused" };
-  } catch {
-    // Nothing from the error is kept: it can carry the address.
-    return { outcome: "retry" };
+    return error instanceof SlackApiError ? { outcome: "refused" } : { outcome: "retry" };
   }
 }
 
@@ -286,7 +264,7 @@ export async function deliverDue(
   const policy = options.policy ?? defaultPolicy;
 
   for (const entry of store.claimDue(now(), policy, options.limit)) {
-    const result = await postToSlack(config.webhookUrl, slackMessage(entry, config.origin), options.fetcher);
+    const result = await postToOwner(config, slackMessage(entry, config.origin), options.fetcher);
 
     if (result.outcome === "sent") {
       store.markSent(entry.eventId);

@@ -15,7 +15,8 @@ afterEach(() => {
 
 const slack: SlackConfig = {
   enabled: true,
-  webhookUrl: "https://hooks.slack.com/services/T000/B000/not-a-real-secret",
+  token: "xoxb-test-value",
+  to: "U1OWNER",
   origin: "https://factory.example.com",
 };
 
@@ -38,7 +39,7 @@ function setup(options: { on?: boolean } = {}) {
       fetcher: async (_url, init) => {
         const all = String(init.body);
         bodies.push({ text: (JSON.parse(all) as { text: string }).text, all });
-        return new Response("ok");
+        return Response.json({ ok: true, channel: "D1", ts: "1.1" });
       },
     });
 

@@ -90,10 +90,13 @@ calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, an
 1. CI's `deploy` job runs after the other jobs pass on a push to `main`. It sends `POST /api/v1/deploy` with the commit,
    `refs/heads/main` and the time, signed with `FACTORY_DEPLOY_SECRET` (header `x-factory-signature: sha256=<hmac>`).
    Its secrets live in the GitHub environment `factory-production`, which only `main` can use.
-2. Cloudflare Access lets the request through only with the deploy service token. The dashboard then checks the
-   signature, that the time is within 5 minutes and that it asks for `main`, and leaves `deploy/request.json` in its
-   data volume. That is all it does: it cannot run anything on the host. Without `FACTORY_DEPLOY_SECRET` (or with one
-   shorter than 32 characters) the address answers 404.
+2. Cloudflare Access lets requests to that one path through without a sign-in (a Bypass policy), because the request
+   carries its own proof. The dashboard checks the signature over the exact bytes sent, that the time is within 5
+   minutes and that it asks for `main`, and leaves `deploy/request.json` in its data volume. That is all it does: it
+   cannot run anything on the host. Without `FACTORY_DEPLOY_SECRET` (or with one shorter than 32 characters) the
+   address answers 404, and a body of more than 4 KB is refused unread. Anyone else gets "unauthorized" and nothing
+   happens. The secret is 64 random hex characters that only the server and GitHub hold; a request copied within its 5
+   minutes can at most deploy `main` again.
 3. On the host, the systemd unit `factory-deploy.path` notices the file and starts `factory-deploy.service`, which runs
    `scripts/deploy-watch.sh`: it takes the request, runs `scripts/deploy.sh` (which pulls `main` itself, so a request
    can never deploy anything else) and leaves `deploy/result.json`. The whole output is added to
@@ -114,16 +117,15 @@ calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, an
    ```
 
 2. Install the watcher, as root, from the install folder with the factory running: `sudo scripts/install-deploy-watch.sh`.
-3. In Cloudflare Zero Trust, under Access, create a **service token** (for example `factory-deploy`). Then add a
-   **self-hosted application** for the factory's hostname with the path `api/v1/deploy`, and one policy with the
-   action **Service Auth** that includes only that service token. A path's own application takes precedence over the
-   one for the whole hostname, so the rest of the factory keeps its usual sign-in.
+3. In Cloudflare Zero Trust, under Access controls, Applications, add a **self-hosted application** for the factory's
+   hostname with the path `api/v1/deploy`, and one policy with the action **Bypass** that includes **Everyone**. A
+   path's own application takes precedence over the one for the whole hostname, so the rest of the factory keeps its
+   usual sign-in.
 4. In GitHub, under the repository's Settings, Environments, create `factory-production`, allow only the `main`
-   branch, and add four environment secrets: `FACTORY_DEPLOY_URL` (`https://<factory hostname>/api/v1/deploy`),
-   `FACTORY_DEPLOY_SECRET` (the value in `deploy.env`), `FACTORY_ACCESS_CLIENT_ID` and `FACTORY_ACCESS_CLIENT_SECRET`
-   (the service token's).
+   branch, and add two environment secrets: `FACTORY_DEPLOY_URL` (`https://<factory hostname>/api/v1/deploy`) and
+   `FACTORY_DEPLOY_SECRET` (the value in `deploy.env`).
 
-Until all four secrets are set, the `deploy` job only notes that the automatic deploy is not set up. To stop automatic
+Until both secrets are set, the `deploy` job only notes that the automatic deploy is not set up. To stop automatic
 deploys, run `sudo systemctl disable --now factory-deploy.path`; `scripts/deploy.sh` by hand still works as before.
 
 **Which commit runs.** `GET /api/v1/info` (signed in) answers
@@ -147,8 +149,8 @@ In `.env` for Compose, or the service environment otherwise (see `.env.example`)
 - One complete GitHub or OIDC group. GitHub needs the numeric account ID and the callback `/auth/callback/github`
   (OIDC: `/auth/callback/oidc`). Leave unused variables unset, not empty.
 
-- Optional: Slack alerts for job changes, off by default (`FACTORY_NOTIFY_SLACK_ENABLED`,
-  `FACTORY_NOTIFY_SLACK_WEBHOOK_URL`), set in `notify.env`, not `.env`. See [notifications.md](notifications.md).
+- Optional: Slack alerts for job changes, off by default (`FACTORY_NOTIFY_SLACK_ENABLED=true`). They are sent by the
+  Slack app set up in Settings, so there is no address or token to keep. See [notifications.md](notifications.md).
 
 In the image, agents run as a user of their own and work in the `factory-agent` volume; `/data` is closed to them
 (`docs/worker.md`). The `prepare` service sets this up before each start, and on the first start after upgrading copies
@@ -174,29 +176,26 @@ Program). They are sealed like the other tokens and copied to each new app repos
 **Sessions.** A sign-in ends after 7 days without use, and after 30 days at most. An open dashboard then goes to the
 sign-in page. A proxy in front (such as Cloudflare Access) keeps its own, separate session length.
 
-**Read-only tokens for watching production.** Settings has another group, "Watching production", with two tokens that
-only the factory uses. They are never copied to an app repository and no agent sees them. Without them nothing breaks:
-uptime checks still run, but errors and usage are not read, nothing is posted about the missing token, and the app's
-checklist says which token is missing. Make
-each one with exactly these permissions and nothing more:
+**Watching production.** The factory reads errors and usage with the shared Cloudflare and Expo tokens above, so there
+is nothing more to paste. Without a working token nothing breaks: uptime checks still run, but errors and usage are not
+read, nothing is posted about it, and the app's checklist says what is missing. Give the tokens what the checks need:
 
-1. **Cloudflare read token** (`cloudflare_read`). In the Cloudflare dashboard go to My Profile, API Tokens, Create Token,
-   Create Custom Token. Give it two permissions, both under Account: **Account Analytics: Read** and **Workers
+1. **Cloudflare token.** In the Cloudflare dashboard go to My Profile, API Tokens and edit the token. Next to the
+   Workers, D1, R2 and DNS permissions it needs two more, both under Account: **Account Analytics: Read** and **Workers
    Observability: Read** (shown as "Workers Observability" in the list). Under Account Resources choose Include and the
-   one account the apps live in, not "All accounts". Add no Zone or User permission and no write permission. Paste it in
-   Settings, "Watching production", "Cloudflare read token". The factory finds the account with `GET /accounts`, and
-   there must be exactly one; the checklist item "The Cloudflare read token works" says why if not.
-2. **Expo read token** (`expo_read`). On expo.dev open the account's Access tokens settings page, under Robot users
-   create a robot with the Viewer role, then create an access token for it. Do not use a personal token. Paste it in
-   Settings, "Watching production", "Expo read token". Expo's billing pages are for Owners and Admins, so if the
-   checklist says the Expo read token cannot read usage, an Admin robot may be needed. That is your call, because Admin
-   can do more.
+   one account the apps live in, not "All accounts". The factory finds the account with `GET /accounts`, and there must
+   be exactly one; the checklist item "The Cloudflare token can read errors and usage" says why if not.
+2. **Expo token.** The same access token the apps build with. If the checklist says it cannot read usage, Expo's
+   billing pages are for Owners and Admins, so the token may need that role. That is your call, because Admin can do
+   more.
 
-The checklist items "The Cloudflare read token works" and "The Expo read token works" call each token once, live, every
-time the checklist is shown. Whether an analytics-only token may call `GET /accounts`, and whether a viewer robot may
-read Expo's usage, has not been tried on a real account: see the unproven list in [HANDOFF](HANDOFF.md). If a token stops
-working (revoked, expired), every check that needs it stops quietly, the cause is logged, and the daily usage message
-says "Could not read" until you replace it in Settings. A token that was never set is not reported daily.
+The checklist items "The Cloudflare token can read errors and usage" and "The Expo token can read usage" call each
+token once, live, every time the checklist is shown. Whether a token with these permissions may call `GET /accounts`,
+and whether an Expo token may read usage, has not been tried on a real account: see the unproven list in
+[HANDOFF](HANDOFF.md). If a token stops working (revoked, expired, a permission removed), every check that needs it
+stops quietly, the cause is logged, and the daily usage message says "Could not read" until you fix it in Settings. A
+token that was never set is not reported daily. An earlier version had two separate read-only tokens; a migration
+removed them, so delete them in Cloudflare and Expo if you made them.
 
 **GitHub access.** Signing in with GitHub asks for the `repo` and `workflow` scopes and keeps that token, sealed, for
 issues, branches, pull requests and releases, so no token is pasted. It reaches every repository your account can,

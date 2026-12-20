@@ -5,11 +5,14 @@ import type { SlackText } from "./messages.ts";
 
 export class SlackApiError extends Error {
   readonly code: string;
+  /** Seconds Slack asked to wait before another try, when it said so (a rate limit). */
+  readonly retryAfter: number | undefined;
 
-  constructor(code: string) {
+  constructor(code: string, retryAfter?: number) {
     super(`Slack answered ${code}`);
     this.name = "SlackApiError";
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -28,6 +31,7 @@ const answer = z.object({
 
 async function call(token: string, method: string, body: object, fetcher: SlackFetch) {
   let parsed: z.infer<typeof answer>;
+  let wait: number | undefined;
 
   try {
     const response = await fetcher(`https://slack.com/api/${method}`, {
@@ -37,6 +41,8 @@ async function call(token: string, method: string, body: object, fetcher: SlackF
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
+    const seconds = Number(response.headers.get("retry-after"));
+    wait = Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
     parsed = answer.parse(await response.json());
   } catch {
     throw new SlackApiError("unreachable");
@@ -44,7 +50,10 @@ async function call(token: string, method: string, body: object, fetcher: SlackF
 
   if (!parsed.ok) {
     // Slack's codes are words with underscores; anything else is not repeated.
-    throw new SlackApiError(parsed.error && /^[a-z0-9_]{1,80}$/.test(parsed.error) ? parsed.error : "unknown_error");
+    throw new SlackApiError(
+      parsed.error && /^[a-z0-9_]{1,80}$/.test(parsed.error) ? parsed.error : "unknown_error",
+      wait,
+    );
   }
 
   return parsed;
