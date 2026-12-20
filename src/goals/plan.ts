@@ -238,7 +238,8 @@ const designPackRules = [
   "Screens link to each other as the app would. Each screen with data has a small state switcher of links to " +
     "<screen>-empty.html, <screen>-loading.html and <screen>-error.html, and back.",
   "Lay pages out for a phone 390 wide. If the product has a web app, the same pages also lay out at 1280 wide, and " +
-    "your self-review checks that width too.",
+    "your self-review checks that width too. A product with no phone app is laid out at 1280 wide, and 390 wide only " +
+    "so it still reads on a small screen.",
   "Before you finish, follow the self-review in the design playbook. Save a screenshot of every screen, at 390×844, " +
     "as shots/<screen>.png (shots/home.png for home.html).",
   "Earlier versions of this design, if any, are in the folder named in the FACTORY_DESIGN_VERSIONS environment " +

@@ -61,13 +61,19 @@ function open() {
   const fail: { create?: Error; commit?: Error } = {};
   const logged: string[] = [];
   const marked: string[] = [];
+  const phones: boolean[] = [];
   const auditLog: { action: string; summary: string }[] = [];
   const deps: ProductApprovalDeps = {
     goals: f.goals,
     designs,
     repositories: f.repositories,
     lead: f.lead,
-    apps: { markApp: (id) => marked.push(id) },
+    apps: {
+      markApp: (id, options) => {
+        marked.push(id);
+        phones.push(options?.phone !== false);
+      },
+    },
     log: (entry) => {
       logged.push(entry.action);
       auditLog.push({ action: entry.action, summary: entry.summary });
@@ -113,7 +119,7 @@ function open() {
     return goal;
   };
 
-  return { ...f, designs, deps, calls, created, commits, fail, logged, marked, product, auditLog };
+  return { ...f, designs, deps, calls, created, commits, fail, logged, marked, phones, product, auditLog };
 }
 
 /** Fakes for what a new product's app needs: shared secrets, the template, GitHub's secrets and workflow calls. */
@@ -135,7 +141,7 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
   };
   const app: ProductApp = {
     shared: {
-      missing: () => (["cloudflare", "expo"] as TokenName[]).filter((name) => values[name] === undefined),
+      missing: (needed = ["cloudflare", "expo"] as TokenName[]) => needed.filter((name) => values[name] === undefined),
       read: (name) => values[name],
     },
     scopes: async () => {
@@ -491,6 +497,26 @@ test("a new product with a missing shared secret is refused before anything is c
   expect(state.scopeChecks).toBe(0);
   expect(f.goals.get(goal.id)?.repositoryId).toBe(NEW_PROJECT_ID);
   expect(f.goals.get(goal.id)?.state).toBe("draft");
+});
+
+test("a web-only product needs no Expo token, and is marked as having no phone app", async () => {
+  const f = open();
+  withApp(f, { expo: undefined });
+  const webOnly = { ...plan, repository: { ...plan.repository, mobile: false } };
+  const goal = f.product("new", { written: webOnly });
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(webOnly));
+
+  expect(f.phones).toEqual([false]);
+});
+
+test("a product with a phone app is still refused without the Expo token, and is marked with a phone app", async () => {
+  const f = open();
+  withApp(f);
+  const goal = f.product("new");
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.phones).toEqual([true]);
 });
 
 test("both missing secrets are named", async () => {

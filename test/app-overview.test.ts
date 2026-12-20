@@ -206,3 +206,16 @@ test("what the watchers know is carried along: uptime, and the error kinds of bo
   expect(apps[0]?.watching.uptime.web).toBeNull();
   expect(apps[0]?.watching.errors).toEqual([{ stage: "production", sample: "TypeError: x", count: 3, lastSeen: 2 }]);
 });
+
+test("a web-only app is marked, and never has a store state even when one was stored", async () => {
+  const stored = { state: "approved", version: "1.0.0", appId: "123", reason: null };
+  const found = await appOverview(
+    deps({
+      apps: () => [{ ...app, phone: false }],
+      submission: () => stored as never,
+    }),
+  );
+
+  expect(found.apps[0]).toMatchObject({ phone: false, store: null });
+  expect((await appOverview(deps())).apps[0]).toMatchObject({ phone: true });
+});

@@ -42,6 +42,7 @@ test("only repositories marked as apps are listed, with the last announced commi
         lastOkSha: null,
         lastOkAt: null,
         lastFailedAt: null,
+        phone: true,
       },
     ]);
 
@@ -110,4 +111,22 @@ test("staging's last ok commit and last failure are kept", () =>
       lastOkAt: "2026-12-18T10:00:00.000Z",
       lastFailedAt: "2026-12-18T11:00:00.000Z",
     });
+  }));
+
+test("an app has a phone app unless it was marked web only, and marking again keeps the choice it names", () =>
+  withStores(({ repositories, apps }) => {
+    const both = repositories.ensure(input("both"));
+    const web = repositories.ensure(input("web"));
+    apps.markApp(both.id);
+    apps.markApp(web.id, { phone: false });
+
+    expect(repositories.hasPhoneApp(both.id)).toBe(true);
+    expect(repositories.hasPhoneApp(web.id)).toBe(false);
+    // A repository that is not an app has no phone app to speak of.
+    expect(repositories.hasPhoneApp(repositories.ensure(input("plain")).id)).toBe(false);
+
+    apps.markApp(web.id, { phone: false });
+    expect(repositories.hasPhoneApp(web.id)).toBe(false);
+    expect(apps.appRepositories().find((one) => one.name === "web")).toMatchObject({ phone: false });
+    expect(apps.appRepositories().find((one) => one.name === "both")).toMatchObject({ phone: true });
   }));

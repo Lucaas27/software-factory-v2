@@ -18,6 +18,7 @@ const app = (extra: Partial<AppOverview> = {}): AppOverview => ({
   name: "Streaks",
   slug: "streaks",
   github: "https://github.com/acme/Streaks",
+  phone: true,
   bundleIds: { production: "app.acme.streaks", staging: "app.acme.streaks.staging" },
   databases: { production: "streaks-production", staging: "streaks-staging", productionId: "0123abcd-0123" },
   setup: "done",
@@ -140,4 +141,18 @@ it("says why there is no staging address, and still lists the apps, when Cloudfl
 
 it("says so when there are no apps", () => {
   expect(render([])).toContain("No apps yet");
+});
+
+it("a web-only app says so and has no App Store or bundle ID lines", () => {
+  const html = render([app({ phone: false, store: null })]);
+
+  expect(html).toContain("Web only");
+  expect(html).not.toContain("App Store");
+  expect(html).not.toContain("app.acme.streaks");
+  expect(html).toContain("streaks-production");
+
+  const withPhone = render([app()]);
+  expect(withPhone).toContain("App Store");
+  expect(withPhone).toContain("app.acme.streaks");
+  expect(withPhone).not.toContain("Web only");
 });

@@ -107,7 +107,14 @@ function world(
     uptime: () => ({ failures: 0, downSince: null, announcedDown: false, checkedAt: 1 }),
     ...over.watching,
   };
-  return { github, store, calls, watching, run: () => appChecklist(repository, github, store, watching) };
+  return {
+    github,
+    store,
+    calls,
+    watching,
+    run: () => appChecklist(repository, github, store, watching),
+    runWebOnly: () => appChecklist({ ...repository, phone: false }, github, store, watching),
+  };
 }
 
 const byItem = (items: Awaited<ReturnType<typeof appChecklist>>, part: string) => {
@@ -132,6 +139,23 @@ test("there are eleven items in order", async () => {
     "The Expo token can read usage",
     "App Review contact given",
   ]);
+});
+
+test("a web-only app has the seven items that need no phone app, and needs only the Cloudflare secret", async () => {
+  const w = world({ secrets: ["CLOUDFLARE_API_TOKEN"], watching: { expo: null } });
+  const items = await w.runWebOnly();
+  expect(items.map((entry) => entry.item)).toEqual([
+    "Shared secrets are set",
+    "Staging is set up",
+    "Staging works",
+    "Production is set up",
+    "Production release",
+    "Production is being watched",
+    "The Cloudflare token can read errors and usage",
+  ]);
+  expect(byItem(items, "shared secrets").state).toBe("done");
+  // The phone's config file and the Apple key are never read for it.
+  expect(w.calls).not.toContain("file");
 });
 
 test("item 11: the App Review contact is the owner's until it is stored with all four fields", async () => {

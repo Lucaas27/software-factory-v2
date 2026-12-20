@@ -93,6 +93,7 @@ function AppCard({ app }: { app: AppOverview }) {
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           {app.name} {setupBadge(app)}
+          {!app.phone && <Badge>Web only</Badge>}
         </CardTitle>
         <p className="m-0 text-xs text-muted-foreground">
           <a href={app.github} className="text-primary" target="_blank" rel="noreferrer">
@@ -155,29 +156,35 @@ function AppCard({ app }: { app: AppOverview }) {
               </ul>
             )}
           </Row>
-          <Row label="App Store">
-            {app.store ? (
-              <>
-                {app.store.state.replace("_", " ")}
-                {app.store.version && `, version ${app.store.version}`}
-                {app.store.link && (
-                  <>
-                    {" "}
-                    <a href={app.store.link} className="text-primary" target="_blank" rel="noreferrer">
-                      Store page
-                    </a>
-                  </>
-                )}
-                {app.store.reason && ` (${app.store.reason})`}
-              </>
-            ) : (
-              "Not submitted"
-            )}
-          </Row>
+          {app.phone && (
+            <Row label="App Store">
+              {app.store ? (
+                <>
+                  {app.store.state.replace("_", " ")}
+                  {app.store.version && `, version ${app.store.version}`}
+                  {app.store.link && (
+                    <>
+                      {" "}
+                      <a href={app.store.link} className="text-primary" target="_blank" rel="noreferrer">
+                        Store page
+                      </a>
+                    </>
+                  )}
+                  {app.store.reason && ` (${app.store.reason})`}
+                </>
+              ) : (
+                "Not submitted"
+              )}
+            </Row>
+          )}
           <Row label="Identifiers">
             <span className="font-mono text-xs">
-              {app.bundleIds.production} · {app.bundleIds.staging}
-              <br />
+              {app.phone && (
+                <>
+                  {app.bundleIds.production} · {app.bundleIds.staging}
+                  <br />
+                </>
+              )}
               D1 {app.databases.production}
               {app.databases.productionId && ` (${app.databases.productionId})`} · {app.databases.staging}
             </span>

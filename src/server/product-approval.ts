@@ -14,10 +14,12 @@ import type { RepositoryStore } from "../storage/repositories.ts";
 import {
   actionsSecretNames,
   missingSharedSecrets,
+  requiredSharedSecrets,
   sharedSecretLabel,
   sharedSecretNames,
   type TokenName,
   type TokenStore,
+  webOnlySharedSecrets,
 } from "../storage/tokens.ts";
 import { appDisplayName, bundleId, renderTemplate } from "./app-template.ts";
 
@@ -36,7 +38,7 @@ type Repo = { owner: string; name: string };
 
 /** What a new product's app needs. Secrets and the owner's GitHub token are read when called, never kept. */
 export type ProductApp = {
-  shared: { missing(): TokenName[]; read(name: TokenName): string | undefined };
+  shared: { missing(needed?: readonly TokenName[]): TokenName[]; read(name: TokenName): string | undefined };
   /** The scopes GitHub lists for the owner's token (x-oauth-scopes), or undefined when it lists none. */
   scopes(): Promise<string[] | undefined>;
   appFiles(input: Repo & { displayName: string; web: boolean; mobile: boolean }): Promise<CommitInput["files"]>;
@@ -126,7 +128,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
   const app = goal.design === "new" ? deps.app : undefined;
 
   if (app) {
-    await checkBeforeCreating(app, goal.title, plan.repository?.name);
+    await checkBeforeCreating(app, goal.title, plan.repository?.name, plan.repository?.mobile !== false);
   }
 
   let repositoryId = goal.repositoryId;
@@ -171,7 +173,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
       const where = { owner: repository.owner, name: repository.name };
       const displayName = appDisplayName(goal.title);
       // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
-      deps.apps?.markApp(repositoryId);
+      deps.apps?.markApp(repositoryId, { phone: plan.repository?.mobile !== false });
       const template = await app.appFiles({
         ...where,
         displayName,
@@ -244,9 +246,15 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
 }
 
 /** Everything a new product's app needs is checked here, before the first call that creates anything. */
-async function checkBeforeCreating(app: ProductApp, title: string, repositoryName: string | undefined): Promise<void> {
+async function checkBeforeCreating(
+  app: ProductApp,
+  title: string,
+  repositoryName: string | undefined,
+  phone: boolean,
+): Promise<void> {
+  // A web-only product has no Expo build to make, so it does not need the Expo token.
   const missing = app.shared
-    .missing()
+    .missing(phone ? requiredSharedSecrets : webOnlySharedSecrets)
     .filter((name): name is SharedName => sharedSecretNames.includes(name as SharedName));
 
   if (missing.length > 0) {
@@ -405,7 +413,7 @@ export function accountToken(tokens: Pick<TokenStore, "read">): string {
 /** The template, secrets and workflow calls for a new product's app. */
 export function githubApp(tokens: Pick<TokenStore, "read">, fetcher: typeof fetch = fetch): ProductApp {
   return {
-    shared: { missing: () => missingSharedSecrets(tokens), read: (name) => tokens.read(name) },
+    shared: { missing: (needed) => missingSharedSecrets(tokens, needed), read: (name) => tokens.read(name) },
     scopes: async () => {
       const token = tokens.read("github_account");
 

@@ -2,7 +2,7 @@ import { ActionsSecretError } from "../scm/github-secrets.ts";
 import { watchableHost } from "../server/production-uptime.ts";
 import type { AppProduction, ProductionRelease } from "../storage/app-production.ts";
 import type { UptimeTarget } from "../storage/production-watch.ts";
-import { actionsSecretNames, requiredSharedSecrets } from "../storage/tokens.ts";
+import { actionsSecretNames, requiredSharedSecrets, webOnlySharedSecrets } from "../storage/tokens.ts";
 import { CloudflareReadError } from "./cloudflare-read.ts";
 import { ExpoReadError, type ExpoUsage } from "./expo-read.ts";
 import { ReleasePublishError } from "./github.ts";
@@ -57,7 +57,8 @@ export type ChecklistWatching = {
   ): { failures: number; downSince: number | null; announcedDown: boolean; checkedAt: number } | null;
 };
 
-type Repository = { id: string; owner: string; name: string; defaultBranch: string };
+/** `phone` is false for a product with no phone app: it has no Expo, App Store or App Review items. */
+type Repository = { id: string; owner: string; name: string; defaultBranch: string; phone?: boolean };
 
 const settingsLink = "Settings → Shared by every app (/settings)";
 const readTokensLink = "Settings → Shared by every app (/settings)";
@@ -71,6 +72,7 @@ const ascNames = [
   actionsSecretNames.app_store_connect_issuer,
 ];
 const requiredNames = requiredSharedSecrets.map((name) => actionsSecretNames[name]);
+const webOnlyNames = webOnlySharedSecrets.map((name) => actionsSecretNames[name]);
 
 // Only these errors carry plain words; anything else may hold a header or a body, so it is not shown.
 function words(error: unknown): string {
@@ -99,6 +101,7 @@ export async function appChecklist(
       return started;
     };
   };
+  const phone = repository.phone !== false;
   const secrets = once(() => github.secretNames(owner, name));
   const recent = once(() => github.recentCommits(owner, name, repository.defaultBranch, stagingLookback));
   const check = async (item: string, read: () => Promise<Omit<ChecklistItem, "item">>): Promise<ChecklistItem> => {
@@ -112,26 +115,30 @@ export async function appChecklist(
   return [
     await check("Shared secrets are set", async () => {
       const set = await secrets();
-      const missing = requiredNames.filter((secret) => !set.includes(secret));
+      const missing = (phone ? requiredNames : webOnlyNames).filter((secret) => !set.includes(secret));
 
       return missing.length === 0
         ? { state: "done" }
         : { state: "owner", detail: `Add ${missing.join(", ")} in ${settingsLink}, then they are copied to the app.` };
     }),
-    await check("Expo project ID is filled in", async () => {
-      const head = (await recent())[0];
+    ...(phone
+      ? [
+          await check("Expo project ID is filled in", async () => {
+            const head = (await recent())[0];
 
-      if (!head) {
-        return { state: "factory", detail: "The repository has no commits yet." };
-      }
+            if (!head) {
+              return { state: "factory", detail: "The repository has no commits yet." };
+            }
 
-      return (await github.file(owner, name, appConfig, head.sha)).includes(placeholder)
-        ? {
-            state: "owner",
-            detail: `Put the Expo project ID in ${appConfig} (run npx eas-cli init, or create it on expo.dev).`,
-          }
-        : { state: "done" };
-    }),
+            return (await github.file(owner, name, appConfig, head.sha)).includes(placeholder)
+              ? {
+                  state: "owner",
+                  detail: `Put the Expo project ID in ${appConfig} (run npx eas-cli init, or create it on expo.dev).`,
+                }
+              : { state: "done" };
+          }),
+        ]
+      : []),
     await check("Staging is set up", async () => {
       const run = await github.latestRun(owner, name, "setup-staging.yml");
 
@@ -163,17 +170,21 @@ export async function appChecklist(
 
       return { state: "factory", detail: "No staging result has been reported yet." };
     }),
-    await check("App Store Connect key is set", async () => {
-      const set = await secrets();
-      const missing = ascNames.filter((secret) => !set.includes(secret));
+    ...(phone
+      ? [
+          await check("App Store Connect key is set", async () => {
+            const set = await secrets();
+            const missing = ascNames.filter((secret) => !set.includes(secret));
 
-      return missing.length === 0
-        ? { state: "done" }
-        : {
-            state: "owner",
-            detail: `Add ${missing.join(", ")} in ${settingsLink}. It is needed for the first phone build.`,
-          };
-    }),
+            return missing.length === 0
+              ? { state: "done" }
+              : {
+                  state: "owner",
+                  detail: `Add ${missing.join(", ")} in ${settingsLink}. It is needed for the first phone build.`,
+                };
+          }),
+        ]
+      : []),
     await check("Production is set up", async () => {
       const setup = store.production(repository.id);
 
@@ -239,59 +250,67 @@ export async function appChecklist(
 
       return { state: "done" };
     }),
-    await check("The Expo token can read usage", async () => {
-      if (!watching.expo) {
-        return {
-          state: "owner",
-          detail: `Add the Expo token in ${readTokensLink}. Without it Expo usage is not watched.`,
-        };
-      }
+    ...(phone
+      ? [
+          await check("The Expo token can read usage", async () => {
+            if (!watching.expo) {
+              return {
+                state: "owner",
+                detail: `Add the Expo token in ${readTokensLink}. Without it Expo usage is not watched.`,
+              };
+            }
 
-      const usage = await watching.expo();
+            const usage = await watching.expo();
 
-      return usage.updatesMau !== undefined || usage.builds !== undefined
-        ? { state: "done" }
-        : { state: "failed", detail: "Expo usage could not be read." };
-    }),
-    await check("App Review contact given", async () => {
-      const fields = ["firstName", "lastName", "phone", "email"];
-      const waiting = {
-        state: "owner" as const,
-        detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
-      };
-      const stored = watching.reviewContact();
+            return usage.updatesMau !== undefined || usage.builds !== undefined
+              ? { state: "done" }
+              : { state: "failed", detail: "Expo usage could not be read." };
+          }),
+        ]
+      : []),
+    ...(phone
+      ? [
+          await check("App Review contact given", async () => {
+            const fields = ["firstName", "lastName", "phone", "email"];
+            const waiting = {
+              state: "owner" as const,
+              detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
+            };
+            const stored = watching.reviewContact();
 
-      if (stored === undefined) {
-        return waiting;
-      }
+            if (stored === undefined) {
+              return waiting;
+            }
 
-      try {
-        const parsed: unknown = JSON.parse(stored);
-        const complete =
-          typeof parsed === "object" &&
-          parsed !== null &&
-          fields.every((field) => {
-            const value = (parsed as Record<string, unknown>)[field];
+            try {
+              const parsed: unknown = JSON.parse(stored);
+              const complete =
+                typeof parsed === "object" &&
+                parsed !== null &&
+                fields.every((field) => {
+                  const value = (parsed as Record<string, unknown>)[field];
 
-            return typeof value === "string" && value.trim() !== "";
-          });
+                  return typeof value === "string" && value.trim() !== "";
+                });
 
-        if (!complete) {
-          return waiting;
-        }
-      } catch {
-        return waiting;
-      }
+              if (!complete) {
+                return waiting;
+              }
+            } catch {
+              return waiting;
+            }
 
-      // The factory's value is complete; the app's workflow reads the repository's own secret. An unreadable list
-      // fails the item through check(), like the other secret items.
-      return (await secrets()).includes(actionsSecretNames.app_review_contact)
-        ? { state: "done" }
-        : {
-            state: "owner",
-            detail: `The App Review contact is saved, but the app has no ${actionsSecretNames.app_review_contact} secret yet. Save it again in ${settingsLink}, then it is copied to the app.`,
-          };
-    }),
+            // The factory's value is complete; the app's workflow reads the repository's own secret. An unreadable list
+            // fails the item through check(), like the other secret items.
+            return (await secrets()).includes(actionsSecretNames.app_review_contact)
+              ? { state: "done" }
+              : {
+                  state: "owner",
+                  detail: `The App Review contact is saved, but the app has no ${actionsSecretNames.app_review_contact} secret yet. Save it again in ${settingsLink}, then it is copied to the app.`,
+                };
+          }),
+        ]
+      : []),
   ];
 }
 

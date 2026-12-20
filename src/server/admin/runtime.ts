@@ -170,7 +170,7 @@ function adminApi(): AdminApi {
             isApp: (id: string) => appReleases.isApp(id),
             run: (repository: { id: string; owner: string; name: string; defaultBranch: string }) =>
               appChecklist(
-                repository,
+                { ...repository, phone: repositories?.hasPhoneApp(repository.id) ?? true },
                 githubChecklist(storedTokens),
                 appProduction,
                 watchingChecklist(storedTokens, watch),

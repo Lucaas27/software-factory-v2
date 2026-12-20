@@ -43,6 +43,8 @@ export const sharedSecretNames = [
   "app_review_contact",
 ] as const satisfies readonly TokenName[];
 export const requiredSharedSecrets = ["cloudflare", "expo"] as const satisfies readonly TokenName[];
+/** What a product with no phone app needs: the Expo token is only for the phone app. */
+export const webOnlySharedSecrets = ["cloudflare"] as const satisfies readonly TokenName[];
 
 /** Each shared secret under the name an app repository's workflows read it by. One list, for approval and the checklist. */
 export const actionsSecretNames: Record<(typeof sharedSecretNames)[number], string> = {
