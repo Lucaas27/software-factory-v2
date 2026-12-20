@@ -153,10 +153,10 @@ test("the rendered template stays small enough to commit in one go", async () =>
   expect(new Set(files.map((file) => file.path)).size).toBe(files.length);
 });
 
-test("a repository asks for a web app only when it says so", () => {
+test("a repository has a web app unless it says it does not want one", () => {
   const base = { name: "side-quest" };
-  expect(projectRepository.parse(base).web).toBe(false);
-  expect(projectRepository.parse({ ...base, web: true }).web).toBe(true);
+  expect(projectRepository.parse(base).web).toBe(true);
+  expect(projectRepository.parse({ ...base, web: false }).web).toBe(false);
   expect(projectRepository.safeParse({ ...base, web: "yes" }).success).toBe(false);
 });
 
