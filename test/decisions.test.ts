@@ -277,6 +277,8 @@ test("the worker reads decisions back, reports them and adds them to the branch"
     const files = readdirSync(join(root, "job", ".factory", "decisions"));
     expect(files).toHaveLength(1);
     expect(files[0]).toMatch(/^\d{4}-\d{2}-\d{2}-use-pnpm-workspaces\.md$/);
+    // Dated by the calendar, not by the timer that counts from when the worker started (which read 1970-01-01).
+    expect(files[0]!.slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
     expect(readFileSync(join(root, "job", ".factory", "decisions", files[0]), "utf8")).toContain(
       "## Decision\n\nUse pnpm",
     );

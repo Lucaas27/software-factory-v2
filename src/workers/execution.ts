@@ -2390,7 +2390,8 @@ export async function executeOneJob(
       }
       const decisions = verified && !conflict ? await guard(readDecisions()) : [];
       if (decisions.length) {
-        const written = await guard(writeDecisionFiles(workspace.path, decisions, lease.job.id, clock.now()));
+        // The calendar date names the file; clock.now() counts from when the worker started.
+        const written = await guard(writeDecisionFiles(workspace.path, decisions, lease.job.id, Date.now()));
         say(
           `Recorded ${decisions.length} decision${decisions.length === 1 ? "" : "s"}` +
             (written ? ` and added ${written} to .factory/decisions.` : "."),
