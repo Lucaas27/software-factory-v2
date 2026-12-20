@@ -30,6 +30,11 @@ const releaseMarker = z.object({
     .transform((value) => value.slice(0, reasonMax))
     .optional(),
   fingerprint: z.string().max(128).optional(),
+  // The phone steps still to do: staging released the web app and the API, and the phone waits for these.
+  waiting: z
+    .array(z.enum(["app_store_connect_key", "expo_project"]))
+    .max(2)
+    .optional(),
 });
 
 export type ReleaseMarker = z.infer<typeof releaseMarker>;

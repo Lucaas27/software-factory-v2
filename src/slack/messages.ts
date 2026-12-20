@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { designMissing, goalPlan, productProblem } from "../goals/plan.ts";
 import { stopWords } from "../lead/decision.ts";
+import { bundleId } from "../server/app-template.ts";
 import type { SlackNotice, SlackPending } from "../storage/slack.ts";
 
 // What the owner reads in Slack. Anything an agent or a ticket wrote sits in a plain_text field, which Slack does not
@@ -842,6 +843,31 @@ function httpsAddress(value: string | undefined): string | null {
   }
 }
 
+/** The web app and the API went out; the phone build waits for the owner's steps, with this app's bundle IDs. */
+function phoneSteps(waiting: readonly ("app_store_connect_key" | "expo_project")[], repository?: string): string {
+  const [owner, name] = (repository ?? "").split("/");
+  const id = owner && name ? bundleId(owner, name) : null;
+  const steps = [
+    id
+      ? `In App Store Connect, create the app with the bundle ID ${id} for production and ${id}.staging for staging.`
+      : "In App Store Connect, create the app with its production and staging bundle IDs.",
+    ...(waiting.includes("app_store_connect_key")
+      ? ["Add the App Store Connect key in the factory's Settings → Shared by every app."]
+      : []),
+    ...(waiting.includes("expo_project")
+      ? [
+          "Create the Expo project: run npx eas-cli init in the repository and put its project ID in apps/mobile/app.config.ts.",
+        ]
+      : []),
+    "Run the staging workflow again.",
+  ];
+
+  return [
+    "Released to staging: the website and the API. The phone build is waiting for these steps:",
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
+  ].join("\n");
+}
+
 /** What a merge to an app repository did on the phone. The title is a commit's, so it is shown as plain text only. */
 export function releaseMessage(release: {
   title: string;
@@ -850,6 +876,8 @@ export function releaseMessage(release: {
   preview?: string;
   reason?: string;
   noResult?: boolean;
+  /** The phone steps still to do; the web app and the API were released. */
+  waiting?: readonly ("app_store_connect_key" | "expo_project")[];
   /** "owner/name", shown beside the title. */
   repository?: string;
   /** With a repository, the commit the message is about, linked. */
@@ -857,20 +885,24 @@ export function releaseMessage(release: {
 }): SlackText {
   const fixed = release.noResult
     ? "No staging result for this change. Check the repository's Actions tab. Your phone stays on the last good version."
-    : !release.ok
-      ? "Staging failed. Your phone stays on the last good version."
-      : release.kind === "update"
-        ? "Update on your phone within minutes."
-        : release.kind === "build"
-          ? "A new TestFlight build is coming; Apple processing takes a while."
-          : "Staging is up to date. Nothing changed on your phone.";
+    : !release.ok && release.waiting?.length
+      ? "Released to staging: the website and the API. The phone build is waiting for your steps."
+      : !release.ok
+        ? "Staging failed. Your phone stays on the last good version."
+        : release.kind === "update"
+          ? "Update on your phone within minutes."
+          : release.kind === "build"
+            ? "A new TestFlight build is coming; Apple processing takes a while."
+            : "Staging is up to date. Nothing changed on your phone.";
   const reason = release.reason
     ?.replace(/\s+/g, " ")
     .trim()
     .replace(/[.\s]+$/, "");
   // The reason comes from the repository, so it sits in a plain-text block like the title.
-  const words =
-    !release.noResult && !release.ok && reason
+  const waiting = !release.noResult && !release.ok && release.waiting?.length ? release.waiting : null;
+  const words = waiting
+    ? phoneSteps(waiting, release.repository)
+    : !release.noResult && !release.ok && reason
       ? `Staging failed: ${reason}. Your phone stays on the last good version.`
       : fixed;
   const title = release.title.replace(/\s+/g, " ").trim();

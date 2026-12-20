@@ -3,6 +3,8 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const KINDS = new Set(["update", "build", "none"]);
+// The phone steps still to do when staging released the web app and the API without the phone.
+const WAITING = new Set(["app_store_connect_key", "expo_project"]);
 const REASON_MAX = 300;
 const PREVIEW_MAX = 500;
 const FINGERPRINT_MAX = 128;
@@ -37,6 +39,11 @@ function check(result) {
       return "fingerprint must be a string of at most 128 characters";
     }
     out.fingerprint = result.fingerprint;
+  }
+  if (result.waiting !== undefined) {
+    if (!Array.isArray(result.waiting) || result.waiting.length > WAITING.size) return "waiting must be a short list";
+    if (!result.waiting.every((step) => WAITING.has(step))) return "unknown waiting step";
+    out.waiting = [...result.waiting];
   }
   return out;
 }

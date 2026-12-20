@@ -24,6 +24,7 @@ jobs:
       kind: ${{ steps.summary.outputs.kind }}
       ok: ${{ steps.summary.outputs.ok }}
       reason: ${{ steps.summary.outputs.reason }}
+      waiting: ${{ steps.summary.outputs.waiting }} # phone
       fingerprint: ${{ steps.decide.outputs.fingerprint }} # phone
       preview: ${{ steps.web.outputs.url }} # web
     steps:
@@ -146,12 +147,16 @@ jobs:
           elif [ "$API" != success ]; then KIND=none; REASON="Deploying the staging API failed."
           elif [ "$WEB" != success ]; then KIND=none; REASON="Deploying the staging web app failed."; # web
           elif [ "$READY" != true ]; then KIND=none; REASON="Add the App Store Connect key in Settings → Shared by every app, then run the staging workflow again." # phone
+            # The web app and the API went out; these are the phone's own steps, for the factory to list. # phone
+            WAITING=app_store_connect_key # phone
+            if grep -q EAS_PROJECT_ID_PLACEHOLDER apps/mobile/app.config.ts 2>/dev/null; then WAITING="$WAITING,expo_project"; fi # phone
           elif [ "$PHONE" != success ]; then REASON="The phone release failed, so the phone stays on the last good version." # phone
           else OK=true
           fi
           echo "ok=$OK" >> "$GITHUB_OUTPUT"
           echo "kind=${KIND:-none}" >> "$GITHUB_OUTPUT"
           echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+          echo "waiting=${WAITING:-}" >> "$GITHUB_OUTPUT" # phone
   marker:
     # Posts the one marker comment. It runs no install step and only the small scripts it needs.
     needs: release
@@ -177,6 +182,7 @@ jobs:
           KIND: ${{ needs.release.outputs.kind }}
           REASON: ${{ needs.release.outputs.reason }}
           FINGERPRINT: ${{ needs.release.outputs.fingerprint }} # phone
+          WAITING: ${{ needs.release.outputs.waiting }} # phone
           PREVIEW: ${{ needs.release.outputs.preview }} # web
         run: |
           # No outputs at all means the release job stopped before it could summarize.
@@ -186,7 +192,7 @@ jobs:
             REASON="The staging run stopped before it could report."
             if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
-          RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end)')
+          RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" --arg waiting "${WAITING:-}" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end) + (if $waiting != "" then {waiting: ($waiting | split(","))} else {} end)')
           # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
           MARKER=$(node scripts/release-marker.mjs "$RESULT")
           echo "marker=$MARKER" >> "$GITHUB_OUTPUT"

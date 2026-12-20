@@ -6,6 +6,11 @@ test("round trips through parse", () => {
   const result = { kind: "update", ok: true, preview: "https://x.dev/p", reason: "fine", fingerprint: "abc" };
   assert.deepEqual(parseReleaseMarker(releaseMarker(result)), result);
 });
+test("the phone steps still to do round trip, and only known ones are kept", () => {
+  const result = { kind: "none", ok: false, waiting: ["app_store_connect_key", "expo_project"] };
+  assert.deepEqual(parseReleaseMarker(releaseMarker(result)), result);
+  assert.throws(() => releaseMarker({ kind: "none", ok: false, waiting: ["something_else"] }));
+});
 test("is one line in comment form", () => {
   const line = releaseMarker({ kind: "none", ok: false });
   assert.match(line, /^<!-- factory-release \{.*\} -->$/);

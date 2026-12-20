@@ -307,6 +307,7 @@ test("the factory's parser reads what the template's script writes", () => {
     { kind: "none", ok: true },
     { kind: "update", ok: false, reason: "tests <failed> -->   and   & more" },
     { kind: "build", ok: false, reason: "x".repeat(500) },
+    { kind: "none", ok: false, reason: "Add the key", waiting: ["app_store_connect_key", "expo_project"] },
   ];
 
   for (const result of results) {
@@ -489,6 +490,46 @@ test("an announced ok marker is the candidate from the announce time, a failed o
     lastOkAt: new Date(start + 7 * minute).toISOString(),
     lastFailedAt: new Date(start + 7 * minute + 1).toISOString(),
   });
+});
+
+test("staging that waits only for the phone steps is neither a failure nor a candidate", async () => {
+  const { state, deps, commit, repositories } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: add streaks");
+  state.comments.set("streaks:c1", [
+    marker({ kind: "none", ok: false, reason: "Add the key", waiting: ["app_store_connect_key"] }),
+  ]);
+
+  await watchReleases(deps);
+
+  expect(state.announced[0]?.release).toMatchObject({ waiting: ["app_store_connect_key"] });
+  expect(repositories[0]).toMatchObject({ lastOkSha: null, lastFailedAt: null });
+});
+
+test("the message for staging waiting on the phone lists the steps with the app's bundle IDs", () => {
+  const text = JSON.stringify(
+    releaseMessage({
+      title: "feat: distances",
+      kind: "none",
+      ok: false,
+      reason: "Add the key",
+      waiting: ["app_store_connect_key", "expo_project"],
+      repository: "Lucaas27/sidequest-v2",
+      sha: "abc1234",
+    }),
+  );
+
+  expect(text).toContain("Released to staging: the website and the API");
+  expect(text).not.toContain("Staging failed");
+  expect(text).toContain("app.lucaas27.sidequestv2");
+  expect(text).toContain("app.lucaas27.sidequestv2.staging");
+  expect(text).toContain("App Store Connect key");
+  expect(text).toContain("eas-cli init");
+  // Without the Expo step, it is not listed.
+  const keyOnly = JSON.stringify(
+    releaseMessage({ title: "x", kind: "none", ok: false, waiting: ["app_store_connect_key"], repository: "a/b" }),
+  );
+  expect(keyOnly).not.toContain("eas-cli init");
 });
 
 test("a commit with no staging result counts as a failure", async () => {
