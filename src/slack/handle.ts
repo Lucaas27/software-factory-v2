@@ -52,7 +52,7 @@ export type SlackDeps = {
   lead: Pick<LeadStore, "item" | "allow" | "reply" | "settings" | "setSettings" | "standDown" | "waiting">;
   jobs: Pick<JobStore, "activity" | "answer" | "question">;
   goals: Pick<GoalStore, "addFix" | "create" | "hasOpenStoreLaunch" | "latestPlan" | "lookedRight" | "say" | "summary">;
-  repositories: Pick<RepositoryStore, "list" | "isApp">;
+  repositories: Pick<RepositoryStore, "list" | "isApp" | "hasPhoneApp">;
   settings: Pick<SettingsStore, "get">;
   /** Without it the production buttons say they are not available. */
   production?: ProductionDeps;
@@ -232,6 +232,10 @@ function launch(deps: SlackDeps, text: string): string {
 
   if (!deps.repositories.isApp(repository.id)) {
     return "Only apps made from the app template can go to the App Store.";
+  }
+
+  if (!deps.repositories.hasPhoneApp(repository.id)) {
+    return `${name} has no phone app, so there is nothing to launch in the App Store.`;
   }
 
   if (deps.goals.hasOpenStoreLaunch(repository.id)) {

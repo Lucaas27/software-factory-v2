@@ -32,6 +32,8 @@ export type AppOverview = {
   name: string;
   slug: string;
   github: string;
+  /** False for a product that is its web app alone: it has no bundle IDs or store state to show. */
+  phone: boolean;
   bundleIds: { production: string; staging: string };
   databases: { production: string; staging: string; productionId: string | null };
   setup: SetupState;
@@ -192,6 +194,7 @@ export async function appOverview(
         name: repository.name,
         slug,
         github: `https://github.com/${repository.owner}/${repository.name}`,
+        phone: repository.phone !== false,
         bundleIds: {
           production: bundleId(repository.owner, repository.name),
           staging: `${bundleId(repository.owner, repository.name)}.staging`,
@@ -214,18 +217,19 @@ export async function appOverview(
             ? { version: latest.version, state: latest.state, finishedAt: latest.finishedAt, reason: latest.reason }
             : null,
         },
-        store: submission
-          ? {
-              state: submission.state,
-              version: submission.version,
-              appId: submission.appId,
-              link:
-                submission.appId && /^\d{1,20}$/.test(submission.appId)
-                  ? `https://apps.apple.com/app/id${submission.appId}`
-                  : null,
-              reason: submission.reason,
-            }
-          : null,
+        store:
+          submission && repository.phone !== false
+            ? {
+                state: submission.state,
+                version: submission.version,
+                appId: submission.appId,
+                link:
+                  submission.appId && /^\d{1,20}$/.test(submission.appId)
+                    ? `https://apps.apple.com/app/id${submission.appId}`
+                    : null,
+                reason: submission.reason,
+              }
+            : null,
         watching: {
           uptime: { api: deps.uptime(repository.id, "api"), web: deps.uptime(repository.id, "web") },
           errors,

@@ -12,6 +12,8 @@ export type AppRepository = {
   lastOkSha: string | null;
   lastOkAt: string | null;
   lastFailedAt: string | null;
+  /** False for a product that is its web app alone. */
+  phone?: boolean;
 };
 
 const row = z.object({
@@ -23,6 +25,7 @@ const row = z.object({
   last_ok_sha: z.string().nullable(),
   last_ok_at: z.string().nullable(),
   last_failed_at: z.string().nullable(),
+  phone_app: z.number(),
 });
 
 /** Which repositories started from the app template, and how far their commits have been told to Slack. */
@@ -36,7 +39,7 @@ export class AppReleaseStore {
   appRepositories(): AppRepository[] {
     return this.db
       .prepare(
-        `SELECT id, owner, name, default_branch, released_sha, last_ok_sha, last_ok_at, last_failed_at FROM repositories
+        `SELECT id, owner, name, default_branch, released_sha, last_ok_sha, last_ok_at, last_failed_at, phone_app FROM repositories
          WHERE app_template = 1 AND removed = 0 AND provider = 'github' ORDER BY owner COLLATE NOCASE, name COLLATE NOCASE`,
       )
       .all()
@@ -52,6 +55,7 @@ export class AppReleaseStore {
           lastOkSha: found.last_ok_sha,
           lastOkAt: found.last_ok_at,
           lastFailedAt: found.last_failed_at,
+          phone: found.phone_app === 1,
         };
       });
   }
@@ -79,8 +83,10 @@ export class AppReleaseStore {
   }
 
   /** Safe to repeat: an approval that is retried marks the same repository again. */
-  markApp(id: string): void {
-    this.db.prepare("UPDATE repositories SET app_template = 1 WHERE id = ?").run(id);
+  markApp(id: string, options: { phone?: boolean } = {}): void {
+    this.db
+      .prepare("UPDATE repositories SET app_template = 1, phone_app = ? WHERE id = ?")
+      .run(options.phone === false ? 0 : 1, id);
   }
 
   close(): void {

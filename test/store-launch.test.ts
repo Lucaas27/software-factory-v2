@@ -13,13 +13,13 @@ afterEach(() => {
   cleanLead();
 });
 
-function open(options: { app?: boolean } = {}) {
+function open(options: { app?: boolean; phone?: boolean } = {}) {
   const f = openLead();
   const slack = new SlackStore(f.path, { now: () => f.clock.now });
   const apps = new AppReleaseStore(f.path);
   stores.push(slack, apps);
   slack.setOwner(owner);
-  if (options.app !== false) apps.markApp(f.repository.id);
+  if (options.app !== false) apps.markApp(f.repository.id, { phone: options.phone !== false });
   const said: string[] = [];
   const deps: SlackDeps = {
     slack,
@@ -72,6 +72,13 @@ test("a repository that is not from the app template is refused", async () => {
   const f = open({ app: false });
   await f.message("launch shop");
   expect(f.said).toEqual(["Only apps made from the app template can go to the App Store."]);
+  expect(f.goals.list()).toEqual([]);
+});
+
+test("a web-only app has no store to launch to", async () => {
+  const f = open({ phone: false });
+  await f.message("launch shop");
+  expect(f.said).toEqual(["acme/shop has no phone app, so there is nothing to launch in the App Store."]);
   expect(f.goals.list()).toEqual([]);
 });
 

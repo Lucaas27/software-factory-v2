@@ -262,6 +262,15 @@ export class RepositoryStore {
     );
   }
 
+  /** Whether the app has a phone app. False for a web-only product, and for a repository that is not an app. */
+  hasPhoneApp(id: string): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM repositories WHERE id = ? AND app_template = 1 AND phone_app = 1 AND removed = 0")
+        .get(id) !== undefined
+    );
+  }
+
   /** The repositories that release by themselves. */
   autoReleasing(): Repository[] {
     return this.db

@@ -242,7 +242,7 @@ An app made from the template reaches production only through your taps in Slack
 itself and never holds a production secret: the app repository's own workflows do the work, with the Cloudflare and Expo
 tokens you saved in Settings.
 
-1. **Check the Slack message or `status <app>`** for what is missing. It lists eleven items and says which ones need you.
+1. **Check the Slack message or `status <app>`** for what is missing. It lists eleven items (seven for a web-only product, which has no Expo or App Store items) and says which ones need you.
 2. **Set up production** (once per app). When a goal is done and staging has been quiet, the factory proposes a
    release. While production is not set up the proposal has **Set up production** instead of **Release**. Tap it. The
    app's `setup-production.yml` makes the production database and storage bucket, deploys the API (and the web app) of the
@@ -264,6 +264,14 @@ tokens you saved in Settings.
    template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
 5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The
    Cloudflare account, the Apple Developer Program and any domain stay your decisions and your bills.
+
+## A product with no phone app
+
+A plan can set `repository.mobile` to false for a product that is its web app alone. The factory then only needs the
+Cloudflare token to approve it (no Expo token), the repository has no `apps/mobile`, no Expo or App Store steps in its
+workflows and a short README, and its front page is the product itself. Its checklist skips the Expo project, App Store
+key, Expo usage and App Review items. `launch <app>` answers that it has no phone app, and the Apps page shows it as
+"Web only". The choice is made when the product is approved and is kept in the database (`repositories.phone_app`).
 
 ## Finding an app's addresses
 
