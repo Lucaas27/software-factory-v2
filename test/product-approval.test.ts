@@ -5,7 +5,7 @@ import { NEW_PROJECT_ID, type ProjectRepository } from "../src/goals/new-project
 import { designMissing, goalPlan, ProductApprovalError } from "../src/goals/plan.ts";
 import { CommitError, type CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
-import { ActionsSecretError } from "../src/scm/github-secrets.ts";
+import { ActionsSecretError, WorkflowNotFoundError } from "../src/scm/github-secrets.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import {
   approveProduct,
@@ -135,6 +135,7 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
     scopeChecks: 0,
     puts: [] as { owner: string; name: string; secrets: Record<string, string> }[],
     dispatched: [] as { owner: string; name: string; workflow: string; ref: string }[],
+    failDispatches: [] as Error[],
     renders: [] as { owner: string; name: string; displayName: string; web: boolean; mobile: boolean }[],
     failPut: null as Error | null,
     failDispatch: null as Error | null,
@@ -166,6 +167,7 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
     },
     dispatch: async (input) => {
       f.calls.push("dispatch");
+      if (state.failDispatches.length > 0) throw state.failDispatches.shift();
       if (state.failDispatch) throw state.failDispatch;
       state.dispatched.push(input);
     },
@@ -731,6 +733,43 @@ test("a setup workflow that could not start is a warning, and the approval stand
   expect(f.goals.get(goal.id)?.state).toBe("approved");
   expect(result.app?.warning).toContain("GitHub could not start setup-staging.yml (404).");
   expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("a setup workflow GitHub cannot see yet, right after the first commit, is tried again", async () => {
+  const f = open();
+  const state = withApp(f);
+  const waits: number[] = [];
+  f.deps.wait = async (ms) => {
+    waits.push(ms);
+  };
+  const notYet = () => new WorkflowNotFoundError("GitHub could not start setup-staging.yml (404).");
+  state.failDispatches = [notYet(), notYet()];
+  const goal = f.product("new");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(result.app?.warning).toBeUndefined();
+  expect(state.dispatched).toHaveLength(1);
+  expect(waits).toHaveLength(2);
+});
+
+test("a setup workflow still missing after the tries is a warning", async () => {
+  const f = open();
+  const state = withApp(f);
+  let tries = 0;
+  f.deps.wait = async () => {};
+  const dispatch = f.deps.app!.dispatch;
+  f.deps.app!.dispatch = async (input) => {
+    tries++;
+    state.failDispatches = [new WorkflowNotFoundError("GitHub could not start setup-staging.yml (404).")];
+    return dispatch(input);
+  };
+  const goal = f.product("new");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(tries).toBeGreaterThan(2);
+  expect(result.app?.warning).toContain("(404)");
 });
 
 test("an existing repository's approval gets no template, no secrets and no checks", async () => {

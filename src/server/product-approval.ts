@@ -4,7 +4,12 @@ import { designMissing, designProblem, type GoalPlan, ProductApprovalError, prod
 import { readAppPlaybook } from "../playbook/files.ts";
 import { CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
-import { ActionsSecretError, dispatchWorkflow, putActionsSecrets } from "../scm/github-secrets.ts";
+import {
+  ActionsSecretError,
+  dispatchWorkflow,
+  putActionsSecrets,
+  WorkflowNotFoundError,
+} from "../scm/github-secrets.ts";
 import type { AppReleaseStore } from "../storage/app-releases.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import type { DesignStore } from "../storage/designs.ts";
@@ -60,6 +65,8 @@ export type ProductApprovalDeps = {
   commit: ProductProjects["commit"];
   /** Set, a new product starts from the app template; unset, it gets the design only. */
   app?: ProductApp;
+  /** How a retry waits; tests pass one that does not. */
+  wait?: (ms: number) => Promise<void>;
 };
 
 /** The app a new product starts with. The IDs are what the owner types into App Store Connect. */
@@ -221,7 +228,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     designBranch = branch;
 
     if (app && started) {
-      const warning = await startStaging(app, { owner: repository.owner, name: repository.name }, branch);
+      const warning = await startStaging(app, { owner: repository.owner, name: repository.name }, branch, deps.wait);
 
       if (warning) {
         started = { ...started, warning };
@@ -368,13 +375,29 @@ export async function copySharedSecretsToApps(deps: {
   return result;
 }
 
+// GitHub can answer 404 for a workflow in a commit it made seconds ago, until it has read the commit's files.
+const stagingRetryMs = [2_000, 5_000, 10_000, 20_000];
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** Starts the staging setup. A failure is a warning for the owner, not a refusal: the files are already committed. */
-async function startStaging(app: ProductApp, where: Repo, ref: string): Promise<string | undefined> {
-  try {
-    await app.dispatch({ ...where, workflow: "setup-staging.yml", ref });
-  } catch (error) {
-    const reason = error instanceof ActionsSecretError ? error.message : "GitHub did not answer.";
-    return `${reason} Start "setup-staging" from the Actions tab of ${where.owner}/${where.name} on GitHub.`;
+async function startStaging(
+  app: ProductApp,
+  where: Repo,
+  ref: string,
+  wait: (ms: number) => Promise<void> = sleep,
+): Promise<string | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await app.dispatch({ ...where, workflow: "setup-staging.yml", ref });
+      return undefined;
+    } catch (error) {
+      if (error instanceof WorkflowNotFoundError && attempt < stagingRetryMs.length) {
+        await wait(stagingRetryMs[attempt]!);
+        continue;
+      }
+      const reason = error instanceof ActionsSecretError ? error.message : "GitHub did not answer.";
+      return `${reason} Start "setup-staging" from the Actions tab of ${where.owner}/${where.name} on GitHub.`;
+    }
   }
 }
 

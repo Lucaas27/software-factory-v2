@@ -7,6 +7,7 @@ import {
   latestWorkflowRun,
   listActionsSecretNames,
   putActionsSecrets,
+  WorkflowNotFoundError,
 } from "../src/scm/github-secrets.ts";
 
 type Call = {
@@ -316,6 +317,15 @@ test("a missing workflow file or branch is not a sign-in problem", async () => {
     expect(messages[status]).not.toContain("sign in with GitHub again");
   }
   expect(messages[404]).not.toBe(messages[422]);
+  // Only a 404 can mean GitHub has not seen a just-committed workflow yet, so only it is worth trying again.
+  const failure = async (status: number) =>
+    dispatchWorkflow(
+      { ...input, workflow: "a.yml", ref: "main" },
+      token,
+      (async () => new Response(null, { status })) as unknown as typeof fetch,
+    ).catch((error: unknown) => error);
+  expect(await failure(404)).toBeInstanceOf(WorkflowNotFoundError);
+  expect(await failure(422)).not.toBeInstanceOf(WorkflowNotFoundError);
   expect(messages[500]).toContain("500");
   expect(messages[500]).not.toContain("branch");
 });

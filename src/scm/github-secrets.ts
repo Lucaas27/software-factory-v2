@@ -20,6 +20,14 @@ export class ActionsSecretError extends Error {
   }
 }
 
+/** GitHub answered 404 to starting a workflow: the file or branch is missing, or a commit made seconds ago is not seen yet. */
+export class WorkflowNotFoundError extends ActionsSecretError {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkflowNotFoundError";
+  }
+}
+
 const SIGN_IN_AGAIN = "GitHub did not allow this. Sign out, sign in with GitHub again, then try again.";
 const MAX_VALUE_BYTES = 48 * 1024;
 const publicKey = z.object({ key_id: z.string().min(1), key: z.string().min(1) });
@@ -155,9 +163,8 @@ export async function dispatchWorkflow(
   });
   if (response.status === 404 || response.status === 422) {
     // Unlike the secrets calls, here GitHub says "not found" or "unprocessable" for a missing file or branch too.
-    throw new ActionsSecretError(
-      `GitHub could not start ${input.workflow} (${response.status}). Check that the file exists on the branch "${input.ref}" and has a workflow_dispatch trigger, and that the branch exists.`,
-    );
+    const message = `GitHub could not start ${input.workflow} (${response.status}). Check that the file exists on the branch "${input.ref}" and has a workflow_dispatch trigger, and that the branch exists.`;
+    throw response.status === 404 ? new WorkflowNotFoundError(message) : new ActionsSecretError(message);
   }
   if (response.status !== 204) throw refused(response, `start ${input.workflow}`);
 }
