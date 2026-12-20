@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { HomeScreen } from "./features/home/home.screen";
 import { LandingScreen } from "./features/landing/landing.screen";
-import { appName, storeLinks } from "./store-links";
+import { appName, bundleId, storeLinks } from "./store-links";
 
 // Vite replaces import.meta.env.MODE at build time, so in a production build this is `null` and
 // the dev page chunk is never emitted. Only a literal comparison with the constant is removed.
@@ -26,5 +26,5 @@ export function App({
   if (path === "/home") {
     return <HomeScreen />;
   }
-  return <LandingScreen name={appName} links={storeLinks} />;
+  return <LandingScreen name={appName} bundleId={bundleId} links={storeLinks} />;
 }
