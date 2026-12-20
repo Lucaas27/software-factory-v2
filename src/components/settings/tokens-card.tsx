@@ -58,7 +58,9 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   expo: {
     title: "Expo token",
     required: true,
-    use: "An access token from the access-token page of your Expo account. The factory also reads usage with it.",
+    use:
+      "An access token from the access-token page of your Expo account. Expo builds the phone app with it, and the " +
+      "factory also reads usage with it.",
   },
   resend: {
     title: "Resend key",
@@ -316,9 +318,10 @@ export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[];
       </ul>
       {apple.length > 0 && (
         <section aria-label="App Store" className="mt-4">
-          <h4 className="m-0 text-sm font-semibold">App Store</h4>
+          <h4 className="m-0 text-sm font-semibold">App Store (phone apps only)</h4>
           <p className="m-0 text-xs text-muted-foreground">
-            Optional. Only needed to submit an app to Apple; the four go together.
+            Optional, and only for the iPhone app. Needed to submit it to Apple; the four go together. Web apps never
+            use them.
           </p>
           <ul className="m-0 list-none p-0">
             {apple.map((token) => (

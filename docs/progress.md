@@ -305,3 +305,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   `.p8` file as it is (no base64 step); the App Review contact is four boxes instead of JSON, which also fixes the long
   example that ran off the card on a phone.
 - Connections: a failed browser sign-in now writes a one-line reason to the server log (no code, state or address), since the page only says it did not finish.
+- Settings: the App Store group is headed "phone apps only" and says web apps never use it; the Expo token says it builds the phone app.
