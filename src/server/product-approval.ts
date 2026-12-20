@@ -49,7 +49,7 @@ export type ProductApp = {
 };
 
 export type ProductApprovalDeps = {
-  goals: Pick<GoalStore, "get" | "latestPlan" | "assertApprovable" | "assignRepository" | "approvePhases">;
+  goals: Pick<GoalStore, "get" | "latestPlan" | "assertApprovable" | "assignRepository" | "approvePhases" | "rename">;
   designs: Pick<DesignStore, "files" | "remove">;
   repositories: Pick<RepositoryStore, "get" | "ensure" | "setDeliveryMode" | "setPlaybook">;
   lead: Pick<LeadStore, "setRepository">;
@@ -127,8 +127,15 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
   // A new product also gets the app template; anything it needs is checked before anything is created.
   const app = goal.design === "new" ? deps.app : undefined;
 
+  // The plan's name wins: the goal's title is the first line of the request, which can be a whole sentence.
+  const productName = plan.repository?.displayName ?? goal.title;
+
   if (app) {
-    await checkBeforeCreating(app, goal.title, plan.repository?.name, plan.repository?.mobile !== false);
+    await checkBeforeCreating(app, productName, plan.repository?.name, plan.repository?.mobile !== false);
+  }
+
+  if (productName !== goal.title) {
+    deps.goals.rename(goalId, productName);
   }
 
   let repositoryId = goal.repositoryId;
@@ -171,7 +178,7 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
 
     if (app) {
       const where = { owner: repository.owner, name: repository.name };
-      const displayName = appDisplayName(goal.title);
+      const displayName = appDisplayName(productName);
       // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
       deps.apps?.markApp(repositoryId, { phone: plan.repository?.mobile !== false });
       const template = await app.appFiles({
@@ -268,7 +275,7 @@ async function checkBeforeCreating(
     bundleId("owner", repositoryName ?? "app");
   } catch {
     throw new ProductApprovalError(
-      "The product's name is too long or empty for the app (up to 100 characters on one line). Rename or shorten the product, then approve.",
+      "The product's name is too long or empty for the app (up to 100 characters on one line). Reply in the design's thread with a shorter name, then approve the new version.",
     );
   }
 

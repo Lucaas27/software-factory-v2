@@ -244,13 +244,18 @@ const designPackRules = [
     "as shots/<screen>.png (shots/home.png for home.html).",
   "Earlier versions of this design, if any, are in the folder named in the FACTORY_DESIGN_VERSIONS environment " +
     "variable, one folder per version. Start from the newest, or from the one the person names, and write the full " +
-    "new version: nothing is kept from an earlier one unless you write it again.",
+    "new version: nothing is kept from an earlier one unless you write it again. When the person asks for a change, " +
+    "copy that version and change only what the person asked for: keep every other page, word, colour and layout as " +
+    "it was.",
   "If something you need is missing, ask at most three questions, in one message, written to the file named in the " +
     "FACTORY_QUESTION_FILE environment variable. If nothing is missing, ask nothing.",
 ].join("\n\n");
 
 const newDesignRules =
-  'Add a "repository" object to the plan: {"name": "short-kebab-case", "description": "one line", "private": false}. ' +
+  'Add a "repository" object to the plan: {"name": "short-kebab-case", "displayName": "Product Name", ' +
+  '"description": "one line", "private": false}. "displayName" is the name people see under the app icon and in ' +
+  "the store, at most 30 characters: the product's name only, never a description. When the person asks for a new " +
+  "name, change it. " +
   "A new product's repository is public. The plan's first phase is the real app with sample data, from the " +
   'approved design. Mark it, and only it, with "sampleApp": true: {"title": "...", "description": "...", ' +
   '"sampleApp": true}.';

@@ -23,6 +23,15 @@ export const projectRepository = z
     web: z.boolean().default(true),
     // Every app also has a phone app. A plan sets false only for a product that is its web app alone.
     mobile: z.boolean().default(true),
+    // The name people see under the app icon and in the store. Without it the goal's title is used, which comes from
+    // the first line of the owner's request and can be a whole sentence.
+    displayName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(30)
+      .regex(/^[^\r\n]+$/, "Keep the name on one line")
+      .optional(),
   })
   .strict();
 

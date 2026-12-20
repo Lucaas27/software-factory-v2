@@ -26,7 +26,9 @@ a tunnel or a login page unchanged.
   questions first. Then a design arrives: "Design v1 for <name> is ready: brief, 5 screens, 4 goals. Open on your
   phone → <link>", with the start of the brief, the goals and an **Approve** button. The link opens the mockups behind
   the dashboard's sign-in. Reply in its thread to change it: each reply gives the next version and a new message, and
-  only the newest one can be approved. An older message keeps its link while the goal is a draft, and loses it once
+  only the newest one can be approved. A reply changes only what it asks for; the rest of the design stays as it was. The
+  planner gives the product a short name (at most 30 characters) that becomes the app's name; reply with a new name to
+  change it. An older message keeps its link while the goal is a draft, and loses it once
   the goal is approved or cancelled.
 - **Approve** on a new product's design asks you to confirm ("This creates the repository and starts the first goal."),
   then creates a public repository with the lead switched on and delivery set to merge by itself, commits the design to
