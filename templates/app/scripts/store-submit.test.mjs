@@ -463,6 +463,15 @@ const BASE = {
   apple: { info: { "en-US": { title: "App" } }, review: { demoRequired: true, notes: "Tap Sign in." } },
 };
 
+test("listingWithContact writes into the UK listing, and keeps an older US one", () => {
+  const uk = { configVersion: 0, apple: { info: { "en-GB": { title: "App" } } } };
+  const args = { contact: CONTACT, apiUrl: "https://a.example.dev", code: "123456", version: "1.0.0" };
+  assert.equal(listingWithContact(uk, args).apple.info["en-GB"].supportUrl, "https://a.example.dev/support");
+  const out = listingWithContact(BASE, args);
+  assert.equal(out.apple.info["en-US"].supportUrl, "https://a.example.dev/support");
+  assert.equal(out.apple.info["en-GB"], undefined);
+});
+
 test("listingWithContact adds the addresses, contact and demo sign-in without touching the input", () => {
   const before = JSON.stringify(BASE);
   const out = listingWithContact(BASE, {

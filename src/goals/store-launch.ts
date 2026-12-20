@@ -23,8 +23,8 @@ export const storeLaunchRules = [
     "draft of the App Privacy answers in apps/mobile/store/app-privacy.md: the owner copies them into App Store " +
     "Connect, which has no API for them. Propose the name and the age rating; the owner may change them later.",
   '3. launchPart "screenshots": 3 to 10 store screenshots, taken from the running app with sample data at 430x932 ' +
-    "points and a scale of 3, saved as PNG files of exactly 1290x2796 pixels in apps/mobile/store/screenshots/en-US/*.png. " +
-    'List them under info["en-US"].screenshots.APP_IPHONE_67 in store.config.json, with paths relative to apps/mobile. ' +
+    "points and a scale of 3, saved as PNG files of exactly 1290x2796 pixels in apps/mobile/store/screenshots/en-GB/*.png. " +
+    'List them under info["en-GB"].screenshots.APP_IPHONE_67 in store.config.json, with paths relative to apps/mobile. ' +
     "Depends on the listing job.",
   '4. launchPart "reviewer": only when the app has sign-in. Apple\'s reviewer signs in as the address ' +
     "app-review@example.com (the exported `reviewerEmail` in apps/api/src/auth/auth.ts). That account must show " +

@@ -2,7 +2,7 @@
   "configVersion": 0,
   "apple": {
     "info": {
-      "en-US": {
+      "en-GB": {
         "title": "{{displayName}}",
         "subtitle": "A short line about the app",
         "description": "Describe what the app does and who it is for.",

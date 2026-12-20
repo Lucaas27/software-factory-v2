@@ -311,8 +311,9 @@ export function listingWithContact(config, { contact, apiUrl, code, version }) {
   const copy = structuredClone(config);
   // EAS Metadata otherwise takes the version from the app config; this keeps the listing on the build's version.
   copy.apple.version = version;
-  copy.apple.info["en-US"] ??= {};
-  const info = copy.apple.info["en-US"];
+  const locale = copy.apple.info["en-GB"] || !copy.apple.info["en-US"] ? "en-GB" : "en-US";
+  copy.apple.info[locale] ??= {};
+  const info = copy.apple.info[locale];
   info.privacyPolicyUrl = `${apiUrl}/privacy`;
   info.supportUrl = `${apiUrl}/support`;
   copy.apple.review ??= {};
