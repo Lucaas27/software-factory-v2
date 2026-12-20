@@ -177,3 +177,15 @@ test("addresses fill only the fields given and keep the last good value", () => 
     repositories.close();
   }
 });
+
+test("the error kinds seen for a stage can be listed with when they were last seen", () => {
+  use((s) => s.recordKinds("r1", "production", [{ fingerprint: "f1", sample: "TypeError: x", count: 2 }], t0));
+  use((s) => s.recordKinds("r1", "production", [{ fingerprint: "f1", sample: "TypeError: x", count: 3 }], t0 + minute));
+  use((s) => s.recordKinds("r1", "staging", [{ fingerprint: "f2", sample: "staging only", count: 1 }], t0));
+
+  expect(use((s) => s.kinds("r1", "production"))).toEqual([
+    { fingerprint: "f1", sample: "TypeError: x", count: 5, firstSeen: t0, lastSeen: t0 + minute, announced: false },
+  ]);
+  expect(use((s) => s.kinds("r1", "staging"))).toHaveLength(1);
+  expect(use((s) => s.kinds("other", "production"))).toEqual([]);
+});

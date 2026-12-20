@@ -265,6 +265,13 @@ tokens you saved in Settings.
 5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The
    Cloudflare account, the Apple Developer Program and any domain stay your decisions and your bills.
 
+## Finding an app's addresses
+
+The **Apps** page (`/apps`) lists every app with its web and backend addresses for staging and production, whether
+each answers right now, and a link to its Worker in Cloudflare. Staging addresses are worked out from the app's name
+and your account's `workers.dev` name, which the factory reads with the shared Cloudflare token (Account Settings:
+Read). Without that token the page says so and still shows the rest. The page only reads; it changes nothing.
+
 ## First App Store launch
 
 The factory prepares the listing and sends the app to Apple's review only when you ask, and only with your tap. Apple's

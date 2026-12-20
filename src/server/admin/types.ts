@@ -27,6 +27,7 @@ import type { SettingsStore } from "../../storage/settings.ts";
 import type { SignInStore } from "../../storage/sign-ins.ts";
 import type { TokenName, TokenStatus } from "../../storage/tokens.ts";
 import type { WorkerCredentialStore } from "../../workers/credentials.ts";
+import type { AppOverview, CloudflareFacts } from "../app-overview.ts";
 import type { FactoryInfo } from "../factory-info.ts";
 import type { ProductProjects, SecretsCopied } from "../product-approval.ts";
 
@@ -212,6 +213,8 @@ export type Dependencies = {
     isApp(repositoryId: string): boolean;
     run(repository: { id: string; owner: string; name: string; defaultBranch: string }): Promise<ChecklistItem[]>;
   };
+  // Where each app lives and what the factory knows about it. Absent where no app can exist.
+  apps?: { overview(): Promise<{ apps: AppOverview[]; cloudflare: CloudflareFacts }> };
   // Sends the shared secrets that are set to every app repository. Absent where no app can exist.
   copySharedSecrets?: () => Promise<SecretsCopied>;
   // The audit timeline. Absent in tests that do not need it.
@@ -309,6 +312,7 @@ export type AdminAction =
   | "listJobCalls"
   | "listRepositorySecrets"
   | "getRepositoryChecklist"
+  | "listApps"
   | "setRepositorySecret"
   | "removeRepositorySecret"
   | "getSettings"

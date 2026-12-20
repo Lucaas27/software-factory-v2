@@ -17,6 +17,7 @@ import {
   Moon,
   Plus,
   Settings,
+  Smartphone,
   Sun,
   X,
 } from "lucide-react";
@@ -47,6 +48,7 @@ const navigation = [
   { href: "/audit", label: "Audit", icon: History },
   { href: "/playbooks", label: "Playbooks", icon: BookOpen },
   { href: "/repositories", label: "Repositories", icon: FolderGit2 },
+  { href: "/apps", label: "Apps", icon: Smartphone },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

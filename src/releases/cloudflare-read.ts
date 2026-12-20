@@ -34,6 +34,11 @@ export type QuotaLine = { script: string; timestamp: number; daily: number | nul
 const notUnderstood = "Cloudflare's answer was not understood.";
 
 const accountsAnswer = z.object({ success: z.literal(true), result: z.array(z.object({ id: z.string().min(1) })) });
+// The name that comes before workers.dev. It is put into addresses, so it must be one plain DNS label.
+const subdomainAnswer = z.object({
+  success: z.literal(true),
+  result: z.object({ subdomain: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/) }),
+});
 
 const groupValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const telemetryAnswer = z.object({
@@ -171,6 +176,16 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
       }
 
       return (result[0] as { id: string }).id;
+    },
+
+    /** The account's workers.dev name: its Workers are at `<worker>.<this>.workers.dev`. */
+    async subdomain(account: string): Promise<string> {
+      const { result } = parse(
+        subdomainAnswer,
+        await call(`/accounts/${encodeURIComponent(account)}/workers/subdomain`),
+      );
+
+      return result.subdomain;
     },
 
     /**

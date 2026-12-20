@@ -5,6 +5,7 @@ import type { ChangeType } from "../../delivery/conventional";
 import type { Job } from "../../jobs/model";
 import type { Repository } from "../../repositories/model";
 import type { Protection } from "../../secrets/protect";
+import type { AppOverview, CloudflareFacts } from "../../server/app-overview";
 import type { Connection, connectionInput, ToolInfo } from "../../storage/connections";
 import { sessionFetch } from "../session-fetch";
 
@@ -1286,4 +1287,18 @@ export async function setRepositoryConnections(
       body: JSON.stringify({ choices }),
     }),
   );
+}
+
+/** Every app, where it lives and what the factory knows about it. The factory asks each address as it answers. */
+export type AppsData = { apps: AppOverview[]; cloudflare: CloudflareFacts };
+
+export async function listApps(): Promise<AppsData> {
+  const response = await request("/api/v1/apps");
+  const body = (await response.json().catch(() => null)) as unknown;
+
+  if (!isRecord(body) || !Array.isArray(body.apps) || !isRecord(body.cloudflare)) {
+    throw new DashboardApiError(response.status);
+  }
+
+  return body as AppsData;
 }

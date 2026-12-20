@@ -233,3 +233,18 @@ test("quotaLines logs once when the answer is full, and not when it is not", asy
   expect(String(log.mock.calls[0]?.[0])).toContain("full");
   log.mockRestore();
 });
+
+test("the workers.dev name of the account is read from the account's subdomain", async () => {
+  const w = client(() => Response.json({ success: true, errors: [], messages: [], result: { subdomain: "me" } }));
+
+  expect(await w.read.subdomain("acc0")).toBe("me");
+  expect(w.calls[0]?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc0/workers/subdomain");
+});
+
+test("a subdomain that is not a plain name is refused rather than put into an address", async () => {
+  for (const result of [{ subdomain: "a.b" }, { subdomain: "me/../x" }, { subdomain: "" }, {}]) {
+    const w = client(() => Response.json({ success: true, errors: [], result }));
+
+    await expect(w.read.subdomain("acc0")).rejects.toThrow(CloudflareReadError);
+  }
+});
