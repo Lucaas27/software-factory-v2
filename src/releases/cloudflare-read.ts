@@ -141,7 +141,7 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
 
-      throw new CloudflareReadError(`Cloudflare refused the read token's request (status ${response.status}).`);
+      throw new CloudflareReadError(`Cloudflare refused the token's request (status ${response.status}).`);
     }
 
     try {
@@ -167,7 +167,7 @@ export function cloudflareRead(options: { token: string; fetcher?: typeof fetch 
       const { result } = parse(accountsAnswer, await call("/accounts"));
 
       if (result.length !== 1) {
-        throw new CloudflareReadError("The Cloudflare read token must cover exactly one account.");
+        throw new CloudflareReadError("The Cloudflare token must cover exactly one account.");
       }
 
       return (result[0] as { id: string }).id;

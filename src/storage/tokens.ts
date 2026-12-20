@@ -26,9 +26,6 @@ const tokenNames = [
   "app_store_connect_key",
   "app_store_connect_key_id",
   "app_store_connect_issuer",
-  // The factory's own read-only tokens for watching production. Not shared: never copied to a repository.
-  "cloudflare_read",
-  "expo_read",
   // The name, phone and email Apple's reviewers may use, as JSON. Shared, so it is copied like the keys.
   "app_review_contact",
 ] as const;

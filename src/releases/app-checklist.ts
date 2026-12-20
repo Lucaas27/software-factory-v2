@@ -43,7 +43,7 @@ export type ChecklistStore = {
 };
 
 /**
- * What the watching items read. `cloudflare` and `expo` are null when that read token is not set. They are called
+ * What the watching items read. `cloudflare` and `expo` are null when that token is not set. They are called
  * with no argument and hand back no token: the token stays inside them.
  */
 export type ChecklistWatching = {
@@ -60,7 +60,7 @@ export type ChecklistWatching = {
 type Repository = { id: string; owner: string; name: string; defaultBranch: string };
 
 const settingsLink = "Settings → Shared by every app (/settings)";
-const readTokensLink = "Settings → Watching production (/settings)";
+const readTokensLink = "Settings → Shared by every app (/settings)";
 const placeholder = "EAS_PROJECT_ID_PLACEHOLDER";
 const appConfig = "apps/mobile/app.config.ts";
 // How far back a staging result is looked for, since the newest commit may not have been run yet.
@@ -227,11 +227,11 @@ export async function appChecklist(
         ? { state: "done" }
         : { state: "failed", detail: "The last uptime check of the API failed. Check the app's address." };
     }),
-    await check("The Cloudflare read token works", async () => {
+    await check("The Cloudflare token can read errors and usage", async () => {
       if (!watching.cloudflare) {
         return {
           state: "owner",
-          detail: `Add the Cloudflare read token (cloudflare_read) in ${readTokensLink}. Without it errors and usage are not watched.`,
+          detail: `Add the Cloudflare token in ${readTokensLink}, with Account Analytics: Read and Workers Observability: Read. Without it errors and usage are not watched.`,
         };
       }
 
@@ -239,11 +239,11 @@ export async function appChecklist(
 
       return { state: "done" };
     }),
-    await check("The Expo read token works", async () => {
+    await check("The Expo token can read usage", async () => {
       if (!watching.expo) {
         return {
           state: "owner",
-          detail: `Add the Expo read token (expo_read) in ${readTokensLink}. Without it Expo usage is not watched.`,
+          detail: `Add the Expo token in ${readTokensLink}. Without it Expo usage is not watched.`,
         };
       }
 

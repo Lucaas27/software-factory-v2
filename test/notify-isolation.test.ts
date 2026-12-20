@@ -3,8 +3,8 @@ import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { agentEnvironment } from "../src/workers/local.ts";
 
-// A dummy value, never a real address.
-const dummy = "https://hooks.slack.com/services/T000/B000/dummy-compose-check";
+// A dummy value, never a real token.
+const dummy = "xoxb-dummy-compose-check";
 
 type EnvFile = string | { path: string; required?: boolean };
 type Service = { env_file?: EnvFile | EnvFile[]; environment?: Record<string, string> | string[] };
@@ -36,10 +36,10 @@ test("no service other than the dashboard names a Slack setting in its environme
   }
 });
 
-test("a worker's agent environment is an allowlist, so a Slack address in the process never reaches it", () => {
+test("a worker's agent environment is an allowlist, so a Slack token in the process never reaches it", () => {
   const before = { ...process.env };
   process.env.FACTORY_NOTIFY_SLACK_ENABLED = "true";
-  process.env.FACTORY_NOTIFY_SLACK_WEBHOOK_URL = dummy;
+  process.env.SLACK_BOT_TOKEN = dummy;
 
   try {
     for (const provider of ["claude", "codex", "copilot"] as const) {

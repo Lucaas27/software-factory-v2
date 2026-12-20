@@ -296,3 +296,8 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
   it went. `GET /api/v1/info` and Slack `status` say which commit the dashboard and the worker run (migration 076).
 - Deploy watcher fix: it enters the deploy folder as root before acting as the dashboard's user, because Docker's
   volumes folder above it is closed to that user.
+- Fewer tokens: (1) the two read-only tokens `cloudflare_read` and `expo_read` are gone: production is watched with the
+  shared Cloudflare and Expo tokens, and migration 077 removes stored copies; the Cloudflare token now needs Account
+  Analytics: Read and Workers Observability: Read. (2) Job alerts are sent by the Slack app to its owner instead of
+  through a webhook, so `FACTORY_NOTIFY_SLACK_WEBHOOK_URL` is gone and only the on switch remains. (3) The deploy
+  request needs no Cloudflare service token: Access lets that one path through (Bypass) and the signed body is the proof.

@@ -4,7 +4,7 @@ There are two separate things:
 
 - **The Slack chat**, set up in Settings: the factory messages you when something needs you, and you answer from Slack.
   It is described first.
-- **Job alerts**, set up in the environment: one-way messages to a channel through a webhook. They are described under
+- **Job alerts**, switched on in the environment: one-way messages from the same Slack app. They are described under
   [Job notifications](#job-notifications-slack).
 
 ## Talking to the factory from Slack
@@ -211,7 +211,7 @@ middle of an outage neither repeats "down" nor loses "back".
 
 Every 15 minutes the factory reads each production app's Workers Logs through Cloudflare's telemetry API
 (`src/server/production-errors.ts` and `src/releases/cloudflare-read.ts`, in the release round; it needs the Slack owner
-and bot token and the factory-only `cloudflare_read` token, not GitHub). Without the read token the step is skipped.
+and bot token and the shared Cloudflare token, not GitHub). Without that token the step is skipped.
 The error and usage steps each run on their own, started by the minute round but not awaited, and a step that is still
 running is skipped by the next round, so a slow Cloudflare or Expo never delays the uptime check.
 One query per app counts the error events of the app's four Workers (`<slug>-api-production`, `<slug>-web-production`
@@ -243,7 +243,7 @@ Once a day, at the first release round after 01:00 UTC (`src/server/usage-check.
 Slack owner and bot token, not GitHub), the factory reads how much of each free limit is used and warns before it is
 reached. Which day ran is stored in the database, so a restart never asks twice. It reads:
 
-- **Cloudflare** (the `cloudflare_read` token; each dataset has its own small GraphQL query, so one that fails costs only
+- **Cloudflare** (the shared Cloudflare token; each dataset has its own small GraphQL query, so one that fails costs only
   its own metrics): Workers requests, D1 rows read and written (yesterday,
   full UTC day), D1 and R2 storage (the highest reading of yesterday and today: a peak, not a GB-month average, which is what R2 bills) and R2 Class A and B operations (this month so
   far). Limits apply to the whole account, so the message names the 3 apps using the most; a Worker, bucket or database
@@ -252,7 +252,7 @@ reached. Which day ran is stored in the database, so a restart never asks twice.
   read through Workers Logs. That line's daily count is yesterday's total ("Resend emails yesterday") and its monthly
   count is the running total. When yesterday has no line at all, the last 7 days are read for the monthly count only. A
   count from an earlier day or month is not used.
-- **Expo** (the `expo_read` token): update users and builds of the billing period. Without the token this is skipped;
+- **Expo** (the shared Expo token): update users and builds of the billing period. Without the token this is skipped;
   with it, an answer that cannot be read is told as "Could not read: Expo usage."
 
 A metric warns once when it reaches 70% and once more at 90% for its period (per day, per month; a level that stays,
@@ -277,13 +277,13 @@ Cloudflare token is missing or refused, a GraphQL field is wrong, or Expo's answ
 warns, the summary is "Usage could not be fully read." and that line is the whole message. It repeats every day while the
 token stays broken, because each day's check reads again and lists what it still cannot read. An Expo token that was
 never set is not listed (the checklist item says so), and neither is a Cloudflare token that was never set: with no
-Cloudflare read token nothing is read or posted for Cloudflare or Resend. A token that is set but fails is listed.
+Cloudflare token nothing is read or posted for Cloudflare or Resend. A token that is set but fails is listed.
 
 ## Job notifications (Slack)
 
-The factory can post a short alert to a private Slack channel when a job reaches one of five points, so an owner
-assistant (or you) does not need to watch the dashboard. It is **off by default** and sends nothing until you set it up.
-No real destination is configured in this repository.
+The factory can send you a short alert, as a direct message from its Slack app, when a job reaches one of five points,
+so you do not need to watch the dashboard. It is **off by default** and sends nothing until you switch it on. It uses
+the Slack chat's bot token and your member ID, so it needs no address or token of its own.
 
 | Job change | `status` in the message |
 | --- | --- |
@@ -334,7 +334,7 @@ sink and check this. How Slack itself draws the block has not been checked again
 
 **The link.** It is `<FACTORY_PUBLIC_ORIGIN>/work#job-<job id>`. `FACTORY_PUBLIC_ORIGIN` is the dashboard's own address,
 already set for sign-in. Only a plain `https://` origin is accepted (no login, path, query or fragment). If it is
-missing or not accepted, the alert is still sent with no link, and the log says so (never the address of the webhook).
+missing or not accepted, the alert is still sent with no link, and the log says so.
 The link needs the same sign-in as the dashboard, so it shows nothing to someone who is not signed in.
 
 Never included: repository name, job title or description, questions or answers, environment values, secrets, logs or
@@ -350,70 +350,39 @@ acting. Nothing in the alert approves, merges or starts anything.
   waiting again after another question) has a new sequence and so a new ID.
 - While switched on, the server posts due items every 5 seconds, oldest first, outside the job paths. A slow or
   failing Slack never holds up a job.
-- Failures that may pass (network error, timeout, 408, 429, 5xx) are retried with a growing wait (30 s, doubling, up
-  to 15 min), at most 6 tries. 429 `Retry-After` is respected. Other answers (including any redirect) are given up
-  on at once. Every try is counted before it is made, so a crash cannot cause endless tries. The list is on disk, so
+- Failures that may pass (network error, timeout, rate limit, Slack's own trouble) are retried with a growing wait
+  (30 s, doubling, up to 15 min), at most 6 tries. A rate limit's `Retry-After` is respected. Other answers (a token
+  Slack refuses, a message it will not take) are given up on at once. Every try is counted before it is made, so a crash cannot cause endless tries. The list is on disk, so
   retries carry on after a restart.
 - A change older than 2 hours is skipped rather than sent late, so switching the feature on does not announce old
   history. Finished rows are deleted after 7 days.
 - Delivery is at least once. If Slack accepted a message but the answer was lost, the retry posts it again with the
   **same event ID**. The receiver should ignore an event ID it has already handled.
-- The address is read from the environment only. It is not stored in the database, not shown in Settings, and never
-  logged. Only `https://hooks.slack.com/services/...` is accepted (no other host, port or login in the address), and
-  redirects are not followed.
+- The bot token is read from Settings (sealed, never shown again) and is never logged. The only setting in the
+  environment is the on switch.
 
-## Set up a private channel
+## Switch on job alerts
 
-1. Create a private Slack channel only the owner (and the receiving bot or automation) can see.
-2. In Slack, create an app, turn on Incoming Webhooks and add a webhook for that channel.
-3. Put the two settings in `notify.env`, next to `compose.yaml`. Do **not** put them in `.env`. Every service reads
-   `.env`, including the worker whose agents run your jobs, while only the dashboard service (`factory`) reads
-   `notify.env`. The file is ignored by Git and left out of the image. Keep it private (`chmod 600 notify.env`):
+1. Set up the Slack chat first (Settings → Slack), with your member ID saved: alerts go to you as direct messages from
+   the app.
+2. Put the switch in `notify.env` or `.env` next to `compose.yaml`, then restart the dashboard
+   (`docker compose up -d factory`):
 
    ```
    FACTORY_NOTIFY_SLACK_ENABLED=true
-   FACTORY_NOTIFY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…
    ```
 
-   Agents never see it: the worker and gateway containers do not read the file, the launcher drops any
-   `FACTORY_NOTIFY_SLACK_*` value from worker and gateway processes, and agent commands get only a short fixed list of
-   variables (`PATH`, `HOME` and their own sign-in folder). Tests check this with a dummy value
-   (`test/notify-isolation.test.ts`). They read `compose.yaml`; they do not start Docker.
-4. Restart the factory service yourself, in a quiet moment (`docker compose up -d factory`). The settings are read when
-   it starts. The log says `[notify] Slack notifications are on`, or `stay off` with the name of the setting that is
-   wrong (never its value).
-5. To switch off, delete `notify.env` or set `FACTORY_NOTIFY_SLACK_ENABLED` to anything but `true`, and restart. Rotate
-   the webhook in Slack if it may have leaked.
+   It is a switch, not a secret, so either file will do. The launcher drops any `FACTORY_NOTIFY_SLACK_*` value from
+   worker and gateway processes, and agent commands get only a short fixed list of variables, so agents never see it.
+   The bot token lives in the factory's database, which agents cannot open.
+3. The log says `[notify] Slack notifications are on`, or `stay off` with the reason (for example, the Slack chat has no
+   bot token or owner yet). The factory starts sending as soon as the chat is set up; no restart is needed for that.
+4. To switch off, remove the line (or set it to anything but `true`) and restart. A `FACTORY_NOTIFY_SLACK_WEBHOOK_URL`
+   from an earlier setup is ignored; you can delete it, and revoke the webhook in Slack.
 
-**Without Compose (one process, `npm run local`).** The dashboard and the worker share one process, so the address is
-visible to the process but still not to agents, because agent commands get the fixed variable list above. If you want
-full separation, run the dashboard and worker apart (`--web` and `--worker`); the worker drops the settings. If you
-cannot guarantee either, leave Slack alerts off in local mode.
+## Try it
 
-## Safe synthetic end-to-end test
-
-Alerts have been delivered to a real private channel. **A webhook message did not wake the assistant that read them**,
-even with the assistant mentioned in it (tried 16 December 2026 with a ChatGPT agent: a person's mention was answered
-in 13 seconds, the webhook's was picked up by the assistant's own 30-minute check). Do not rely on an alert to start
-work at once; the lead agent exists so that nothing has to. To check a new channel, do this once, on purpose:
-
-1. Set up the private channel and webhook as above, on a copy of the factory with test data, or in a quiet period.
-2. Create a job on a throwaway test repository and hold it, or use one that needs no real work. Release it and wait for
-   the agent to ask a question (or let it finish).
-3. Check the channel shows one message per change, with the event ID, job ID, number, status, time, the Open job link
-   and the summary (if you typed one), and nothing else. Check no title, repository or question text appears, and that
-   Slack shows no link preview. Tap Open job and check it asks you to sign in.
-4. **Prove the wake-up.** The receiving automation (the owner assistant) is triggered by messages posted by a bot or
-   webhook only if it is set up to listen to bot messages in that channel. Slack apps often ignore bot-authored
-   messages by default. Confirm the assistant actually starts a run for the webhook message. If it does not, fix the
-   assistant's channel subscription; do not work around it by putting job text in the alert.
-5. Confirm the assistant opens the signed-in Factory UI to read the job before it does anything, and that it ignores
-   a repeat of an event ID it has already seen.
-6. Test a restart. The dashboard cannot be stopped and still record a job change, so do it the other way round. Set
-   the webhook path to a wrong one (Slack answers with an error), restart, and make one job change. The log shows the
-   try failing and being retried. Then put the right address back and restart within 2 hours. The message should arrive
-   once, with the same event ID as before.
-7. Remove the settings and restart when finished.
-
-To try it without Slack, run a local server that answers `200 ok` and read what it receives. The tests do this
-(`test/notifications.test.ts`).
+Make a throwaway job on a test repository, hold it, release it, and let the agent ask a question or finish. Check that
+you get one message per change, with the event ID, job ID, number, status, time, the Open job link and the summary (if
+you typed one), and nothing else: no title, repository or question text, and no link preview. Tap Open job and check it
+asks you to sign in. The tests do the same against a local fake of Slack's API (`test/notifications.test.ts`).

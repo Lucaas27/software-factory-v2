@@ -38,8 +38,8 @@ services:
       prepare:
         condition: service_completed_successfully
     command: ["sh", "-c", "exec node scripts/local.mjs --web $${FACTORY_PUBLIC_ORIGIN:+--sign-in}"]
-    # Only this service reads notify.env, which holds the Slack alert settings. It stays out of .env, which the worker
-    # and gateway also read, so agents never see the Slack address. See docs/notifications.md.
+    # Only this service reads notify.env, which holds the switch for Slack job alerts. It stays out of .env, which the
+    # worker and gateway also read. See docs/notifications.md.
     env_file:
       - path: .env
         required: false

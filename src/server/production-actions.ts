@@ -57,14 +57,14 @@ export function githubChecklist(tokens: Pick<TokenStore, "read">, fetcher: typeo
   };
 }
 
-/** The reads behind the watching items. The factory's own read tokens are looked up here and never leave this function. */
+/** The reads behind the watching items. The shared Cloudflare and Expo tokens are looked up here and never leave this function. */
 export function watchingChecklist(
   tokens: Pick<TokenStore, "read">,
   watch: Pick<ProductionWatchStore, "uptime">,
   fetcher: typeof fetch = fetch,
 ): ChecklistWatching {
-  const cloudflare = tokens.read("cloudflare_read");
-  const expo = tokens.read("expo_read");
+  const cloudflare = tokens.read("cloudflare");
+  const expo = tokens.read("expo");
 
   return {
     cloudflare: cloudflare ? () => cloudflareRead({ token: cloudflare, fetcher }).account() : null,

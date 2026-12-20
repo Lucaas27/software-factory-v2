@@ -128,8 +128,8 @@ test("there are eleven items in order", async () => {
     "Production is set up",
     "Production release",
     "Production is being watched",
-    "The Cloudflare read token works",
-    "The Expo read token works",
+    "The Cloudflare token can read errors and usage",
+    "The Expo token can read usage",
     "App Review contact given",
   ]);
 });
@@ -304,7 +304,7 @@ test("item 8: watched needs a known API address and a passing last check", async
   expect((await world({ setup: watched, watching: { uptime: once } }).run())[7]).toMatchObject({ state: "failed" });
 });
 
-test("item 9: the Cloudflare read token calls account(); a missing token is the owner's with the Settings hint", async () => {
+test("item 9: the Cloudflare token calls account(); a missing token is the owner's with the Settings hint", async () => {
   let calls = 0;
   const ok = world({
     watching: {
@@ -319,7 +319,7 @@ test("item 9: the Cloudflare read token calls account(); a missing token is the 
   const missing = (await world({ watching: { cloudflare: null } }).run())[8];
   expect(missing).toMatchObject({ state: "owner" });
   expect(missing?.detail).toContain("Settings");
-  expect(missing?.detail).toContain("cloudflare_read");
+  expect(missing?.detail).toContain("Account Analytics: Read");
   const refused = (
     await world({
       watching: {
@@ -332,13 +332,13 @@ test("item 9: the Cloudflare read token calls account(); a missing token is the 
   expect(refused).toMatchObject({ state: "failed", detail: expect.stringContaining("403") });
 });
 
-test("item 10: the Expo read token passes when usage gives at least one number", async () => {
+test("item 10: the Expo token passes when usage gives at least one number", async () => {
   expect((await world().run())[9]).toMatchObject({ state: "done" });
   expect((await world({ watching: { expo: async () => ({}) } }).run())[9]).toMatchObject({ state: "failed" });
   const missing = (await world({ watching: { expo: null } }).run())[9];
   expect(missing).toMatchObject({ state: "owner" });
   expect(missing?.detail).toContain("Settings");
-  expect(missing?.detail).toContain("expo_read");
+  expect(missing?.detail).toContain("Expo token");
   const refused = (
     await world({
       watching: {

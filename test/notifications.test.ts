@@ -9,7 +9,6 @@ import {
   deliverDue,
   type Fetch,
   plainSummary,
-  postToSlack,
   readSlackConfig,
   readTrustedOrigin,
   type SlackConfig,
@@ -24,9 +23,10 @@ import { RepositoryStore } from "../src/storage/repositories.ts";
 import { SettingsStore } from "../src/storage/settings.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
-const hook = "https://hooks.slack.com/services/T000/B000/not-a-real-secret";
+const bot = "xoxb-test-value";
+const owner = "U1OWNER";
 const origin = "https://factory.example.com";
-const on: SlackConfig = { enabled: true, webhookUrl: hook, origin };
+const on: SlackConfig = { enabled: true, token: bot, to: owner, origin };
 const policy: OutboxPolicy = { maxAttempts: 3, maxAgeMs: 60 * 60_000, backoffMs: () => 1_000 };
 const secretTitle = "Rotate the Acme payroll keys";
 const secretQuestion = "Which Acme production password should I use?";
@@ -119,13 +119,31 @@ function open() {
   };
 }
 
+/** Slack's own answers, for the statuses the tests use: 200 is a sent message, 429 a rate limit, 5xx Slack's trouble. */
+function slackAnswer(status: number): Response {
+  if (status === 200) {
+    return Response.json({ ok: true, channel: "D1", ts: "1.1" });
+  }
+
+  if (status === 429) {
+    return Response.json({ ok: false, error: "ratelimited" }, { status, headers: { "retry-after": "120" } });
+  }
+
+  if (status === 408 || status >= 500) {
+    return Response.json({ ok: false, error: "internal_error" }, { status });
+  }
+
+  // Slack answers 200 with an error code for a token it refuses or a person it cannot find.
+  return Response.json({ ok: false, error: "invalid_auth" });
+}
+
 function sink(...statuses: number[]) {
   const calls: { url: string; init: RequestInit; text: string }[] = [];
   const fetcher: Fetch = vi.fn(async (url, init) => {
     const status = statuses.length > 1 ? statuses.shift()! : (statuses[0] ?? 200);
     calls.push({ url, init, text: flat(JSON.parse(String(init.body))) });
 
-    return new Response("ok", { status });
+    return slackAnswer(status);
   });
 
   return { calls, fetcher };
@@ -200,42 +218,68 @@ test("the trigger cannot list one change twice", () => {
   expect(count).toMatchObject({ n: 1 });
 });
 
-test("disabled by default: nothing is sent and nothing is switched on without the address", () => {
-  expect(readSlackConfig({})).toEqual({ enabled: false });
-  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook })).toEqual({ enabled: false });
-  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "yes", FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook })).toEqual({
-    enabled: false,
-  });
-  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true" })).toMatchObject({
+const target = { token: bot, to: owner };
+
+test("disabled by default: nothing is sent, and nothing is switched on without the Slack chat", () => {
+  expect(readSlackConfig({}, target)).toEqual({ enabled: false });
+  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "yes" }, target)).toEqual({ enabled: false });
+  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true" }, null)).toMatchObject({
     enabled: false,
     problem: expect.any(String),
   });
-  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true", FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook })).toEqual({
+  expect(readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true" }, target)).toEqual({
     enabled: true,
-    webhookUrl: hook,
+    token: bot,
+    to: owner,
     originProblem: expect.any(String),
   });
 });
 
-test("only a Slack https webhook is accepted, and a problem never repeats the address", () => {
-  const bad = [
-    "http://hooks.slack.com/services/T/B/x",
-    "https://evil.example.com/services/T/B/x",
-    "https://hooks.slack.com.evil.example/services/T/B/x",
-    "https://hooks.slack.com:8443/services/T/B/x",
-    "https://user:pass@hooks.slack.com/services/T/B/x",
-    "https://hooks.slack.com/other/T/B/x",
-    "https://127.0.0.1/services/T/B/x",
-    "not a url /services/",
-  ];
+test("an old webhook address in the environment is ignored, and nothing is sent to it", async () => {
+  const config = readSlackConfig(
+    {
+      FACTORY_NOTIFY_SLACK_ENABLED: "true",
+      FACTORY_NOTIFY_SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T/B/old",
+    },
+    target,
+  );
+  const f = open();
+  f.start().report("waiting");
+  const { calls, fetcher } = sink(200);
 
-  for (const url of bad) {
-    const config = readSlackConfig({ FACTORY_NOTIFY_SLACK_ENABLED: "true", FACTORY_NOTIFY_SLACK_WEBHOOK_URL: url });
+  await deliverDue(f.outbox, config, { fetcher, policy });
+  f.close();
 
-    expect(config.enabled, url).toBe(false);
-    expect(JSON.stringify(config), url).not.toContain("evil");
-    expect(JSON.stringify(config), url).not.toContain("pass");
-  }
+  expect(calls.map((call) => call.url)).toEqual(["https://slack.com/api/chat.postMessage"]);
+});
+
+test("an alert goes to the owner as the Slack app, with the bot token", async () => {
+  const f = open();
+  f.start().report("waiting");
+  const { calls, fetcher } = sink(200);
+
+  await deliverDue(f.outbox, on, { fetcher, policy });
+  f.close();
+
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.url).toBe("https://slack.com/api/chat.postMessage");
+  expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${bot}`);
+  expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({
+    channel: owner,
+    unfurl_links: false,
+    unfurl_media: false,
+  });
+});
+
+test("a message Slack will never take, or a token it refuses, is given up on", async () => {
+  const f = open();
+  f.start().report("waiting");
+  const invalid: Fetch = async () => Response.json({ ok: false, error: "invalid_blocks" });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  expect(await deliverDue(f.outbox, on, { fetcher: invalid, policy })).toEqual({ sent: 0, retrying: 0, abandoned: 1 });
+  f.close();
+  errors.mockRestore();
 });
 
 test("disabled mode sends nothing and leaves the list alone", async () => {
@@ -271,8 +315,10 @@ test("all four statuses are sent once each, then never again", async () => {
     "failed",
   ]);
   expect(new Set(calls.map((call) => /event: (\S+)/.exec(call.text)![1])).size).toBe(4);
-  expect(calls.every((call) => call.url === hook && call.init.method === "POST")).toBe(true);
-  expect(calls.every((call) => call.init.redirect === "manual")).toBe(true);
+  expect(
+    calls.every((call) => call.url === "https://slack.com/api/chat.postMessage" && call.init.method === "POST"),
+  ).toBe(true);
+  expect(calls.every((call) => call.init.redirect === "error")).toBe(true);
 });
 
 test("a message holds ids, a status and a time, and nothing a person or agent wrote", async () => {
@@ -294,8 +340,8 @@ test("a message holds ids, a status and a time, and nothing a person or agent wr
     "payroll",
     "feat/x",
     "pull/9",
-    "hooks.slack.com",
-    "not-a-real-secret",
+    "xoxb",
+    "not-a-real-bot-token",
     "Summary:",
   ]) {
     expect(text, hidden).not.toContain(hidden);
@@ -303,6 +349,7 @@ test("a message holds ids, a status and a time, and nothing a person or agent wr
 
   expect(Object.keys(JSON.parse(String(vi.mocked(fetcher).mock.calls[0]![1].body))).sort()).toEqual([
     "blocks",
+    "channel",
     "text",
     "unfurl_links",
     "unfurl_media",
@@ -387,10 +434,10 @@ test("a network error is retried, and 429 waits as long as it asks", async () =>
     calls.push(calls.length);
 
     if (calls.length === 1) {
-      throw new TypeError(`connect failed for ${hook}`);
+      throw new TypeError(`connect failed with ${bot}`);
     }
 
-    return new Response("slow down", { status: 429, headers: { "retry-after": "120" } });
+    return slackAnswer(429);
   };
   let now = Date.now();
   const options = { fetcher, policy: { ...policy, maxAttempts: 5 }, now: () => now };
@@ -474,33 +521,6 @@ test("a send never blocks the jobs: a hanging sink does not stop a change being 
   f.close();
 });
 
-test("a redirect is not followed and is not retried", async () => {
-  let followed = 0;
-  const target = createServer((_, response) => {
-    followed += 1;
-    response.end("ok");
-  });
-  const server = createServer((_, response) => {
-    const { port } = target.address() as AddressInfo;
-    response.writeHead(302, { location: `http://127.0.0.1:${port}/elsewhere` }).end();
-  });
-
-  for (const each of [target, server]) {
-    await new Promise<void>((resolve) => each.listen(0, "127.0.0.1", resolve));
-  }
-
-  try {
-    const { port } = server.address() as AddressInfo;
-    const result = await postToSlack(`http://127.0.0.1:${port}/services/T/B/x`, { text: "hi" });
-
-    expect(result).toEqual({ outcome: "refused" });
-    expect(followed).toBe(0);
-  } finally {
-    server.close();
-    target.close();
-  }
-});
-
 test("a local fake sink receives the real request and answers ok", async () => {
   const received: { method?: string; path?: string; type?: string; body: string }[] = [];
   const server = createServer((request, response) => {
@@ -510,7 +530,8 @@ test("a local fake sink receives the real request and answers ok", async () => {
     });
     request.on("end", () => {
       received.push({ method: request.method, path: request.url, type: request.headers["content-type"], body });
-      response.end("ok");
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ ok: true, channel: "D1", ts: "1.1" }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -520,20 +541,24 @@ test("a local fake sink receives the real request and answers ok", async () => {
     const f = open();
     f.start().report("waiting");
     // The fake sink stands in for Slack: the same request, sent to this machine instead of the real address.
-    const local = `http://127.0.0.1:${port}/services/T/B/x`;
-    const round = await deliverDue(f.outbox, { enabled: true, webhookUrl: local }, { policy });
+    const local: Fetch = (url, init) => fetch(url.replace("https://slack.com/", `http://127.0.0.1:${port}/`), init);
+    const round = await deliverDue(f.outbox, on, { fetcher: local, policy });
     f.close();
 
     expect(round.sent).toBe(1);
     expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({ method: "POST", path: "/services/T/B/x", type: "application/json" });
+    expect(received[0]).toMatchObject({
+      method: "POST",
+      path: "/api/chat.postMessage",
+      type: "application/json; charset=utf-8",
+    });
     expect(flat(JSON.parse(received[0]!.body))).toContain("status: waiting_for_answer");
   } finally {
     server.close();
   }
 });
 
-test("the address is never written to the log", async () => {
+test("the token is never written to the log", async () => {
   const f = open();
   f.start().report("failed");
   const lines: string[] = [];
@@ -544,7 +569,7 @@ test("the address is never written to the log", async () => {
   }
 
   const fetcher: Fetch = async () => {
-    throw new Error(`failed to fetch ${hook}`);
+    throw new Error(`failed to fetch with ${bot}`);
   };
   let now = Date.now();
 
@@ -560,8 +585,8 @@ test("the address is never written to the log", async () => {
   }
 
   expect(lines.length).toBeGreaterThan(0);
-  expect(lines.join("\n")).not.toContain("not-a-real-secret");
-  expect(lines.join("\n")).not.toContain("hooks.slack.com");
+  expect(lines.join("\n")).not.toContain("not-a-real-bot-token");
+  expect(lines.join("\n")).not.toContain("xoxb");
 });
 
 const sample = (over: Partial<Parameters<typeof slackMessage>[0]> = {}) => ({
@@ -663,12 +688,14 @@ test("hostile summaries reach a local fake sink as plain_text only, with preview
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       received.push(body);
-      res.end("ok");
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true, channel: "D1", ts: "1.1" }));
     });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const port = (server.address() as { port: number }).port;
-  const local = (url: string, init: RequestInit) => fetch(url.replace(hook, `http://127.0.0.1:${port}/`), init);
+  const local = (url: string, init: RequestInit) =>
+    fetch(url.replace("https://slack.com/", `http://127.0.0.1:${port}/`), init);
 
   try {
     await deliverDue(f.outbox, on, { fetcher: local, policy });
@@ -703,11 +730,10 @@ test("a link only ever goes to the configured plain https origin", () => {
     expect("problem" in readTrustedOrigin(bad), String(bad)).toBe(true);
   }
 
-  const config = readSlackConfig({
-    FACTORY_NOTIFY_SLACK_ENABLED: "true",
-    FACTORY_NOTIFY_SLACK_WEBHOOK_URL: hook,
-    FACTORY_PUBLIC_ORIGIN: "http://evil.example",
-  });
+  const config = readSlackConfig(
+    { FACTORY_NOTIFY_SLACK_ENABLED: "true", FACTORY_PUBLIC_ORIGIN: "http://evil.example" },
+    target,
+  );
   expect(config).toMatchObject({ enabled: true });
   expect(config).not.toHaveProperty("origin");
   // Without a trusted origin the alert is still sent, with no link.

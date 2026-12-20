@@ -4,7 +4,7 @@ Recorded 1970-01-01 by the software factory, job `3ba7b7a0-3968-443e-99e3-763c89
 
 ## Context
 
-Alerts go to an outside service.
+Alerts go to an outside service (Slack).
 
 ## Decision
 
@@ -12,4 +12,4 @@ Messages hold event id, job id and number, status, time and a link to the job on
 
 ## Consequences
 
-Do not add other job content to alerts, and never fill the summary from existing text. Jobs with no summary still get their alert and link. Slack webhook comes only from FACTORY_NOTIFY_SLACK_WEBHOOK_URL, host hooks.slack.com only, no redirects, never logged.
+Do not add other job content to alerts, and never fill the summary from existing text. Jobs with no summary still get their alert and link. Alerts are sent only by the Slack chat's bot, as a direct message to its owner, and only when FACTORY_NOTIFY_SLACK_ENABLED is true; the bot token is never logged.

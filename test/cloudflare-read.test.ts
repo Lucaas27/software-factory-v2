@@ -31,7 +31,7 @@ test("the account is the only one the token covers, and the request carries the 
 test("zero or two accounts is an error in fixed words", async () => {
   for (const count of [0, 2]) {
     const w = client(() => accounts(count));
-    await expect(w.read.account()).rejects.toThrow("The Cloudflare read token must cover exactly one account.");
+    await expect(w.read.account()).rejects.toThrow("The Cloudflare token must cover exactly one account.");
   }
 });
 
