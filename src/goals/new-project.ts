@@ -19,8 +19,8 @@ export const projectRepository = z
       .refine((value) => value !== "." && value !== "..", "Choose another name"),
     description: z.string().trim().max(350).default(""),
     private: z.boolean().default(true),
-    // The app template includes its web app only when the product has one.
-    web: z.boolean().default(false),
+    // Every app has its web app: its front page sends people to the store. A plan sets false only to leave it out.
+    web: z.boolean().default(true),
   })
   .strict();
 

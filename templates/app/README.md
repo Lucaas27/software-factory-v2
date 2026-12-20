@@ -5,7 +5,8 @@ Monorepo for {{displayName}} ({{owner}}/{{name}}), created from the factory's ap
 ## Layout
 
 - `apps/*`: the apps (`api`, `mobile`, and `web` when the product has one).
-- `apps/web`: the web app (Vite + React on Cloudflare static assets). `/dev` exists only outside production builds. <!-- web -->
+- `apps/web`: the web app (Vite + React on Cloudflare static assets). `/` is a front page with the app's name and a download button; `/home` is the sample feature. `/dev` exists only outside production builds. <!-- web -->
+- The front page's download link is `storeLinks.appStore` in `apps/web/src/store-links.ts`. It is `null` ("Coming soon on the App Store") until the app is approved; then set it to the store page's https address. <!-- web -->
 - `packages/shared`: data shapes (zod schemas) and business rules shared by every app.
 
 Run `npm install` once, then `npm run check` for format, lint, type check and every test.

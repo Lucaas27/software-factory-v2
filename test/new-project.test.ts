@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { AgentRun, RunnerConfiguration } from "../src/agents/runner.ts";
-import { NEW_PROJECT_ID } from "../src/goals/new-project.ts";
+import { NEW_PROJECT_ID, projectRepository } from "../src/goals/new-project.ts";
 import { createGitHubRepository, RepositoryNameTakenError } from "../src/scm/github-create.ts";
 import { createAdminApi } from "../src/server/admin/api.ts";
 import { createWorkerApi } from "../src/server/workers/api.ts";
@@ -293,4 +293,9 @@ test("a message sent while the planner is replying gets its own reply", async ()
   await app.discuss("Offline it is.");
   expect(app.prompts[1]).toContain("work offline");
   expect((await app.read()).goal.progress).toBe("discussing");
+});
+
+test("a new app has its web app, the front page with the download links, unless the plan leaves it out", () => {
+  expect(projectRepository.parse({ name: "side-quest" }).web).toBe(true);
+  expect(projectRepository.parse({ name: "side-quest", web: false }).web).toBe(false);
 });
