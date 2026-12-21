@@ -7,7 +7,7 @@ import { GitIdentityCard } from "../settings/git-identity-card";
 import { ModelsCard } from "../settings/models-card";
 import { SlackCard } from "../settings/slack-card";
 import { StorageCard } from "../settings/storage-card";
-import { TokensCard } from "../settings/tokens-card";
+import { ReviewContactCard, TokensCard } from "../settings/tokens-card";
 import { PageHeader } from "../shell/app-shell";
 import { ExecutionSettings } from "../worker-settings/execution-settings";
 
@@ -19,6 +19,7 @@ export function SettingsPage() {
         <AgentsCard />
         <TokensCard />
         <ConnectionsCard />
+        <ReviewContactCard />
         <ModelsCard />
         <GitIdentityCard />
         <ExecutionSettings />

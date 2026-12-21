@@ -287,7 +287,7 @@ The factory prepares the listing and sends the app to Apple's review only when y
 review state is read by the app repository's `store-review.yml`, with the App Store Connect key the repository already
 holds; the factory holds no Apple key and never calls App Store Connect. Four steps are yours:
 
-1. **Enter the App Review contact once.** In Settings, "Shared by every app", save "App Review contact" with the four
+1. **Enter the App Review contact once.** In Settings, card "App Review contact" (its own card, not among the tokens), save it with the four
    boxes for first name, last name, phone (with country code) and email. Apple requires it. It is copied into each app repository as the
    Actions secret `APP_REVIEW_CONTACT`, is never shown here again or put in the repository, and the checklist item "App
    Review contact given" is done once all four fields are filled and the repository has the secret (if it is missing, save

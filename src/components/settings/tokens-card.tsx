@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound } from "lucide-react";
+import { Contact, KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { cn } from "../../lib/cn";
 import { claudeExpiry } from "../../secrets/expiry";
@@ -91,12 +91,12 @@ const sharedLabels: Record<SharedToken, RowLabel> = {
   },
 };
 
-// Only needed to submit an app to the App Store, so they are set apart from the ones every app needs.
+// Only needed to submit an app to the App Store, so they are set apart from the ones every app needs. The review
+// contact is stored and copied like them, but it is details about you, not a key, so it has a card of its own.
 const appleNames: readonly SharedToken[] = [
   "app_store_connect_key",
   "app_store_connect_key_id",
   "app_store_connect_issuer",
-  "app_review_contact",
 ];
 
 const contactFields: { key: keyof ReviewContact; text: string; hint: string; type: string }[] = [
@@ -143,7 +143,7 @@ function TokenRow({ token, onChanged, label }: { token: TokenStatus; onChanged: 
         <span className="ml-auto flex gap-2">
           {!editing && (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-              {token.source === "settings" ? "Replace" : "Add token"}
+              {token.source === "settings" ? "Replace" : label.form === "contact" ? "Add" : "Add token"}
             </Button>
           )}
           {token.source === "settings" && !editing && (
@@ -301,7 +301,10 @@ export function TokenList({
 
 /** The secrets every app gets a copy of, each with where to get it. Values are never shown. */
 export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
-  const shared = tokens.filter((token): token is TokenStatus & { name: SharedToken } => token.name in sharedLabels);
+  const shared = tokens.filter(
+    (token): token is TokenStatus & { name: SharedToken } =>
+      token.name in sharedLabels && token.name !== "app_review_contact",
+  );
   const apple = shared.filter((token) => appleNames.includes(token.name));
   const others = shared.filter((token) => !appleNames.includes(token.name));
 
@@ -320,8 +323,8 @@ export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[];
         <section aria-label="App Store" className="mt-4">
           <h4 className="m-0 text-sm font-semibold">App Store (phone apps only)</h4>
           <p className="m-0 text-xs text-muted-foreground">
-            Optional, and only for the iPhone app. Needed to submit it to Apple; the four go together. Web apps never
-            use them.
+            Optional, and only for the iPhone app. Needed to submit it to Apple; the three go together, with the review
+            contact in its own card below. Web apps never use them.
           </p>
           <ul className="m-0 list-none p-0">
             {apple.map((token) => (
@@ -331,6 +334,53 @@ export function SharedSecretList({ tokens, onChanged }: { tokens: TokenStatus[];
         </section>
       )}
     </section>
+  );
+}
+
+/** The App Review contact row alone, for its own card. */
+export function ReviewContactSection({ tokens, onChanged }: { tokens: TokenStatus[]; onChanged: () => void }) {
+  const contact = tokens.find((token) => token.name === "app_review_contact");
+
+  return contact ? (
+    <ul className="m-0 list-none p-0">
+      <TokenRow token={contact} onChanged={onChanged} label={sharedLabels.app_review_contact} />
+    </ul>
+  ) : null;
+}
+
+/** Who Apple contacts about an App Store review. Stored and copied to apps like a shared secret, shown apart. */
+export function ReviewContactCard() {
+  const [tokens, setTokens] = useState<TokenStatus[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    listTokens().then(setTokens, (reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : "Could not load the contact.");
+    });
+  }, []);
+
+  useEffect(load, [load]);
+
+  return (
+    <Card id="review-contact">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Contact aria-hidden /> App Review contact
+        </CardTitle>
+        <p className="m-0 text-xs text-muted-foreground">
+          Phone apps only. Apple needs it to review the iPhone app; web apps never use it. The phone and name go only to
+          Apple.
+        </p>
+      </CardHeader>
+      <CardContent>
+        {error && (
+          <p role="status" className="m-0 text-sm text-danger">
+            {error}
+          </p>
+        )}
+        {!tokens && !error && <p className="m-0 text-sm text-muted-foreground">Loading…</p>}
+        {tokens && <ReviewContactSection tokens={tokens} onChanged={load} />}
+      </CardContent>
+    </Card>
   );
 }
 

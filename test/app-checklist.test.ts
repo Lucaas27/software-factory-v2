@@ -172,8 +172,9 @@ test("item 11: the App Review contact is the owner's until it is stored with all
   ]) {
     const item = byItem(await contact(value), "review contact");
     expect(item.state).toBe("owner");
-    expect(item.detail).toContain("Settings → Shared by every app");
-    expect(item.detail).toContain("firstName, lastName, phone, email");
+    expect(item.detail).toContain("Settings → App Review contact (/settings#review-contact)");
+    expect(item.detail).toContain("first name, last name, phone and email");
+    expect(item.detail).not.toContain("JSON");
     expect(item.detail).toContain(
       "The email in it is also shown on the app's support page, so use an address you're happy to publish.",
     );
@@ -187,7 +188,7 @@ test("item 11: a complete contact that the repository does not have is the owner
 
   expect(item.state).toBe("owner");
   expect(item.detail).toContain("APP_REVIEW_CONTACT");
-  expect(item.detail).toContain("Settings → Shared by every app");
+  expect(item.detail).toContain("Settings → App Review contact (/settings#review-contact)");
   expect(item.detail).toContain("copied to the app");
   expect(JSON.stringify(item)).not.toContain("a@b.c");
   expect(byItem(await world({ secrets: allSecrets }).run(), "review contact")).toMatchObject({ state: "done" });
