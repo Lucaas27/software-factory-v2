@@ -7,7 +7,7 @@ import { parse } from "yaml";
 
 const NAMES = ["ci", "staging", "setup-staging", "e2e", "setup-production", "release", "restore-database"];
 // phone-start
-NAMES.push("store-review");
+NAMES.push("store-review", "setup-signing");
 // phone-end
 const dir = new URL("../.github/workflows/", import.meta.url);
 const text = Object.fromEntries(NAMES.map((n) => [n, readFileSync(new URL(`${n}.yml`, dir), "utf8")]));
@@ -107,6 +107,25 @@ test("dropping the lines marked # web leaves valid YAML", () => {
 });
 
 // phone-start
+test("setup-signing.yml starts by hand only, runs the signing script, and gives the secrets to that step alone", () => {
+  const doc = docs["setup-signing"];
+  assert.equal(doc.on, "workflow_dispatch");
+  const all = [...steps(doc)];
+  const run = all.find((s) => s.id === "signing");
+  assert.ok(run, "a signing step");
+  assert.match(run.run, /node scripts\/ios-signing\.mjs staging production/);
+  for (const name of ["EXPO_TOKEN", "APP_STORE_CONNECT_KEY", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER"]) {
+    assert.equal(run.env[name], `\${{ secrets.${name} }}`);
+    const holders = all.filter((s) => JSON.stringify(s.env ?? {}).includes(`secrets.${name}`));
+    assert.deepEqual(holders, [run], name);
+  }
+  // Never two at once: both would try to make a certificate.
+  assert.equal(doc.concurrency.group, "signing");
+  assert.equal(doc.concurrency["cancel-in-progress"], false);
+  assert.equal(doc.jobs.signing.permissions.contents, "read");
+  assert.equal(all[0].with["persist-credentials"], false);
+});
+
 test("staging.yml publishes the phone app as a web page with the design, and its failure stops nothing", () => {
   const { release, marker } = docs.staging.jobs;
   const step = release.steps.find((s) => s.id === "phone_preview");

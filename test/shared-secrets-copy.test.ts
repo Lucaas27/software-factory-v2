@@ -10,7 +10,13 @@ import { TokenStore } from "../src/storage/tokens.ts";
 import { WorkerCredentialStore } from "../src/workers/credentials.ts";
 
 function withApi(
-  copy: (() => Promise<{ copied: string[]; failed: { repository: string; reason: string }[] }>) | undefined,
+  copy:
+    | ((saved?: string) => Promise<{
+        copied: string[];
+        failed: { repository: string; reason: string }[];
+        signing?: { started: string[]; failed: { repository: string; reason: string }[] };
+      }>)
+    | undefined,
   run: (api: {
     save(name: string, value: string): Promise<Response>;
     tokens: TokenStore;
@@ -132,3 +138,29 @@ test("other tokens do not trigger a copy", async () => {
 
   expect(calls).toBe(0);
 });
+
+const asked: (string | undefined)[] = [];
+
+test(
+  "saving the App Store Connect key passes on which secret it was, and the signing it started is recorded",
+  withApi(
+    async (saved) => {
+      asked.push(saved);
+      return {
+        copied: ["acme/streaks"],
+        failed: [],
+        signing: { started: ["acme/streaks"], failed: [{ repository: "acme/notes", reason: "GitHub said 404." }] },
+      };
+    },
+    async ({ save, audit }) => {
+      const response = await save("app_store_connect_key_id", "ABCDEFGHIJ");
+
+      expect(response.status).toBe(200);
+      expect(asked).toEqual(["app_store_connect_key_id"]);
+      expect(audit.join("\n")).toContain("app.signing_started: Started setting up iOS signing in acme/streaks");
+      expect(audit.join("\n")).toContain(
+        "app.signing_start_failed: Could not start setting up iOS signing in acme/notes",
+      );
+    },
+  ),
+);

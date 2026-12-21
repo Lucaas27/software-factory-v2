@@ -688,6 +688,39 @@ test("a product with no phone app asks Expo for nothing", async () => {
   expect(result.app?.expoWarning).toBeUndefined();
 });
 
+test("a new phone app also starts iOS signing when the App Store Connect key is already saved", async () => {
+  const f = open();
+  const state = withApp(f, {
+    app_store_connect_key: "key-secret-value",
+    app_store_connect_key_id: "keyid-secret-value",
+    app_store_connect_issuer: "issuer-secret-value",
+  });
+  const goal = f.product("new");
+
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(state.dispatched.map((one) => one.workflow)).toEqual(["setup-staging.yml", "setup-signing.yml"]);
+});
+
+test("without the App Store Connect key, or without a phone app, approval starts no signing", async () => {
+  const f = open();
+  const state = withApp(f);
+  const goal = f.product("new");
+  await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+  expect(state.dispatched.map((one) => one.workflow)).toEqual(["setup-staging.yml"]);
+
+  const g = open();
+  const webState = withApp(g, {
+    app_store_connect_key: "key-secret-value",
+    app_store_connect_key_id: "keyid-secret-value",
+    app_store_connect_issuer: "issuer-secret-value",
+  });
+  const webOnly = { ...plan, repository: { ...plan.repository, mobile: false } };
+  const webGoal = g.product("new", { written: webOnly });
+  await approveProduct(g.deps, webGoal.id, goalPlan.parse(webOnly));
+  expect(webState.dispatched.map((one) => one.workflow)).toEqual(["setup-staging.yml"]);
+});
+
 test("the Apple secrets are copied when they are set", async () => {
   const f = open();
   const state = withApp(f, {
@@ -1009,12 +1042,18 @@ test("a repository the factory already had, and a product without the app wiring
 function copyFixture(values: Partial<Record<TokenName, string>>) {
   const puts: { owner: string; name: string; secrets: Record<string, string> }[] = [];
   const state = { failFor: new Set<string>(), unexpected: new Set<string>() };
+  const dispatched: string[] = [];
+  const noWorkflow = new Set<string>();
   const app = {
     shared: { missing: () => [] as TokenName[], read: (name: TokenName) => values[name] },
     putSecrets: async (input: { owner: string; name: string; secrets: Record<string, string> }) => {
       if (state.failFor.has(input.name)) throw new ActionsSecretError("GitHub did not allow this. Sign in again.");
       if (state.unexpected.has(input.name)) throw new Error(`boom ${Object.values(input.secrets).join(",")}`);
       puts.push(input);
+    },
+    dispatch: async (input: { owner: string; name: string; workflow: string; ref: string }) => {
+      if (noWorkflow.has(input.name)) throw new WorkflowNotFoundError("GitHub could not start it (404).");
+      dispatched.push(`${input.owner}/${input.name}:${input.workflow}@${input.ref}`);
     },
   };
   const repositories = [
@@ -1050,8 +1089,54 @@ function copyFixture(values: Partial<Record<TokenName, string>>) {
     },
   ];
 
-  return { puts, state, run: () => copySharedSecretsToApps({ app, apps: { appRepositories: () => repositories } }) };
+  return {
+    puts,
+    state,
+    dispatched,
+    noWorkflow,
+    repositories,
+    run: (saved?: TokenName) =>
+      copySharedSecretsToApps({ app, apps: { appRepositories: () => repositories }, ...(saved ? { saved } : {}) }),
+  };
 }
+
+const appleKey = {
+  app_store_connect_key: "key-value-1",
+  app_store_connect_key_id: "kid-value-2",
+  app_store_connect_issuer: "iss-value-3",
+};
+
+test("saving the App Store Connect key, once all three parts are set, starts iOS signing in each phone app", async () => {
+  const c = copyFixture({ cloudflare: "cf-value-1", ...appleKey });
+  (c.repositories[1] as { phone?: boolean }).phone = false;
+  c.noWorkflow.add("notes");
+
+  const result = await c.run("app_store_connect_issuer");
+
+  expect(c.dispatched).toEqual(["acme/streaks:setup-signing.yml@main"]);
+  // An app made before the workflow existed cannot start it; that is said, not thrown.
+  expect(result.signing).toEqual({
+    started: ["acme/streaks"],
+    failed: [{ repository: "acme/notes", reason: "GitHub could not start it (404)." }],
+  });
+});
+
+test("signing is not started for other secrets, or before the key has all three parts", async () => {
+  const other = copyFixture({ cloudflare: "cf-value-1", ...appleKey });
+  expect((await other.run("cloudflare")).signing).toBeUndefined();
+  expect(other.dispatched).toEqual([]);
+
+  const partial = copyFixture({ app_store_connect_key: "key-value-1", app_store_connect_key_id: "kid-value-2" });
+  expect((await partial.run("app_store_connect_key_id")).signing).toBeUndefined();
+  expect(partial.dispatched).toEqual([]);
+});
+
+test("a repository whose secrets could not be copied is not asked to set up signing", async () => {
+  const c = copyFixture({ ...appleKey });
+  c.state.failFor.add("habits");
+  await c.run("app_store_connect_key");
+  expect(c.dispatched).toEqual(["acme/streaks:setup-signing.yml@main", "acme/notes:setup-signing.yml@main"]);
+});
 
 test("saving a shared secret copies every set one to every app repository", async () => {
   const c = copyFixture({ cloudflare: "cf-value-1", expo: "expo-value-2", app_store_connect_key_id: "kid-3" });

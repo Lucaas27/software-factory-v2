@@ -193,7 +193,8 @@ function adminApi(): AdminApi {
               ),
           },
           // A shared secret saved in Settings reaches the apps that already exist.
-          copySharedSecrets: () => copySharedSecretsToApps({ app, apps: appReleases }),
+          copySharedSecrets: (saved) =>
+            copySharedSecretsToApps({ app, apps: appReleases, ...(saved ? { saved } : {}) }),
         };
       })(),
       audit,

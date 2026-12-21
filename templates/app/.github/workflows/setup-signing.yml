@@ -1,0 +1,33 @@
+# Run once per app (safe to run again): makes the iOS signing certificate and the staging and production provisioning
+# profiles with the App Store Connect key, and leaves them with Expo for every later build. The factory starts it when
+# the App Store Connect key is saved. A build cannot make the first ones itself, because it runs without a terminal.
+name: Set up iOS signing
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: signing
+  cancel-in-progress: false
+jobs:
+  signing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Make the certificate and the provisioning profiles
+        id: signing
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+        run: node scripts/ios-signing.mjs staging production

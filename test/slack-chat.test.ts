@@ -849,6 +849,26 @@ test("Approve on a new app whose Expo project the factory made says so, and asks
   expect(text).toContain("app.acme.streaks (production)");
 });
 
+test("Approve on a new app whose iOS signing setup did not start says how to start it", async () => {
+  const f = open();
+  const { version } = designed(f);
+  const [pending] = version();
+  f.deps.approveProduct = async () => ({
+    goalIds: ["g1"],
+    repository: { owner: "acme", name: "streaks" },
+    app: {
+      displayName: "Streaks",
+      bundleId: "app.acme.streaks",
+      stagingBundleId: "app.acme.streaks.staging",
+      signingWarning: "GitHub did not answer.",
+    },
+  });
+  await f.click(pending.ref, owner, "approve_brief");
+  expect(f.said.at(-1)!.text).toContain(
+    'Warning: the iOS signing setup did not start. GitHub did not answer. Start "Set up iOS signing" from the Actions tab of acme/streaks on GitHub.',
+  );
+});
+
 test("Approve on a new app whose Expo project could not be made says why, and how to make it", async () => {
   const f = open();
   const { version } = designed(f);

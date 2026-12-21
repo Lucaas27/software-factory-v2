@@ -105,8 +105,10 @@ the approval message says why, the ID is the placeholder `EAS_PROJECT_ID_PLACEHO
    `expoOwner`.
 2. Create the app in App Store Connect with the name and the two bundle IDs (production, and the same with `.staging`)
    the approval message gave.
-3. Add the App Store Connect key in the factory's Settings. The next staging run builds the app and sends it to
-   TestFlight.
+3. Add the App Store Connect key in the factory's Settings. Saving it starts `setup-signing.yml`, which makes the
+   iOS distribution certificate and the staging and production provisioning profiles with the key
+   (`scripts/ios-signing.mjs`; a build cannot make the first ones itself). The next staging run builds the app and
+   sends it to TestFlight. If the signing setup did not run, start "Set up iOS signing" from the Actions tab.
 
 The first status message in Slack may report a failure until these steps are done.
 
