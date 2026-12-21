@@ -1,3 +1,4 @@
+import { appConfigPath, configBundleId } from "../releases/bundle-id.ts";
 import { CloudflareReadError } from "../releases/cloudflare-read.ts";
 import { ExpoReadError } from "../releases/expo-read.ts";
 import { ReleasePublishError } from "../releases/github.ts";
@@ -26,6 +27,8 @@ export type Release = {
   noResult?: boolean;
   /** The phone steps still to do; the web app and the API were released. */
   waiting?: ReleaseMarker["waiting"];
+  /** The app's own bundle ID, read from its config, for the phone steps. */
+  bundleId?: string;
 };
 
 export type ReleaseWatchDeps = {
@@ -39,6 +42,7 @@ export type ReleaseWatchDeps = {
   github: {
     commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
     comments(owner: string, name: string, sha: string): Promise<RepoComment[]>;
+    file?(owner: string, name: string, path: string, sha: string): Promise<string>;
   };
   announce(repository: AppRepository, release: Release): Promise<void>;
   now?: () => number;
@@ -96,6 +100,18 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
           ...(marker.waiting?.length ? { waiting: marker.waiting } : {}),
         }
       : { sha: commit.sha, title: commit.title, kind: "none", ok: false, noResult: true };
+
+    if (release.waiting && deps.github.file) {
+      const id = await deps.github
+        .file(owner, name, appConfigPath, commit.sha)
+        .then(configBundleId)
+        // Without it the message works the ID out from the name, as it did before.
+        .catch(() => null);
+
+      if (id) {
+        release.bundleId = id;
+      }
+    }
 
     // Marked only once Slack has taken it, so a failed post is tried again.
     await deps.announce(repository, release);

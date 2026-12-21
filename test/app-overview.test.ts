@@ -219,3 +219,17 @@ test("a web-only app is marked, and never has a store state even when one was st
   expect(found.apps[0]).toMatchObject({ phone: false, store: null });
   expect((await appOverview(deps())).apps[0]).toMatchObject({ phone: true });
 });
+
+test("the bundle IDs are the app's own when its config names them, and worked out from the name otherwise", async () => {
+  const named = await appOverview(deps({ bundleId: async () => "co.uk.streaks" }));
+  expect(named.apps[0]?.bundleIds).toEqual({ production: "co.uk.streaks", staging: "co.uk.streaks.staging" });
+
+  const unread = await appOverview(
+    deps({
+      bundleId: async () => {
+        throw new Error("GitHub down");
+      },
+    }),
+  );
+  expect(unread.apps[0]?.bundleIds).toEqual({ production: "app.acme.streaks", staging: "app.acme.streaks.staging" });
+});

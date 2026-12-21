@@ -51,6 +51,8 @@ function setup(options: { repositories?: Repo[] } = {}) {
     unreadable: new Set<string>(),
     asked: [] as { name: string; since: string | null }[],
     links: [] as { id: string; links: { web?: string; phone?: string } }[],
+    configs: new Map<string, string>(),
+    files: [] as string[],
   };
   const deps = {
     store: {
@@ -83,6 +85,12 @@ function setup(options: { repositories?: Repo[] } = {}) {
         return all.slice(at + 1);
       },
       comments: async (_owner: string, name: string, sha: string) => state.comments.get(`${name}:${sha}`) ?? [],
+      file: async (_owner: string, name: string, path: string, sha: string) => {
+        state.files.push(`${name}:${path}@${sha}`);
+        const text = state.configs.get(name);
+        if (text === undefined) throw new Error("not found");
+        return text;
+      },
     },
     announce: async (repository: { name: string }, release: { sha: string } & Record<string, unknown>) => {
       if (state.failAnnounce.has(repository.name)) throw new Error("slack down");
@@ -529,6 +537,19 @@ test("the message for staging waiting on the phone lists the steps with the app'
   expect(text).toContain("app.lucaas27.sidequestv2.staging");
   expect(text).toContain("App Store Connect key");
   expect(text).toContain("eas-cli init");
+  // The app's own bundle ID wins over the one worked out from its name.
+  const own = JSON.stringify(
+    releaseMessage({
+      title: "x",
+      kind: "none",
+      ok: false,
+      waiting: ["app_store_connect_key"],
+      repository: "Lucaas27/sidequest-v2",
+      bundleId: "co.uk.sidequest",
+    }),
+  );
+  expect(own).toContain("co.uk.sidequest for production and co.uk.sidequest.staging for staging");
+  expect(own).not.toContain("app.lucaas27");
   // Without the Expo step, it is not listed.
   const keyOnly = JSON.stringify(
     releaseMessage({ title: "x", kind: "none", ok: false, waiting: ["app_store_connect_key"], repository: "a/b" }),
@@ -654,4 +675,34 @@ test("staging's website and phone app addresses are kept for the look message, f
     { id: "r1", links: { web: "https://web.example" } },
   ]);
   expect(state.announced[0]?.release).not.toHaveProperty("phonePreview");
+});
+
+test("a run waiting for the phone steps names the bundle ID from the app's config at that commit", async () => {
+  const { state, deps, commit } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: a");
+  commit("streaks", "c2", "feat: b");
+  const waiting = marker({ kind: "none", ok: false, waiting: ["app_store_connect_key"] });
+  state.comments.set("streaks:c1", [waiting]);
+  state.comments.set("streaks:c2", [marker({ kind: "update", ok: true })]);
+  state.configs.set("streaks", 'const x = 1;\nconst bundleId = "co.uk.streaks";\n');
+
+  await watchReleases(deps);
+
+  expect(state.announced[0]?.release).toMatchObject({ bundleId: "co.uk.streaks" });
+  // Only a waiting run needs it, so an ok one reads nothing.
+  expect(state.files).toEqual(["streaks:apps/mobile/app.config.ts@c1"]);
+  expect(state.announced[1]?.release).not.toHaveProperty("bundleId");
+});
+
+test("a config that cannot be read leaves the message to work the bundle ID out from the name", async () => {
+  const { state, deps, commit } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: a");
+  state.comments.set("streaks:c1", [marker({ kind: "none", ok: false, waiting: ["app_store_connect_key"] })]);
+
+  await watchReleases(deps);
+
+  expect(state.announced).toHaveLength(1);
+  expect(state.announced[0]?.release).not.toHaveProperty("bundleId");
 });

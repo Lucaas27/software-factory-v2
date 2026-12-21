@@ -75,6 +75,8 @@ export type AppOverviewDeps = {
   cloudflare: { facts(): Promise<{ account: string; subdomain: string }> } | null;
   /** Asks one address once. The caller has already checked that the address is one worth asking. */
   reach(url: string): Promise<Reach>;
+  /** The bundle ID the app's config names; null, missing or failing means it is worked out from the name. */
+  bundleId?(repository: AppRepository): Promise<string | null>;
 };
 
 const unchecked: Reach = { state: "unchecked", status: null };
@@ -177,6 +179,8 @@ export async function appOverview(
         place(names.productionApi, productionApi.url, productionApi.recorded, "/health", deployed),
         place(names.productionWeb, productionWeb.url, productionWeb.recorded, "/", deployed),
       ]);
+      const ownId =
+        (await deps.bundleId?.(repository).catch(() => null)) ?? bundleId(repository.owner, repository.name);
       const live = deps.lastReleased(repository.id);
       const latest = deps.latestRelease(repository.id);
       const submission = deps.submission(repository.id);
@@ -195,10 +199,7 @@ export async function appOverview(
         slug,
         github: `https://github.com/${repository.owner}/${repository.name}`,
         phone: repository.phone !== false,
-        bundleIds: {
-          production: bundleId(repository.owner, repository.name),
-          staging: `${bundleId(repository.owner, repository.name)}.staging`,
-        },
+        bundleIds: { production: ownId, staging: `${ownId}.staging` },
         databases: {
           production: `${slug}-production`,
           staging: `${slug}-staging`,
