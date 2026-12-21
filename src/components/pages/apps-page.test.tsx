@@ -20,7 +20,26 @@ const app = (extra: Partial<AppOverview> = {}): AppOverview => ({
   github: "https://github.com/acme/Streaks",
   phone: true,
   bundleIds: { production: "app.acme.streaks", staging: "app.acme.streaks.staging" },
-  databases: { production: "streaks-production", staging: "streaks-staging", productionId: "0123abcd-0123" },
+  databases: {
+    production: "streaks-production",
+    staging: "streaks-staging",
+    productionId: "0123abcd-0123",
+    dashboard: {
+      staging: "https://dash.cloudflare.com/acc1/workers/d1",
+      production: "https://dash.cloudflare.com/d1p",
+    },
+  },
+  files: {
+    production: "streaks-production-files",
+    staging: "streaks-staging-files",
+    dashboard: { staging: "https://dash.cloudflare.com/r2s", production: "https://dash.cloudflare.com/r2p" },
+  },
+  expo: {
+    project: "https://expo.dev/accounts/acme/projects/streaks",
+    builds: "https://expo.dev/accounts/acme/projects/streaks/builds",
+    updates: "https://expo.dev/accounts/acme/projects/streaks/updates",
+  },
+  phonePreview: "https://streaks-phone-staging.me.workers.dev",
   setup: "done",
   places: {
     staging: {
@@ -88,6 +107,7 @@ it("lists an app that is not set up yet, saying so, with no production addresses
           web: place("streaks-web-production", null, { state: "unchecked", status: null }),
         },
       },
+      staging: { lastOkSha: null, lastOkAt: null, lastFailedAt: null },
       release: { live: null, latest: null },
       store: null,
       watching: { uptime: { api: null, web: null }, errors: [] },
@@ -144,15 +164,80 @@ it("says so when there are no apps", () => {
 });
 
 it("a web-only app says so and has no App Store or bundle ID lines", () => {
-  const html = render([app({ phone: false, store: null })]);
+  const html = render([app({ phone: false, store: null, expo: null, phonePreview: null })]);
+  // The explanation at the top names the App Store for every app; the card itself must not.
+  const inHelp = (render([]).match(/App Store/g) ?? []).length;
 
   expect(html).toContain("Web only");
-  expect(html).not.toContain("App Store");
+  expect((html.match(/App Store/g) ?? []).length).toBe(inHelp);
   expect(html).not.toContain("app.acme.streaks");
   expect(html).toContain("streaks-production");
 
   const withPhone = render([app()]);
-  expect(withPhone).toContain("App Store");
+  expect((withPhone.match(/App Store/g) ?? []).length).toBeGreaterThan(inHelp);
   expect(withPhone).toContain("app.acme.streaks");
   expect(withPhone).not.toContain("Web only");
+});
+
+it("groups each app's parts under Staging and Production, in that order", () => {
+  const html = render([app()]);
+  const staging = html.indexOf(">Staging</h3>");
+  const production = html.indexOf(">Production</h3>");
+
+  expect(staging).toBeGreaterThan(-1);
+  expect(production).toBeGreaterThan(staging);
+  expect(html.indexOf("streaks-web-staging")).toBeLessThan(production);
+  expect(html.indexOf("streaks-staging-files")).toBeLessThan(production);
+  expect(html.indexOf("app.acme.streaks.staging")).toBeLessThan(production);
+  expect(html.indexOf("streaks-web-production")).toBeGreaterThan(production);
+  expect(html.indexOf("streaks-production-files")).toBeGreaterThan(production);
+});
+
+it("lists the D1 database and R2 file storage of each stage, with links to Cloudflare", () => {
+  const html = render([app()]);
+
+  expect(html).toContain("streaks-staging-files");
+  expect(html).toContain("streaks-production-files");
+  expect(html).toContain('href="https://dash.cloudflare.com/r2s"');
+  expect(html).toContain('href="https://dash.cloudflare.com/d1p"');
+  expect(html).toContain("streaks-staging");
+});
+
+it("links the phone app's staging preview and its Expo project, builds and updates", () => {
+  const html = render([app()]);
+
+  expect(html).toContain('href="https://streaks-phone-staging.me.workers.dev"');
+  expect(html).toContain('href="https://expo.dev/accounts/acme/projects/streaks/builds"');
+  expect(html).toContain('href="https://expo.dev/accounts/acme/projects/streaks/updates"');
+  expect(html).toContain('href="https://expo.dev/accounts/acme/projects/streaks"');
+
+  const unknown = render([app({ expo: null, phonePreview: null })]);
+  expect(unknown).not.toContain("expo.dev");
+  expect(unknown).toContain("Expo account");
+});
+
+it("explains in plain words what each part is, D1 and R2 included", () => {
+  const html = render([app()]);
+
+  expect(html).toContain("What each part is");
+  for (const part of ["Web page", "Backend", "Phone app", "Expo", "D1", "R2", "Bundle ID"]) {
+    expect(html).toContain(part);
+  }
+});
+
+it("says production is pending once staging has deployed but production is not set up", () => {
+  const pending = render([app({ setup: "none" })]);
+  expect(pending).toContain("Production pending");
+  expect(pending).not.toContain("Not set up yet");
+
+  const fresh = render([app({ setup: "none", staging: { lastOkSha: null, lastOkAt: null, lastFailedAt: null } })]);
+  expect(fresh).toContain("Not set up yet");
+});
+
+it("each app can be collapsed, and all of them at once", () => {
+  const html = render([app(), app({ id: "r2", name: "Other" })]);
+
+  expect(html.match(/<details[^>]*open/g)?.length).toBeGreaterThanOrEqual(2);
+  expect(html).toContain("<summary");
+  expect(html).toContain("Collapse all");
 });

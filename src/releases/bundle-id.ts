@@ -10,3 +10,11 @@ const line = /^const bundleId = "([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)";$/
 export function configBundleId(config: string): string | null {
   return line.exec(config)?.[1] ?? null;
 }
+
+// Expo account names are letters, digits, dashes and underscores; anything else, the placeholder included, is none.
+const ownerLine = /^const expoOwner = "([A-Za-z0-9][A-Za-z0-9_-]{0,63})";$/m;
+
+/** The Expo account an app's config names, or null when it names none the factory can read. */
+export function configExpoOwner(config: string): string | null {
+  return ownerLine.exec(config)?.[1] ?? null;
+}
