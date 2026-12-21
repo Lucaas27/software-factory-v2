@@ -136,7 +136,7 @@ test("migration 066 keeps stored tokens, allows the new names, and is a no-op th
   }
 });
 
-test("Settings shows the group, marks the required two and never a value", () => {
+test("Settings shows the group without the review contact, marks the required two and never a value", () => {
   const status = (name: string, set: boolean) => ({
     name: name as never,
     source: set ? ("settings" as const) : null,
@@ -148,8 +148,10 @@ test("Settings shows the group, marks the required two and never a value", () =>
   );
 
   expect(output).toContain("Shared by every app");
-  for (const label of sharedSecretNames.map(sharedSecretLabel)) {
-    expect(output).toContain(label);
+  for (const name of sharedSecretNames) {
+    // The review contact has a card of its own.
+    if (name === "app_review_contact") expect(output).not.toContain(sharedSecretLabel(name));
+    else expect(output).toContain(sharedSecretLabel(name));
   }
   expect(output.match(/Required/g)).toHaveLength(2);
   expect(output).toContain("Saved, ends in wxyz");

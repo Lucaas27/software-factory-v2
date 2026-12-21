@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { SharedSecretList, TokenList } from "./tokens-card";
+import { ReviewContactSection, SharedSecretList, TokenList } from "./tokens-card";
 
 const token = (name: "claude_oauth" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish") => ({
   name,
@@ -40,7 +40,7 @@ it("shows Saved with no ends-in for a secret that has no hint, and the last four
     updatedAt: 1,
   });
   const contact = renderToStaticMarkup(
-    <SharedSecretList tokens={[saved("app_review_contact", "")]} onChanged={() => {}} />,
+    <ReviewContactSection tokens={[saved("app_review_contact", "")]} onChanged={() => {}} />,
   );
   const expo = renderToStaticMarkup(<SharedSecretList tokens={[saved("expo", "1234")]} onChanged={() => {}} />);
 
@@ -49,7 +49,7 @@ it("shows Saved with no ends-in for a secret that has no hint, and the last four
   expect(expo).toContain("Saved, ends in 1234");
 });
 
-it("sets the four App Store secrets apart as optional, and has no long JSON example to overflow the card", () => {
+it("sets the three App Store keys apart as optional, leaves the review contact out of the tokens, and has no long JSON example to overflow the card", () => {
   const apple = (
     name: "app_store_connect_key" | "app_store_connect_key_id" | "app_store_connect_issuer" | "app_review_contact",
   ) => ({
@@ -79,4 +79,24 @@ it("sets the four App Store secrets apart as optional, and has no long JSON exam
   expect(html.indexOf("Expo token")).toBeLessThan(html.indexOf("App Store (phone apps only)"));
   expect(html).not.toContain("firstName");
   expect(html).not.toContain("base64");
+  expect(html).not.toContain("App Review contact");
+  expect(html).toContain("the three go together");
+});
+
+it("shows the review contact on its own, with Add rather than Add token", () => {
+  const html = renderToStaticMarkup(
+    <ReviewContactSection
+      tokens={[
+        { name: "expo", source: null, hint: null, updatedAt: null },
+        { name: "app_review_contact", source: null, hint: null, updatedAt: null },
+      ]}
+      onChanged={() => {}}
+    />,
+  );
+
+  expect(html).toContain("App Review contact");
+  expect(html).toContain("Not set");
+  expect(html).not.toContain("Expo token");
+  expect(html).not.toContain("Add token");
+  expect(html).toContain(">Add<");
 });

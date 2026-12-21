@@ -61,6 +61,7 @@ export type ChecklistWatching = {
 type Repository = { id: string; owner: string; name: string; defaultBranch: string; phone?: boolean };
 
 const settingsLink = "Settings → Shared by every app (/settings)";
+const contactLink = "Settings → App Review contact (/settings#review-contact)";
 const readTokensLink = "Settings → Shared by every app (/settings)";
 const placeholder = "EAS_PROJECT_ID_PLACEHOLDER";
 const appConfig = "apps/mobile/app.config.ts";
@@ -274,7 +275,7 @@ export async function appChecklist(
             const fields = ["firstName", "lastName", "phone", "email"];
             const waiting = {
               state: "owner" as const,
-              detail: `Add the App Review contact (JSON with ${fields.join(", ")}) in ${settingsLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
+              detail: `Add the App Review contact (first name, last name, phone and email) in ${contactLink}. Apple requires it to review the app. The email in it is also shown on the app's support page, so use an address you're happy to publish.`,
             };
             const stored = watching.reviewContact();
 
@@ -306,7 +307,7 @@ export async function appChecklist(
               ? { state: "done" }
               : {
                   state: "owner",
-                  detail: `The App Review contact is saved, but the app has no ${actionsSecretNames.app_review_contact} secret yet. Save it again in ${settingsLink}, then it is copied to the app.`,
+                  detail: `The App Review contact is saved, but the app has no ${actionsSecretNames.app_review_contact} secret yet. Save it again in ${contactLink}, then it is copied to the app.`,
                 };
           }),
         ]
