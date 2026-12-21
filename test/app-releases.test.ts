@@ -130,3 +130,15 @@ test("an app has a phone app unless it was marked web only, and marking again ke
     expect(apps.appRepositories().find((one) => one.name === "web")).toMatchObject({ phone: false });
     expect(apps.appRepositories().find((one) => one.name === "both")).toMatchObject({ phone: true });
   }));
+
+test("staging's links are kept per app, and a run that names one link leaves the other", () =>
+  withStores(({ repositories, apps }) => {
+    const app = repositories.ensure(input("streaks"));
+    apps.markApp(app.id);
+    expect(apps.stagingLinks(app.id)).toEqual({});
+
+    apps.setStagingLinks(app.id, { web: "https://web.example", phone: "https://phone.example" });
+    apps.setStagingLinks(app.id, { web: "https://web2.example" });
+
+    expect(apps.stagingLinks(app.id)).toEqual({ web: "https://web2.example", phone: "https://phone.example" });
+  }));

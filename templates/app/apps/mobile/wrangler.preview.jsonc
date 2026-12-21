@@ -1,0 +1,10 @@
+{
+  // The phone app as a web page on staging, with the design's mockups under /design/. The factory fills the slug.
+  "name": "{{slug}}-phone-staging",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths get index.html and the app routes them.
+    "not_found_handling": "single-page-application"
+  }
+}

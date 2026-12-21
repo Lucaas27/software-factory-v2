@@ -16,6 +16,9 @@ export type AppRepository = {
   phone?: boolean;
 };
 
+/** Staging's website, and its phone app published as a web page. */
+export type StagingLinks = { web?: string; phone?: string };
+
 const row = z.object({
   id: z.string(),
   owner: z.string(),
@@ -80,6 +83,28 @@ export class AppReleaseStore {
   /** An announced failed staging marker, or a commit no staging run reported on. */
   markFailed(id: string, at: string): void {
     this.db.prepare("UPDATE repositories SET last_failed_at = ? WHERE id = ?").run(at, id);
+  }
+
+  /** Staging's newest addresses. A link a run did not name is kept, so a failed preview leaves the last good one. */
+  setStagingLinks(id: string, links: StagingLinks): void {
+    this.db
+      .prepare(
+        `UPDATE repositories SET staging_web_url = COALESCE(?, staging_web_url),
+           staging_phone_url = COALESCE(?, staging_phone_url) WHERE id = ?`,
+      )
+      .run(links.web ?? null, links.phone ?? null, id);
+  }
+
+  stagingLinks(id: string): StagingLinks {
+    const found = z
+      .object({ staging_web_url: z.string().nullable(), staging_phone_url: z.string().nullable() })
+      .optional()
+      .parse(this.db.prepare("SELECT staging_web_url, staging_phone_url FROM repositories WHERE id = ?").get(id));
+
+    return {
+      ...(found?.staging_web_url ? { web: found.staging_web_url } : {}),
+      ...(found?.staging_phone_url ? { phone: found.staging_phone_url } : {}),
+    };
   }
 
   /** Safe to repeat: an approval that is retried marks the same repository again. */

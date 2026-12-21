@@ -15,6 +15,7 @@ import {
   replyMessage,
   settledMessage,
 } from "../src/slack/messages.ts";
+import { AppReleaseStore } from "../src/storage/app-releases.ts";
 import { DesignStore } from "../src/storage/designs.ts";
 import { SlackStore } from "../src/storage/slack.ts";
 import { TokenStore } from "../src/storage/tokens.ts";
@@ -1064,6 +1065,44 @@ test("goal 1 built sends one message to look at it, with its pull requests and a
   expect(text).toContain(`/goals/${one}`);
   f.slack.posted({ kind: "look", ref: looks[0]!.ref, channel: "D1", ts: "5.1" });
   expect(f.slack.unposted().filter((pending) => pending.kind === "look")).toEqual([]);
+});
+
+test("the look message links staging's website, the phone app as a web page and the design beside it", async () => {
+  const f = open();
+  const { one } = await built(f);
+  const apps = new AppReleaseStore(f.path);
+  const repositoryId = f.goals.get(one)!.repositoryId;
+  apps.setStagingLinks(repositoryId, { web: "https://web.example", phone: "https://phone.example" });
+  apps.close();
+  const [look] = f.slack.unposted().filter((pending) => pending.kind === "look");
+
+  expect(lookMessage(look!).blocks).toContainEqual({
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text:
+        "Look at it on staging: <https://web.example|Website> · <https://phone.example|Phone app> · " +
+        "<https://phone.example/design/|Design>. Open the phone app on your phone.",
+      verbatim: true,
+    },
+  });
+});
+
+test("staging links that are not plain https are left out of the look message", () => {
+  const look = {
+    ...shownBase,
+    kind: "look" as const,
+    ref: "g1:0",
+    goalId: "g1",
+    title: "The app with sample data",
+    question: JSON.stringify({
+      product: "Streaks",
+      links: [],
+      web: "https://w.example|<!channel>",
+      phone: "javascript:x",
+    }),
+  };
+  expect(JSON.stringify(lookMessage(look).blocks)).not.toContain("Look at it on staging");
 });
 
 test("only plain https pull request addresses become links in the look message", () => {

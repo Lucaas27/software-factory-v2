@@ -107,6 +107,33 @@ test("dropping the lines marked # web leaves valid YAML", () => {
 });
 
 // phone-start
+test("staging.yml publishes the phone app as a web page with the design, and its failure stops nothing", () => {
+  const { release, marker } = docs.staging.jobs;
+  const step = release.steps.find((s) => s.id === "phone_preview");
+  assert.ok(step, "a phone_preview step");
+  // A preview that could not be made must not hold up staging or turn it red.
+  assert.equal(step["continue-on-error"], true);
+  assert.equal(step.env.APP_VARIANT, "staging");
+  assert.equal(step.env.CLOUDFLARE_API_TOKEN, "${{ secrets.CLOUDFLARE_API_TOKEN }}");
+  assert.equal(step.env.EXPO_TOKEN, undefined);
+  assert.match(step.run, /expo export --platform web/);
+  assert.match(step.run, /design/);
+  assert.match(step.run, /wrangler deploy --config wrangler\.preview\.jsonc/);
+  assert.match(step.run, /phone_preview|url=/);
+  // Before the App Store key check, so it runs while the phone build still waits for Apple.
+  const at = (id) => release.steps.findIndex((s) => s.id === id);
+  assert.ok(at("phone_preview") < at("asc"));
+  assert.equal(release.outputs.phone_preview, "${{ steps.phone_preview.outputs.url }}");
+  const build = marker.steps.find((s) => s.id === "build");
+  assert.equal(build.env.PHONE_PREVIEW, "${{ needs.release.outputs.phone_preview }}");
+  assert.match(build.run, /phonePreview/);
+  const config = readFileSync(new URL("../apps/mobile/wrangler.preview.jsonc", import.meta.url), "utf8");
+  // The factory fills the slug in, so only the end of the name is the same in every repository.
+  assert.match(config, /"name": "[^"]+-phone-staging"/);
+  assert.match(config, /"directory": "\.\/dist"/);
+  assert.match(config, /single-page-application/);
+});
+
 test("every eas, expo, fingerprint and build step sets APP_VARIANT for its own stage", () => {
   const needs = /eas-cli|npx expo|expo export|fingerprint\.mjs|vite build|build:staging/;
   let seen = 0;

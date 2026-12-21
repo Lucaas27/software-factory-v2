@@ -63,6 +63,17 @@ test("preview must be an https URL of at most 500 characters", () => {
   assert.equal(parseReleaseMarker(mk("not a url")), null);
   assert.equal(parseReleaseMarker(mk(`https://x.dev/${"a".repeat(500)}`)), null);
 });
+test("phonePreview, the phone app as a web page, is an https URL like preview", () => {
+  const mk = (phonePreview) => `<!-- factory-release ${JSON.stringify({ kind: "none", ok: false, phonePreview })} -->`;
+  assert.equal(parseReleaseMarker(mk("https://x.dev/")).phonePreview, "https://x.dev/");
+  assert.equal(parseReleaseMarker(mk("javascript:alert(1)")), null);
+  assert.equal(parseReleaseMarker(mk("http://x.dev/")), null);
+  assert.equal(
+    releaseMarker({ kind: "none", ok: false, phonePreview: "https://p.dev" }).includes("https://p.dev"),
+    true,
+  );
+  assert.throws(() => releaseMarker({ kind: "none", ok: true, phonePreview: "javascript:x" }));
+});
 test("fingerprint is at most 128 characters", () => {
   const mk = (fingerprint) => `<!-- factory-release ${JSON.stringify({ kind: "build", ok: true, fingerprint })} -->`;
   assert.equal(parseReleaseMarker(mk("f".repeat(128))).fingerprint, "f".repeat(128));
