@@ -264,6 +264,8 @@ tokens you saved in Settings.
    distribution certificate and the staging and production provisioning profiles with the key and leaves them with
    Expo (a build without a terminal cannot make the first ones); approval starts it too when the key is already saved.
    It answers only Expo's yes/no questions about making or reusing signing files and stops on any other.
+   Each phone build then looks up the App Store Connect app by bundle ID (`scripts/submit-profile.mjs`) so it can
+   send itself to TestFlight.
    Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
    was skipped, and the next release builds. Also create the app in App Store Connect first, and the Expo project if
    approval could not (see the template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
