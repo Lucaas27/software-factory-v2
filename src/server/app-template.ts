@@ -165,6 +165,8 @@ const phoneOnly = new Set([
   ".github/workflows/setup-signing.yml",
   "scripts/ios-signing.mjs",
   "scripts/ios-signing.test.mjs",
+  "scripts/submit-profile.mjs",
+  "scripts/submit-profile.test.mjs",
   "scripts/fingerprint.mjs",
   "scripts/fingerprint.test.mjs",
   "scripts/native-changed.mjs",

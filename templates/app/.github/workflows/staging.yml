@@ -143,6 +143,9 @@ jobs:
             trap 'rm -f "$ASC_FILE"' EXIT
             printf %s "$APP_STORE_CONNECT_KEY" | base64 -d > "$ASC_FILE"
             export EXPO_ASC_API_KEY_PATH="$ASC_FILE" EXPO_ASC_KEY_ID="$APP_STORE_CONNECT_KEY_ID" EXPO_ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER"
+            # Sending to TestFlight without a terminal needs the App Store Connect app's ID and key in eas.json.
+            TEAM=$(cd ../.. && node scripts/submit-profile.mjs staging)
+            export EXPO_APPLE_TEAM_ID="$TEAM"
             npx eas-cli build --platform ios --profile staging --non-interactive --auto-submit
           fi
       # phone-end

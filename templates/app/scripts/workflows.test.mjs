@@ -614,6 +614,21 @@ test("release.yml ships the phone only after the live check passed, from the las
   assert.match(stepOf("summary").run, /OUT_FP="\$FINGERPRINT"/);
 });
 
+test("phone builds fill in the submit profile first, so sending to TestFlight never stops to ask", () => {
+  // Without a terminal, Expo's submit needs the App Store Connect app ID and key in eas.json, and the team ID.
+  const cases = [
+    [docs.staging.jobs.release.steps.find((s) => s.id === "phone").run, "staging"],
+    [stepOf("phone_build").run, "production"],
+  ];
+  for (const [run, profile] of cases) {
+    const fill = run.indexOf(`node scripts/submit-profile.mjs ${profile}`);
+    assert.ok(fill >= 0, `${profile} fills in its submit profile`);
+    assert.ok(fill > run.indexOf("export EXPO_ASC_API_KEY_PATH"), "after the key file is written");
+    assert.ok(fill < run.indexOf("eas-cli build"), "before the build");
+    assert.match(run, /export EXPO_APPLE_TEAM_ID/);
+  }
+});
+
 test("release.yml gives the phone app the release's own version, so a new build is never an old version", () => {
   // Apple refuses a new build on a version it has approved. The fingerprint leaves the version out, so this does not
   // turn an update into a build; the update carries it too, so the version the app shows stays the release's.

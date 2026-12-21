@@ -109,6 +109,8 @@ the approval message says why, the ID is the placeholder `EAS_PROJECT_ID_PLACEHO
    iOS distribution certificate and the staging and production provisioning profiles with the key
    (`scripts/ios-signing.mjs`; a build cannot make the first ones itself). The next staging run builds the app and
    sends it to TestFlight. If the signing setup did not run, start "Set up iOS signing" from the Actions tab.
+   Before each build, `scripts/submit-profile.mjs` looks up the App Store Connect app by bundle ID and puts its ID
+   and the key in the `eas.json` submit profile, which Expo needs to send a build without asking.
 
 The first status message in Slack may report a failure until these steps are done.
 
