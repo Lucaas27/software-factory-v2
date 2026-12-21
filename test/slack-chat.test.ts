@@ -822,9 +822,50 @@ test("Approve on a new app says the name and both bundle IDs to create in App St
   expect(text).toContain("app.acme.streaks.staging (staging)");
   expect(text).toContain("create the Expo project for the app");
   expect(text).toContain("npx eas-cli init");
-  expect(text).toContain("project ID in apps/mobile/app.config.ts");
+  expect(text).toContain("project ID and Expo account in apps/mobile/app.config.ts");
   expect(text).toContain("may report a failure until setup finishes");
   expect(text).toContain("Warning: the staging setup did not start. GitHub could not start setup-staging.yml (404).");
+});
+
+test("Approve on a new app whose Expo project the factory made says so, and asks for no eas-cli step", async () => {
+  const f = open();
+  const { version } = designed(f);
+  const [pending] = version();
+  f.deps.approveProduct = async () => ({
+    goalIds: ["g1"],
+    repository: { owner: "acme", name: "streaks" },
+    app: {
+      displayName: "Streaks",
+      bundleId: "app.acme.streaks",
+      stagingBundleId: "app.acme.streaks.staging",
+      expoProject: { owner: "acme-expo", projectId: "1234abcd-0000-4000-8000-000000000000" },
+    },
+  });
+  await f.click(pending.ref, owner, "approve_brief");
+  const text = f.said.at(-1)!.text;
+  expect(text).toContain("Created the Expo project for the phone app on the Expo account acme-expo.");
+  expect(text).not.toContain("eas-cli");
+  expect(text).toContain("app.acme.streaks (production)");
+});
+
+test("Approve on a new app whose Expo project could not be made says why, and how to make it", async () => {
+  const f = open();
+  const { version } = designed(f);
+  const [pending] = version();
+  f.deps.approveProduct = async () => ({
+    goalIds: ["g1"],
+    repository: { owner: "acme", name: "streaks" },
+    app: {
+      displayName: "Streaks",
+      bundleId: "app.acme.streaks",
+      stagingBundleId: "app.acme.streaks.staging",
+      expoWarning: "Expo could not be reached.",
+    },
+  });
+  await f.click(pending.ref, owner, "approve_brief");
+  const text = f.said.at(-1)!.text;
+  expect(text).toContain("The factory could not create the Expo project: Expo could not be reached. Before");
+  expect(text).toContain("npx eas-cli init");
 });
 
 test("Approve on a design creates the repository with the design, then starts the goals", async () => {

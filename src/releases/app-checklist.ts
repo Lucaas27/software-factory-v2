@@ -133,7 +133,7 @@ export async function appChecklist(
             return (await github.file(owner, name, appConfig, head.sha)).includes(placeholder)
               ? {
                   state: "owner",
-                  detail: `Put the Expo project ID in ${appConfig} (run npx eas-cli init, or create it on expo.dev).`,
+                  detail: `Put the Expo project ID and Expo account in ${appConfig} (run npx eas-cli init, or create it on expo.dev).`,
                 }
               : { state: "done" };
           }),

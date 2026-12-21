@@ -217,10 +217,11 @@ secrets into its Actions secrets (`CLOUDFLARE_API_TOKEN`, `EXPO_TOKEN`, and when
 repository is not created twice and the secrets are sent again. If the workflow cannot start, the approval stands and
 the Slack message carries a warning. The Slack message gives the app name and the two bundle IDs (production and
 `.staging`) to create in App Store Connect before the first phone build; secrets never appear in Slack or the audit
-log, which names only the secrets. The message also asks the owner to create the Expo project for the app
-(`npx eas-cli init` in the new repository, or on expo.dev) and put its project ID in `apps/mobile/app.config.ts`
-before the first phone build; the factory does not do this, and the first status message may report a failure until it
-is done (the template README has the steps under "First phone build").
+log, which names only the secrets. For a product with a phone app, approval also creates its Expo project with the
+shared Expo token (named by the app's slug, on the token's account; an existing project of that name is used) and writes
+its ID and account into `apps/mobile/app.config.ts`. The token must be allowed to create projects (a robot with the
+Developer role). If Expo refuses, the approval stands, the placeholder stays, and the Slack message gives the reason and
+the manual step (`npx eas-cli init`; the template README has it under "First phone build").
 Before approving a product, in your Cloudflare account: enable R2 once (it is free to start, but the account may ask for
 a payment method), or setup fails at the bucket step. The free plan also limits how many Workers and D1 databases an
 account can hold, so setup for a later product can stop once a limit is reached; check the current limits in the
@@ -260,8 +261,8 @@ tokens you saved in Settings.
    base64 for you (a value that is already base64 is also accepted). They are copied into each app repository as the Actions secrets `APP_STORE_CONNECT_KEY`
    (the key file, base64), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER`. They need the Apple Developer
    Program. Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
-   was skipped, and the next release builds. Also create the app in App Store Connect and the Expo project first (see the
-   template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
+   was skipped, and the next release builds. Also create the app in App Store Connect first, and the Expo project if
+   approval could not (see the template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
 5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The
    Cloudflare account, the Apple Developer Program and any domain stay your decisions and your bills.
 

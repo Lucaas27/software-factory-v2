@@ -93,16 +93,17 @@ The file never holds the privacy and support addresses, contact details or demo 
 
 ## First phone build
 
-The phone app needs an Expo project, and the factory does not make one. Until you do, the update URL in
-`apps/mobile/app.config.ts` is a placeholder and the first phone release fails with a plain message.
+The phone app needs an Expo project. The factory creates it with its Expo token when the product is approved and
+fills in `expoProjectId` and `expoOwner` (the Expo account) at the top of `apps/mobile/app.config.ts`. If it could not,
+the approval message says why, the ID is the placeholder `EAS_PROJECT_ID_PLACEHOLDER`, and the phone build waits.
 
-1. Sign in to Expo (`npx eas-cli login`) and, in this repository, run `npx eas-cli init`. It creates the project on
-   expo.dev. You can also create the project on expo.dev yourself.
-2. Put the project ID in `apps/mobile/app.config.ts`: replace `EAS_PROJECT_ID_PLACEHOLDER` in the update URL and add it as
-   `extra.eas.projectId`.
-3. Create the app in App Store Connect with the name and the two bundle IDs (production, and the same with `.staging`)
+1. Only if the ID is still the placeholder: sign in to Expo (`npx eas-cli login`) and run `npx eas-cli init` in this
+   repository, or create the project on expo.dev. Put its project ID in `expoProjectId` and the Expo account name in
+   `expoOwner`.
+2. Create the app in App Store Connect with the name and the two bundle IDs (production, and the same with `.staging`)
    the approval message gave.
-4. Merge the change. The next staging run builds the app and sends it to TestFlight.
+3. Add the App Store Connect key in the factory's Settings. The next staging run builds the app and sends it to
+   TestFlight.
 
 The first status message in Slack may report a failure until these steps are done.
 
@@ -111,13 +112,15 @@ The first status message in Slack may report a failure until these steps are don
 The factory fills these in when it copies the template into a new repository. They are written
 as a name inside double curly braces in any text file.
 
-| Placeholder   | Meaning                                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `name`        | The repository name as given.                                                                                      |
-| `slug`        | The name lowercased: letters, digits and dashes, at most 40 characters. Used in Worker, database and bucket names. |
-| `displayName` | The product name as people read it.                                                                                |
-| `bundleId`    | The iOS and Android app ID (`ios.bundleIdentifier` and `android.package`), for example `app.acme.myapp`.           |
-| `owner`       | The GitHub account or organisation that owns the repository.                                                       |
+| Placeholder     | Meaning                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `name`          | The repository name as given.                                                                                      |
+| `slug`          | The name lowercased: letters, digits and dashes, at most 40 characters. Used in Worker, database and bucket names. |
+| `displayName`   | The product name as people read it.                                                                                |
+| `bundleId`      | The iOS and Android app ID (`ios.bundleIdentifier` and `android.package`), for example `app.acme.myapp`.           |
+| `owner`         | The GitHub account or organisation that owns the repository.                                                       |
+| `expoProjectId` | The Expo project's ID, or `EAS_PROJECT_ID_PLACEHOLDER` when the factory could not create it.                       |
+| `expoOwner`     | The Expo account that owns the project, or empty with the placeholder.                                             |
 
 Package names inside the template are fixed (`app`, `@app/shared`) because npm rejects placeholders in names.
 
