@@ -1,5 +1,6 @@
+import { configBundleId, configExpoOwner } from "../releases/bundle-id.ts";
 import type { AppProduction, ProductionRelease, SetupState } from "../storage/app-production.ts";
-import type { AppRepository } from "../storage/app-releases.ts";
+import type { AppRepository, StagingLinks } from "../storage/app-releases.ts";
 import type { UptimeTarget, WatchStage } from "../storage/production-watch.ts";
 import { bundleId, slugOf } from "./app-template.ts";
 import { workerName } from "./production-errors.ts";
@@ -35,7 +36,18 @@ export type AppOverview = {
   /** False for a product that is its web app alone: it has no bundle IDs or store state to show. */
   phone: boolean;
   bundleIds: { production: string; staging: string };
-  databases: { production: string; staging: string; productionId: string | null };
+  databases: {
+    production: string;
+    staging: string;
+    productionId: string | null;
+    dashboard: Record<"staging" | "production", string | null>;
+  };
+  /** The R2 bucket each stage keeps its files in. */
+  files: { production: string; staging: string; dashboard: Record<"staging" | "production", string | null> };
+  /** The app's Expo project: null for a web-only app, or until its config names the Expo account. */
+  expo: { project: string; builds: string; updates: string } | null;
+  /** The phone app published as a web page on staging, as staging last reported it. */
+  phonePreview: string | null;
   setup: SetupState;
   places: Record<"staging" | "production", { api: Place; web: Place }>;
   staging: { lastOkSha: string | null; lastOkAt: string | null; lastFailedAt: string | null };
@@ -75,8 +87,9 @@ export type AppOverviewDeps = {
   cloudflare: { facts(): Promise<{ account: string; subdomain: string }> } | null;
   /** Asks one address once. The caller has already checked that the address is one worth asking. */
   reach(url: string): Promise<Reach>;
-  /** The bundle ID the app's config names; null, missing or failing means it is worked out from the name. */
-  bundleId?(repository: AppRepository): Promise<string | null>;
+  /** The app's mobile config; null, missing or failing means the bundle ID is worked out from the name. */
+  config?(repository: AppRepository): Promise<string | null>;
+  stagingLinks?(repositoryId: string): StagingLinks;
 };
 
 const unchecked: Reach = { state: "unchecked", status: null };
@@ -179,8 +192,15 @@ export async function appOverview(
         place(names.productionApi, productionApi.url, productionApi.recorded, "/health", deployed),
         place(names.productionWeb, productionWeb.url, productionWeb.recorded, "/", deployed),
       ]);
-      const ownId =
-        (await deps.bundleId?.(repository).catch(() => null)) ?? bundleId(repository.owner, repository.name);
+      const phone = repository.phone !== false;
+      const config = (await deps.config?.(repository).catch(() => null)) ?? "";
+      const ownId = configBundleId(config) ?? bundleId(repository.owner, repository.name);
+      const expoOwner = phone ? configExpoOwner(config) : null;
+      const expoProject = expoOwner ? `https://expo.dev/accounts/${expoOwner}/projects/${slug}` : null;
+      const preview = phone ? (deps.stagingLinks?.(repository.id).phone ?? null) : null;
+      const cf = (path: string) =>
+        cloudflare.account ? `https://dash.cloudflare.com/${cloudflare.account}/${path}` : null;
+      const bucket = (stage: string) => `${slug}-${stage}-files`;
       const live = deps.lastReleased(repository.id);
       const latest = deps.latestRelease(repository.id);
       const submission = deps.submission(repository.id);
@@ -198,13 +218,31 @@ export async function appOverview(
         name: repository.name,
         slug,
         github: `https://github.com/${repository.owner}/${repository.name}`,
-        phone: repository.phone !== false,
+        phone,
         bundleIds: { production: ownId, staging: `${ownId}.staging` },
         databases: {
           production: `${slug}-production`,
           staging: `${slug}-staging`,
           productionId: production.databaseId,
+          // Staging's database ID is not recorded, so its link is the account's list of databases.
+          dashboard: {
+            staging: cf("workers/d1"),
+            production: cf(production.databaseId ? `workers/d1/databases/${production.databaseId}` : "workers/d1"),
+          },
         },
+        files: {
+          production: bucket("production"),
+          staging: bucket("staging"),
+          dashboard: {
+            staging: cf(`r2/default/buckets/${bucket("staging")}`),
+            production: cf(`r2/default/buckets/${bucket("production")}`),
+          },
+        },
+        expo: expoProject
+          ? { project: expoProject, builds: `${expoProject}/builds`, updates: `${expoProject}/updates` }
+          : null,
+        // Only a workers.dev address becomes a link: the marker that reported it is not trusted further.
+        phonePreview: worthAsking(preview) ? preview : null,
         setup: production.setupState,
         places: { staging: { api: stagingApi, web: stagingWeb }, production: { api: prodApi, web: prodWeb } },
         staging: {
@@ -219,7 +257,7 @@ export async function appOverview(
             : null,
         },
         store:
-          submission && repository.phone !== false
+          submission && phone
             ? {
                 state: submission.state,
                 version: submission.version,

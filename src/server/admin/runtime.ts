@@ -4,7 +4,7 @@ import { AgentSignIns } from "../../agents/sign-in.ts";
 import { factoryCommit } from "../../build-info.ts";
 import { readBuiltInPlaybooks } from "../../playbook/files.ts";
 import { appChecklist } from "../../releases/app-checklist.ts";
-import { appConfigPath, configBundleId } from "../../releases/bundle-id.ts";
+import { appConfigPath } from "../../releases/bundle-id.ts";
 import { cloudflareRead } from "../../releases/cloudflare-read.ts";
 import { githubReleases } from "../../releases/github.ts";
 import { GitHubRepositoryReader } from "../../scm/index.ts";
@@ -163,20 +163,19 @@ function adminApi(): AdminApi {
                       }
                     : null,
                 reach,
+                stagingLinks: (id) => appReleases.stagingLinks(id),
                 // Read from the last commit staging reported on; before that, the ID is worked out from the name.
-                bundleId: async (repository) => {
+                config: async (repository) => {
                   if (!repository.releasedSha || repository.phone === false) {
                     return null;
                   }
 
-                  const config = await githubChecklist(storedTokens).file(
+                  return githubChecklist(storedTokens).file(
                     repository.owner,
                     repository.name,
                     appConfigPath,
                     repository.releasedSha,
                   );
-
-                  return configBundleId(config);
                 },
               });
             },

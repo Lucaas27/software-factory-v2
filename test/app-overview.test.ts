@@ -221,15 +221,63 @@ test("a web-only app is marked, and never has a store state even when one was st
 });
 
 test("the bundle IDs are the app's own when its config names them, and worked out from the name otherwise", async () => {
-  const named = await appOverview(deps({ bundleId: async () => "co.uk.streaks" }));
+  const named = await appOverview(deps({ config: async () => 'const bundleId = "co.uk.streaks";\n' }));
   expect(named.apps[0]?.bundleIds).toEqual({ production: "co.uk.streaks", staging: "co.uk.streaks.staging" });
 
   const unread = await appOverview(
     deps({
-      bundleId: async () => {
+      config: async () => {
         throw new Error("GitHub down");
       },
     }),
   );
   expect(unread.apps[0]?.bundleIds).toEqual({ production: "app.acme.streaks", staging: "app.acme.streaks.staging" });
+});
+
+test("the Expo links come from the Expo account the app's config names, and are missing without one", async () => {
+  const named = await appOverview(deps({ config: async () => 'const expoOwner = "acme-co";\n' }));
+  expect(named.apps[0]?.expo).toEqual({
+    project: "https://expo.dev/accounts/acme-co/projects/streaks",
+    builds: "https://expo.dev/accounts/acme-co/projects/streaks/builds",
+    updates: "https://expo.dev/accounts/acme-co/projects/streaks/updates",
+  });
+
+  expect((await appOverview(deps())).apps[0]?.expo).toBeNull();
+  expect(
+    (await appOverview(deps({ config: async () => 'const expoOwner = "{{expoOwner}}";\n' }))).apps[0]?.expo,
+  ).toBeNull();
+  const webOnly = await appOverview(
+    deps({ apps: () => [{ ...app, phone: false }], config: async () => 'const expoOwner = "acme";\n' }),
+  );
+  expect(webOnly.apps[0]?.expo).toBeNull();
+});
+
+test("the phone app's staging preview is the address staging reported, only when it is a workers.dev one", async () => {
+  const preview = "https://streaks-phone-staging.me.workers.dev";
+  expect((await appOverview(deps({ stagingLinks: () => ({ phone: preview }) }))).apps[0]?.phonePreview).toBe(preview);
+  expect(
+    (await appOverview(deps({ stagingLinks: () => ({ phone: "javascript:alert(1)" }) }))).apps[0]?.phonePreview,
+  ).toBeNull();
+  expect((await appOverview(deps())).apps[0]?.phonePreview).toBeNull();
+});
+
+test("each stage's database and file storage are named, with links to them in Cloudflare", async () => {
+  const { apps } = await appOverview(deps({ production: () => live }));
+
+  expect(apps[0]?.files).toEqual({
+    staging: "streaks-staging-files",
+    production: "streaks-production-files",
+    dashboard: {
+      staging: "https://dash.cloudflare.com/acc1/r2/default/buckets/streaks-staging-files",
+      production: "https://dash.cloudflare.com/acc1/r2/default/buckets/streaks-production-files",
+    },
+  });
+  expect(apps[0]?.databases.dashboard).toEqual({
+    staging: "https://dash.cloudflare.com/acc1/workers/d1",
+    production: "https://dash.cloudflare.com/acc1/workers/d1/databases/0123abcd-0123-0123-0123-0123456789ab",
+  });
+
+  const noToken = await appOverview(deps({ cloudflare: null }));
+  expect(noToken.apps[0]?.files.dashboard).toEqual({ staging: null, production: null });
+  expect(noToken.apps[0]?.databases.dashboard).toEqual({ staging: null, production: null });
 });
