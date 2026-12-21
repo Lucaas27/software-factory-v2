@@ -11,7 +11,7 @@ are the same.
 - Data shapes only in `packages/shared`, with zod.
 - The database only in `apps/api`, through numbered migrations that only add (new tables, columns, indexes, seed rows). `npm run check` refuses drop, rename, delete and update. Removing or renaming is not supported for now; ask the owner.
 - No import of another feature's files. Share through `packages/shared` or `packages/ui`.
-- The developer screens exist and are left out of production. `@app/shared/dev` is reached only through `devEnabled()` or the dev screen, never for real data.
+- The developer screens exist and are left out of production. `@app/shared/dev` is reached only through `devEnabled()` or the dev screen, never for real data. Keep `<DevLink />` (from `src/dev/dev-link`) on an easy-to-reach screen, Profile or Settings if there is one, so a staging phone can open the developer screen; it renders nothing in production.
 - Build to `design/` and match the approved mockups. Never change `design/`.
 - Data on the phone first: goal 1 uses sample data and no API calls. <!-- phone -->
 - Run `npm run check` before you finish. It must pass.
