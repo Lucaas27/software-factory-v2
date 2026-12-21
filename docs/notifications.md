@@ -42,8 +42,9 @@ a tunnel or a login page unchanged.
   queues it again; each new failure brings a new message.
 - When goal 1 of a new product (the real app with sample data) is built, a message asks you to look at it: "Goal 1 of <product> is
   built: <title>. Check it matches the design, then tap Looks right to start the next goal. Reply here with what is
-  wrong to have it fixed." It lists the newest pull requests of goal 1 (at most 10), not the design, which is gone by
-  then. Goal 2 starts only when you tap **Looks right** ("Thanks. The next goal starts now."). A reply in its thread
+  wrong to have it fixed." Under "Look at it on staging" it links the staging website, the phone app published as a
+  web page (open it on your phone; there is no phone build until Apple is set up) and the design's mockups, which
+  staging serves at `/design/` beside the phone app. It also lists the newest pull requests of goal 1 (at most 10). Goal 2 starts only when you tap **Looks right** ("Thanks. The next goal starts now."). A reply in its thread
   sets a goal to fix what you wrote instead ("I've set a goal to fix that. I'll ask again when it's done."), and once
   that fix is done a new message asks again. Looks right on an older message of the same goal still counts, once.
 - For a repository you have, write `product <repository>: what it should do and look like`. A repository with screens

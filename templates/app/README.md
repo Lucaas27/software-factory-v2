@@ -22,7 +22,10 @@ unless `APP_VARIANT` is `staging` or `development`, and `devEnabled()` is off by
 - `setup-staging.yml`: started by the factory once after it creates the repository (safe to run again by hand); makes
   the staging database, bucket and Worker secrets, deploys the API once, then starts `staging.yml`.
 - `staging.yml`: on every merge to the main branch (and when `setup-staging.yml` starts it), checks, deploys staging,
-  then ships an Expo update or, when native code changed, a TestFlight build. It leaves one marker comment on the
+  then ships an Expo update or, when native code changed, a TestFlight build. It also publishes the phone app as a web
+  page (`expo export --platform web`, Worker `<slug>-phone-staging` from `apps/mobile/wrangler.preview.jsonc`) with
+  `design/` at `/design/`, so the phone app can be looked at before there is a phone build; a failure there stops
+  nothing. It leaves one marker comment on the
   commit; the factory reads it and tells Slack. The very first run can fail at the API step if setup has not finished;
   the run `setup-staging.yml` starts at its end replaces it.
 - `setup-production.yml`: started by the factory only when the owner taps Set up production (safe to run again). It

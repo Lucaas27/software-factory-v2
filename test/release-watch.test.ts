@@ -50,6 +50,7 @@ function setup(options: { repositories?: Repo[] } = {}) {
     failAnnounce: new Set<string>(),
     unreadable: new Set<string>(),
     asked: [] as { name: string; since: string | null }[],
+    links: [] as { id: string; links: { web?: string; phone?: string } }[],
   };
   const deps = {
     store: {
@@ -67,6 +68,9 @@ function setup(options: { repositories?: Repo[] } = {}) {
       },
       markFailed: (id: string, at: string) => {
         repositories.find((one) => one.id === id)!.lastFailedAt = at;
+      },
+      setStagingLinks: (id: string, links: { web?: string; phone?: string }) => {
+        state.links.push({ id, links });
       },
     },
     github: {
@@ -623,4 +627,31 @@ test("compare reads pages until all commits are in, up to ten pages", async () =
   expect(found.commits).toHaveLength(1000);
   expect(found.more).toBe(true);
   expect(found.moreFiles).toBe(true);
+});
+
+test("staging's website and phone app addresses are kept for the look message, from ok and waiting runs alike", async () => {
+  const { state, deps, commit } = setup();
+  commit("streaks", "base", "start");
+  commit("streaks", "c1", "feat: a");
+  commit("streaks", "c2", "feat: b");
+  commit("streaks", "c3", "feat: c");
+  state.comments.set("streaks:c1", [
+    marker({
+      kind: "none",
+      ok: false,
+      preview: "https://web.example",
+      phonePreview: "https://phone.example",
+      waiting: ["app_store_connect_key"],
+    }),
+  ]);
+  state.comments.set("streaks:c2", [marker({ kind: "update", ok: true, preview: "https://web.example" })]);
+  state.comments.set("streaks:c3", [marker({ kind: "none", ok: false, reason: "The checks failed." })]);
+
+  await watchReleases(deps);
+
+  expect(state.links).toEqual([
+    { id: "r1", links: { web: "https://web.example", phone: "https://phone.example" } },
+    { id: "r1", links: { web: "https://web.example" } },
+  ]);
+  expect(state.announced[0]?.release).not.toHaveProperty("phonePreview");
 });

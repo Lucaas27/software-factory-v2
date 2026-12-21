@@ -3,7 +3,7 @@ import { ExpoReadError } from "../releases/expo-read.ts";
 import { ReleasePublishError } from "../releases/github.ts";
 import { lastReleaseMarker, type ReleaseMarker } from "../releases/marker.ts";
 import { SlackApiError } from "../slack/client.ts";
-import type { AppRepository } from "../storage/app-releases.ts";
+import type { AppRepository, StagingLinks } from "../storage/app-releases.ts";
 
 // Tells Slack what each merge to an app repository did on the phone. A commit is announced once, oldest first, as soon
 // as the staging workflow has left its marker or, failing that, once it is 75 minutes old. A repository's last
@@ -34,6 +34,7 @@ export type ReleaseWatchDeps = {
     markReleased(id: string, sha: string): void;
     markOk(id: string, sha: string, at: string): void;
     markFailed(id: string, at: string): void;
+    setStagingLinks(id: string, links: StagingLinks): void;
   };
   github: {
     commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
@@ -98,6 +99,15 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
 
     // Marked only once Slack has taken it, so a failed post is tried again.
     await deps.announce(repository, release);
+
+    // The look message links where staging is; a run that published neither leaves the last addresses.
+    if (marker?.preview || marker?.phonePreview) {
+      deps.store.setStagingLinks(repository.id, {
+        ...(marker.preview ? { web: marker.preview } : {}),
+        ...(marker.phonePreview ? { phone: marker.phonePreview } : {}),
+      });
+    }
+
     // What the production proposal reads: the announce time counts, not the commit's own.
     const stamp = new Date(now() + order++).toISOString();
 

@@ -27,6 +27,7 @@ jobs:
       waiting: ${{ steps.summary.outputs.waiting }} # phone
       fingerprint: ${{ steps.decide.outputs.fingerprint }} # phone
       preview: ${{ steps.web.outputs.url }} # web
+      phone_preview: ${{ steps.phone_preview.outputs.url }} # phone
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +73,26 @@ jobs:
           [ -n "$URL" ] || { echo "The staging web address was not printed by the deploy."; exit 1; } # web
           echo "url=$URL" >> "$GITHUB_OUTPUT" # web
       # phone-start
+      # The phone app as a web page, so it can be looked at before there is a phone build. Not a release: a failure
+      # here leaves staging as it is.
+      - name: Publish the phone app as a web page
+        id: phone_preview
+        continue-on-error: true
+        shell: bash
+        env:
+          APP_VARIANT: staging
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPO_PUBLIC_API_URL: ${{ steps.api.outputs.url }}
+        run: |
+          cd apps/mobile
+          rm -rf dist
+          npx expo export --platform web --output-dir dist
+          # The approved mockups, to compare against. Their pages link each other by relative paths.
+          if [ -d ../../design ]; then cp -R ../../design dist/design; fi
+          npx wrangler deploy --config wrangler.preview.jsonc | tee "$RUNNER_TEMP/phone-preview.log"
+          URL=$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' "$RUNNER_TEMP/phone-preview.log" | head -1)
+          [ -n "$URL" ] || { echo "The phone preview address was not printed by the deploy."; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
       - name: Look for the App Store Connect key
         id: asc
         env:
@@ -184,6 +205,7 @@ jobs:
           FINGERPRINT: ${{ needs.release.outputs.fingerprint }} # phone
           WAITING: ${{ needs.release.outputs.waiting }} # phone
           PREVIEW: ${{ needs.release.outputs.preview }} # web
+          PHONE_PREVIEW: ${{ needs.release.outputs.phone_preview }} # phone
         run: |
           # No outputs at all means the release job stopped before it could summarize.
           if [ -z "$OK" ]; then
@@ -192,7 +214,7 @@ jobs:
             REASON="The staging run stopped before it could report."
             if [ "$RELEASE_RESULT" = cancelled ]; then REASON="The run was cancelled before it finished."; fi
           fi
-          RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" --arg waiting "${WAITING:-}" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end) + (if $waiting != "" then {waiting: ($waiting | split(","))} else {} end)')
+          RESULT=$(jq -nc --arg kind "${KIND:-none}" --arg ok "$OK" --arg preview "${PREVIEW:-}" --arg reason "$REASON" --arg fp "$FINGERPRINT" --arg waiting "${WAITING:-}" --arg phone "${PHONE_PREVIEW:-}" '{kind: $kind, ok: ($ok == "true")} + (if $preview != "" then {preview: $preview} else {} end) + (if $reason != "" then {reason: $reason} else {} end) + (if $fp != "" then {fingerprint: $fp} else {} end) + (if $waiting != "" then {waiting: ($waiting | split(","))} else {} end) + (if $phone != "" then {phonePreview: $phone} else {} end)')
           # A plain assignment, so a rejected result stops the step instead of posting an empty comment.
           MARKER=$(node scripts/release-marker.mjs "$RESULT")
           echo "marker=$MARKER" >> "$GITHUB_OUTPUT"

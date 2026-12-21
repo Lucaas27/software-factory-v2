@@ -79,8 +79,12 @@ const finishedGoal = (goal: string) => `(${goal}.state = 'approved'
     AND NOT EXISTS (SELECT 1 FROM jobs part WHERE part.split_from = fj.id)))`;
 // A look message is about one round: each finished fix of the goal asks again, under a ref of its own.
 const finishedFixes = `(SELECT count(*) FROM goals fx WHERE fx.fixes_goal_id = g.id AND ${finishedGoal("fx")})`;
-// For a look: the product's name and the newest pull requests of the goal and its fixes, for the owner to open.
-const lookShows = `json_object('product', COALESCE(pg.title, g.title), 'links', json((
+// For a look: the product's name, where staging shows it, and the newest pull requests of the goal and its fixes,
+// for the owner to open.
+const lookShows = `json_object('product', COALESCE(pg.title, g.title),
+  'web', (SELECT staging_web_url FROM repositories WHERE id = g.repository_id),
+  'phone', (SELECT staging_phone_url FROM repositories WHERE id = g.repository_id),
+  'links', json((
   SELECT json_group_array(url) FROM (
     SELECT d.pull_request_url AS url FROM job_deliveries d JOIN jobs lj ON lj.id = d.job_id
     WHERE (lj.goal_id = g.id OR lj.goal_id IN (SELECT id FROM goals WHERE fixes_goal_id = g.id))

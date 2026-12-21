@@ -30,6 +30,11 @@ function check(result) {
     if (!validPreview(result.preview)) return "preview must be an https URL of at most 500 characters";
     out.preview = result.preview;
   }
+  // The phone app as a web page on staging, for looking at before the phone build exists.
+  if (result.phonePreview !== undefined) {
+    if (!validPreview(result.phonePreview)) return "phonePreview must be an https URL of at most 500 characters";
+    out.phonePreview = result.phonePreview;
+  }
   if (result.reason !== undefined) {
     if (typeof result.reason !== "string") return "reason must be a string";
     out.reason = result.reason.slice(0, REASON_MAX);

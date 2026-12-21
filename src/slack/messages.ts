@@ -226,14 +226,23 @@ export function briefMessage(pending: SlackPending, origin?: string, settled = f
   return message(headline, blocks);
 }
 
-const lookShows = z.object({ product: z.string(), links: z.array(z.string()) });
+const lookShows = z.object({
+  product: z.string(),
+  links: z.array(z.string()),
+  web: z.string().nullish(),
+  phone: z.string().nullish(),
+});
+// Addresses come from the database: only a plain https one becomes a link, so none can break Slack's link syntax.
+const plainHttps = (url: string | null | undefined): url is string =>
+  typeof url === "string" && /^https:\/\/[^\s|<>]+$/.test(url);
 
 /**
- * Goal 1 of a product is built: the owner checks it against the design before the next goal starts. The design was
- * deleted at approval, so the message links to the pull requests and the goal, never to the design.
+ * Goal 1 of a product is built: the owner checks it against the design before the next goal starts. It links staging:
+ * the website, the phone app published as a web page (there is no phone build yet), and the design's mockups, which
+ * staging serves beside the phone app.
  */
 export function lookMessage(pending: SlackPending, origin?: string): SlackText {
-  const { product, links } = lookShows.parse(JSON.parse(pending.question));
+  const { product, links, web, phone } = lookShows.parse(JSON.parse(pending.question));
   const headline = "Goal 1 is built. Check it matches the design.";
   const blocks: Block[] = [
     section(
@@ -242,14 +251,27 @@ export function lookMessage(pending: SlackPending, origin?: string): SlackText {
     ),
   ];
 
-  // Addresses come from the database: only a plain https one becomes a link, so none can break Slack's link syntax.
-  const tappable = links
-    .filter((url) => /^https:\/\/[^\s|<>]+$/.test(url))
-    .map((url) => {
-      const number = /\/(\d+)\/?$/.exec(url)?.[1];
+  const staging = [
+    ...(plainHttps(web) ? [`<${web}|Website>`] : []),
+    ...(plainHttps(phone) ? [`<${phone}|Phone app>`, `<${phone.replace(/\/$/, "")}/design/|Design>`] : []),
+  ];
 
-      return `<${url}|${number ? `#${number}` : "Pull request"}>`;
+  if (staging.length) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `Look at it on staging: ${staging.join(" · ")}.${plainHttps(phone) ? " Open the phone app on your phone." : ""}`,
+        verbatim: true,
+      },
     });
+  }
+
+  const tappable = links.filter(plainHttps).map((url) => {
+    const number = /\/(\d+)\/?$/.exec(url)?.[1];
+
+    return `<${url}|${number ? `#${number}` : "Pull request"}>`;
+  });
 
   if (tappable.length) {
     blocks.push({

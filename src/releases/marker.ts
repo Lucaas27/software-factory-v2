@@ -24,6 +24,8 @@ const releaseMarker = z.object({
   kind: z.enum(["update", "build", "none"]),
   ok: z.boolean(),
   preview: https.optional(),
+  // The phone app as a web page on staging.
+  phonePreview: https.optional(),
   // Longer than 300 is cut, as the template does.
   reason: z
     .string()
