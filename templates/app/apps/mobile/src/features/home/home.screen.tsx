@@ -1,5 +1,6 @@
 import { colors, radius, spacing } from "@app/ui";
 import { FlatList, StyleSheet, Text, View } from "react-native";
+import { DevLink } from "../../dev/dev-link";
 import { useHome } from "./use-home";
 
 export function HomeScreen() {
@@ -16,6 +17,7 @@ export function HomeScreen() {
             {item.note ? <Text style={styles.note}>{item.note}</Text> : null}
           </View>
         )}
+        ListFooterComponent={<DevLink color={colors.text} />}
       />
     </View>
   );
