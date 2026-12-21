@@ -866,9 +866,13 @@ function httpsAddress(value: string | undefined): string | null {
 }
 
 /** The web app and the API went out; the phone build waits for the owner's steps, with this app's bundle IDs. */
-function phoneSteps(waiting: readonly ("app_store_connect_key" | "expo_project")[], repository?: string): string {
+function phoneSteps(
+  waiting: readonly ("app_store_connect_key" | "expo_project")[],
+  repository?: string,
+  ownId?: string,
+): string {
   const [owner, name] = (repository ?? "").split("/");
-  const id = owner && name ? bundleId(owner, name) : null;
+  const id = ownId ?? (owner && name ? bundleId(owner, name) : null);
   const steps = [
     id
       ? `In App Store Connect, create the app with the bundle ID ${id} for production and ${id}.staging for staging.`
@@ -900,6 +904,8 @@ export function releaseMessage(release: {
   noResult?: boolean;
   /** The phone steps still to do; the web app and the API were released. */
   waiting?: readonly ("app_store_connect_key" | "expo_project")[];
+  /** The app's own bundle ID; without it the ID is worked out from the repository's name. */
+  bundleId?: string;
   /** "owner/name", shown beside the title. */
   repository?: string;
   /** With a repository, the commit the message is about, linked. */
@@ -923,7 +929,7 @@ export function releaseMessage(release: {
   // The reason comes from the repository, so it sits in a plain-text block like the title.
   const waiting = !release.noResult && !release.ok && release.waiting?.length ? release.waiting : null;
   const words = waiting
-    ? phoneSteps(waiting, release.repository)
+    ? phoneSteps(waiting, release.repository, release.bundleId)
     : !release.noResult && !release.ok && reason
       ? `Staging failed: ${reason}. Your phone stays on the last good version.`
       : fixed;

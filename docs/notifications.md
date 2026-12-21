@@ -74,7 +74,7 @@ commit. The factory reads it and messages you in the same direct message, once p
 - "Staging failed: <reason>. Your phone stays on the last good version." when the run failed.
 - "Released to staging: the website and the API. The phone build is waiting for these steps:" with numbered steps
   when only the phone could not be built: create the app in App Store Connect with the bundle IDs (named in the
-  message), add the App Store Connect key, create the Expo project if the app has none, then run staging again. This
+  message, as `apps/mobile/app.config.ts` gives them at that commit), add the App Store Connect key, create the Expo project if the app has none, then run staging again. This
   is neither a failure nor a candidate for production.
 - "No staging result for this change. ..." when a commit has no marker after 75 minutes (the staging workflow stops
   at 60). A commit younger than that with no marker waits, and the commits after it wait behind it.
