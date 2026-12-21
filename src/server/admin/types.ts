@@ -217,7 +217,7 @@ export type Dependencies = {
   // Where each app lives and what the factory knows about it. Absent where no app can exist.
   apps?: { overview(): Promise<{ apps: AppOverview[]; cloudflare: CloudflareFacts }> };
   // Sends the shared secrets that are set to every app repository. Absent where no app can exist.
-  copySharedSecrets?: () => Promise<SecretsCopied>;
+  copySharedSecrets?: (saved?: TokenName) => Promise<SecretsCopied>;
   // The audit timeline. Absent in tests that do not need it.
   audit?: AdminAudit;
   // The playbooks that ship with the factory, for the Playbooks page.

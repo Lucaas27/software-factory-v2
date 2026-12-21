@@ -2,7 +2,7 @@ import { z } from "zod";
 import { modelDefaultInput } from "../../agents/model-names.ts";
 import { SignInError } from "../../agents/sign-in.ts";
 import { gitIdentityInput, settingsUpdateInput } from "../../storage/settings.ts";
-import { isSharedSecret, sharedSecretLabel, tokenName, tokenValueFor } from "../../storage/tokens.ts";
+import { isSharedSecret, sharedSecretLabel, type TokenName, tokenName, tokenValueFor } from "../../storage/tokens.ts";
 import { RequestError, readJson } from "../http.ts";
 import type { SecretsCopied } from "../product-approval.ts";
 import { deliveryWords, jobProviders } from "./request.ts";
@@ -12,11 +12,11 @@ import type { AdminAction, Context, Handler, Params } from "./types.ts";
 export function settingsHandlers(context: Context): Handler {
   const { settings, tokens, agents, agentModels, limits, storageSize, info, copySharedSecrets, log } = context;
 
-  const copyToApps = async (copy: NonNullable<typeof copySharedSecrets>) => {
+  const copyToApps = async (copy: NonNullable<typeof copySharedSecrets>, saved: TokenName) => {
     let result: SecretsCopied;
 
     try {
-      result = await copy();
+      result = await copy(saved);
     } catch {
       // Not even the error's words are kept: they could hold what was being sent.
       result = { copied: [], failed: [{ repository: "the app repositories", reason: "The copy could not be done." }] };
@@ -30,6 +30,20 @@ export function settingsHandlers(context: Context): Handler {
       log({
         action: "app.secrets_copy_failed",
         summary: `Could not copy the shared secrets into ${result.failed.map((one) => one.repository).join(", ")}`,
+      });
+    }
+
+    if (result.signing?.started.length) {
+      log({
+        action: "app.signing_started",
+        summary: `Started setting up iOS signing in ${result.signing.started.join(", ")}`,
+      });
+    }
+
+    if (result.signing?.failed.length) {
+      log({
+        action: "app.signing_start_failed",
+        summary: `Could not start setting up iOS signing in ${result.signing.failed.map((one) => one.repository).join(", ")}`,
       });
     }
 
@@ -207,7 +221,9 @@ export function settingsHandlers(context: Context): Handler {
 
       // A shared secret saved here also reaches the apps that exist. The save stands whatever happens to the copy.
       const copyFailed =
-        action === "setToken" && isSharedSecret(name) && copySharedSecrets ? await copyToApps(copySharedSecrets) : [];
+        action === "setToken" && isSharedSecret(name) && copySharedSecrets
+          ? await copyToApps(copySharedSecrets, name)
+          : [];
 
       return Response.json(
         { token, ...(copyFailed.length > 0 ? { copyFailed } : {}) },

@@ -150,6 +150,9 @@ test("without a phone app, nothing of it is left: no folder, scripts, workflows 
   expect(paths.some((path) => path.startsWith("apps/mobile"))).toBe(false);
   for (const path of [
     ".github/workflows/store-review.yml",
+    ".github/workflows/setup-signing.yml",
+    "scripts/ios-signing.mjs",
+    "scripts/ios-signing.test.mjs",
     "scripts/store-submit.mjs",
     "scripts/store-check.mjs",
     "scripts/fingerprint.mjs",

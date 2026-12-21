@@ -162,6 +162,9 @@ export const expoProjectPlaceholder = "EAS_PROJECT_ID_PLACEHOLDER";
 // Files that only a phone app needs. The folder apps/mobile is left out with them.
 const phoneOnly = new Set([
   ".github/workflows/store-review.yml",
+  ".github/workflows/setup-signing.yml",
+  "scripts/ios-signing.mjs",
+  "scripts/ios-signing.test.mjs",
   "scripts/fingerprint.mjs",
   "scripts/fingerprint.test.mjs",
   "scripts/native-changed.mjs",

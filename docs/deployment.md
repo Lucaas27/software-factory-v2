@@ -260,7 +260,11 @@ tokens you saved in Settings.
    App Store Connect key, key ID and issuer ID. Paste the whole `.p8` file into the key box; the form turns it into
    base64 for you (a value that is already base64 is also accepted). They are copied into each app repository as the Actions secrets `APP_STORE_CONNECT_KEY`
    (the key file, base64), `APP_STORE_CONNECT_KEY_ID` and `APP_STORE_CONNECT_ISSUER`. They need the Apple Developer
-   Program. Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
+   Program. Once all three are saved, the factory starts each phone app's `setup-signing.yml`, which makes the iOS
+   distribution certificate and the staging and production provisioning profiles with the key and leaves them with
+   Expo (a build without a terminal cannot make the first ones); approval starts it too when the key is already saved.
+   It answers only Expo's yes/no questions about making or reusing signing files and stops on any other.
+   Without them a release that needs a build still deploys the API and web; Slack's message says the phone step
    was skipped, and the next release builds. Also create the app in App Store Connect first, and the Expo project if
    approval could not (see the template README, "First phone build"). Sending the app to Apple's review is the separate launch below.
 5. **Nothing paid is switched on by the factory.** It uses free plans only and creates nothing that costs money. The

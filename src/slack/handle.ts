@@ -387,6 +387,11 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
           ? `Created the Expo project for the phone app on the Expo account ${app.expoProject.owner}. The first status message may report a failure until setup finishes.`
           : `${app.expoWarning ? `The factory could not create the Expo project: ${app.expoWarning} ` : ""}Before the first phone build, create the Expo project for the app (run \`npx eas-cli init\` in the new repository, or create it on expo.dev) and put its project ID and Expo account in apps/mobile/app.config.ts. The first status message may report a failure until setup finishes.`,
         ...(app.warning ? [`Warning: the staging setup did not start. ${app.warning}`] : []),
+        ...(app.signingWarning
+          ? [
+              `Warning: the iOS signing setup did not start. ${app.signingWarning} Start "Set up iOS signing" from the Actions tab of ${repository.owner}/${repository.name} on GitHub.`,
+            ]
+          : []),
       ].join("\n");
     }
 

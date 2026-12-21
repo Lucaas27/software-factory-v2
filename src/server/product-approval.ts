@@ -85,6 +85,8 @@ export type ApprovedApp = {
   expoProject?: ExpoProject;
   warning?: string;
   expoWarning?: string;
+  /** Set when the iOS signing setup could not be started. */
+  signingWarning?: string;
 };
 
 export type Approved = {
@@ -248,10 +250,20 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     designBranch = branch;
 
     if (app && started) {
-      const warning = await startStaging(app, { owner: repository.owner, name: repository.name }, branch, deps.wait);
+      const where = { owner: repository.owner, name: repository.name };
+      const warning = await startStaging(app, where, branch, deps.wait);
 
       if (warning) {
         started = { ...started, warning };
+      }
+
+      // With the key already saved, the phone app's signing is made now; otherwise saving the key starts it.
+      if (plan.repository?.mobile !== false && hasAppleKey(app)) {
+        const signingWarning = await startSigning(app, where, branch);
+
+        if (signingWarning) {
+          started = { ...started, signingWarning };
+        }
       }
     }
   }
@@ -379,15 +391,37 @@ export type SecretsCopied = {
   copied: string[];
   /** Where it failed and why, in words that carry no secret. */
   failed: { repository: string; reason: string }[];
+  /** Set when saving the App Store Connect key started the iOS signing setup in the phone apps. */
+  signing?: { started: string[]; failed: { repository: string; reason: string }[] };
 };
+
+const appleKeyNames = ["app_store_connect_key", "app_store_connect_key_id", "app_store_connect_issuer"] as const;
+const signingWorkflow = "setup-signing.yml";
+
+/** The App Store Connect key is whole: the signing setup can sign in to Apple with it. */
+function hasAppleKey(app: Pick<ProductApp, "shared">): boolean {
+  return appleKeyNames.every((name) => app.shared.read(name) !== undefined);
+}
+
+/** A failure is a note in words that carry no secret, never a refusal: signing can be started by hand from GitHub. */
+async function startSigning(app: Pick<ProductApp, "dispatch">, where: Repo, ref: string): Promise<string | undefined> {
+  try {
+    await app.dispatch({ ...where, workflow: signingWorkflow, ref });
+    return undefined;
+  } catch (error) {
+    return error instanceof ActionsSecretError ? error.message : "GitHub did not answer.";
+  }
+}
 
 /**
  * Saving a shared secret in Settings sends the ones that are set to every app repository, so a key entered after a
  * product exists reaches it. One repository failing does not stop the others, and nothing here undoes the save.
  */
 export async function copySharedSecretsToApps(deps: {
-  app: Pick<ProductApp, "shared" | "putSecrets">;
+  app: Pick<ProductApp, "shared" | "putSecrets"> & Partial<Pick<ProductApp, "dispatch">>;
   apps: Pick<AppReleaseStore, "appRepositories">;
+  /** The secret just saved. A part of the App Store Connect key also starts the iOS signing setup. */
+  saved?: TokenName;
 }): Promise<SecretsCopied> {
   const secrets = setSharedSecrets(deps.app);
   const result: SecretsCopied = { copied: [], failed: [] };
@@ -396,10 +430,27 @@ export async function copySharedSecretsToApps(deps: {
     return result;
   }
 
-  for (const { owner, name } of deps.apps.appRepositories()) {
+  const dispatch = deps.app.dispatch;
+  const signing =
+    dispatch && deps.saved && (appleKeyNames as readonly string[]).includes(deps.saved) && hasAppleKey(deps.app)
+      ? { started: [] as string[], failed: [] as { repository: string; reason: string }[] }
+      : undefined;
+
+  for (const { owner, name, defaultBranch, phone } of deps.apps.appRepositories()) {
     try {
       await deps.app.putSecrets({ owner, name, secrets });
       result.copied.push(`${owner}/${name}`);
+
+      // Only once its secrets are there: the workflow reads them.
+      if (signing && dispatch && phone !== false) {
+        const failed = await startSigning({ dispatch }, { owner, name }, defaultBranch);
+
+        if (failed) {
+          signing.failed.push({ repository: `${owner}/${name}`, reason: failed });
+        } else {
+          signing.started.push(`${owner}/${name}`);
+        }
+      }
     } catch (error) {
       // An ActionsSecretError's words never hold a value; anything else is not repeated.
       result.failed.push({
@@ -409,7 +460,7 @@ export async function copySharedSecretsToApps(deps: {
     }
   }
 
-  return result;
+  return signing ? { ...result, signing } : result;
 }
 
 // GitHub can answer 404 for a workflow in a commit it made seconds ago, until it has read the commit's files.
