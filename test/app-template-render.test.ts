@@ -49,8 +49,52 @@ test("placeholders are filled and none are left behind", async () => {
   expect(text(files, "apps/mobile/maestro/smoke.yaml")).toContain('appId: "app.lucas.myappv2.staging"');
   for (const file of files) {
     // JSX style objects and workflow expressions use double braces too; only ours are named.
-    expect(file.bytes.toString("utf8")).not.toMatch(/\{\{(name|slug|displayName|bundleId|owner)\}\}/);
+    expect(file.bytes.toString("utf8")).not.toMatch(
+      /\{\{(name|slug|displayName|bundleId|owner|expoProjectId|expoOwner)\}\}/,
+    );
   }
+});
+
+/** The rendered phone config, loaded as the build would load it for one variant. */
+async function loadConfig(files: { path: string; bytes: Buffer }[], variant: string) {
+  const scratch = mkdtempSync(join(tmpdir(), "config-"));
+  const previous = process.env.APP_VARIANT;
+  try {
+    const path = join(scratch, `app.config.${variant}.ts`);
+    writeFileSync(path, text(files, "apps/mobile/app.config.ts"));
+    process.env.APP_VARIANT = variant;
+    return (await import(path)).default as Record<string, unknown> & { extra: Record<string, unknown> };
+  } finally {
+    if (previous === undefined) delete process.env.APP_VARIANT;
+    else process.env.APP_VARIANT = previous;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+test("the Expo project the factory made is the config's owner, update URL and EAS project ID", async () => {
+  const projectId = "1234abcd-0000-4000-8000-000000000000";
+  const files = await renderTemplate({ ...input, expo: { owner: "acme-team", projectId } });
+  // The staging workflow waits for the phone while this text is in the file.
+  expect(text(files, "apps/mobile/app.config.ts")).not.toContain("EAS_PROJECT_ID_PLACEHOLDER");
+  const config = await loadConfig(files, "staging");
+  expect(config.owner).toBe("acme-team");
+  expect(config.updates).toMatchObject({ url: `https://u.expo.dev/${projectId}` });
+  expect(config.extra.eas).toEqual({ projectId });
+});
+
+test("without an Expo project the placeholder stays for the workflow, and EAS is given no owner or ID", async () => {
+  const files = await renderTemplate(input);
+  expect(text(files, "apps/mobile/app.config.ts")).toContain("EAS_PROJECT_ID_PLACEHOLDER");
+  const config = await loadConfig(files, "production");
+  expect(config.owner).toBeUndefined();
+  expect(config.updates).toMatchObject({ url: "https://u.expo.dev/EAS_PROJECT_ID_PLACEHOLDER" });
+  expect(config.extra.eas).toBeUndefined();
+});
+
+test("an Expo owner or ID that could break the config's strings is refused", async () => {
+  const projectId = "1234abcd-0000-4000-8000-000000000000";
+  await expect(renderTemplate({ ...input, expo: { owner: 'a"b', projectId } })).rejects.toThrow();
+  await expect(renderTemplate({ ...input, expo: { owner: "acme", projectId: 'x"' } })).rejects.toThrow();
 });
 
 test("the slug is filled in the Worker name, the database, the bucket and workflow scripts", async () => {
@@ -278,7 +322,8 @@ test("a very long owner, name and display name still pass the rendered repositor
     [false, true],
     [true, false],
   ] as const) {
-    const files = await renderTemplate({ ...input, owner, name, displayName, web, mobile });
+    const expo = { owner: "e".repeat(64), projectId: "1234abcd-0000-4000-8000-000000000000" };
+    const files = await renderTemplate({ ...input, owner, name, displayName, web, mobile, expo });
     const scratch = mkdtempSync(join(tmpdir(), "rendered-"));
     try {
       for (const file of files) {

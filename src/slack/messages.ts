@@ -856,7 +856,7 @@ function phoneSteps(waiting: readonly ("app_store_connect_key" | "expo_project")
       : []),
     ...(waiting.includes("expo_project")
       ? [
-          "Create the Expo project: run npx eas-cli init in the repository and put its project ID in apps/mobile/app.config.ts.",
+          "Create the Expo project: run npx eas-cli init in the repository and put its project ID and Expo account in apps/mobile/app.config.ts.",
         ]
       : []),
     "Run the staging workflow again.",

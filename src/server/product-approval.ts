@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../goals/new-project.ts";
 import { designMissing, designProblem, type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import { readAppPlaybook } from "../playbook/files.ts";
+import { type ExpoProject, ExpoProjectError, expoProject } from "../releases/expo-project.ts";
 import { CommitError, type CommitInput, commitFiles } from "../scm/github-commit.ts";
 import { createGitHubRepository, RepositoryCreationError } from "../scm/github-create.ts";
 import {
@@ -26,7 +27,7 @@ import {
   type TokenStore,
   webOnlySharedSecrets,
 } from "../storage/tokens.ts";
-import { appDisplayName, bundleId, renderTemplate } from "./app-template.ts";
+import { appDisplayName, bundleId, renderTemplate, slugOf } from "./app-template.ts";
 
 // The one way a product is approved, from Slack or the dashboard. Only the owner reaches it: the lead's decisions
 // never call it.
@@ -46,9 +47,13 @@ export type ProductApp = {
   shared: { missing(needed?: readonly TokenName[]): TokenName[]; read(name: TokenName): string | undefined };
   /** The scopes GitHub lists for the owner's token (x-oauth-scopes), or undefined when it lists none. */
   scopes(): Promise<string[] | undefined>;
-  appFiles(input: Repo & { displayName: string; web: boolean; mobile: boolean }): Promise<CommitInput["files"]>;
+  appFiles(
+    input: Repo & { displayName: string; web: boolean; mobile: boolean; expo?: ExpoProject },
+  ): Promise<CommitInput["files"]>;
   putSecrets(input: Repo & { secrets: Record<string, string> }): Promise<void>;
   dispatch(input: Repo & { workflow: string; ref: string }): Promise<void>;
+  /** The phone app's Expo project, made with the shared Expo token when it does not exist yet. */
+  expoProject?(slug: string): Promise<ExpoProject>;
   /** The rules for jobs in app repositories. */
   playbook(): Promise<string>;
 };
@@ -69,8 +74,18 @@ export type ProductApprovalDeps = {
   wait?: (ms: number) => Promise<void>;
 };
 
-/** The app a new product starts with. The IDs are what the owner types into App Store Connect. */
-export type ApprovedApp = { displayName: string; bundleId: string; stagingBundleId: string; warning?: string };
+/**
+ * The app a new product starts with. The IDs are what the owner types into App Store Connect. `warning` is there when
+ * staging did not start, `expoWarning` when the phone app's Expo project could not be made.
+ */
+export type ApprovedApp = {
+  displayName: string;
+  bundleId: string;
+  stagingBundleId: string;
+  expoProject?: ExpoProject;
+  warning?: string;
+  expoWarning?: string;
+};
 
 export type Approved = {
   goalIds: string[];
@@ -186,13 +201,16 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
     if (app) {
       const where = { owner: repository.owner, name: repository.name };
       const displayName = appDisplayName(productName);
+      const mobile = plan.repository?.mobile !== false;
       // Before the commit, so the first merge is followed too. Marking again on a retry changes nothing.
-      deps.apps?.markApp(repositoryId, { phone: plan.repository?.mobile !== false });
+      deps.apps?.markApp(repositoryId, { phone: mobile });
+      const expo = mobile ? await makeExpoProject(app, where.name) : {};
       const template = await app.appFiles({
         ...where,
         displayName,
         web: plan.repository?.web === true,
-        mobile: plan.repository?.mobile !== false,
+        mobile,
+        ...(expo.project ? { expo: expo.project } : {}),
       });
       deps.repositories.setPlaybook(repositoryId, await app.playbook());
       await copySecrets(deps, app, where, repositoryId);
@@ -203,6 +221,8 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
         displayName,
         bundleId: bundleId(where.owner, where.name),
         stagingBundleId: `${bundleId(where.owner, where.name)}.staging`,
+        ...(expo.project ? { expoProject: expo.project } : {}),
+        ...(expo.warning ? { expoWarning: expo.warning } : {}),
       };
     }
 
@@ -257,6 +277,23 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
         : {}),
     ...(started ? { app: started } : {}),
   };
+}
+
+/**
+ * The phone app's Expo project, named by the slug the template gives the app. A failure is a note for the owner, not a
+ * refusal: the app works without it until the first phone build, and the owner can still make it by hand.
+ */
+async function makeExpoProject(app: ProductApp, name: string): Promise<{ project?: ExpoProject; warning?: string }> {
+  if (!app.expoProject) {
+    return {};
+  }
+
+  try {
+    return { project: await app.expoProject(slugOf(name)) };
+  } catch (error) {
+    // An ExpoProjectError's words never hold the token; anything else is not repeated.
+    return { warning: error instanceof ExpoProjectError ? error.message : "Expo did not answer." };
+  }
 }
 
 /** Everything a new product's app needs is checked here, before the first call that creates anything. */
@@ -485,6 +522,15 @@ export function githubApp(tokens: Pick<TokenStore, "read">, fetcher: typeof fetc
         fetcher,
       ),
     dispatch: (input) => dispatchWorkflow(input, accountToken(tokens), fetcher),
+    expoProject: (slug) => {
+      const token = tokens.read("expo");
+
+      if (!token) {
+        throw new ExpoProjectError("The Expo token is not set.");
+      }
+
+      return expoProject({ token, fetcher }).ensure(slug);
+    },
     playbook: () => readAppPlaybook(join(process.cwd(), "playbook")),
   };
 }

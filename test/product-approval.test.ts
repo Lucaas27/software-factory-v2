@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import { requiredDesignFiles } from "../src/goals/design-pack.ts";
 import { NEW_PROJECT_ID, type ProjectRepository } from "../src/goals/new-project.ts";
 import { designMissing, goalPlan, ProductApprovalError } from "../src/goals/plan.ts";
+import { ExpoProjectError } from "../src/releases/expo-project.ts";
 import { CommitError, type CommitInput } from "../src/scm/github-commit.ts";
 import { RepositoryCreationError } from "../src/scm/github-create.ts";
 import { ActionsSecretError, WorkflowNotFoundError } from "../src/scm/github-secrets.ts";
@@ -122,6 +123,8 @@ function open() {
   return { ...f, designs, deps, calls, created, commits, fail, logged, marked, phones, product, auditLog };
 }
 
+const expoId = "1234abcd-0000-4000-8000-000000000000";
+
 /** Fakes for what a new product's app needs: shared secrets, the template, GitHub's secrets and workflow calls. */
 function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, string>> = {}) {
   const values: Partial<Record<TokenName, string>> = {
@@ -136,7 +139,16 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
     puts: [] as { owner: string; name: string; secrets: Record<string, string> }[],
     dispatched: [] as { owner: string; name: string; workflow: string; ref: string }[],
     failDispatches: [] as Error[],
-    renders: [] as { owner: string; name: string; displayName: string; web: boolean; mobile: boolean }[],
+    renders: [] as {
+      owner: string;
+      name: string;
+      displayName: string;
+      web: boolean;
+      mobile: boolean;
+      expo?: { owner: string; projectId: string };
+    }[],
+    expoSlugs: [] as string[],
+    failExpo: null as Error | null,
     failPut: null as Error | null,
     failDispatch: null as Error | null,
   };
@@ -170,6 +182,12 @@ function withApp(f: ReturnType<typeof open>, set: Partial<Record<TokenName, stri
       if (state.failDispatches.length > 0) throw state.failDispatches.shift();
       if (state.failDispatch) throw state.failDispatch;
       state.dispatched.push(input);
+    },
+    expoProject: async (slug) => {
+      f.calls.push("expo");
+      if (state.failExpo) throw state.failExpo;
+      state.expoSlugs.push(slug);
+      return { owner: "acme-expo", projectId: expoId };
     },
     playbook: async () => "App rules.",
   };
@@ -584,11 +602,21 @@ test("a new product gets the template, its secrets and its staging setup, in ord
 
   const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
 
-  expect(f.calls).toEqual(["scopes", "create", "render", "putSecrets", "commit", "dispatch"]);
+  expect(f.calls).toEqual(["scopes", "create", "expo", "render", "putSecrets", "commit", "dispatch"]);
   expect(atSecrets).toEqual({ saved: true, lead: true, playbook: "App rules.", commits: 0 });
   // The workflow starts once the files are on the branch, before the goals are approved.
   expect(stateAtDispatch).toBe("draft/1");
-  expect(state.renders).toEqual([{ owner: "acme", name: "streaks", displayName: "Streaks", web: true, mobile: true }]);
+  expect(state.expoSlugs).toEqual(["streaks"]);
+  expect(state.renders).toEqual([
+    {
+      owner: "acme",
+      name: "streaks",
+      displayName: "Streaks",
+      web: true,
+      mobile: true,
+      expo: { owner: "acme-expo", projectId: expoId },
+    },
+  ]);
   // Optional secrets are copied only when set; the Apple trio was not.
   expect(state.puts).toEqual([
     {
@@ -616,8 +644,48 @@ test("a new product gets the template, its secrets and its staging setup, in ord
     displayName: "Streaks",
     bundleId: "app.acme.streaks",
     stagingBundleId: "app.acme.streaks.staging",
+    expoProject: { owner: "acme-expo", projectId: expoId },
   });
   expect(f.designs.latest(goal.id)).toBeNull();
+});
+
+test("Expo refusing the project is a note for the owner, and the app is made without it", async () => {
+  const f = open();
+  const state = withApp(f);
+  state.failExpo = new ExpoProjectError("Expo could not be reached.");
+  const goal = f.product("new");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(f.goals.get(goal.id)?.state).toBe("approved");
+  expect(state.renders[0]?.expo).toBeUndefined();
+  expect(result.app?.expoProject).toBeUndefined();
+  expect(result.app?.expoWarning).toBe("Expo could not be reached.");
+  expect(result.app?.warning).toBeUndefined();
+});
+
+test("any other failure while making the Expo project says nothing of it, and the app is still made", async () => {
+  const f = open();
+  const state = withApp(f);
+  state.failExpo = new Error("token expo-secret-value leaked");
+  const goal = f.product("new");
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(plan));
+
+  expect(result.app?.expoWarning).toBe("Expo did not answer.");
+  expect(JSON.stringify(result)).not.toContain("expo-secret-value");
+});
+
+test("a product with no phone app asks Expo for nothing", async () => {
+  const f = open();
+  withApp(f);
+  const webOnly = { ...plan, repository: { ...plan.repository, mobile: false } };
+  const goal = f.product("new", { written: webOnly });
+
+  const result = await approveProduct(f.deps, goal.id, goalPlan.parse(webOnly));
+
+  expect(f.calls).not.toContain("expo");
+  expect(result.app?.expoWarning).toBeUndefined();
 });
 
 test("the Apple secrets are copied when they are set", async () => {

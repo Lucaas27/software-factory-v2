@@ -147,7 +147,17 @@ export type RenderInput = {
   web: boolean;
   /** The phone app. Left out, the product is its web app alone. Defaults to true. */
   mobile?: boolean;
+  /** The Expo project the factory created. Left out, the phone build waits for the owner to make one. */
+  expo?: { owner: string; projectId: string };
 };
+
+// Both land inside quoted strings, so only the characters Expo itself uses are let through.
+const expoShape = z.object({
+  owner: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  projectId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+});
+/** What app.config.ts holds until there is an Expo project; the staging workflow looks for it. */
+export const expoProjectPlaceholder = "EAS_PROJECT_ID_PLACEHOLDER";
 
 // Files that only a phone app needs. The folder apps/mobile is left out with them.
 const phoneOnly = new Set([
@@ -173,6 +183,7 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
   const name = nameShape.parse(input.name);
   const displayName = displayNameShape.parse(input.displayName);
   const mobile = input.mobile !== false;
+  const expo = input.expo ? expoShape.parse(input.expo) : undefined;
   // Backslash and quote are escaped because the name lands inside quoted strings.
   const quoted = displayName.replace(/[\\"]/g, "\\$&");
   const values: Record<string, string> = {
@@ -181,6 +192,8 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
     displayName: quoted,
     bundleId: bundleId(owner, name),
     owner,
+    expoProjectId: expo?.projectId ?? expoProjectPlaceholder,
+    expoOwner: expo?.owner ?? "",
   };
 
   const gitignore = await readFile(join(input.directory, ".gitignore"), "utf8").catch(() => "");
@@ -202,7 +215,7 @@ export async function renderTemplate(input: RenderInput): Promise<{ path: string
       path === "package.json" && !mobile ? withoutPhone(content) : applyMarkers(content, { web: input.web, mobile });
     // A function replacer keeps "$&" and friends in a name from being read as patterns.
     const filled = kept.replace(
-      /\{\{(name|slug|displayName|bundleId|owner)\}\}/g,
+      /\{\{(name|slug|displayName|bundleId|owner|expoProjectId|expoOwner)\}\}/g,
       (_match, key: string) => values[key] ?? "",
     );
     // A misspelt placeholder would ship as text, so stop. Actions' "dollar double brace" and JSX styles do not match.

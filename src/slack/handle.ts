@@ -383,7 +383,9 @@ async function approveBrief(deps: SlackDeps, ref: string): Promise<string> {
       return [
         `Approved. Created ${repository.owner}/${repository.name} with the app template and the design in design/. ${goals}`,
         `Before the first phone build, create these in App Store Connect: the name "${app.displayName}", and the bundle IDs ${app.bundleId} (production) and ${app.stagingBundleId} (staging).`,
-        `Before the first phone build, create the Expo project for the app (run \`npx eas-cli init\` in the new repository, or create it on expo.dev) and put its project ID in apps/mobile/app.config.ts. The first status message may report a failure until setup finishes.`,
+        app.expoProject
+          ? `Created the Expo project for the phone app on the Expo account ${app.expoProject.owner}. The first status message may report a failure until setup finishes.`
+          : `${app.expoWarning ? `The factory could not create the Expo project: ${app.expoWarning} ` : ""}Before the first phone build, create the Expo project for the app (run \`npx eas-cli init\` in the new repository, or create it on expo.dev) and put its project ID and Expo account in apps/mobile/app.config.ts. The first status message may report a failure until setup finishes.`,
         ...(app.warning ? [`Warning: the staging setup did not start. ${app.warning}`] : []),
       ].join("\n");
     }
