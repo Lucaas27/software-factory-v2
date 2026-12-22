@@ -1,0 +1,71 @@
+name: Update agents
+
+# Every night: raises Claude Code, Codex and Copilot in the Dockerfile to their newest releases, runs all of CI on that,
+# and only then puts it on main, which deploys it. If anything fails, main stays as it is and the next night tries again.
+# See docs/deployment.md, "Automatic agent updates".
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  # To start CI: a push made with this token does not start it.
+  actions: write
+
+concurrency:
+  group: update-agents
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: build/update-agents
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Raise the versions
+        id: raise
+        run: |
+          message=$(node scripts/update-agents.mjs)
+          echo "message=$message" >> "$GITHUB_OUTPUT"
+          echo "${message:-Every agent is current.}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Push it to a branch
+        if: steps.raise.outputs.message != ''
+        env:
+          MESSAGE: ${{ steps.raise.outputs.message }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "$MESSAGE" -- Dockerfile
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+      - name: Run CI on the branch
+        if: steps.raise.outputs.message != ''
+        run: |
+          sha=$(git rev-parse HEAD)
+          gh workflow run ci.yml --ref "$BRANCH"
+          run=""
+          for _ in $(seq 1 30); do
+            run=$(gh run list --workflow ci.yml --commit "$sha" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            [ -z "$run" ] || break
+            sleep 5
+          done
+          [ -n "$run" ] || { echo "::error::CI did not start."; exit 1; }
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          echo "CI: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          # An answer that fails once is asked for again; the job's own time limit ends a run that never finishes.
+          until [ "$(gh run view "$run" --json status --jq .status || true)" = completed ]; do sleep 20; done
+          result=$(gh run view "$run" --json conclusion --jq .conclusion)
+          [ "$result" = success ] || { echo "::error::CI ended with $result, so main was not changed: $url"; exit 1; }
+      - name: Put it on main and deploy
+        if: steps.raise.outputs.message != ''
+        run: |
+          # Refused if main moved meanwhile, so main never gets a mix that CI did not see. The next night tries again.
+          git push origin HEAD:refs/heads/main
+          git push origin --delete "$BRANCH"
+          gh workflow run ci.yml --ref main
