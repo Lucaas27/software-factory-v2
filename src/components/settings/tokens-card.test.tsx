@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { ReviewContactSection, SharedSecretList, TokenList } from "./tokens-card";
 
-const token = (name: "claude_oauth" | "github_account" | "github_read" | "github_publish" | "bitbucket_publish") => ({
+const token = (name: "claude_oauth" | "github_account" | "github_read" | "github_publish") => ({
   name,
   variable: "X",
   source: null,
@@ -10,16 +10,10 @@ const token = (name: "claude_oauth" | "github_account" | "github_read" | "github
   updatedAt: null,
 });
 
-it("shows nothing for GitHub, which signing in connects, and keeps the Bitbucket token", () => {
+it("shows nothing for GitHub, which signing in connects", () => {
   const html = renderToStaticMarkup(
     <TokenList
-      tokens={[
-        token("claude_oauth"),
-        token("github_account"),
-        token("github_read"),
-        token("github_publish"),
-        token("bitbucket_publish"),
-      ]}
+      tokens={[token("claude_oauth"), token("github_account"), token("github_read"), token("github_publish")]}
       onChanged={() => {}}
     />,
   );
@@ -27,8 +21,7 @@ it("shows nothing for GitHub, which signing in connects, and keeps the Bitbucket
   expect(html).not.toContain("GitHub read token");
   expect(html).not.toContain("GitHub publish token");
   expect(html).not.toContain("GitHub account");
-  expect(html).toContain("Bitbucket publish token");
-  expect(html.match(/Add token/g)).toHaveLength(2);
+  expect(html.match(/Add token/g)).toHaveLength(1);
 });
 
 it("shows Saved with no ends-in for a secret that has no hint, and the last four for one that has", () => {

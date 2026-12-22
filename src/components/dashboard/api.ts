@@ -34,7 +34,7 @@ export type NewJob = {
 };
 
 export type NewRepository = {
-  provider: "github" | "bitbucket";
+  provider: "github";
   owner: string;
   name: string;
   defaultBranch: string;
@@ -93,7 +93,6 @@ export async function request(path: string, init?: RequestInit): Promise<Respons
           "github_not_found",
           "github_rate_limited",
           "github_unavailable",
-          "unsupported_provider",
           "issue_not_found",
           "job_not_deletable",
           "tokens_unavailable",
@@ -111,7 +110,6 @@ export async function request(path: string, init?: RequestInit): Promise<Respons
           "decisions_unavailable",
           "source_not_found",
           "releases_unavailable",
-          "release_unsupported",
           "release_token_missing",
           "nothing_to_release",
           "release_failed",
@@ -172,8 +170,7 @@ function isRepository(value: unknown): value is Repository {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
-    typeof value.provider === "string" &&
-    ["github", "bitbucket"].includes(value.provider) &&
+    value.provider === "github" &&
     typeof value.owner === "string" &&
     typeof value.name === "string" &&
     typeof value.defaultBranch === "string" &&
@@ -602,7 +599,6 @@ export type TokenName =
   | "github_account"
   | "github_read"
   | "github_publish"
-  | "bitbucket_publish"
   | "slack_bot"
   | "slack_app"
   | "cloudflare"
@@ -630,7 +626,6 @@ function isTokenStatus(value: unknown): value is TokenStatus {
       "github_account",
       "github_read",
       "github_publish",
-      "bitbucket_publish",
       "slack_bot",
       "slack_app",
       "cloudflare",

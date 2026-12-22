@@ -44,11 +44,11 @@ function repoWithBranch() {
 
 const target = { provider: "github" as const, owner: "acme", name: "app", defaultBranch: "main" };
 
-test("repository override beats the default, and Bitbucket never merges", () => {
-  expect(effectiveDeliveryMode("manual", null, "github")).toBe("manual");
-  expect(effectiveDeliveryMode("open_pr", "manual", "github")).toBe("manual");
-  expect(effectiveDeliveryMode("manual", "open_pr", "bitbucket")).toBe("open_pr");
-  expect(effectiveDeliveryMode("auto_merge", null, "bitbucket")).toBe("open_pr");
+test("repository override beats the default", () => {
+  expect(effectiveDeliveryMode("manual", null)).toBe("manual");
+  expect(effectiveDeliveryMode("open_pr", "manual")).toBe("manual");
+  expect(effectiveDeliveryMode("manual", "open_pr")).toBe("open_pr");
+  expect(effectiveDeliveryMode("auto_merge", null)).toBe("auto_merge");
 });
 
 test("unsafe repository settings are named, never their values", () => {
@@ -62,13 +62,16 @@ test("unsafe repository settings are named, never their values", () => {
 
 test("remote URLs carry a username only, never the token", () => {
   expect(remoteUrl(target)).toBe("https://x-access-token@github.com/acme/app.git");
-  expect(remoteUrl({ ...target, provider: "bitbucket" })).toBe("https://x-token-auth@bitbucket.org/acme/app.git");
 });
 
 test("delivery reports reject links that are not on github.com or bitbucket.org", () => {
   const base = { status: "pull_request_open", branch: "b", headSha: null, pullRequestNumber: 1, detail: "ok" };
 
   expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://github.com/a/b/pull/1" }).success).toBe(true);
+  // Links of deliveries made when Bitbucket was supported must stay readable.
+  expect(
+    deliveryReport.safeParse({ ...base, pullRequestUrl: "https://bitbucket.org/a/b/pull-requests/1" }).success,
+  ).toBe(true);
   expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "javascript:alert(1)" }).success).toBe(false);
   expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://evil.example/a" }).success).toBe(false);
   expect(deliveryReport.safeParse({ ...base, pullRequestUrl: "https://u:p@github.com/a/b/pull/1" }).success).toBe(

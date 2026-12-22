@@ -32,7 +32,11 @@ function open(path: string) {
   const workers = new WorkerCredentialStore(path);
   const db = openDatabase(path);
   const github = repositories.ensure({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
-  const bitbucket = repositories.ensure({ provider: "bitbucket", owner: "acme", name: "app", defaultBranch: "main" });
+  // A row from when Bitbucket was supported. It can no longer be made any other way.
+  const bitbucketId = "11111111-1111-4111-8111-111111111111";
+  db.prepare(
+    "INSERT INTO repositories (id, provider, owner, name, default_branch, created_at) VALUES (?, 'bitbucket', 'acme', 'app', 'main', ?)",
+  ).run(bitbucketId, new Date(0).toISOString());
   const { worker } = workers.issueEnrollment({ name: "w", providers: ["claude"] });
   let request = 0;
 
@@ -73,7 +77,7 @@ function open(path: string) {
       claims.close();
       jobs.close();
     },
-    bitbucketId: bitbucket.id,
+    bitbucketId,
   };
 }
 
@@ -104,7 +108,7 @@ test.each([
 );
 
 // The factory cannot ask Bitbucket whether a pull request was merged, so waiting would never end.
-test("a Bitbucket pull request holds nothing back", () =>
+test("a pull request of an old Bitbucket repository holds nothing back", () =>
   withFactory(({ pair, claimedId, bitbucketId }) => {
     const { second } = pair("pull_request_open", 7, bitbucketId);
 

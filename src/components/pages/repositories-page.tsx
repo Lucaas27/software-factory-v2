@@ -47,8 +47,7 @@ function deliveryOf(repository: Repository): DeliveryChoice {
 }
 
 function repositoryUrl(repository: Repository): string {
-  const host = repository.provider === "github" ? "https://github.com" : "https://bitbucket.org";
-  return `${host}/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
+  return `https://github.com/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.name)}`;
 }
 
 function AddRepositoryDialog({
@@ -111,18 +110,18 @@ function AddRepositoryDialog({
           <DialogHeader>
             <DialogTitle>Add a repository</DialogTitle>
             <DialogDescription>
-              Paste its link or type owner/name. The worker downloads it when its first job runs, so private GitHub
-              repositories need you to be signed in with GitHub, and Bitbucket ones a token in Settings.
+              Paste its link or type owner/name. The worker downloads it when its first job runs, so private
+              repositories need you to be signed in with GitHub.
             </DialogDescription>
           </DialogHeader>
           <Field
             label="Repository"
             hint={
               source.trim() === ""
-                ? "For example https://github.com/octocat/Hello-World or git@bitbucket.org:team/app.git"
+                ? "For example https://github.com/octocat/Hello-World or git@github.com:octocat/Hello-World.git"
                 : parsed
-                  ? `${parsed.provider === "github" ? "GitHub" : "Bitbucket"}: ${parsed.owner}/${parsed.name}`
-                  : "Use a GitHub or Bitbucket link, an SSH remote, or owner/name."
+                  ? `GitHub: ${parsed.owner}/${parsed.name}`
+                  : "Use a GitHub link, an SSH remote, or owner/name."
             }
           >
             <Input
@@ -140,9 +139,8 @@ function AddRepositoryDialog({
           <Field label="When a job finishes">
             <Select value={delivery} onChange={(event) => setDelivery(event.target.value as DeliveryChoice)}>
               {Object.entries(deliveryLabels).map(([value, label]) => (
-                <option key={value} value={value} disabled={value === "auto_merge" && parsed?.provider === "bitbucket"}>
+                <option key={value} value={value}>
                   {label}
-                  {value === "auto_merge" ? " (GitHub only)" : ""}
                 </option>
               ))}
             </Select>
@@ -211,7 +209,6 @@ function RepositoryCard({
         <CardTitle className="min-w-0 flex-1 truncate font-mono text-base">
           {repository.owner}/{repository.name}
         </CardTitle>
-        <Badge>{repository.provider === "github" ? "GitHub" : "Bitbucket"}</Badge>
         {selected && <Badge tone="primary">selected</Badge>}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -227,7 +224,7 @@ function RepositoryCard({
             className="inline-flex items-center gap-1 text-primary"
           >
             <ExternalLink className="size-3.5" aria-hidden />
-            Open on {repository.provider === "github" ? "GitHub" : "Bitbucket"}
+            Open on GitHub
           </a>
         </div>
         <div className="flex items-center justify-between gap-3">
@@ -249,30 +246,28 @@ function RepositoryCard({
             }
           />
         </div>
-        {repository.provider === "github" && (
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex flex-col">
-              <span id={`${id}-release`} className="text-sm font-medium">
-                Release automatically
-              </span>
-              <span className="text-xs text-muted-foreground">
-                Publishes a GitHub release and its tag after each finished goal, and when merged work has waited a week.
-                Needs the GitHub sign-in that allows releases.
-              </span>
-            </div>
-            <Switch
-              aria-labelledby={`${id}-release`}
-              checked={repository.autoRelease}
-              disabled={pending}
-              onCheckedChange={(autoRelease) =>
-                void save(
-                  () => setRepositoryAutoRelease(repository, autoRelease),
-                  autoRelease ? "Releases will be published automatically." : "Automatic releases are off.",
-                )
-              }
-            />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col">
+            <span id={`${id}-release`} className="text-sm font-medium">
+              Release automatically
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Publishes a GitHub release and its tag after each finished goal, and when merged work has waited a week.
+              Needs the GitHub sign-in that allows releases.
+            </span>
           </div>
-        )}
+          <Switch
+            aria-labelledby={`${id}-release`}
+            checked={repository.autoRelease}
+            disabled={pending}
+            onCheckedChange={(autoRelease) =>
+              void save(
+                () => setRepositoryAutoRelease(repository, autoRelease),
+                autoRelease ? "Releases will be published automatically." : "Automatic releases are off.",
+              )
+            }
+          />
+        </div>
         <Field label="When a job finishes" hint="Applies to attempts claimed from now on.">
           <Select
             value={deliveryOf(repository)}
@@ -282,9 +277,8 @@ function RepositoryCard({
             }
           >
             {Object.entries(deliveryLabels).map(([value, label]) => (
-              <option key={value} value={value} disabled={value === "auto_merge" && repository.provider !== "github"}>
+              <option key={value} value={value}>
                 {label}
-                {value === "auto_merge" ? " (GitHub only)" : ""}
               </option>
             ))}
           </Select>
@@ -345,8 +339,7 @@ function RepositoryCard({
             <>
               <span className="w-full text-xs text-muted-foreground">
                 Remove {repository.owner}/{repository.name}? Its finished jobs and goals are archived. Nothing changes
-                on
-                {repository.provider === "github" ? " GitHub" : " Bitbucket"}.
+                on GitHub.
               </span>
               <Button
                 size="sm"
@@ -447,9 +440,7 @@ export function RepositoriesPage() {
       )}
       {repositories.loaded && repositories.items.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border p-10 text-center">
-          <p className="m-0 text-sm text-muted-foreground">
-            No repositories yet. Add one by pasting its GitHub or Bitbucket link.
-          </p>
+          <p className="m-0 text-sm text-muted-foreground">No repositories yet. Add one by pasting its GitHub link.</p>
           <Button onClick={() => setAdding(true)}>
             <Plus />
             Add your first repository

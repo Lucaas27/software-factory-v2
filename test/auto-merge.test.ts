@@ -118,15 +118,6 @@ test("a refused merge (the branch moved at the last moment) is reported, not thr
   expect((outcome as { reason: string }).reason).toContain("refused the merge");
 });
 
-test("Bitbucket is never merged", async () => {
-  const outcome = await new PullRequestClient(token, vi.fn() as unknown as typeof fetch).tryMerge(
-    { provider: "bitbucket", owner: "a", name: "b" },
-    pull,
-  );
-
-  expect(outcome).toMatchObject({ merged: false });
-});
-
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "factory-merge-"));
   const env: NodeJS.ProcessEnv = {

@@ -136,7 +136,7 @@ export function pullRequestBody(job: DeliveryJob, generation: number): string {
 
 /** Saves the screenshots and returns the description's part showing them. Never a reason not to open the request. */
 async function screenshotsFor(client: PullRequestClient, request: DeliveryRequest): Promise<string> {
-  if (!request.screenshots?.length || request.target.provider !== "github") {
+  if (!request.screenshots?.length) {
     return "";
   }
 
@@ -256,16 +256,13 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         }
 
         const reason = gitReason(error, request.token);
-        const host = request.target.provider === "github" ? "GitHub" : "Bitbucket";
 
         return {
           ...base,
           headSha,
           status: "failed",
           detail: /Invalid username or token|Authentication failed/.test(reason)
-            ? `${host} refused the saved sign-in. ${
-                host === "GitHub" ? "Sign out, sign in again" : "Replace the publish token in Settings"
-              }, then try delivery again. The work is kept.`
+            ? "GitHub refused the saved sign-in. Sign out, sign in again, then try delivery again. The work is kept."
             : `Pushing the branch failed${reason ? ` (${reason})` : ""}. The work is kept; try delivery again.`,
         };
       }
@@ -280,18 +277,6 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
         pullRequestUrl: existing.pullRequestUrl,
         pullRequestNumber: existing.pullRequestNumber,
         detail: "Conflicts resolved and pushed to the pull request. It is waiting for review.",
-      };
-    }
-
-    // Bitbucket is never merged, and its open request follows the branch by itself.
-    if (existing && request.target.provider !== "github") {
-      return {
-        ...base,
-        headSha,
-        status: "pull_request_open",
-        pullRequestUrl: existing.pullRequestUrl,
-        pullRequestNumber: existing.pullRequestNumber,
-        detail: "Changes pushed to the pull request. It is waiting for review.",
       };
     }
 
@@ -311,7 +296,7 @@ export async function deliverWork(request: DeliveryRequest): Promise<DeliveryRep
       const opened = { ...base, headSha, pullRequestUrl: pull.url, pullRequestNumber: pull.number };
 
       // GitHub can list the old head for a moment after a push; the server checks the head again before merging.
-      if (request.target.provider !== "github" || (!existing && pull.headSha !== headSha)) {
+      if (!existing && pull.headSha !== headSha) {
         return {
           ...opened,
           status: "not_merged",

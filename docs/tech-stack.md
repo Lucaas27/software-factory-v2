@@ -9,7 +9,7 @@
 | Live updates | Server-sent events | No WebSocket. |
 | Auth | GitHub OAuth or OIDC, `jose` | Allowlisted identities, hashed session tokens. |
 | Agents | Claude Code, Codex, GitHub Copilot CLI | Run by the worker as child processes. |
-| Source control | GitHub and Bitbucket Cloud | GitHub: issues, pull requests, auto-merge, releases. Bitbucket: pull requests only. |
+| Source control | GitHub | Issues, pull requests, auto-merge, releases. |
 | Tests | Vitest | Fake CLIs and real local Git; no DOM, components render to static markup. |
 | Lint and format | Biome | `npm run lint` checks, `npm run format` fixes; CI runs the check. |
 | Deployment | `npm run local -- --sign-in` behind an HTTPS proxy; the worker runs inside the server | See [deployment](deployment.md). |

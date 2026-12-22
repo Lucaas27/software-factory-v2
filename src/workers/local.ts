@@ -349,9 +349,8 @@ export async function runLocalWorker(options: {
   };
   const tokens = () => {
     const github = tokenStore.read("github_publish");
-    const bitbucket = tokenStore.read("bitbucket_publish");
 
-    return { ...(github ? { github } : {}), ...(bitbucket ? { bitbucket } : {}) };
+    return github ? { github } : {};
   };
 
   // What the CLIs are asked with when no job is running: their own sign-in and whatever token there is.

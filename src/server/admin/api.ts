@@ -20,10 +20,6 @@ export function createAdminApi(dependencies: Dependencies) {
 
   /** The open issues of a GitHub repository, read with the person's connection. */
   const openIssues = async (repository: { provider: string; owner: string; name: string }) => {
-    if (repository.provider !== "github") {
-      throw new RequestError(409, "unsupported_provider", "Importing issues works for GitHub repositories only");
-    }
-
     const reader = typeof githubIssues === "function" ? githubIssues() : githubIssues;
 
     if (!reader) {

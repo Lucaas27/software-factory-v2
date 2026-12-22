@@ -37,7 +37,7 @@ export function referenceHandlers(context: Context): Handler {
             candidates,
             history: releases.history(repository.id),
             next: version ? { version, bump, notes: releaseNotes(version, new Date(), candidates) } : null,
-            canPublish: repository.provider === "github" && Boolean(releasePublisher?.()),
+            canPublish: Boolean(releasePublisher?.()),
           },
           { headers: { "cache-control": "no-store" } },
         );
@@ -47,10 +47,6 @@ export function referenceHandlers(context: Context): Handler {
         .object({ major: z.boolean().optional() })
         .strict()
         .parse(await readJson(request, 1_024));
-
-      if (repository.provider !== "github") {
-        throw new RequestError(409, "release_unsupported", "Releases can only be published to GitHub for now.");
-      }
 
       const publisher = releasePublisher?.();
 

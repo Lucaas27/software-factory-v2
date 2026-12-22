@@ -139,7 +139,7 @@ and there is no call to approve, merge or release. 404 until a token of at least
 - `GET /releases/{repositoryId}`: finished jobs not yet released, history, and the next version and notes (`feat`
   raises the minor version; `fix`, `perf`, `revert` the patch; the first is 1.0.0). `POST` publishes a GitHub release
   and tag `v<version>`; pull requests the factory did not merge are checked with GitHub first. Errors:
-  `release_token_missing`, `release_unsupported` (Bitbucket), `nothing_to_release`, `release_failed`, `release_conflict`.
+  `release_token_missing`, `nothing_to_release`, `release_failed`, `release_conflict`.
 - **Automatic release.** With `autoRelease` on, a repository is checked every ten minutes and released after an
   approved goal finishes, or after a finished job has waited seven days. A failed try waits six hours. Audit entry
   `release.automatic`, actor `factory`.
@@ -155,7 +155,7 @@ and there is no call to approve, merge or release. 404 until a token of at least
 - `GET /usage?days=7|30|90`: token and cost totals, with the lead agent's part under `lead`.
 - `GET /agents`, `POST/DELETE /agents/{codex|copilot}/sign-in`, `POST …/sign-out`: sign agents in on the machine that
   runs jobs.
-- `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`, `bitbucket_publish`,
+- `GET /settings/tokens`, `PUT/DELETE /settings/tokens/{name}`: sealed tokens (`claude_oauth`,
   the sign-in ones and the secrets shared by every app: `cloudflare`, `expo`, `resend`, `app_store_connect_key`
   (base64 of the .p8 file, up to 4,096 characters; others up to 1,024), `app_store_connect_key_id`,
   `app_store_connect_issuer`). Values are never returned, only `source` and the last four characters. GitHub tokens cannot

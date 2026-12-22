@@ -124,7 +124,7 @@ test("Settings can add and remove a token through the API, never reading it back
       settings,
       tokens,
       githubIssues: () => {
-        const token = tokens.read("bitbucket_publish");
+        const token = tokens.read("slack_bot");
 
         return token
           ? {
@@ -148,7 +148,7 @@ test("Settings can add and remove a token through the API, never reading it back
       expect((await handle("listTokens", request("GET"))).status).toBe(401);
       expect(await (await issues()).json()).toMatchObject({ error: { code: "github_not_configured" } });
       const attacker = request("PUT", { token, origin: "https://attacker.example", body: { value: secret } });
-      expect((await handle("setToken", attacker, { name: "bitbucket_publish" })).status).toBe(403);
+      expect((await handle("setToken", attacker, { name: "slack_bot" })).status).toBe(403);
       expect(
         (
           await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
@@ -158,7 +158,7 @@ test("Settings can add and remove a token through the API, never reading it back
       ).toBe(400);
 
       const saved = await handle("setToken", request("PUT", { token, origin, body: { value: secret } }), {
-        name: "bitbucket_publish",
+        name: "slack_bot",
       });
       expect(saved.status).toBe(200);
       expect(await saved.text()).not.toContain(secret);
@@ -176,11 +176,9 @@ test("Settings can add and remove a token through the API, never reading it back
 
       const listed = await (await handle("listTokens", request("GET", { token }))).text();
       expect(listed).not.toContain(secret);
-      expect(JSON.parse(listed).tokens).toContainEqual(
-        expect.objectContaining({ name: "bitbucket_publish", hint: "1234" }),
-      );
+      expect(JSON.parse(listed).tokens).toContainEqual(expect.objectContaining({ name: "slack_bot", hint: "1234" }));
 
-      const removed = await handle("removeToken", request("DELETE", { token, origin }), { name: "bitbucket_publish" });
+      const removed = await handle("removeToken", request("DELETE", { token, origin }), { name: "slack_bot" });
       expect(removed.status).toBe(200);
       expect((await issues()).status).toBe(409);
     } finally {

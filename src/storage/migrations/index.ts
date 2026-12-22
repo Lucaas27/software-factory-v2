@@ -77,6 +77,7 @@ import { migration as m076 } from "./076-factory-processes.ts";
 import { migration as m077 } from "./077-drop-read-tokens.ts";
 import { migration as m078 } from "./078-phone-app.ts";
 import { migration as m079 } from "./079-staging-links.ts";
+import { migration as m080 } from "./080-remove-bitbucket.ts";
 import type { Migration } from "./migration.ts";
 
 /** Every migration, oldest first. To change the schema, add a file here and list it. */
@@ -160,6 +161,7 @@ export const migrations: readonly Migration[] = [
   m077,
   m078,
   m079,
+  m080,
 ];
 
 export const currentVersion = migrations.length;

@@ -1131,8 +1131,8 @@ test("only plain https pull request addresses become links in the look message",
     "https://github.com/acme/streaks/pull/4|<!channel>",
     "http://github.com/acme/streaks/pull/5",
     "javascript:alert(1)",
-    "https://bitbucket.example/acme/streaks/pull-requests/6>",
-    "https://bitbucket.example/acme/streaks/pull-requests/7",
+    "https://git.example/acme/streaks/pull-requests/6>",
+    "https://git.example/acme/streaks/pull-requests/7",
   ];
   const look = {
     ...shownBase,
@@ -1147,7 +1147,7 @@ test("only plain https pull request addresses become links in the look message",
   );
   expect(mrkdwn).toEqual([
     "Pull requests: <https://github.com/acme/streaks/pull/3|#3> " +
-      "<https://bitbucket.example/acme/streaks/pull-requests/7|#7>",
+      "<https://git.example/acme/streaks/pull-requests/7|#7>",
   ]);
 });
 

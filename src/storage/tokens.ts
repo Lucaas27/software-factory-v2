@@ -15,7 +15,6 @@ const tokenNames = [
   "github_account",
   "github_read",
   "github_publish",
-  "bitbucket_publish",
   // The factory's own Slack app: the bot token sends messages, the app token opens the connection they come back on.
   "slack_bot",
   "slack_app",

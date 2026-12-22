@@ -286,7 +286,6 @@ test("the switch says why a repository cannot use the lead", () => {
   expect(whyNoLead(repository({ deliveryMode: null }), "auto_merge")).toBeNull();
   expect(whyNoLead(repository({ deliveryMode: null }), "open_pr")).toContain("merge");
   expect(whyNoLead(repository({ deliveryMode: "open_pr" }), "auto_merge")).toContain("merge");
-  expect(whyNoLead(repository({ provider: "bitbucket" }), "auto_merge")).toContain("GitHub");
 
   const off = renderToStaticMarkup(
     <RepositoryLeadSwitch repository={repository({ deliveryMode: "open_pr" })} mode="manual" onChange={() => {}} />,

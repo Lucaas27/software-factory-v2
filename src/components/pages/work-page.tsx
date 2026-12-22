@@ -99,7 +99,7 @@ export function WorkPage() {
               <RefreshCw />
               Refresh
             </Button>
-            {selected?.provider === "github" && (
+            {selected && (
               <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
                 <Download />
                 Import issues
@@ -254,7 +254,7 @@ export function WorkPage() {
         jobs={jobs.items}
         onCreated={() => void refresh()}
       />
-      {selected?.provider === "github" && (
+      {selected && (
         <ImportIssuesDialog
           key={selected.id}
           repository={selected}

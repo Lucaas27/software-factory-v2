@@ -121,7 +121,7 @@ export type WorkerExecutionOptions = {
   /** Awaited once a job is claimed, before anything is made for it. */
   onClaimed?: (claim: SlotClaim) => Promise<void>;
   resolveRepository?: (
-    target: { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string } | null,
+    target: { provider: "github"; owner: string; name: string; defaultBranch: string } | null,
     repositoryId: string,
   ) => Promise<Repository | undefined>;
   runner?: RunnerOptions;
@@ -164,7 +164,7 @@ export type WorkerExecutionOptions = {
   listCommits?: (workspace: LocalWorkspace, exclude?: string) => Promise<WorkspaceCommit[]>;
   isUnchanged?: (workspace: LocalWorkspace) => Promise<boolean>;
   // Publishing credentials stay in the worker. Agents never receive them.
-  publish?: { tokens: Partial<Record<"github" | "bitbucket", string>> };
+  publish?: { tokens: Partial<Record<"github", string>> };
   deliver?: typeof deliverWork;
   // Names of repository settings that carry credentials or redirect pushes. Checked before every agent starts.
   inspectRepositoryConfig?: (repositoryPath: string) => Promise<string[]>;
@@ -206,7 +206,7 @@ const claimSchema = z.object({
       deliveryMode: deliveryModeSchema.default("manual"),
       repository: z
         .object({
-          provider: z.enum(["github", "bitbucket"]),
+          provider: z.literal("github"),
           owner: z.string().min(1),
           name: z.string().min(1),
           defaultBranch: z.string().min(1),
@@ -1563,7 +1563,7 @@ export async function executeOneJob(
     const hooksPath = prepared?.hooksPath;
 
     if (!token || !hooksPath) {
-      return failure(`This worker has no publishing token for ${target.provider}. Push the branch yourself.`);
+      return failure(`This worker has no publishing token for GitHub. Push the branch yourself.`);
     }
 
     return (options.deliver ?? deliverWork)({

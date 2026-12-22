@@ -486,7 +486,7 @@ export async function runWorker(
     // Finds a trusted checkout for a repository that is not in the config (used by local mode).
     resolveRepository?: WorkerExecutionOptions["resolveRepository"];
     // Publishing tokens, read for each job (Settings or the GitHub sign-in).
-    publishTokens?: () => Partial<Record<"github" | "bitbucket", string>>;
+    publishTokens?: () => Partial<Record<"github", string>>;
     /** Read for every job, so a change in Settings applies to the next one. */
     commitIdentity?: () => { name: string; email: string } | undefined;
     // Agent logins, read for each job (Settings).

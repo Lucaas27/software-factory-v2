@@ -42,10 +42,7 @@ export async function releaseAutomatically(deps: Dependencies): Promise<Automati
   }
 
   for (const repository of deps.repositories.autoReleasing()) {
-    if (
-      repository.provider !== "github" ||
-      now - (deps.failures.get(repository.id) ?? -Infinity) < retryAfterFailureMs
-    ) {
+    if (now - (deps.failures.get(repository.id) ?? -Infinity) < retryAfterFailureMs) {
       continue;
     }
 

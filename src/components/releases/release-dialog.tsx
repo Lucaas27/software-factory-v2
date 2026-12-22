@@ -109,11 +109,7 @@ export function ReleaseDialog({
               </p>
             )}
             {!overview.canPublish && (
-              <p className="m-0 text-sm text-warning">
-                {repository.provider === "github"
-                  ? "Sign out and sign in with GitHub again to publish releases."
-                  : "Releases can only be published to GitHub for now."}
-              </p>
+              <p className="m-0 text-sm text-warning">Sign out and sign in with GitHub again to publish releases.</p>
             )}
             {overview.history.length > 0 && (
               <section aria-labelledby="release-history">

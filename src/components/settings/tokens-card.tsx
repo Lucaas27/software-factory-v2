@@ -12,7 +12,7 @@ import { useEnabledProviders } from "../worker-settings/enabled-providers";
 import { appStoreKeyValue, type ReviewContact, reviewContactValue } from "./apple-values";
 
 // Signing in connects GitHub, so there is nothing to set up for it here, and Slack's two have a card of their own.
-type ShownToken = "claude_oauth" | "codex_api_key" | "copilot_token" | "bitbucket_publish";
+type ShownToken = "claude_oauth" | "codex_api_key" | "copilot_token";
 type SharedToken =
   | "cloudflare"
   | "expo"
@@ -36,10 +36,6 @@ const labels: Record<ShownToken, { title: string; use: string }> = {
   copilot_token: {
     title: "Copilot token",
     use: "Only if you do not sign Copilot in above: a fine-grained GitHub token with the Copilot Requests permission.",
-  },
-  bitbucket_publish: {
-    title: "Bitbucket publish token",
-    use: "The same for Bitbucket repositories.",
   },
 };
 
@@ -384,7 +380,7 @@ export function ReviewContactCard() {
   );
 }
 
-// The factory's connections: Claude, GitHub and Bitbucket.
+// The factory's connections: Claude, Codex, Copilot and the apps' shared secrets.
 export function TokensCard() {
   const [tokens, setTokens] = useState<TokenStatus[] | null>(null);
   const enabled = useEnabledProviders();
@@ -405,7 +401,7 @@ export function TokensCard() {
         </CardTitle>
         <p className="m-0 text-xs text-muted-foreground">
           Stored encrypted on this server and never shown again. Only Claude receives the Claude token; no agent
-          receives the GitHub or Bitbucket ones.
+          receives the GitHub one.
         </p>
       </CardHeader>
       <CardContent>

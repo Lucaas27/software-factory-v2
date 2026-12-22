@@ -1,7 +1,7 @@
-// Turns what a person pastes (a GitHub or Bitbucket URL, an SSH remote, or owner/name) into a repository reference.
+// Turns what a person pastes (a GitHub URL, an SSH remote, or owner/name) into a repository reference.
 
 export type ParsedRepositorySource = {
-  provider: "github" | "bitbucket";
+  provider: "github";
   owner: string;
   name: string;
 };
@@ -11,8 +11,6 @@ const name = /^[A-Za-z0-9._-]{1,100}$/;
 const hosts: Record<string, ParsedRepositorySource["provider"]> = {
   "github.com": "github",
   "www.github.com": "github",
-  "bitbucket.org": "bitbucket",
-  "www.bitbucket.org": "bitbucket",
 };
 
 function reference(provider: ParsedRepositorySource["provider"], first: string, second: string) {

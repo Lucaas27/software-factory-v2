@@ -331,8 +331,11 @@ export class RepositoryStore {
     return row ? toRepository(row) : null;
   }
 
+  /** Repositories from when Bitbucket was supported are kept for their history, but cannot be used. */
   get(id: string): Repository | null {
-    const row = this.db.prepare("SELECT * FROM repositories WHERE id = ?").get(repositoryId.parse(id));
+    const row = this.db
+      .prepare("SELECT * FROM repositories WHERE id = ? AND provider = 'github'")
+      .get(repositoryId.parse(id));
 
     return row ? toRepository(row) : null;
   }

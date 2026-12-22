@@ -14,17 +14,10 @@ import { enabledOf, ProviderOptions, useEnabledProviders } from "../worker-setti
 import { getLead, type LeadOverview, type LeadSettings, setLead, setRepositoryLead } from "./api";
 
 /** Why the lead agent cannot work in this repository, or null when it can. `mode` is null until it is known. */
-export function whyNoLead(
-  repository: Pick<Repository, "provider" | "deliveryMode">,
-  mode: DeliveryMode | null,
-): string | null {
-  if (repository.provider !== "github") {
-    return "Only for GitHub repositories, because finished work has to merge by itself.";
-  }
-
+export function whyNoLead(repository: Pick<Repository, "deliveryMode">, mode: DeliveryMode | null): string | null {
   const known = repository.deliveryMode ?? mode;
 
-  return known && effectiveDeliveryMode(known, null, repository.provider) !== "auto_merge"
+  return known && effectiveDeliveryMode(known, null) !== "auto_merge"
     ? 'Finished work has to merge by itself here. Change "When a job finishes" to merge when checks pass first.'
     : null;
 }

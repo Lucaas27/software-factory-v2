@@ -3,10 +3,8 @@ import { type ChangedFile, secretsNamed } from "../lead/stops.ts";
 import { ProviderError } from "./provider-error.ts";
 import { type PublishedScreenshot, publishScreenshotBranch, type Screenshot } from "./screenshots.ts";
 
-export type PublishProvider = "github" | "bitbucket";
-
 export type PublishTarget = {
-  provider: PublishProvider;
+  provider: "github";
   owner: string;
   name: string;
 };
@@ -17,10 +15,7 @@ export type PullRequest = {
   headSha: string | null;
 };
 
-const apiRoots: Record<PublishProvider, string> = {
-  github: "https://api.github.com/",
-  bitbucket: "https://api.bitbucket.org/",
-};
+const apiRoot = "https://api.github.com/";
 const maxResponseBytes = 1024 * 1024;
 const requestTimeoutMs = 15_000;
 
@@ -28,11 +23,6 @@ const githubPull = z.object({
   number: z.number().int().positive(),
   html_url: z.string().url(),
   head: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }),
-});
-const bitbucketPull = z.object({
-  id: z.number().int().positive(),
-  links: z.object({ html: z.object({ href: z.string().url() }) }),
-  source: z.object({ commit: z.object({ hash: z.string().regex(/^[0-9a-f]{12,64}$/) }).nullable() }).optional(),
 });
 const githubPullState = z.object({
   state: z.string(),
@@ -131,10 +121,7 @@ const repositoryPath = (target: PublishTarget) =>
   `repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
 
 export function remoteUrl(target: PublishTarget): string {
-  const user = target.provider === "github" ? "x-access-token" : "x-token-auth";
-  const host = target.provider === "github" ? "github.com" : "bitbucket.org";
-
-  return `https://${user}@${host}/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}.git`;
+  return `https://x-access-token@github.com/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}.git`;
 }
 
 /**
@@ -159,7 +146,6 @@ export class PullRequestClient {
   }
 
   private async call(
-    provider: PublishProvider,
     method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
     path: string,
     body?: unknown,
@@ -175,12 +161,12 @@ export class PullRequestClient {
       let cause: string | undefined;
 
       try {
-        const reply = await this.fetcher(new URL(path, apiRoots[provider]), {
+        const reply = await this.fetcher(new URL(path, apiRoot), {
           method,
           redirect: "error",
           signal,
           headers: {
-            Accept: provider === "github" ? "application/vnd.github+json" : "application/json",
+            Accept: "application/vnd.github+json",
             Authorization: `Bearer ${this.token}`,
             ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           },
@@ -223,7 +209,7 @@ export class PullRequestClient {
     }
   }
 
-  /** GitHub only. Puts these screenshots on their own branch and says where each can be seen. */
+  /** Puts these screenshots on their own branch and says where each can be seen. */
   async publishScreenshots(
     target: PublishTarget,
     folder: string,
@@ -232,7 +218,7 @@ export class PullRequestClient {
   ): Promise<PublishedScreenshot[]> {
     return publishScreenshotBranch(
       async (method, path, body) => {
-        const reply = await this.call("github", method, path, body);
+        const reply = await this.call(method, path, body);
         // 422 is let through for pull requests that already exist; here it means the write was refused.
         if (reply.status === 422) {
           throw new ProviderError("The provider refused the screenshots (HTTP 422)", 422);
@@ -247,16 +233,12 @@ export class PullRequestClient {
   }
 
   /**
-   * GitHub only. Deletes the branch of a merged pull request. It is kept when the pull request was not merged,
+   * Deletes the branch of a merged pull request. It is kept when the pull request was not merged,
    * comes from another repository, or the branch has commits the merge did not include.
    */
   async deleteMergedBranch(target: PublishTarget, number: number): Promise<void> {
-    if (target.provider !== "github") {
-      return;
-    }
-
     const repository = `/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.name)}`;
-    const pull = (await this.call("github", "GET", `${repository}/pulls/${number}`)).json as {
+    const pull = (await this.call("GET", `${repository}/pulls/${number}`)).json as {
       merged?: boolean;
       head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
     } | null;
@@ -270,12 +252,12 @@ export class PullRequestClient {
     const ref = head.ref.split("/").map(encodeURIComponent).join("/");
 
     try {
-      const current = (await this.call("github", "GET", `${repository}/git/ref/heads/${ref}`)).json as {
+      const current = (await this.call("GET", `${repository}/git/ref/heads/${ref}`)).json as {
         object?: { sha?: string };
       } | null;
 
       if (current?.object?.sha === head.sha) {
-        await this.call("github", "DELETE", `${repository}/git/refs/heads/${ref}`);
+        await this.call("DELETE", `${repository}/git/refs/heads/${ref}`);
       }
     } catch (error) {
       // Already gone, for example because the repository deletes merged branches itself.
@@ -286,7 +268,7 @@ export class PullRequestClient {
   }
 
   /**
-   * GitHub only. Looks once: squash-merges the pull request when every check on the exact head commit has passed and
+   * Looks once: squash-merges the pull request when every check on the exact head commit has passed and
    * GitHub reports the branch as cleanly mergeable. It never merges when the head changed, when no check reported,
    * when any check failed, or when branch rules (such as a required review) still block it. The merge request names
    * the head commit, so GitHub itself refuses if the branch moved in the meantime. `stillWanted` is asked right
@@ -297,12 +279,8 @@ export class PullRequestClient {
     pull: { number: number; headSha: string; title: string; allowNoChecks?: boolean; allowedFailures?: string[] },
     stillWanted: () => boolean = () => true,
   ): Promise<MergeStep> {
-    if (target.provider !== "github") {
-      return { merged: false, reason: "Only GitHub pull requests are merged automatically." };
-    }
-
     const repo = repositoryPath(target);
-    const state = githubPullState.parse((await this.call("github", "GET", `${repo}/pulls/${pull.number}`)).json);
+    const state = githubPullState.parse((await this.call("GET", `${repo}/pulls/${pull.number}`)).json);
 
     if (state.merged) {
       return { merged: true };
@@ -373,7 +351,7 @@ export class PullRequestClient {
     }
 
     try {
-      await this.call("github", "PUT", `${repo}/pulls/${pull.number}/merge`, {
+      await this.call("PUT", `${repo}/pulls/${pull.number}/merge`, {
         sha: pull.headSha,
         merge_method: "squash",
         commit_title: pull.title,
@@ -389,11 +367,11 @@ export class PullRequestClient {
     return { merged: true };
   }
 
-  /** GitHub only. How the checks of one commit stand. A failed one is known before the others have finished. */
+  /** How the checks of one commit stand. A failed one is known before the others have finished. */
   async checks(target: PublishTarget, headSha: string): Promise<CheckResults> {
     const commit = `${repositoryPath(target)}/commits/${headSha}`;
-    const runs = githubCheckRuns.parse((await this.call("github", "GET", `${commit}/check-runs?per_page=100`)).json);
-    const combined = githubCombinedStatus.parse((await this.call("github", "GET", `${commit}/status`)).json);
+    const runs = githubCheckRuns.parse((await this.call("GET", `${commit}/check-runs?per_page=100`)).json);
+    const combined = githubCombinedStatus.parse((await this.call("GET", `${commit}/status`)).json);
     const failed = [
       ...runs.check_runs
         .filter((run) => run.status === "completed" && run.conclusion && failedConclusions.has(run.conclusion))
@@ -430,13 +408,13 @@ export class PullRequestClient {
   }
 
   /**
-   * GitHub only. A check can fail for reasons that have nothing to do with the work, such as a broken download, so a
+   * A check can fail for reasons that have nothing to do with the work, such as a broken download, so a
    * failed workflow run of this commit is started once more. True while there is a second try to wait for.
    */
   async retryFailedChecks(target: PublishTarget, headSha: string, now: number): Promise<boolean> {
     const actions = `${repositoryPath(target)}/actions/runs`;
     const { workflow_runs: runs } = githubWorkflowRuns.parse(
-      (await this.call("github", "GET", `${actions}?head_sha=${headSha}&per_page=50`)).json,
+      (await this.call("GET", `${actions}?head_sha=${headSha}&per_page=50`)).json,
     );
     let waiting = runs.some(
       (run) => run.run_attempt > 1 && run.status !== "completed" && now - Date.parse(run.run_started_at) < retryWaitMs,
@@ -444,7 +422,7 @@ export class PullRequestClient {
 
     for (const run of runs) {
       if (run.run_attempt === 1 && run.status === "completed" && retryableConclusions.has(run.conclusion ?? "")) {
-        await this.call("github", "POST", `${actions}/${run.id}/rerun-failed-jobs`);
+        await this.call("POST", `${actions}/${run.id}/rerun-failed-jobs`);
         waiting = true;
       }
     }
@@ -452,11 +430,8 @@ export class PullRequestClient {
     return waiting;
   }
 
-  /** GitHub only. */
   async look(target: PublishTarget, number: number): Promise<PullLook> {
-    const pull = githubPullState.parse(
-      (await this.call("github", "GET", `${repositoryPath(target)}/pulls/${number}`)).json,
-    );
+    const pull = githubPullState.parse((await this.call("GET", `${repositoryPath(target)}/pulls/${number}`)).json);
 
     return {
       state: pull.merged ? "merged" : pull.state === "open" ? "open" : "closed",
@@ -465,7 +440,7 @@ export class PullRequestClient {
     };
   }
 
-  /** GitHub only. What the pull request changes. GitHub leaves out the diff of a file that is too large or binary. */
+  /** What the pull request changes. GitHub leaves out the diff of a file that is too large or binary. */
   async changedFiles(target: PublishTarget, number: number): Promise<ChangedFiles> {
     const files: ChangedFile[] = [];
     let changedLines = 0;
@@ -474,7 +449,6 @@ export class PullRequestClient {
       const found = githubFiles.parse(
         (
           await this.call(
-            "github",
             "GET",
             `${repositoryPath(target)}/pulls/${number}/files?per_page=${filesPerPage}&page=${page}`,
             undefined,
@@ -504,11 +478,10 @@ export class PullRequestClient {
     }
   }
 
-  /** GitHub only. The names of the secrets this branch's workflows already use. */
+  /** The names of the secrets this branch's workflows already use. */
   async workflowSecrets(target: PublishTarget, branch: string): Promise<Set<string>> {
     const contents = (path: string) =>
       this.call(
-        "github",
         "GET",
         `${repositoryPath(target)}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(branch)}`,
       );
@@ -535,12 +508,12 @@ export class PullRequestClient {
     return names;
   }
 
-  /** GitHub only. Closes a pull request without merging it, saying why. Its branch is kept. */
+  /** Closes a pull request without merging it, saying why. Its branch is kept. */
   async close(target: PublishTarget, number: number, comment: string): Promise<void> {
     const repo = repositoryPath(target);
 
-    await this.call("github", "POST", `${repo}/issues/${number}/comments`, { body: comment });
-    await this.call("github", "PATCH", `${repo}/pulls/${number}`, { state: "closed" });
+    await this.call("POST", `${repo}/issues/${number}/comments`, { body: comment });
+    await this.call("PATCH", `${repo}/pulls/${number}`, { state: "closed" });
   }
 
   /** Opens a pull request, or returns the open one that already exists for the branch. */
@@ -551,50 +524,30 @@ export class PullRequestClient {
     const owner = encodeURIComponent(target.owner);
     const name = encodeURIComponent(target.name);
 
-    if (target.provider === "github") {
-      const created = await this.call("github", "POST", `repos/${owner}/${name}/pulls`, {
-        title: input.title,
-        head: input.branch,
-        base: input.base,
-        body: input.description,
-        maintainer_can_modify: false,
-      });
-
-      if (created.status === 422) {
-        const existing = await this.call(
-          "github",
-          "GET",
-          `repos/${owner}/${name}/pulls?state=open&head=${owner}:${encodeURIComponent(input.branch)}`,
-        );
-        const first = z.array(githubPull).max(30).parse(existing.json)[0];
-
-        if (!first) {
-          throw new ProviderError("GitHub rejected the pull request and none is open for this branch", 422);
-        }
-
-        return { number: first.number, url: first.html_url, headSha: first.head.sha };
-      }
-
-      const pull = githubPull.parse(created.json);
-
-      return { number: pull.number, url: pull.html_url, headSha: pull.head.sha };
-    }
-
-    const base = `2.0/repositories/${owner}/${name}/pullrequests`;
-    const created = await this.call("bitbucket", "POST", base, {
+    const created = await this.call("POST", `repos/${owner}/${name}/pulls`, {
       title: input.title,
-      description: input.description,
-      source: { branch: { name: input.branch } },
-      destination: { branch: { name: input.base } },
-      close_source_branch: false,
+      head: input.branch,
+      base: input.base,
+      body: input.description,
+      maintainer_can_modify: false,
     });
 
     if (created.status === 422) {
-      throw new ProviderError("Bitbucket rejected the pull request", 422);
+      const existing = await this.call(
+        "GET",
+        `repos/${owner}/${name}/pulls?state=open&head=${owner}:${encodeURIComponent(input.branch)}`,
+      );
+      const first = z.array(githubPull).max(30).parse(existing.json)[0];
+
+      if (!first) {
+        throw new ProviderError("GitHub rejected the pull request and none is open for this branch", 422);
+      }
+
+      return { number: first.number, url: first.html_url, headSha: first.head.sha };
     }
 
-    const pull = bitbucketPull.parse(created.json);
+    const pull = githubPull.parse(created.json);
 
-    return { number: pull.id, url: pull.links.html.href, headSha: pull.source?.commit?.hash ?? null };
+    return { number: pull.number, url: pull.html_url, headSha: pull.head.sha };
   }
 }

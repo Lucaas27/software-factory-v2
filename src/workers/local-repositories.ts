@@ -8,9 +8,9 @@ import { installCommitHooks } from "../delivery/commit-hook.ts";
 const run = promisify(execFile);
 const segment = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const branch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-const hosts = { github: "github.com", bitbucket: "bitbucket.org" } as const;
+const hosts = { github: "github.com" } as const;
 
-export type RepositoryTarget = { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string };
+export type RepositoryTarget = { provider: "github"; owner: string; name: string; defaultBranch: string };
 export type PreparedRepository = {
   repositoryPath: string;
   workspaceRoot: string;
@@ -43,9 +43,7 @@ const defaultGit: Git = async (args, cwd, env) => {
 function unavailable(target: RepositoryTarget, action: "download" | "update"): Error {
   return new Error(
     `Could not ${action} ${target.owner}/${target.name}. Check the name and your network. ` +
-      (target.provider === "github"
-        ? "For a private repository, sign out and sign in with GitHub again."
-        : "For a private repository, add a publish token in Settings › Tokens."),
+      "For a private repository, sign out and sign in with GitHub again.",
   );
 }
 
@@ -61,7 +59,7 @@ export function localRepositories(options: {
   gitEnvironment: Record<string, string>;
   // Only for private repositories; reaches Git through an askpass helper, never an argument or URL.
   // Read for each clone or fetch, so a token added in Settings is used without a restart.
-  tokens?: Partial<Record<"github" | "bitbucket", string>> | (() => Partial<Record<"github" | "bitbucket", string>>);
+  tokens?: Partial<Record<"github", string>> | (() => Partial<Record<"github", string>>);
   git?: Git;
   // When agents run as their own user: where the factory keeps copies only it can change. Tokens are used only there,
   // and each agent checkout is filled from its copy.

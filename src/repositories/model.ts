@@ -36,7 +36,7 @@ const branch = z
 
 export const repositoryInput = z
   .object({
-    provider: z.enum(["github", "bitbucket"]),
+    provider: z.literal("github"),
     owner,
     name,
     defaultBranch: branch,

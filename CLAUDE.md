@@ -30,7 +30,7 @@ machine and pass alone. Run it alone before looking for a cause, and never loose
 - `src/server` also holds the background loops: merges, the lead agent, Slack.
 - `src/storage` one store class per area, and the place for all new SQL.
 - `src/workers` claims and runs jobs; `src/agents` one runner per CLI; `src/workspaces` worktrees; `src/delivery`
-  branches and pull requests; `src/scm` GitHub and Bitbucket.
+  branches and pull requests; `src/scm` GitHub.
 - `src/gateway` a separate service that makes jobs' outside calls for them.
 - `playbook/` is put in every job's prompt, so a change there changes how all agents work.
 

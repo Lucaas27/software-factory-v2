@@ -132,7 +132,7 @@ test("other tokens do not trigger a copy", async () => {
       return { copied: [], failed: [] };
     },
     async ({ save }) => {
-      expect((await save("bitbucket_publish", "bitbucket-token-1234")).status).toBe(200);
+      expect((await save("copilot_token", "copilot-token-1234")).status).toBe(200);
     },
   )();
 
