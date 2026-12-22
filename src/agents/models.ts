@@ -18,6 +18,16 @@ const initialized = z.object({
 });
 
 /**
+ * The model's name with its version. Signed in with a token, Claude names only the family ("Opus") and starts the
+ * description with the full name ("Opus 5.5 · ..."). With a folder login the name already has the version.
+ */
+function claudeLabel(name: string, description = ""): string {
+  const full = description.split(" · ")[0]!;
+
+  return full.startsWith(`${name} `) && /^\d[\d.]*$/.test(full.slice(name.length + 1)) ? full : name;
+}
+
+/**
  * Asks Claude Code which models this sign-in can use. It answers the Agent SDK's "initialize" request before any
  * prompt is sent, so nothing runs a model. Entries that do not look as expected are left out.
  */
@@ -100,7 +110,7 @@ export function listClaudeModels(options: {
                 ? [
                     {
                       value: model.data.value,
-                      label: model.data.displayName,
+                      label: claudeLabel(model.data.displayName, model.data.description),
                       description: model.data.description ?? "",
                       efforts: model.data.supportedEffortLevels ?? [],
                     },

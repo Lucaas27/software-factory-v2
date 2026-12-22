@@ -121,6 +121,23 @@ test("models are read from Claude's answer and stored; unexpected entries are le
   }
 });
 
+test("a Claude model's label has its version, wherever Claude puts it", async () => {
+  // Signed in with a token, Claude names the family and starts the description with the version.
+  const executable = fakeClaude(`
+    process.stdin.once("data", () => {
+      console.log(JSON.stringify({ type: "control_response", response: { response: { models: [
+        { value: "default", displayName: "Default (recommended)", description: "Sonnet 5.5 · Efficient for routine tasks" },
+        { value: "opus", displayName: "Opus", description: "Opus 5.5 · Best for everyday, complex tasks" },
+        { value: "haiku", displayName: "Haiku 5.5", description: "Fastest for quick answers" },
+        { value: "fable", displayName: "Fable", description: "Fable for hard work · Slow" },
+      ] } } }));
+    });
+  `);
+  const models = await listClaudeModels({ executable, cwd: directory, env: {} as NodeJS.ProcessEnv });
+
+  expect(models.map((model) => model.label)).toEqual(["Default (recommended)", "Opus 5.5", "Haiku 5.5", "Fable"]);
+});
+
 test("Codex's models and effort levels come from its app server", async () => {
   const executable = fakeClaude(`
     let text = "";
