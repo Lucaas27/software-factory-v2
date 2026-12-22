@@ -190,10 +190,6 @@ async function approve(deps: ProductApprovalDeps, goalId: string, plan: GoalPlan
   let started: ApprovedApp | undefined;
 
   if (version !== null) {
-    if (repository.provider !== "github") {
-      throw new ProductApprovalError("A design can only be added to a GitHub repository.");
-    }
-
     const designFiles = deps.designs
       .files(goalId, version)
       .map((file) => ({ path: `design/${file.path}`, bytes: file.bytes }));

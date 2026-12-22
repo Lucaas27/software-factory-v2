@@ -12,13 +12,8 @@ test("repository links, SSH remotes and owner/name are understood", () => {
     owner: "octocat",
     name: "hello",
   });
-  expect(parseRepositorySource("git@bitbucket.org:team/app.git")).toEqual({
-    provider: "bitbucket",
-    owner: "team",
-    name: "app",
-  });
-  expect(parseRepositorySource("https://bitbucket.org/team/app/src/main/")).toEqual({
-    provider: "bitbucket",
+  expect(parseRepositorySource("git@github.com:team/app.git")).toEqual({
+    provider: "github",
     owner: "team",
     name: "app",
   });
@@ -30,7 +25,16 @@ test("repository links, SSH remotes and owner/name are understood", () => {
 });
 
 test("other hosts and malformed names are refused", () => {
-  for (const value of ["https://gitlab.com/a/b", "https://github.com/a", "a/..", "-a/b", "", "ftp://github.com/a/b"]) {
+  for (const value of [
+    "https://gitlab.com/a/b",
+    "https://bitbucket.org/a/b",
+    "git@bitbucket.org:a/b.git",
+    "https://github.com/a",
+    "a/..",
+    "-a/b",
+    "",
+    "ftp://github.com/a/b",
+  ]) {
     expect(parseRepositorySource(value)).toBeNull();
   }
 });

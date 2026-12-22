@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+// Bitbucket is no longer supported, but links of old deliveries are read through this too.
 const hostnames = new Set(["github.com", "www.github.com", "bitbucket.org", "www.bitbucket.org"]);
 
 /** What the worker tells the control plane about an attempt's delivery. Never contains credentials. */

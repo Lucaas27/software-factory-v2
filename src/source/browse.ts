@@ -14,7 +14,7 @@ export const maxFileBytes = 512 * 1024;
 const maxEntries = 2_000;
 const maxBranches = 200;
 
-export type SourceTarget = { provider: "github" | "bitbucket"; owner: string; name: string; defaultBranch: string };
+export type SourceTarget = { provider: "github"; owner: string; name: string; defaultBranch: string };
 export type SourceBranch = { name: string; ref: string; commit: string; kind: "default" | "job" | "remote" };
 export type SourceEntry = {
   name: string;

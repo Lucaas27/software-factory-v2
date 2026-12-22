@@ -171,7 +171,7 @@ export function NewJobDialog({
                 </option>
                 {repositories.map((repository) => (
                   <option key={repository.id} value={repository.id}>
-                    {repository.owner}/{repository.name} ({repository.provider})
+                    {repository.owner}/{repository.name}
                   </option>
                 ))}
               </Select>

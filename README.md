@@ -32,7 +32,7 @@ npm run local -- login codex    # runs `codex login` into the factory's own fold
 
 Codex and Copilot can also be signed in from Settings. Without a signed-in agent the dashboard runs and jobs wait.
 GitHub access (importing issues, pushing, pull requests, releases) comes from signing in with GitHub. Every other
-token (Claude, Codex, Copilot, Bitbucket) is entered in Settings › Tokens; none is read from the environment.
+token (Claude, Codex, Copilot) is entered in Settings › Tokens; none is read from the environment.
 
 In the Compose setup a secret can also be [kept by the factory](docs/worker.md#secrets-kept-by-the-factory), so that jobs
 use it without ever seeing it.

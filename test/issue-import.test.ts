@@ -234,10 +234,10 @@ test("the API lists a repository's open issues, imports the chosen ones as held 
       const origin = config.publicOrigin;
       const params = { provider: "github" as const, owner: "owner", name: "repo" };
       const repository = repositories.ensure({ ...params, defaultBranch: "main" });
-      const bitbucket = repositories.ensure({
-        provider: "bitbucket",
+      const other = repositories.ensure({
+        provider: "github",
         owner: "owner",
-        name: "repo",
+        name: "other",
         defaultBranch: "main",
       });
       const list = () => handle("listRepositoryIssues", request("GET", "/", { token }), params);
@@ -261,6 +261,7 @@ test("the API lists a repository's open issues, imports the chosen ones as held 
           })
         ).status,
       ).toBe(404);
+      // A provider the factory does not know is refused, not looked up.
       expect(
         (
           await handle("listRepositoryIssues", request("GET", "/", { token }), {
@@ -269,8 +270,7 @@ test("the API lists a repository's open issues, imports the chosen ones as held 
             name: "repo",
           })
         ).status,
-      ).toBe(409);
-      expect(bitbucket.provider).toBe("bitbucket");
+      ).toBe(400);
 
       const before = z
         .object({ issues: z.array(z.object({ number: z.number(), jobId: z.string().nullable() })) })
@@ -335,8 +335,7 @@ test("the API lists a repository's open issues, imports the chosen ones as held 
       expect(
         z
           .object({ jobs: z.array(z.unknown()) })
-          .parse(await (await handle("listJobs", request("GET", `/?repositoryId=${bitbucket.id}`, { token }))).json())
-          .jobs,
+          .parse(await (await handle("listJobs", request("GET", `/?repositoryId=${other.id}`, { token }))).json()).jobs,
       ).toHaveLength(0);
 
       const id = result.imported[0]!.jobId;

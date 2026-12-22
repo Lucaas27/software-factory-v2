@@ -14,7 +14,7 @@ test("jobs persist independently of source-control issues and imports are idempo
   try {
     const store = new JobStore(path);
     const manual = store.create({
-      repositoryId: "bitbucket:workspace/repo",
+      repositoryId: "github:workspace/repo",
       title: "Manual job",
       description: "",
       provider: "copilot",

@@ -357,7 +357,6 @@ test("agents get only an explicit environment: nothing ambient from the worker's
     NPM_TOKEN: "ambient-npm-token",
     GIT_ASKPASS: "/usr/bin/ambient-askpass",
     FACTORY_GITHUB_PUBLISH_TOKEN: "publish-only-secret",
-    FACTORY_BITBUCKET_PUBLISH_TOKEN: "bitbucket-publish-secret",
     GOOGLE_APPLICATION_CREDENTIALS: "/tmp/adc.json",
   };
   const previous = Object.fromEntries(Object.keys(ambient).map((name) => [name, process.env[name]]));
@@ -370,7 +369,7 @@ test("agents get only an explicit environment: nothing ambient from the worker's
     await runWorker(settings, {
       signal: controller.signal,
       execute: execute as unknown as typeof import("../src/workers/execution.ts").executeOneJob,
-      publishTokens: () => ({ github: githubToken, bitbucket: "bitbucket-publish-secret" }),
+      publishTokens: () => ({ github: githubToken }),
       wait: async () => controller.abort(),
     });
   } finally {
@@ -404,12 +403,11 @@ test("agents get only an explicit environment: nothing ambient from the worker's
   expect(environment.HOME).toBe(settings.runners.claude!.home);
   // Claude's sign-in folder sits inside its own HOME, apart from the person's own login.
   expect(environment.CLAUDE_CONFIG_DIR).toBe(`${settings.runners.claude!.home}/.claude`);
-  expect(JSON.stringify(options.runners)).not.toMatch(/ambient|publish-only|bitbucket-publish/);
+  expect(JSON.stringify(options.runners)).not.toMatch(/ambient|publish-only/);
   expect(JSON.stringify(options.providerCredentials)).not.toMatch(/ambient|publish/);
   // The worker keeps the publishing tokens for itself.
   expect(options.publish?.tokens).toEqual({
     github: "publish-only-secret",
-    bitbucket: "bitbucket-publish-secret",
   });
   // Signing in again while a job runs replaces the token; the job is delivered with the new one.
   githubToken = "publish-only-secret-new";

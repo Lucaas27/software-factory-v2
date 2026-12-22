@@ -27,8 +27,8 @@ test("registrations persist stable factory IDs without issues, paths or credenti
     expect(service.list()).toEqual([]);
     const first = service.create(github);
     const second = service.create({
-      provider: "bitbucket",
-      owner: "factory-workspace",
+      provider: "github",
+      owner: "a-workspace",
       name: "worker",
       defaultBranch: "release/2026",
     });
@@ -59,7 +59,7 @@ test("registrations persist stable factory IDs without issues, paths or credenti
   }
 });
 
-test("uniqueness is case-insensitive, provider-scoped and safe across connections", () => {
+test("uniqueness is case-insensitive, and safe across connections", () => {
   const directory = mkdtempSync(join(process.cwd(), ".repositories-test-"));
   const path = join(directory, "factory.sqlite");
   const first = new RepositoryStore(path);
@@ -76,9 +76,8 @@ test("uniqueness is case-insensitive, provider-scoped and safe across connection
       }),
     ).toThrow(RepositoryConflictError);
     expect(second.get(original.id)).toEqual(original);
-    expect(second.create({ ...github, provider: "bitbucket" }).id).not.toBe(original.id);
     expect(second.create({ ...github, owner: "Another-Team" }).id).not.toBe(original.id);
-    expect(first.list()).toHaveLength(3);
+    expect(first.list()).toHaveLength(2);
 
     const inspector = new DatabaseSync(path);
 
@@ -181,7 +180,6 @@ test("ensure replays the original record but rejects a different branch without 
     store.close();
     store = new RepositoryStore(path);
     expect(store.ensure(github)).toEqual(original);
-    expect(store.ensure({ ...github, provider: "bitbucket" }).id).not.toBe(original.id);
   } finally {
     store.close();
     rmSync(directory, { recursive: true, force: true });

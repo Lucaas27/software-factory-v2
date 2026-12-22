@@ -46,12 +46,10 @@ test("nothing is queued while paused, or where the lead is off", () => {
   expect(lead.queueRun(run)).toBeNull();
 });
 
-test("only a GitHub repository that merges by itself can have a lead", () => {
+test("only a repository that merges by itself can have a lead", () => {
   const { lead, repositories, repository } = openLead({ on: false });
   repositories.setDeliveryMode(repository.id, "open_pr");
   expect(() => lead.setRepository(repository.id, { enabled: true })).toThrow(LeadUnavailableError);
-  const other = repositories.create({ provider: "bitbucket", owner: "acme", name: "shop", defaultBranch: "main" });
-  expect(() => lead.setRepository(other.id, { enabled: true })).toThrow(LeadUnavailableError);
 });
 
 test("changing how work is merged switches the lead off, and back does not switch it on", () => {

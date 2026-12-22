@@ -76,7 +76,7 @@ including phases, new-project goals and issue-backed goals; pull requests and au
 releases (manual and automatic); dependencies waiting for merges; archiving and storage upkeep; database backups.
 
 **Tested with fakes or stand-in models only:** Codex and Copilot on a real account (sign-in flow, usage-limit
-messages), agent questions and session resume, decisions written by agents, screenshot proofs, Bitbucket anything,
+messages), agent questions and session resume, decisions written by agents, screenshot proofs,
 quality gates running a real project's tests, the lead agent (end to end with stand-in agents and a fake GitHub; not yet run on a real repository), OIDC sign-in, the MCP gateway against a server other than Supabase, starting from a restored backup, the design stage on a real product (`product new:` to Looks right), `factory-screenshot`
 of a single page inside the image. A planner choosing to split a large goal has not been seen on real code.
 

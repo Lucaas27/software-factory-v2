@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BitbucketCloudRepositoryReader, GitHubRepositoryReader } from "../src/scm/index.ts";
+import { GitHubRepositoryReader } from "../src/scm/index.ts";
 
 type RequestCall = {
   url: URL;
@@ -185,106 +185,5 @@ describe("GitHub repository reader", () => {
     await expect(badEncoding.readFile("octocat", "repo", "file.txt", "main")).rejects.toMatchObject({
       code: "invalid_response",
     });
-  });
-});
-
-describe("Bitbucket Cloud repository reader", () => {
-  it("uses only the fixed Bitbucket API host and validates repository metadata", async () => {
-    const { fetcher, calls } = fakeFetch(
-      jsonResponse({
-        name: "Example",
-        slug: "repo",
-        workspace: { slug: "team" },
-        mainbranch: { name: "main" },
-        is_private: true,
-      }),
-    );
-    const reader = new BitbucketCloudRepositoryReader({ token: "bb-token", fetcher });
-
-    await expect(reader.getRepository("team", "repo")).resolves.toEqual({
-      owner: "team",
-      name: "repo",
-      defaultBranch: "main",
-      isPrivate: true,
-    });
-    expect(calls[0].url.origin).toBe("https://api.bitbucket.org");
-    expect(calls[0].url.pathname).toBe("/2.0/repositories/team/repo");
-    expect(calls[0].init?.method).toBe("GET");
-    expect(calls[0].init?.redirect).toBe("error");
-  });
-
-  it("bounds branch listing and returns raw UTF-8 repository files", async () => {
-    const branchResponse = jsonResponse({
-      values: [{ name: "main", target: { hash: "b".repeat(40) } }],
-      next: "https://api.bitbucket.org/2.0/next",
-    });
-    const { fetcher: branchesFetch, calls: branchCalls } = fakeFetch(branchResponse);
-    const branches = await new BitbucketCloudRepositoryReader({
-      token: "token",
-      fetcher: branchesFetch,
-    }).listBranches("team", "repo");
-
-    expect(branchCalls[0].url.searchParams.get("pagelen")).toBe("100");
-    expect(branches).toEqual({
-      branches: [{ name: "main", target: "b".repeat(40) }],
-      truncated: true,
-    });
-
-    const { fetcher, calls } = fakeFetch(new Response("hello\nworld"));
-    const file = await new BitbucketCloudRepositoryReader({ token: "token", fetcher }).readFile(
-      "team",
-      "repo",
-      "src/a b.txt",
-      "main",
-    );
-
-    expect(calls[0].url.origin).toBe("https://api.bitbucket.org");
-    expect(calls[0].url.pathname).toBe("/2.0/repositories/team/repo/src/main/src/a%20b.txt");
-    expect(file).toEqual({
-      path: "src/a b.txt",
-      ref: "main",
-      content: "hello\nworld",
-    });
-  });
-
-  it("rejects unsafe identifiers and reports network errors", async () => {
-    const { fetcher, calls } = fakeFetch(jsonResponse({}));
-    const reader = new BitbucketCloudRepositoryReader({ token: "token", fetcher });
-    await expect(reader.getRepository("team/other.example", "repo")).rejects.toMatchObject({ code: "invalid_input" });
-    expect(calls).toHaveLength(0);
-
-    const failingFetch: typeof fetch = async () => {
-      throw new TypeError("network details are not returned to callers");
-    };
-    const failingReader = new BitbucketCloudRepositoryReader({
-      token: "token",
-      fetcher: failingFetch,
-    });
-    const request = failingReader.getRepository("team", "repo");
-    await expect(request).rejects.toMatchObject({
-      name: "ScmReadError",
-      code: "network_error",
-    });
-  });
-
-  it("fails closed on invalid UTF-8 file data", async () => {
-    const reader = new BitbucketCloudRepositoryReader({
-      token: "token",
-      fetcher: fakeFetch(new Response(new Uint8Array([0xff, 0xfe]))).fetcher,
-    });
-    await expect(reader.readFile("team", "repo", "file.txt", "main")).rejects.toMatchObject({
-      code: "invalid_response",
-    });
-  });
-
-  it("reports timed out requests explicitly", async () => {
-    const timedOutFetch: typeof fetch = async () => {
-      throw new DOMException("timed out", "TimeoutError");
-    };
-    const reader = new BitbucketCloudRepositoryReader({
-      token: "token",
-      fetcher: timedOutFetch,
-    });
-    await expect(reader.getRepository("team", "repo")).rejects.toMatchObject({ code: "timeout" });
   });
 });

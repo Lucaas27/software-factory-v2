@@ -293,24 +293,20 @@ export class LeadStore {
 
   private canLead(id: string): boolean {
     const row = this.db
-      .prepare("SELECT provider, delivery_mode FROM repositories WHERE id = ? AND removed = 0")
+      .prepare("SELECT delivery_mode FROM repositories WHERE id = ? AND removed = 0 AND provider = 'github'")
       .get(id);
 
     if (!row) {
       return false;
     }
 
-    const { provider, delivery_mode } = z
+    const { delivery_mode } = z
       .object({
-        provider: z.enum(["github", "bitbucket"]),
         delivery_mode: z.enum(["manual", "open_pr", "auto_merge"]).nullable(),
       })
       .parse(row);
 
-    return (
-      provider === "github" &&
-      effectiveDeliveryMode(readSettings(this.db).deliveryMode, delivery_mode, provider) === "auto_merge"
-    );
+    return effectiveDeliveryMode(readSettings(this.db).deliveryMode, delivery_mode) === "auto_merge";
   }
 
   /** Days are counted in UTC. */

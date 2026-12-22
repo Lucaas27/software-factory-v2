@@ -92,7 +92,7 @@ test("the sign-in token serves both GitHub uses until a token is saved for one",
 
       expect(tokens.read("github_read")).toBe(accessToken);
       expect(tokens.read("github_publish")).toBe(accessToken);
-      expect(tokens.read("bitbucket_publish")).toBeUndefined();
+      expect(tokens.read("slack_bot")).toBeUndefined();
       expect([source("github_read"), source("github_publish")]).toEqual(["sign-in", "sign-in"]);
       expect(JSON.stringify(tokens.list())).not.toContain(accessToken);
 
@@ -119,12 +119,12 @@ test("connecting by signing in deletes the GitHub tokens saved by hand", () => {
     try {
       tokens.set("github_read", "ghp_oldReadToken1111");
       tokens.set("github_publish", "ghp_oldPublishToken2222");
-      tokens.set("bitbucket_publish", "bitbucket-token-3333");
+      tokens.set("slack_bot", "slack-bot-token-3333");
       tokens.set("github_account", accessToken);
 
       expect(tokens.read("github_publish")).toBe(accessToken);
       expect(tokens.read("github_read")).toBe(accessToken);
-      expect(tokens.read("bitbucket_publish")).toBe("bitbucket-token-3333");
+      expect(tokens.read("slack_bot")).toBe("slack-bot-token-3333");
     } finally {
       tokens.close();
     }

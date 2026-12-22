@@ -84,7 +84,7 @@ const claimReplayRow = attemptRow.extend({
   delivery_mode: deliveryMode,
 });
 const repositoryRow = z.object({
-  provider: z.enum(["github", "bitbucket"]),
+  provider: z.literal("github"),
   owner: z.string(),
   name: z.string(),
   default_branch: z.string(),
@@ -112,7 +112,7 @@ const savingMs = 60_000;
 const expirySweepLimit = 100;
 
 export type LeaseRepository = {
-  provider: "github" | "bitbucket";
+  provider: "github";
   owner: string;
   name: string;
   defaultBranch: string;
@@ -397,10 +397,7 @@ export class ClaimStore {
     const attemptId = randomUUID();
     const expiresAt = now + this.leaseMs;
     const registered = this.repositoryFor(job.repositoryId);
-    const mode =
-      registered && !lead
-        ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode, registered.repository.provider)
-        : "manual";
+    const mode = registered && !lead ? effectiveDeliveryMode(settings.deliveryMode, registered.deliveryMode) : "manual";
 
     this.db
       .prepare(`
@@ -861,7 +858,8 @@ export class ClaimStore {
   private repositoryFor(id: string): { repository: LeaseRepository; deliveryMode: DeliveryMode | null } | null {
     const row = this.db
       .prepare(`
-      SELECT provider, owner, name, default_branch, delivery_mode, checks, playbook FROM repositories WHERE id = ?
+      SELECT provider, owner, name, default_branch, delivery_mode, checks, playbook FROM repositories
+      WHERE id = ? AND provider = 'github'
     `)
       .get(id);
 

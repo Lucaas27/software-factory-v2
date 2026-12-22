@@ -481,7 +481,7 @@ export function NewGoalDialog({
               ))}
             </Select>
           </Field>
-          {repository?.provider === "github" && (
+          {repository && (
             <div className="flex flex-col gap-2">
               {issues === null ? (
                 <Button variant="outline" className="self-start" disabled={pending} onClick={() => void loadIssues()}>

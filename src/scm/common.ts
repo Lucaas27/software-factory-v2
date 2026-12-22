@@ -3,7 +3,7 @@ import { z } from "zod";
 export const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-export type ScmProvider = "github" | "bitbucket";
+export type ScmProvider = "github";
 export type ScmOperation = "getRepository" | "listBranches" | "readFile" | "listIssues";
 export type ScmReadErrorCode =
   | "invalid_input"

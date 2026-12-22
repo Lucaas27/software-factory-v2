@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { openDatabase } from "../src/storage/database.ts";
+import { JobStore } from "../src/storage/jobs.ts";
 import { currentVersion, migrations } from "../src/storage/migrations/index.ts";
+import { RepositoryStore } from "../src/storage/repositories.ts";
+import { TokenStore } from "../src/storage/tokens.ts";
 
 test("migrations are numbered consecutively from 1 with unique names", () => {
   expect(migrations.map((migration) => migration.version)).toEqual(migrations.map((_, index) => index + 1));
@@ -75,6 +78,47 @@ test("version 68 to latest keeps the stored token rows exactly, and the two read
       upgraded.close();
     }
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("version 79 to latest takes Bitbucket repositories out and leaves GitHub ones as they were", () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrations-bitbucket-"));
+  const path = join(dir, "factory.sqlite");
+  const bitbucketId = "11111111-1111-4111-8111-111111111111";
+  const repositories = new RepositoryStore(path);
+  const jobs = new JobStore(path);
+  const tokens = new TokenStore(path);
+
+  try {
+    const github = repositories.create({ provider: "github", owner: "acme", name: "app", defaultBranch: "main" });
+    const job = (repositoryId: string) =>
+      jobs.create({ repositoryId, title: "T", description: "D", provider: "claude", workerId: null } as never).job.id;
+    const kept = job(github.id);
+    const db = openDatabase(path);
+    db.prepare(
+      "INSERT INTO repositories (id, provider, owner, name, default_branch, created_at) VALUES (?, 'bitbucket', 'acme', 'old', 'main', ?)",
+    ).run(bitbucketId, new Date().toISOString());
+    const [finished, queued] = [job(bitbucketId), job(bitbucketId)];
+    db.prepare("UPDATE jobs SET state = 'done' WHERE id = ?").run(finished);
+    db.exec(
+      "INSERT INTO stored_tokens VALUES ('bitbucket_publish', 'sealed', 'abcd', 1), ('slack_bot', 's', 'efgh', 2)",
+    );
+    db.exec("PRAGMA user_version = 79");
+    db.close();
+    openDatabase(path).close();
+
+    expect(repositories.list()).toEqual([github]);
+    expect(repositories.get(bitbucketId)).toBeNull();
+    expect(tokens.list().filter((token) => token.source)).toMatchObject([{ name: "slack_bot" }]);
+    // Nothing is left waiting for a worker, and what was done is still there.
+    expect(jobs.get(queued)?.state).toBe("stopped");
+    expect(jobs.get(finished)?.state).toBe("done");
+    expect(jobs.get(kept)?.state).toBe("queued");
+  } finally {
+    tokens.close();
+    jobs.close();
+    repositories.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

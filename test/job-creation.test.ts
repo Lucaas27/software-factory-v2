@@ -4,7 +4,7 @@ import { githubSnapshotInput, type ManualJobInput, manualJobInput } from "../src
 import { JobStore } from "../src/storage/jobs.ts";
 
 const manual = {
-  repositoryId: "bitbucket:workspace/repo",
+  repositoryId: "github:workspace/repo",
   title: "Manual job",
   description: "A factory-owned job",
   provider: "copilot" as const,
