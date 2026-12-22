@@ -43,8 +43,8 @@ RUN useradd --create-home --uid 1001 --shell /bin/sh agent \
 # change its version here (or pass --build-arg) and run scripts/deploy.sh. On GitHub, update-agents.yml raises them every
 # night. Each is started once here, so a release that does not run on this machine fails the build, not the jobs.
 ARG CLAUDE_CODE_VERSION=2.1.355
-ARG CODEX_VERSION=0.177.1
-ARG COPILOT_VERSION=1.0.125
+ARG CODEX_VERSION=0.179.0
+ARG COPILOT_VERSION=1.0.129
 RUN npm install -g --no-audit --no-fund \
     @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} @github/copilot@${COPILOT_VERSION} \
  && HOME=/tmp/agent-check claude --version && HOME=/tmp/agent-check codex --version && rm -rf /tmp/agent-check
