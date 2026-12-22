@@ -134,6 +134,24 @@ deploys, run `sudo systemctl disable --now factory-deploy.path`; `scripts/deploy
 dashboard-only deploy the two can differ. Slack's `status` ends with the same in one line. A commit shows as `unknown`
 when the image was built without `scripts/deploy.sh`.
 
+## Automatic agent updates
+
+`.github/workflows/update-agents.yml` runs every night at 02:47 UTC, or from the Actions tab ("Update agents", Run
+workflow). It keeps Claude Code, Codex and Copilot on their newest release, which is also how new models reach the lists
+in Settings:
+
+1. `scripts/update-agents.mjs` raises the versions in the `Dockerfile` to what npm calls `latest`. Test versions are
+   refused, and a version never goes down. When all are current, the run ends here.
+2. The change goes to the branch `build/update-agents`, and all of CI runs on it. That includes
+   `scripts/check-agents.mjs`, which starts each agent in the built image and reads its model list.
+3. If CI passes, the commit goes to `main` and CI runs there, which asks for the deploy as after any merge.
+
+If a step fails, `main` stays as it is, the run shows as failed under Actions, and the next night tries again. No real
+job is run, as that needs a sign-in: a release that starts well but works badly gets through.
+
+**To go back to an older version**, first turn the workflow off (Actions, "Update agents", "Disable workflow"), or it
+raises the version again the next night. Then set the old version in the `Dockerfile` and merge that.
+
 ## Without Docker
 
 `npm run local -- --sign-in` runs the app and worker in one process, listens on `127.0.0.1` and requires sign-in. Put
