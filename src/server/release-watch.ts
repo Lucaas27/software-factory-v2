@@ -1,5 +1,6 @@
 import { appConfigPath, configBundleId } from "../releases/bundle-id.ts";
 import { CloudflareReadError } from "../releases/cloudflare-read.ts";
+import type { StagingFailure } from "../releases/commits.ts";
 import { ExpoReadError } from "../releases/expo-read.ts";
 import { ReleasePublishError } from "../releases/github.ts";
 import { lastReleaseMarker, type ReleaseMarker } from "../releases/marker.ts";
@@ -29,6 +30,8 @@ export type Release = {
   waiting?: ReleaseMarker["waiting"];
   /** The app's own bundle ID, read from its config, for the phone steps. */
   bundleId?: string;
+  /** The step that failed and its last lines, when GitHub could tell. */
+  failure?: StagingFailure;
 };
 
 export type ReleaseWatchDeps = {
@@ -43,6 +46,7 @@ export type ReleaseWatchDeps = {
     commitsSince(owner: string, name: string, branch: string, since: string | null): Promise<ReleaseCommit[]>;
     comments(owner: string, name: string, sha: string): Promise<RepoComment[]>;
     file?(owner: string, name: string, path: string, sha: string): Promise<string>;
+    stagingFailure?(owner: string, name: string, sha: string): Promise<StagingFailure | null>;
   };
   announce(repository: AppRepository, release: Release): Promise<void>;
   now?: () => number;
@@ -110,6 +114,15 @@ async function watchRepository(deps: ReleaseWatchDeps, repository: AppRepository
 
       if (id) {
         release.bundleId = id;
+      }
+    }
+
+    if (marker && !release.ok && !release.waiting && deps.github.stagingFailure) {
+      // Without it the message still gives the marker's reason.
+      const failure = await deps.github.stagingFailure(owner, name, commit.sha).catch(() => null);
+
+      if (failure) {
+        release.failure = failure;
       }
     }
 

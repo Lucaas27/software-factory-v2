@@ -71,7 +71,9 @@ commit. The factory reads it and messages you in the same direct message, once p
 
 - "Update on your phone within minutes." with a **Preview** link, or "A new TestFlight build is coming; Apple
   processing takes a while." for a native change, or "Staging is up to date. Nothing changed on your phone."
-- "Staging failed: <reason>. Your phone stays on the last good version." when the run failed.
+- "Staging failed: <reason>. Your phone stays on the last good version." when the run failed. Under it come the step that failed and the last lines
+  it printed (read from the run's log on GitHub, where secrets are already hidden), with a **Log** link to the whole of
+  it. When the log cannot be read, the message carries only the reason.
 - "Released to staging: the website and the API. The phone build is waiting for these steps:" with numbered steps
   when only the phone could not be built: create the app in App Store Connect with the bundle IDs (named in the
   message, as `apps/mobile/app.config.ts` gives them at that commit), add the App Store Connect key, create the Expo project if the app has none, then run staging again. This

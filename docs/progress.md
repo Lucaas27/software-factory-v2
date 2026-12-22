@@ -324,3 +324,4 @@ See "Proven and unproven" and "Next steps" in [HANDOFF](HANDOFF.md).
 - Claude models show their version again ("Opus 5.5") in Settings and on job forms. With a token sign-in Claude reports only the family as the name and puts the version in the description, so the label is read from there.
 - The image runs Claude Code 2.1.355 (was 2.1.341), whose model list has Opus 5.6 and Sonnet 5.6. "Opus" and "Sonnet" mean the newest of each, so jobs set to them move to 5.6.
 - Agents update themselves: `update-agents.yml` raises Claude Code, Codex and Copilot in the `Dockerfile` every night, runs CI on it, and puts it on `main`, which deploys. CI now also starts each agent in the image and reads its model list (`scripts/check-agents.mjs`).
+- "Staging failed" in Slack now says why: the factory reads the failed step and its last lines from the run's log on GitHub and links the log. Apps made earlier get it too, since nothing in their workflows changes.
