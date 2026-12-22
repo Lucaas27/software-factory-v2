@@ -88,7 +88,7 @@ All live next to the worktree in `workspaceRoot/J-G.factory/`, never inside it.
 | --- | --- |
 | `FACTORY_PROGRESS_FILE` | One plain sentence per line. Shown in the job's "What happened", job variable and repository secret values hidden. |
 | `FACTORY_SECRETS_FILE` | Variables the agent needs, one `NAME: why` per line (up to 5; registered repositories only). The job waits as for a question; what the person adds is saved as repository secrets and the same session resumes with it set. Counts towards the three questions. |
-| `FACTORY_QUESTION_FILE` | A question for the person. The job goes to `waiting`; the answer arrives with a heartbeat and the same session resumes. At most three questions per attempt; waits 12 hours. |
+| `FACTORY_QUESTION_FILE` | A question for the person. The job goes to `waiting`; the answer arrives with a heartbeat and the same session resumes. The agent must ask, with two or three answers to pick from, when a choice people would notice is left open, and decide the rest itself. At most three questions per attempt; waits 12 hours. |
 | `FACTORY_REVIEW_FILE` | A doubt someone should settle before the merge; shown in Review as "Agent unsure", and keeps the work from merging by itself. |
 | `FACTORY_UNCHECKED_FILE` | What nobody can check in the workspace, such as a real phone; shown in Review as "Could not be checked here". It does not hold up a merge. |
 | `FACTORY_OUTCOME_FILE` | What the agent did outside the repository, such as setting up a cloud service. With no commit, the job goes to Review with this report instead of failing. |

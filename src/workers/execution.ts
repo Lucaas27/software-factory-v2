@@ -631,10 +631,18 @@ function taskPrompt(
         "the FACTORY_PROGRESS_FILE environment variable after each meaningful step (what you are doing, what you " +
         "found, what you finished). Anyone can read these lines later, so never write secrets.",
     questionFile &&
-      "If you cannot go on without a decision only the person can make, write ONE clear question in " +
-        "plain words to the file named in the FACTORY_QUESTION_FILE environment variable, then stop working and " +
-        "finish. You will be resumed with the answer. Ask only when you truly need to, never for a password or " +
-        "key, and never more than three times.",
+      "Never guess what the product should do. Ask before you write the code when the task, the design, the code and " +
+        "the repository's notes leave open something people would notice: what a screen or message shows and where, " +
+        "what people get when they choose nothing, what an API accepts, returns or refuses, or two readings of the " +
+        "task that lead to different results.",
+    questionFile &&
+      "To ask, write ONE clear question in plain words to the file named in the FACTORY_QUESTION_FILE environment " +
+        "variable, then stop working and finish. Give two or three answers to pick from, each complete enough to " +
+        "build as written, and say which one you would choose and why. You will be resumed with the answer. Do not " +
+        "ask about what you can find out yourself by reading or running something, or about what nobody would notice, " +
+        "such as names, files or a library already in use: decide those. Never ask for a password or key. " +
+        "After three questions, ask no more: take the choice that is easiest to change later and write it in the file " +
+        "named in FACTORY_REVIEW_FILE.",
     variables &&
       `Environment variables set for you: ${variables.length ? variables.join(", ") : "none"}. If the task needs ` +
         "a key, token or address of a real service that is not there, write one line per variable, as NAME: what it " +

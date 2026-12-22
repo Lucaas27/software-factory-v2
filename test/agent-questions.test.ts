@@ -157,6 +157,23 @@ test("the worker waits for the answer and resumes the same agent session with it
   }
 });
 
+test("the agent is told to ask about what people would notice, with answers to pick from, and to decide the rest", async () => {
+  const root = mkdtempSync(join(tmpdir(), "factory-question-rule-"));
+
+  try {
+    const f = workerFixture(root, () => {});
+    await executeOneJob(f.options);
+
+    expect(f.prompts[0]).toContain("Never guess what the product should do");
+    expect(f.prompts[0]).toContain("two or three answers to pick from");
+    expect(f.prompts[0]).toContain("Do not ask about what you can find out yourself");
+    // A fourth question fails the job, so the agent must know what to do instead.
+    expect(f.prompts[0]).toContain("After three questions");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("an agent that keeps asking is stopped after three questions", async () => {
   const root = mkdtempSync(join(tmpdir(), "factory-question-limit-"));
 
