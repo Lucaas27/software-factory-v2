@@ -121,7 +121,7 @@ jobs:
   # request body is signed with the deploy secret, which only this job and the server have, and the factory refuses
   # anything else. See docs/deployment.md, "Automatic deploy after a merge".
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [checks, template, image, secret-scan]
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -87,7 +87,8 @@ Once set up, every merge to `main` that passes CI deploys the factory by itself,
 went ("The factory was deployed: 60de6eb is running." or "The factory deploy failed: ..."). Nothing on the server
 calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, and GitHub holds no login to the server.
 
-1. CI's `deploy` job runs after the other jobs pass on a push to `main`. It sends `POST /api/v1/deploy` with the commit,
+1. CI's `deploy` job runs after the other jobs pass on `main`: on a push, or when CI is started there by hand or by the
+   nightly agent update. It sends `POST /api/v1/deploy` with the commit,
    `refs/heads/main` and the time, signed with `FACTORY_DEPLOY_SECRET` (header `x-factory-signature: sha256=<hmac>`).
    Its secrets live in the GitHub environment `factory-production`, which only `main` can use.
 2. Cloudflare Access lets requests to that one path through without a sign-in (a Bypass policy), because the request
