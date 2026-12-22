@@ -102,15 +102,15 @@ test("migration 066 keeps stored tokens, allows the new names, and is a no-op th
     const insert = old.prepare("INSERT INTO stored_tokens (name, sealed, hint, updated_at) VALUES (?, ?, ?, ?)");
     insert.run("slack_bot", "sealed-one", "aaaa", 111);
     insert.run("claude_oauth", "sealed-two", "bbbb", 222);
-    insert.run("bitbucket_publish", "sealed-three", "cccc", 333);
+    insert.run("slack_app", "sealed-three", "cccc", 333);
     expect(() => insert.run("expo", "x", "xxxx", 1)).toThrow();
     old.close();
 
     const rows = (db: ReturnType<typeof openDatabase>) =>
       db.prepare("SELECT name, sealed, hint, updated_at FROM stored_tokens ORDER BY name").all();
     const expected = [
-      { name: "bitbucket_publish", sealed: "sealed-three", hint: "cccc", updated_at: 333 },
       { name: "claude_oauth", sealed: "sealed-two", hint: "bbbb", updated_at: 222 },
+      { name: "slack_app", sealed: "sealed-three", hint: "cccc", updated_at: 333 },
       { name: "slack_bot", sealed: "sealed-one", hint: "aaaa", updated_at: 111 },
     ];
 
