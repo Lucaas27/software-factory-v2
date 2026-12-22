@@ -904,6 +904,8 @@ export function releaseMessage(release: {
   noResult?: boolean;
   /** The phone steps still to do; the web app and the API were released. */
   waiting?: readonly ("app_store_connect_key" | "expo_project")[];
+  /** The step that failed, the last lines it printed and the job's page. */
+  failure?: { step: string; url?: string; lines: readonly string[] };
   /** The app's own bundle ID; without it the ID is worked out from the repository's name. */
   bundleId?: string;
   /** "owner/name", shown beside the title. */
@@ -931,7 +933,8 @@ export function releaseMessage(release: {
   const words = waiting
     ? phoneSteps(waiting, release.repository, release.bundleId)
     : !release.noResult && !release.ok && reason
-      ? `Staging failed: ${reason}. Your phone stays on the last good version.`
+      ? // Some reasons already say what the phone is left on.
+        `Staging failed: ${reason}.${/last good version$/.test(reason) ? "" : " Your phone stays on the last good version."}`
       : fixed;
   const title = release.title.replace(/\s+/g, " ").trim();
   const shownTitle = title.length > releaseTitleMax ? `${title.slice(0, releaseTitleMax - 1)}…` : title;
@@ -939,6 +942,12 @@ export function releaseMessage(release: {
     section(words),
     section(`${release.repository ? `${release.repository}: ` : ""}${shownTitle}`),
   ];
+
+  if (release.failure) {
+    // Text a build printed, so plain like the title.
+    blocks.push(section([`Failed step: ${release.failure.step}`, ...release.failure.lines].join("\n")));
+  }
+
   const links: string[] = [];
 
   const preview = httpsAddress(release.preview);
@@ -950,6 +959,12 @@ export function releaseMessage(release: {
 
   if (release.repository && release.sha && /^[0-9a-f]{7,64}$/.test(release.sha)) {
     links.push(`<https://github.com/${release.repository}/commit/${release.sha}|Commit>`);
+  }
+
+  const log = httpsAddress(release.failure?.url);
+
+  if (log) {
+    links.push(`<${log.replace(/[|<>]/g, (char) => encodeURIComponent(char))}|Log>`);
   }
 
   if (links.length) {

@@ -706,3 +706,124 @@ test("a config that cannot be read leaves the message to work the bundle ID out 
   expect(state.announced).toHaveLength(1);
   expect(state.announced[0]?.release).not.toHaveProperty("bundleId");
 });
+
+const stamp = "2026-12-22T09:47:41.1545144Z ";
+const buildLog = [
+  "\u001b[36;1mnpx eas-cli build\u001b[0m",
+  "✖ Build failed",
+  "",
+  "🍏 iOS build failed:",
+  '- Provisioning profile "x" doesn\'t include the Push Notifications capability.',
+  "##[error]Process completed with exit code 1.",
+  "Post job cleanup.",
+]
+  .map((line) => stamp + line)
+  .join("\r\n");
+
+function failureReader(answers: { log?: () => Response; runs?: object[] } = {}) {
+  const calls: { url: string; headers: Headers }[] = [];
+  const page = "https://github.com/acme/streaks/actions/runs/7/job/9";
+  const fetcher = (async (input: URL | string, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, headers: new Headers(init?.headers) });
+    if (url.includes("/workflows/staging.yml/runs"))
+      return Response.json({ workflow_runs: answers.runs ?? [{ id: 7 }] });
+    if (url.includes("/runs/7/jobs")) {
+      return Response.json({
+        jobs: [
+          {
+            id: 9,
+            conclusion: "failure",
+            html_url: page,
+            steps: [
+              { name: "Check", conclusion: "success" },
+              { name: "Update or build the phone app", conclusion: "failure" },
+            ],
+          },
+          { id: 10, conclusion: "success", html_url: page, steps: [] },
+        ],
+      });
+    }
+    if (url.endsWith("/actions/jobs/9/logs")) {
+      return new Response(null, { status: 302, headers: { location: "https://logs.example/9?sig=1" } });
+    }
+    return answers.log?.() ?? new Response(buildLog);
+  }) as typeof fetch;
+  return { calls, page, reader: githubCommits({ token: "secret-token", fetcher }) };
+}
+
+test("the GitHub reader says which staging step failed, with its last lines and a link", async () => {
+  const { calls, page, reader } = failureReader();
+
+  expect(await reader.stagingFailure("acme", "streaks", "abcdef1")).toEqual({
+    step: "Update or build the phone app",
+    url: page,
+    lines: [
+      "npx eas-cli build",
+      "✖ Build failed",
+      "🍏 iOS build failed:",
+      '- Provisioning profile "x" doesn\'t include the Push Notifications capability.',
+    ],
+  });
+  // The log sits on another host, which must never be given the token.
+  const log = calls.find((call) => call.url.startsWith("https://logs.example/"));
+  expect(log?.headers.has("authorization")).toBe(false);
+});
+
+test("an unreadable log still gives the step and the link, and no run gives nothing", async () => {
+  const broken = failureReader({ log: () => new Response("gone", { status: 410 }) });
+  expect(await broken.reader.stagingFailure("acme", "streaks", "abcdef1")).toEqual({
+    step: "Update or build the phone app",
+    url: broken.page,
+    lines: [],
+  });
+  expect(await failureReader({ runs: [] }).reader.stagingFailure("acme", "streaks", "abcdef1")).toBeNull();
+});
+
+test("a failed release is announced with why; one that worked or waits is not looked up", async () => {
+  const { state, deps, commit } = setup();
+  const failure = { step: "Check", url: "https://github.com/x", lines: ["1 test failed"] };
+  const asked: string[] = [];
+  const github = {
+    ...deps.github,
+    stagingFailure: async (_owner: string, _name: string, sha: string) => {
+      asked.push(sha);
+      if (sha === "c4") throw new Error("boom");
+      return failure;
+    },
+  };
+  for (const sha of ["base", "c1", "c2", "c3", "c4"]) commit("streaks", sha, sha);
+  state.comments.set("streaks:c1", [marker({ kind: "update", ok: true })]);
+  state.comments.set("streaks:c2", [marker({ kind: "none", ok: false, waiting: ["expo_project"] })]);
+  state.comments.set("streaks:c3", [marker({ kind: "none", ok: false, reason: "The checks failed." })]);
+  state.comments.set("streaks:c4", [marker({ kind: "none", ok: false, reason: "The checks failed." })]);
+
+  await watchReleases({ ...deps, github });
+
+  expect(asked).toEqual(["c3", "c4"]);
+  expect(state.announced.map((one) => one.release.failure)).toEqual([undefined, undefined, failure, undefined]);
+});
+
+test("a failure message shows the step, its last lines as plain text and a link to the log", () => {
+  const message = releaseMessage({
+    title: "x",
+    kind: "build",
+    ok: false,
+    reason: "The phone release failed, so the phone stays on the last good version.",
+    failure: {
+      step: "Update or build",
+      url: "https://github.com/a/b/actions/runs/7/job/9",
+      lines: ["<!channel> no push"],
+    },
+  });
+  const sections = message.blocks as { text: { type: string; text: string } }[];
+
+  // The reason already says it, so it is not said twice.
+  expect(sections[0]?.text.text).toBe(
+    "Staging failed: The phone release failed, so the phone stays on the last good version.",
+  );
+  const why = sections.find((block) => block.text.text.includes("no push"));
+  expect(why?.text).toMatchObject({ type: "plain_text" });
+  expect(why?.text.text).toContain("Failed step: Update or build");
+  expect(sections.at(-1)?.text.text).toContain("<https://github.com/a/b/actions/runs/7/job/9|Log>");
+});

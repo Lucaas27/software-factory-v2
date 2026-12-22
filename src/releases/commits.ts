@@ -46,6 +46,46 @@ function toCommit(value: z.infer<typeof apiCommit>) {
 }
 
 const commentPages = 10;
+const apiRuns = z.object({ workflow_runs: z.array(z.object({ id: z.number().int() })) });
+const apiJobs = z.object({
+  jobs: z.array(
+    z.object({
+      id: z.number().int(),
+      conclusion: z.string().nullish(),
+      html_url: z.string().nullish(),
+      steps: z.array(z.object({ name: z.string(), conclusion: z.string().nullish() })).optional(),
+    }),
+  ),
+});
+const failureLines = 8;
+const failureLineMax = 300;
+
+/** Why a staging run failed: the step, the last lines it printed, and the job's page. */
+export type StagingFailure = { step: string; url?: string; lines: string[] };
+
+/** The last lines before the log's last error, without GitHub's time stamps, colours and npm's own closing lines. */
+function lastWords(log: string): string[] {
+  const lines = log.split(/\r?\n/).map((line) =>
+    line
+      .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "")
+      .replace(/\u001b\[[\d;]*[A-Za-z]/g, "")
+      .trim(),
+  );
+  // Later steps print after the one that failed, so the end of the log is not the end of the story.
+  const end = lines.findLastIndex((line) => line.startsWith("##[error]"));
+
+  if (end < 0) {
+    return [];
+  }
+
+  const error = (lines[end] ?? "").replace("##[error]", "");
+  const said = lines.slice(0, end).filter((line) => line && !/^(##\[|npm error)/.test(line));
+
+  // "Process completed with exit code 1" tells nothing; any other error line does.
+  return [...said, ...(error.startsWith("Process completed") ? [] : [error])]
+    .slice(-failureLines)
+    .map((line) => (line.length > failureLineMax ? `${line.slice(0, failureLineMax - 1)}…` : line));
+}
 
 export function githubCommits(options: { token: string; fetcher?: typeof fetch }) {
   const fetcher = options.fetcher ?? fetch;
@@ -83,6 +123,26 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
     }
 
     return root.data[0].sha;
+  }
+
+  // GitHub answers with a short-lived address on another host, which must not be given the token.
+  async function jobLog(path: string): Promise<string> {
+    const signal = AbortSignal.timeout(15_000);
+    const answer = await fetcher(new URL(path, API_ROOT), {
+      method: "GET",
+      redirect: "manual",
+      signal,
+      headers: { Authorization: `Bearer ${options.token}`, "X-GitHub-Api-Version": "2022-11-28" },
+    });
+    const address = new URL(answer.headers.get("location") ?? "");
+
+    if (address.protocol !== "https:") {
+      return "";
+    }
+
+    const log = await fetcher(address, { method: "GET", redirect: "error", signal });
+
+    return log.ok ? await log.text() : "";
   }
 
   const base = (owner: string, name: string) => `repos/${segment.parse(owner)}/${segment.parse(name)}`;
@@ -235,6 +295,42 @@ export function githubCommits(options: { token: string; fetcher?: typeof fetch }
         more: total > commits.length,
         moreFiles: files.size >= githubFileCap,
       };
+    },
+
+    /**
+     * Why the newest staging run of a commit failed, or null when no failed run is found. GitHub has already hidden
+     * the secrets in the log. A log that cannot be read leaves the step and the link.
+     */
+    async stagingFailure(owner: string, name: string, commit: string): Promise<StagingFailure | null> {
+      const actions = `${base(owner, name)}/actions`;
+      const read = async <T>(path: string, shape: z.ZodType<T>): Promise<T> => {
+        const response = await get(path);
+        const body = response.ok ? shape.safeParse(await response.json().catch(() => null)) : undefined;
+
+        if (!body?.success) {
+          throw new ReleasePublishError(`GitHub answered ${response.status} when reading a staging run.`);
+        }
+
+        return body.data;
+      };
+      const query = `head_sha=${sha.parse(commit)}&per_page=1`;
+      const run = (await read(`${actions}/workflows/staging.yml/runs?${query}`, apiRuns)).workflow_runs[0];
+
+      if (!run) {
+        return null;
+      }
+
+      const { jobs } = await read(`${actions}/runs/${run.id}/jobs?per_page=100`, apiJobs);
+      const job = jobs.find((one) => one.conclusion === "failure");
+      const step = job?.steps?.find((one) => one.conclusion === "failure");
+
+      if (!job || !step) {
+        return null;
+      }
+
+      const log = await jobLog(`${actions}/jobs/${job.id}/logs`).catch(() => "");
+
+      return { step: step.name, ...(job.html_url ? { url: job.html_url } : {}), lines: lastWords(log) };
     },
 
     /** The text of one file at a commit. */
