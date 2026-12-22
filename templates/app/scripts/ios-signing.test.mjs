@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { answerFor, configBundleId, runWithAnswers, teamIdOf } from "./ios-signing.mjs";
+import {
+  answerFor,
+  configBundleId,
+  enableAppleSignIn,
+  runWithAnswers,
+  teamIdOf,
+  usesAppleSignIn,
+} from "./ios-signing.mjs";
 
 test("only the four questions about making or reusing signing files are answered, and only with yes", () => {
   const ask = (q) => `\u001b[36m?\u001b[39m \u001b[1m${q}\u001b[22m \u001b[90m›\u001b[39m (Y/n)`;
@@ -90,4 +97,58 @@ test("a question it does not know stops the run with that question, unanswered",
   } finally {
     clean();
   }
+});
+
+test("Sign in with Apple is needed only when the app's config turns it on", () => {
+  assert.equal(usesAppleSignIn("  ios: { bundleIdentifier: appId, usesAppleSignIn: true },"), true);
+  assert.equal(usesAppleSignIn("  ios: { bundleIdentifier: appId, usesAppleSignIn: false },"), false);
+  assert.equal(usesAppleSignIn("  // usesAppleSignIn: true\n  ios: { bundleIdentifier: appId },"), false);
+});
+
+// Apple's answers for one bundle ID and a longer one the filter also matches.
+function appleWith(capabilities) {
+  const calls = [];
+  const api = async (path, init = {}) => {
+    calls.push({ path, ...init });
+    if (path.startsWith("/v1/bundleIds?")) {
+      return {
+        data: [
+          { id: "LONG", attributes: { identifier: "co.example.app.staging" } },
+          { id: "B1", attributes: { identifier: "co.example.app" } },
+        ],
+      };
+    }
+    if (path.startsWith("/v1/bundleIds/B1/bundleIdCapabilities")) {
+      return { data: capabilities.map((capabilityType) => ({ attributes: { capabilityType } })) };
+    }
+    return { data: {} };
+  };
+  return { api, calls };
+}
+
+test("Sign in with Apple is turned on with the setting name Apple accepts, for the exact bundle ID", async () => {
+  const { api, calls } = appleWith(["PUSH_NOTIFICATIONS"]);
+  assert.equal(await enableAppleSignIn(api, "co.example.app"), true);
+  const sent = calls.filter((c) => c.method === "POST");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, "/v1/bundleIdCapabilities");
+  assert.deepEqual(sent[0].body.data, {
+    type: "bundleIdCapabilities",
+    attributes: {
+      capabilityType: "APPLE_ID_AUTH",
+      settings: [{ key: "APPLE_ID_AUTH_APP_CONSENT", options: [{ key: "PRIMARY_APP_CONSENT" }] }],
+    },
+    relationships: { bundleId: { data: { type: "bundleIds", id: "B1" } } },
+  });
+});
+
+test("Sign in with Apple is left alone when it is already on", async () => {
+  const { api, calls } = appleWith(["APPLE_ID_AUTH"]);
+  assert.equal(await enableAppleSignIn(api, "co.example.app"), false);
+  assert.ok(calls.every((c) => c.method === undefined));
+});
+
+test("Sign in with Apple cannot be turned on for a bundle ID Apple does not know", async () => {
+  const { api } = appleWith([]);
+  await assert.rejects(enableAppleSignIn(api, "co.example.other"), /co\.example\.other is not registered/);
 });

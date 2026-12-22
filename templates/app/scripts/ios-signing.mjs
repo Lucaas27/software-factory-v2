@@ -46,8 +46,12 @@ export function configBundleId(config) {
   return /^const bundleId = "([A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)";$/m.exec(config)?.[1] ?? null;
 }
 
-/** The Apple team that owns a registered bundle ID: Apple calls it the seed ID. */
-export async function teamIdOf(api, bundleId) {
+/** Whether the app's config turns on Sign in with Apple. */
+export function usesAppleSignIn(config) {
+  return config.split("\n").some((line) => /^(?!\s*\/\/).*\busesAppleSignIn: true\b/.test(line));
+}
+
+async function registeredBundleId(api, bundleId) {
   const answer = await api(`/v1/bundleIds?filter[identifier]=${encodeURIComponent(bundleId)}&limit=200`);
   // The filter also matches longer identifiers that start the same, so only the exact one counts.
   const found = (Array.isArray(answer?.data) ? answer.data : []).find(
@@ -58,6 +62,40 @@ export async function teamIdOf(api, bundleId) {
       `${bundleId} is not registered in the Apple Developer account. Register it under Identifiers first.`,
     );
   }
+  return found;
+}
+
+/**
+ * Turns on Sign in with Apple for a bundle ID; false when it is already on. Expo turns on the other permissions an app
+ * needs, but for this one eas-cli 28.5.0 sends a setting name Apple refuses (TIBURON_APP_CONSENT) and the whole run
+ * fails. Expo leaves it alone once it is on. Can go when Expo sends APPLE_ID_AUTH_APP_CONSENT.
+ */
+export async function enableAppleSignIn(api, bundleId) {
+  const { id } = await registeredBundleId(api, bundleId);
+  const answer = await api(`/v1/bundleIds/${id}/bundleIdCapabilities`);
+  const on = (Array.isArray(answer?.data) ? answer.data : []).some(
+    (entry) => entry?.attributes?.capabilityType === "APPLE_ID_AUTH",
+  );
+  if (on) return false;
+  await api("/v1/bundleIdCapabilities", {
+    method: "POST",
+    body: {
+      data: {
+        type: "bundleIdCapabilities",
+        attributes: {
+          capabilityType: "APPLE_ID_AUTH",
+          settings: [{ key: "APPLE_ID_AUTH_APP_CONSENT", options: [{ key: "PRIMARY_APP_CONSENT" }] }],
+        },
+        relationships: { bundleId: { data: { type: "bundleIds", id } } },
+      },
+    },
+  });
+  return true;
+}
+
+/** The Apple team that owns a registered bundle ID: Apple calls it the seed ID. */
+export async function teamIdOf(api, bundleId) {
+  const found = await registeredBundleId(api, bundleId);
   const team = found.attributes.seedId;
   if (typeof team !== "string" || !TEAM_ID.test(team)) throw new Error("Apple did not give the bundle ID's team.");
   return team;
@@ -127,7 +165,8 @@ async function main() {
     throw new Error("The App Store Connect key is missing. Add it in the factory's Settings → Shared by every app.");
   }
   if (!process.env.EXPO_TOKEN) throw new Error("The Expo token is missing.");
-  const bundleId = configBundleId(readFileSync("apps/mobile/app.config.ts", "utf8"));
+  const config = readFileSync("apps/mobile/app.config.ts", "utf8");
+  const bundleId = configBundleId(config);
   if (!bundleId) throw new Error("apps/mobile/app.config.ts names no bundle ID.");
 
   // The secret holds the .p8 file in base64.
@@ -142,6 +181,10 @@ async function main() {
     for (const profile of profiles.length ? profiles : ["staging", "production"]) {
       if (!/^[a-z]+$/.test(profile)) throw new Error(`"${profile}" is not a build profile name.`);
       console.log(`\nSetting up iOS signing for the ${profile} build.`);
+      if (usesAppleSignIn(config)) {
+        const turnedOn = await enableAppleSignIn(api, profile === "staging" ? `${bundleId}.staging` : bundleId);
+        console.log(turnedOn ? "Turned on Sign in with Apple." : "Sign in with Apple is already on.");
+      }
       const result = await runWithAnswers({
         command: `npx eas-cli credentials:configure-build --platform ios --profile ${profile}`,
         cwd: "apps/mobile",
