@@ -135,6 +135,26 @@ deploys, run `sudo systemctl disable --now factory-deploy.path`; `scripts/deploy
 dashboard-only deploy the two can differ. Slack's `status` ends with the same in one line. A commit shows as `unknown`
 when the image was built without `scripts/deploy.sh`.
 
+## Goals from the command line
+
+`scripts/factory.mjs` starts goals from a terminal on the server, shows them with their links and replies to the
+planner, so a coding agent there can do it for you. Goals are the same as those started in Slack: the design or brief
+still arrives there, and approving stays in Slack and the dashboard. The command needs a token of its own:
+
+1. In the install folder, add the token to `deploy.env` (only the dashboard reads it) and recreate the dashboard:
+
+   ```sh
+   umask 077; printf 'FACTORY_GOAL_TOKEN=%s\n' "$(openssl rand -hex 32)" >> deploy.env
+   docker compose up -d factory
+   ```
+
+2. As the user who will run the command, save `~/.config/software-factory/client.json`, readable by that user only:
+   `{ "url": "http://127.0.0.1:3000", "token": "<the same token>" }`.
+3. Link the command onto the PATH: `ln -s "$PWD/scripts/factory.mjs" ~/.local/bin/factory`. Run `factory` for its usage.
+
+The token can start goals, read every goal and reply to a product's planner. It cannot approve, merge, release or read
+secrets. To revoke it, remove the line and recreate the dashboard.
+
 ## Automatic agent updates
 
 `.github/workflows/update-agents.yml` runs every night at 02:47 UTC, or from the Actions tab ("Update agents", Run

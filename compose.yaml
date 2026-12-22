@@ -45,7 +45,7 @@ services:
         required: false
       - path: notify.env
         required: false
-      # FACTORY_DEPLOY_SECRET, which checks CI's deploy requests. Kept from the worker and gateway like notify.env.
+      # FACTORY_DEPLOY_SECRET, which checks CI's deploy requests, and FACTORY_GOAL_TOKEN for scripts/factory.mjs. Kept from the worker and gateway like notify.env.
       # See docs/deployment.md.
       - path: deploy.env
         required: false

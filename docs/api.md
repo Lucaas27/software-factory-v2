@@ -105,6 +105,18 @@ signed-in owner. `.md` is `text/plain`. Signed out, a page answers 302 to `/` (t
 miss (a bad version, an unknown goal, a path that is not a design file, a design removed after approval, a goal that
 is no longer a draft) is the same 404 `not_found`.
 
+## Goals from the command line
+
+For `scripts/factory.mjs`, with `Authorization: Bearer <FACTORY_GOAL_TOKEN>` and no session. The token works only here,
+and there is no call to approve, merge or release. 404 until a token of at least 32 characters is set. Code:
+`src/server/goal-client.ts`. Setup: [deployment](deployment.md#goals-from-the-command-line).
+
+| Call | What it does |
+| --- | --- |
+| `POST /client/goals` | `{ product, description }` starts what `product new:` or `product <repository>:` starts in Slack; `product` is `new`, a name or `owner/name`. Answers `{ id, title, links }`; 409 `not_started` with the repositories there are. |
+| `GET /client/goals`, `GET /client/goals/{id}` | The goals, or one with its brief, steps, the planner's open question, its goals and jobs with their pull requests, and links (goal, design while it is a draft, staging). |
+| `POST /client/goals/{id}/messages` | `{ text }` answers the planner's question, or has the plan written again. Only for a product goal not approved yet (409 `goal_state`); 409 `secret_wanted` when the planner asks for a secret. |
+
 ## Lead agent
 
 | Call | What it does |

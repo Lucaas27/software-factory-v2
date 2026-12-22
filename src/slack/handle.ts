@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ProviderError } from "../delivery/provider-error.ts";
-import { NEW_PROJECT_ID } from "../goals/new-project.ts";
 import { type GoalPlan, ProductApprovalError, productProblem } from "../goals/plan.ts";
 import type { ChecklistItem } from "../releases/app-checklist.ts";
 import { CommitError } from "../scm/github-commit.ts";
@@ -8,6 +7,7 @@ import { RepositoryCreationError, RepositoryNameTakenError } from "../scm/github
 import { ActionsSecretError } from "../scm/github-secrets.ts";
 import { type FactoryInfo, infoLine } from "../server/factory-info.ts";
 import type { Approved } from "../server/product-approval.ts";
+import { noAgent, startProduct } from "../server/start-product.ts";
 import type { AppProductionStore } from "../storage/app-production.ts";
 import type { AuditRecord } from "../storage/audit.ts";
 import { GoalNotFoundError, GoalStateError, type GoalStore } from "../storage/goals.ts";
@@ -142,7 +142,6 @@ const help =
   "• launch <app>: I plan the app's first App Store launch, for you to approve";
 
 const howToLaunch = "Write: launch <app>\nI'll send you a plan for the app's first App Store launch to approve.";
-const noAgent = "No agent is switched on. Switch one on in the dashboard's Settings first.";
 
 function product(deps: SlackDeps, text: string): string {
   const asked = /^product\s+([^\s:]+)\s*:\s*([\s\S]+)$/i.exec(text);
@@ -152,59 +151,15 @@ function product(deps: SlackDeps, text: string): string {
   }
 
   const [, name, description] = asked;
-  const provider = deps.settings.get().enabledProviders[0];
-  const title = description.split("\n")[0].trim().slice(0, 120);
-  const named = name.toLowerCase();
+  const started = startProduct(deps, { name, description, from: "Slack" });
 
-  // Before the repositories: a repository called new is still reached as owner/new.
-  if (named === "new") {
-    if (!provider) {
-      return noAgent;
-    }
-
-    deps.goals.create({
-      repositoryId: NEW_PROJECT_ID,
-      title,
-      description: description.trim(),
-      provider,
-      product: true,
-      design: "new",
-    });
-    deps.log({ action: "goal.created", summary: `Started designing a new product from Slack: ${title}` });
-
-    return `Designing ${title}. I'll message you when it's ready, usually in about ${designMinutes} minutes.`;
+  if ("problem" in started) {
+    return started.problem;
   }
 
-  const all = deps.repositories.list();
-  const matching = all.filter(
-    (repository) =>
-      repository.name.toLowerCase() === named || `${repository.owner}/${repository.name}`.toLowerCase() === named,
-  );
-
-  if (matching.length !== 1) {
-    const names = all.map((repository) => `• ${repository.owner}/${repository.name}`).join("\n");
-
-    return `I ${matching.length ? "know more than one" : "don't know a"} repository called that. Use one of these:\n${names}`;
-  }
-
-  const [repository] = matching;
-
-  if (!provider) {
-    return noAgent;
-  }
-
-  // Designed only when the repository has screens: the planner decides, and a plan without a design is a brief.
-  deps.goals.create({
-    repositoryId: repository.id,
-    title,
-    description: description.trim(),
-    provider,
-    product: true,
-    design: "existing",
-  });
-  deps.log({ action: "goal.created", summary: `Set a product goal from Slack: ${title}`, repositoryId: repository.id });
-
-  return `Working on the brief for ${repository.owner}/${repository.name}. I'll send it here for you to approve.`;
+  return started.repository
+    ? `Working on the brief for ${started.repository}. I'll send it here for you to approve.`
+    : `Designing ${started.goal.title}. I'll message you when it's ready, usually in about ${designMinutes} minutes.`;
 }
 
 function launch(deps: SlackDeps, text: string): string {
