@@ -4,6 +4,7 @@
     "staging": {
       "distribution": "store",
       "channel": "staging",
+      "autoIncrement": true,
       "env": { "APP_VARIANT": "staging" }
     },
     "production": {
