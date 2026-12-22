@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Started by update-agents.yml, for its branch and then for main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -75,6 +77,8 @@ jobs:
           exit 1
       - name: Agents cannot reach the factory's files
         run: docker compose exec -T worker node scripts/check-isolation.mjs
+      - name: Every agent starts and lists its models
+        run: docker compose exec -T worker node scripts/check-agents.mjs
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -117,7 +121,7 @@ jobs:
   # request body is signed with the deploy secret, which only this job and the server have, and the factory refuses
   # anything else. See docs/deployment.md, "Automatic deploy after a merge".
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [checks, template, image, secret-scan]
     runs-on: ubuntu-latest
     timeout-minutes: 5

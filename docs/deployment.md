@@ -87,7 +87,8 @@ Once set up, every merge to `main` that passes CI deploys the factory by itself,
 went ("The factory was deployed: 60de6eb is running." or "The factory deploy failed: ..."). Nothing on the server
 calls GitHub apart from the `git pull` that `scripts/deploy.sh` already does, and GitHub holds no login to the server.
 
-1. CI's `deploy` job runs after the other jobs pass on a push to `main`. It sends `POST /api/v1/deploy` with the commit,
+1. CI's `deploy` job runs after the other jobs pass on `main`: on a push, or when CI is started there by hand or by the
+   nightly agent update. It sends `POST /api/v1/deploy` with the commit,
    `refs/heads/main` and the time, signed with `FACTORY_DEPLOY_SECRET` (header `x-factory-signature: sha256=<hmac>`).
    Its secrets live in the GitHub environment `factory-production`, which only `main` can use.
 2. Cloudflare Access lets requests to that one path through without a sign-in (a Bypass policy), because the request
@@ -133,6 +134,24 @@ deploys, run `sudo systemctl disable --now factory-deploy.path`; `scripts/deploy
 (`scripts/deploy.sh` passes it as `FACTORY_COMMIT`), and the worker sends its own with each claim, so after a
 dashboard-only deploy the two can differ. Slack's `status` ends with the same in one line. A commit shows as `unknown`
 when the image was built without `scripts/deploy.sh`.
+
+## Automatic agent updates
+
+`.github/workflows/update-agents.yml` runs every night at 02:47 UTC, or from the Actions tab ("Update agents", Run
+workflow). It keeps Claude Code, Codex and Copilot on their newest release, which is also how new models reach the lists
+in Settings:
+
+1. `scripts/update-agents.mjs` raises the versions in the `Dockerfile` to what npm calls `latest`. Test versions are
+   refused, and a version never goes down. When all are current, the run ends here.
+2. The change goes to the branch `build/update-agents`, and all of CI runs on it. That includes
+   `scripts/check-agents.mjs`, which starts each agent in the built image and reads its model list.
+3. If CI passes, the commit goes to `main` and CI runs there, which asks for the deploy as after any merge.
+
+If a step fails, `main` stays as it is, the run shows as failed under Actions, and the next night tries again. No real
+job is run, as that needs a sign-in: a release that starts well but works badly gets through.
+
+**To go back to an older version**, first turn the workflow off (Actions, "Update agents", "Disable workflow"), or it
+raises the version again the next night. Then set the old version in the `Dockerfile` and merge that.
 
 ## Without Docker
 

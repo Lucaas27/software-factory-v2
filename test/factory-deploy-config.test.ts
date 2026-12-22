@@ -16,7 +16,7 @@ const compose = parse(readFileSync("compose.yaml", "utf8"), { merge: true }) as 
   services: Record<string, { build?: { args?: Record<string, string> }; env_file?: { path: string }[] }>;
 };
 
-test("the deploy runs only for a push to main, after every other job that runs for it passed", () => {
+test("the deploy runs only for main (a push, or CI started on it), after every other job that runs for it passed", () => {
   const deploy = ci.jobs.deploy!;
   // A job that runs only for pull requests is skipped on main, and needing it would skip the deploy too.
   const others = Object.entries(ci.jobs)
@@ -26,15 +26,29 @@ test("the deploy runs only for a push to main, after every other job that runs f
   expect(others).toContain("checks");
   expect(others).not.toContain("pr-title");
 
-  expect(deploy.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  expect(deploy.if).toBe(
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+  );
   expect([...(deploy.needs ?? [])].sort()).toEqual(others.sort());
   // Its secrets live in an environment GitHub only opens to main.
   expect(deploy.environment).toBe("factory-production");
 });
 
-test("CI keeps only its two triggers, so the deploy can never run for anything else", () => {
-  expect(Object.keys(ci.on).sort()).toEqual(["pull_request", "push"]);
+test("CI keeps only its three triggers, so the deploy can never run for anything else", () => {
+  expect(Object.keys(ci.on).sort()).toEqual(["pull_request", "push", "workflow_dispatch"]);
   expect(ci.on.push).toEqual({ branches: ["main"] });
+});
+
+test("the nightly agent update reaches main only after CI passed on it, and never by force", () => {
+  const update = parse(readFileSync(".github/workflows/update-agents.yml", "utf8")) as { jobs: Record<string, Job> };
+  const scripts = (update.jobs.update!.steps ?? []).map((step) => step.run ?? "");
+  const checked = scripts.findIndex((script) => script.includes('[ "$result" = success ] ||'));
+  const merged = scripts.findIndex((script) => script.includes("refs/heads/main"));
+
+  expect(update.jobs.update!.if).toBe("github.ref == 'refs/heads/main'");
+  expect(checked).toBeGreaterThan(-1);
+  expect(merged).toBeGreaterThan(checked);
+  expect(scripts[merged]).not.toMatch(/--force|\+HEAD/);
 });
 
 test("the deploy step never prints its secrets", () => {
