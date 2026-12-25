@@ -42,7 +42,7 @@ RUN useradd --create-home --uid 1001 --shell /bin/sh agent \
 # The agents the factory can run, pinned so a build is repeatable and a new release cannot break it. To update one,
 # change its version here (or pass --build-arg) and run scripts/deploy.sh. On GitHub, update-agents.yml raises them every
 # night. Each is started once here, so a release that does not run on this machine fails the build, not the jobs.
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 ARG CODEX_VERSION=0.180.0
 ARG COPILOT_VERSION=1.0.129
 RUN npm install -g --no-audit --no-fund \
